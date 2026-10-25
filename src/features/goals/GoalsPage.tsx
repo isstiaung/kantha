@@ -1,0 +1,293 @@
+import { useMemo, useState } from "react";
+import type { Goal, GoalLink } from "@/core/db/schema";
+import { goalProgress, type GoalProgress } from "@/core/analytics";
+import { D } from "@/core/model/decimal";
+import { today } from "@/core/model/dates";
+import { addGoalLink, createGoal, deleteGoal, deleteGoalLink, updateGoal, updateGoalLink, type GoalInput, type GoalLinkInput } from "@/core/repo/goals";
+import { useAccounts, useDbMutation, useInstruments } from "@/app/queries";
+import { Badge, Button, Card, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select } from "@/ui/primitives";
+import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
+import { useAnalytics } from "@/features/returns/useAnalytics";
+import { GoalForm } from "./GoalForm";
+import { useGoalLinks, useGoals } from "./hooks";
+
+export function GoalsPage() {
+  const { analytics, isLoading } = useAnalytics();
+  const goals = useGoals();
+  const links = useGoalLinks();
+  const accounts = useAccounts();
+  const instruments = useInstruments();
+  const [editing, setEditing] = useState<Goal | "new" | null>(null);
+  const [linking, setLinking] = useState<Goal | null>(null);
+  const [growthOverride, setGrowthOverride] = useState("");
+
+  const create = useDbMutation((db, input: GoalInput) => createGoal(db, input));
+  const update = useDbMutation((db, a: { id: string; patch: Partial<GoalInput> }) => updateGoal(db, a.id, a.patch));
+  const remove = useDbMutation((db, id: string) => deleteGoal(db, id));
+
+  const asOf = today();
+  const valued = useMemo(() => (analytics ? analytics.valuedAt(asOf) : []), [analytics, asOf]);
+  const override = growthOverride.trim() !== "" && !Number.isNaN(parseFloat(growthOverride)) ? D(growthOverride.trim()) : undefined;
+  const progress = useMemo<GoalProgress[]>(
+    () => (goals.data ?? []).map((g) => goalProgress(g, links.data ?? [], valued, asOf, override ? { growthPct: override } : {})),
+    [goals.data, links.data, valued, asOf, override],
+  );
+
+  const accountName = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, `${a.institution} · ${a.name}`])), [accounts.data]);
+  const instrumentName = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i.name])), [instruments.data]);
+  const linkLabel = (l: GoalLink) => {
+    const parts: string[] = [];
+    if (l.instrumentId) parts.push(instrumentName.get(l.instrumentId) ?? l.instrumentId);
+    if (l.accountId) parts.push(accountName.get(l.accountId) ?? l.accountId);
+    return parts.join(" in ");
+  };
+
+  if (isLoading || goals.isLoading || links.isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
+
+  return (
+    <>
+      <PageHeader
+        title="Goals"
+        subtitle="Buckets of your holdings earmarked for something, with a simple compounding projection."
+        actions={
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+              Assume growth
+              <Input type="number" step="0.5" className="num w-20 py-1" placeholder="per goal" value={growthOverride} onChange={(e) => setGrowthOverride(e.target.value)} />
+              %
+            </label>
+            <Button variant="primary" onClick={() => setEditing("new")}>
+              + Goal
+            </Button>
+          </div>
+        }
+      />
+      {remove.error && <div className="mb-3"><ErrorText error={remove.error} /></div>}
+
+      {progress.length === 0 ? (
+        <EmptyState title="No goals yet" hint="Create a goal, then link the accounts or holdings that fund it." action={<Button onClick={() => setEditing("new")}>Add your first goal</Button>} />
+      ) : (
+        <div className="grid grid-cols-2 gap-4">
+          {progress.map((p) => (
+            <GoalCard
+              key={p.goal.id}
+              p={p}
+              linkLabel={linkLabel}
+              onEdit={() => setEditing(p.goal)}
+              onLinks={() => setLinking(p.goal)}
+              onDelete={() => {
+                if (confirm(`Delete goal "${p.goal.name}" and its links?`)) remove.mutate(p.goal.id);
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New goal" : "Edit goal"}>
+        {editing !== null && (
+          <GoalForm
+            key={editing === "new" ? "new" : editing.id}
+            initial={editing === "new" ? undefined : editing}
+            pending={create.isPending || update.isPending}
+            error={create.error ?? update.error}
+            onCancel={() => setEditing(null)}
+            onSubmit={(input) => {
+              if (editing === "new") create.mutate(input, { onSuccess: () => setEditing(null) });
+              else update.mutate({ id: editing.id, patch: input }, { onSuccess: () => setEditing(null) });
+            }}
+          />
+        )}
+      </Dialog>
+
+      <Dialog open={linking !== null} onClose={() => setLinking(null)} title={linking ? `Link holdings to "${linking.name}"` : ""} width="max-w-2xl">
+        {linking && <LinkEditor goal={linking} links={(links.data ?? []).filter((l) => l.goalId === linking.id)} valued={progress.find((p) => p.goal.id === linking.id)} linkLabel={linkLabel} />}
+      </Dialog>
+    </>
+  );
+}
+
+function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress; linkLabel: (l: GoalLink) => string; onEdit: () => void; onLinks: () => void; onDelete: () => void }) {
+  const funded = Math.max(0, Math.min(100, p.fundedPct.toNumber()));
+  const onTrack = p.projectedShortfallInr.lte(0);
+  const unpriced = p.links.reduce((acc, l) => acc + l.unpriced, 0);
+  return (
+    <Card className="flex flex-col gap-3 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-base font-semibold">{p.goal.name}</div>
+          <div className="text-xs text-neutral-500">
+            {fmtMoney(p.goal.targetAmount, "INR", 0)} by {fmtDate(p.goal.targetDate)} · {p.monthsLeft} months left · assumes {fmtPct(p.growthPct.toNumber())} / yr
+          </div>
+        </div>
+        <div className="flex gap-1">
+          <Button size="sm" variant="ghost" onClick={onLinks}>
+            Links
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onEdit}>
+            Edit
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onDelete}>
+            Delete
+          </Button>
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-baseline justify-between text-sm">
+          <span className="num font-semibold">{fmtInrCompact(p.linkedValueInr)}</span>
+          <span className="num text-neutral-500">{fmtPct(p.fundedPct.toNumber(), 0)} funded</span>
+        </div>
+        <div className="h-2.5 w-full overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
+          <div className={`h-full rounded-full ${onTrack ? "bg-emerald-600 dark:bg-emerald-500" : "bg-neutral-900 dark:bg-neutral-100"}`} style={{ width: `${funded}%` }} />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-3 text-sm">
+        <Stat label="Projected at target date" value={fmtInrCompact(p.projectedAtTargetInr)} sub={onTrack ? `surplus ${fmtInrCompact(p.projectedShortfallInr.neg())}` : `short ${fmtInrCompact(p.projectedShortfallInr)}`} tone={onTrack ? "green" : "amber"} />
+        <Stat label="Reached by growth alone" value={p.projectedDate ? fmtDate(p.projectedDate) : "never"} sub={p.projectedDate && p.projectedDate <= p.goal.targetDate ? "before target" : "after target"} />
+        <Stat label="Monthly top-up needed" value={p.monthlyContributionInr === null ? "—" : fmtMoney(p.monthlyContributionInr, "INR", 0)} sub={p.monthlyContributionInr === null ? "target date passed" : "to land on target"} />
+      </div>
+
+      <div className="text-xs">
+        {p.links.length === 0 ? (
+          <span className="text-neutral-500">No linked holdings yet.</span>
+        ) : (
+          <ul className="flex flex-col gap-0.5">
+            {p.links.map((l) => (
+              <li key={l.link.id} className="flex justify-between gap-2">
+                <span className="truncate text-neutral-700 dark:text-neutral-300">
+                  {linkLabel(l.link)} <span className="text-neutral-500">× {fmtPct(l.link.allocationPct.toNumber(), 0)}</span>
+                </span>
+                <span className="num whitespace-nowrap">{fmtMoney(l.valueInr, "INR", 0)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {unpriced > 0 && (
+          <div className="mt-1">
+            <Badge tone="amber">{unpriced} unpriced positions</Badge>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "green" | "amber" }) {
+  const toneCls = tone === "green" ? "text-emerald-700 dark:text-emerald-400" : tone === "amber" ? "text-amber-700 dark:text-amber-400" : "text-neutral-500";
+  return (
+    <div>
+      <div className="text-[11px] text-neutral-500">{label}</div>
+      <div className="num font-medium">{value}</div>
+      {sub && <div className={`text-[11px] ${toneCls}`}>{sub}</div>}
+    </div>
+  );
+}
+
+function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: GoalLink[]; valued: GoalProgress | undefined; linkLabel: (l: GoalLink) => string }) {
+  const accounts = useAccounts();
+  const instruments = useInstruments();
+  const [kind, setKind] = useState<"account" | "instrument">("account");
+  const [accountId, setAccountId] = useState("");
+  const [instrumentId, setInstrumentId] = useState("");
+  const [pct, setPct] = useState("100");
+  const add = useDbMutation((db, input: GoalLinkInput) => addGoalLink(db, input));
+  const update = useDbMutation((db, a: { id: string; allocationPct: string }) => updateGoalLink(db, a.id, { allocationPct: D(a.allocationPct) }));
+  const remove = useDbMutation((db, id: string) => deleteGoalLink(db, id));
+
+  const valueOf = (id: string) => valued?.links.find((l) => l.link.id === id);
+  const canAdd = (kind === "account" ? accountId !== "" : instrumentId !== "") && !Number.isNaN(parseFloat(pct));
+
+  return (
+    <div className="flex flex-col gap-4">
+      {links.length === 0 ? (
+        <div className="text-sm text-neutral-500">Nothing linked yet.</div>
+      ) : (
+        <ul className="flex flex-col gap-1 text-sm">
+          {links.map((l) => (
+            <li key={l.id} className="flex items-center justify-between gap-3 rounded-md border border-neutral-200 px-3 py-2 dark:border-neutral-800">
+              <div className="min-w-0 flex-1 truncate">{linkLabel(l)}</div>
+              <label className="flex items-center gap-1 text-xs text-neutral-500">
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="5"
+                  className="num w-20 py-0.5 text-right"
+                  defaultValue={l.allocationPct.toFixed()}
+                  onBlur={(e) => {
+                    const n = parseFloat(e.target.value);
+                    if (Number.isNaN(n)) return;
+                    // the number input's min/max do not apply to typed values
+                    const clamped = String(Math.min(100, Math.max(0, n)));
+                    e.target.value = clamped;
+                    if (clamped !== l.allocationPct.toFixed()) update.mutate({ id: l.id, allocationPct: clamped });
+                  }}
+                />
+                %
+              </label>
+              <div className="num w-24 text-right">{fmtMoney(valueOf(l.id)?.valueInr ?? D(0), "INR", 0)}</div>
+              <Button size="sm" variant="ghost" onClick={() => remove.mutate(l.id)}>
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form
+        className="grid grid-cols-[auto_1fr_auto_auto] items-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!canAdd) return;
+          add.mutate(
+            { goalId: goal.id, accountId: kind === "account" ? accountId : null, instrumentId: kind === "instrument" ? instrumentId : null, allocationPct: D(pct) },
+            {
+              onSuccess: () => {
+                setAccountId("");
+                setInstrumentId("");
+              },
+            },
+          );
+        }}
+      >
+        <Field label="Link">
+          <Select value={kind} onChange={(e) => setKind(e.target.value as "account" | "instrument")}>
+            <option value="account">Whole account</option>
+            <option value="instrument">One holding</option>
+          </Select>
+        </Field>
+        {kind === "account" ? (
+          <Field label="Account">
+            <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+              <option value="">Choose…</option>
+              {(accounts.data ?? []).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.institution} · {a.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : (
+          <Field label="Holding">
+            <Select value={instrumentId} onChange={(e) => setInstrumentId(e.target.value)}>
+              <option value="">Choose…</option>
+              {(instruments.data ?? []).map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        <Field label="Share %" hint="A holding can serve several goals">
+          <Input type="number" min={0} max={100} step="5" className="num w-24" value={pct} onChange={(e) => setPct(e.target.value)} />
+        </Field>
+        <Button variant="primary" type="submit" disabled={!canAdd || add.isPending}>
+          Add link
+        </Button>
+      </form>
+      <ErrorText error={add.error ?? update.error ?? remove.error} />
+    </div>
+  );
+}

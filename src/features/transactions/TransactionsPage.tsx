@@ -1,0 +1,187 @@
+import { useEffect, useMemo, useState } from "react";
+import type { Transaction } from "@/core/db/schema";
+import * as repo from "@/core/repo";
+import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
+import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
+import { Badge, Button, Dialog, EmptyState, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
+import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
+import { TransactionForm } from "./TransactionForm";
+
+const PAGE = 100;
+const CREDIT_TYPES = new Set<TransactionType>(["SELL", "DIVIDEND", "INTEREST", "COUPON", "DEPOSIT", "CARD_PAYMENT", "MATURITY"]);
+
+export function TransactionsPage() {
+  const accounts = useAccounts();
+  const instruments = useInstruments();
+  const [filter, setFilter] = useState<repo.TransactionFilter>({});
+  const [offset, setOffset] = useState(0);
+  const txns = useTransactions(filter, { limit: PAGE, offset });
+  const [editing, setEditing] = useState<Transaction | "new" | null>(null);
+
+  const create = useDbMutation((db, input: repo.TransactionInput) => repo.createTransaction(db, input));
+  const update = useDbMutation((db, a: { id: string; patch: Partial<repo.TransactionInput> }) => repo.updateTransaction(db, a.id, a.patch));
+  const remove = useDbMutation((db, id: string) => repo.deleteTransaction(db, id));
+
+  const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
+  const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
+
+  const setF = (patch: Partial<repo.TransactionFilter>) => {
+    setOffset(0);
+    setFilter((p) => ({ ...p, ...patch }));
+  };
+
+  const rows = txns.data?.rows ?? [];
+  const total = txns.data?.total ?? 0;
+  // Deleting the last rows of the final page leaves the offset past the end; pull it back onto the last page.
+  useEffect(() => {
+    if (txns.data && total > 0 && offset >= total) setOffset(Math.floor((total - 1) / PAGE) * PAGE);
+  }, [txns.data, total, offset]);
+
+  return (
+    <>
+      <PageHeader
+        title="Transactions"
+        subtitle={`${total.toLocaleString("en-IN")} ledger entries`}
+        actions={
+          <Button variant="primary" onClick={() => setEditing("new")} disabled={(accounts.data?.length ?? 0) === 0}>
+            + Transaction
+          </Button>
+        }
+      />
+
+      <div className="mb-3 flex flex-wrap gap-2 [&>*]:w-auto">
+        <Select aria-label="Account filter" value={filter.accountId ?? ""} onChange={(e) => setF({ accountId: e.target.value || undefined })} className="min-w-56 flex-1">
+          <option value="">All accounts</option>
+          {(accounts.data ?? []).map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.institution} · {a.name}
+            </option>
+          ))}
+        </Select>
+        <Select aria-label="Type filter" value={filter.type ?? ""} onChange={(e) => setF({ type: (e.target.value || undefined) as TransactionType | undefined })} className="w-40">
+          <option value="">All types</option>
+          {TRANSACTION_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </Select>
+        <Input aria-label="From date" type="date" value={filter.from ?? ""} onChange={(e) => setF({ from: e.target.value || undefined })} className="w-40" />
+        <Input aria-label="To date" type="date" value={filter.to ?? ""} onChange={(e) => setF({ to: e.target.value || undefined })} className="w-40" />
+        <Input aria-label="Search narration" placeholder="Search narration…" value={filter.search ?? ""} onChange={(e) => setF({ search: e.target.value || undefined })} className="min-w-44 flex-1" />
+      </div>
+
+      {rows.length === 0 ? (
+        <EmptyState
+          title="No transactions"
+          hint={(accounts.data?.length ?? 0) === 0 ? "Create an account first, then add entries by hand or import a statement." : "Import a statement or add an entry by hand."}
+        />
+      ) : (
+        <>
+          <Table>
+            <thead>
+              <tr>
+                <Th>Date</Th>
+                <Th>Account</Th>
+                <Th>Type</Th>
+                <Th className="w-full">Instrument / narration</Th>
+                <Th right className="hidden lg:table-cell">Qty</Th>
+                <Th right className="hidden lg:table-cell">Price</Th>
+                <Th right>Amount</Th>
+                <Th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t) => {
+                const a = accountById.get(t.accountId);
+                const i = t.instrumentId ? instrumentById.get(t.instrumentId) : undefined;
+                const credit = CREDIT_TYPES.has(t.type);
+                return (
+                  <tr key={t.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+                    <Td className="num whitespace-nowrap">{fmtDate(t.tradeDate)}</Td>
+                    <Td className="text-xs text-neutral-600 dark:text-neutral-400">
+                      <div className="max-w-36 truncate" title={a ? `${a.institution} · ${a.name}` : undefined}>
+                        {a ? (
+                          <>
+                            <span className="hidden lg:inline">{a.institution} · </span>
+                            {a.name}
+                          </>
+                        ) : (
+                          "?"
+                        )}
+                      </div>
+                    </Td>
+                    <Td>
+                      <Badge tone={credit ? "green" : t.type === "BUY" ? "blue" : "neutral"}>{t.type}</Badge>
+                    </Td>
+                    <Td className="w-full max-w-0">
+                      {i && <div className="truncate font-medium" title={i.name}>{i.name}</div>}
+                      {t.narration && <div className="truncate text-xs text-neutral-500" title={t.narration}>{t.narration}</div>}
+                    </Td>
+                    <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(t.quantity)}</Td>
+                    <Td right className="hidden whitespace-nowrap lg:table-cell">{t.price ? fmtMoney(t.price, t.currency, 2) : "—"}</Td>
+                    <Td right className={`whitespace-nowrap ${credit ? "text-emerald-700 dark:text-emerald-400" : ""}`}>
+                      {credit ? "+" : "−"}
+                      {fmtMoney(t.amount, t.currency)}
+                      {!t.fees.plus(t.taxes).isZero() && (
+                        <div className="text-[11px] font-normal text-neutral-500">fees+tax {fmtMoney(t.fees.plus(t.taxes), t.currency)}</div>
+                      )}
+                    </Td>
+                    <Td right>
+                      <div className="flex justify-end gap-1">
+                        <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
+                          Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label="Delete transaction"
+                          onClick={() => {
+                            if (confirm("Delete this transaction?")) remove.mutate(t.id);
+                          }}
+                        >
+                          ✕
+                        </Button>
+                      </div>
+                    </Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+          <div className="mt-3 flex items-center justify-between text-xs text-neutral-500">
+            <span>
+              {offset + 1}–{Math.min(offset + PAGE, total)} of {total.toLocaleString("en-IN")}
+            </span>
+            <div className="flex gap-1">
+              <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
+                ← Prev
+              </Button>
+              <Button size="sm" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>
+                Next →
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New transaction" : "Edit transaction"} width="max-w-2xl">
+        {editing !== null && (
+          <TransactionForm
+            key={editing === "new" ? "new" : editing.id}
+            initial={editing === "new" ? undefined : editing}
+            accounts={accounts.data ?? []}
+            instruments={instruments.data ?? []}
+            pending={create.isPending || update.isPending}
+            error={create.error ?? update.error}
+            onCancel={() => setEditing(null)}
+            onSubmit={(input) => {
+              if (editing === "new") create.mutate(input, { onSuccess: () => setEditing(null) });
+              else update.mutate({ id: editing.id, patch: input }, { onSuccess: () => setEditing(null) });
+            }}
+          />
+        )}
+      </Dialog>
+    </>
+  );
+}

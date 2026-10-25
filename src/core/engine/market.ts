@@ -1,0 +1,257 @@
+// Market-data lookups: prices, FX and manual valuations, each as "latest row on or before a date".
+// Rows are grouped per key and sorted once; lookups are binary searches over the date column.
+// Pure TS: no DB, no Tauri, no DOM.
+
+import type { FxRate, Price, Valuation } from "@/core/db/schema";
+import { ONE, type Dec } from "@/core/model/decimal";
+import type { IsoDate } from "@/core/model/dates";
+
+export const DEFAULT_STALE_DAYS = 7;
+
+/** Index of the last element of `sorted` that is ≤ `value`, or -1 when none. */
+export function lastIndexLE(sorted: readonly string[], value: string): number {
+  let lo = 0;
+  let hi = sorted.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((sorted[mid] as string) <= value) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+/** Whole days since the epoch for an ISO date; no Date object allocated. */
+export function dayNumber(iso: IsoDate): number {
+  return Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86_400_000;
+}
+
+// A date sweep asks about the same date hundreds of times in a row; cache its day number.
+let lastIso = "";
+let lastDay = 0;
+function dayNumberCached(iso: IsoDate): number {
+  if (iso !== lastIso) {
+    lastIso = iso;
+    lastDay = dayNumber(iso);
+  }
+  return lastDay;
+}
+
+function isStale(rowDay: number, asOf: IsoDate, staleDays: number): boolean {
+  return dayNumberCached(asOf) - rowDay > staleDays;
+}
+
+class Series<T extends { date: IsoDate }> {
+  readonly dates: string[];
+  readonly rows: T[];
+  constructor(rows: T[], compare: (a: T, b: T) => number) {
+    rows.sort(compare);
+    this.rows = rows;
+    this.dates = rows.map((r) => r.date);
+  }
+  latest(date: IsoDate): T | null {
+    const i = lastIndexLE(this.dates, date);
+    return i < 0 ? null : (this.rows[i] ?? null);
+  }
+}
+
+function byDate<T extends { date: IsoDate }>(a: T, b: T): number {
+  return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+}
+
+function groupBy<R, T>(rows: Iterable<R>, key: (r: R) => string, map: (r: R) => T): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const r of rows) {
+    const k = key(r);
+    let g = groups.get(k);
+    if (!g) {
+      g = [];
+      groups.set(k, g);
+    }
+    g.push(map(r));
+  }
+  return groups;
+}
+
+// -- Prices -------------------------------------------------------------------
+
+interface PriceRow {
+  date: IsoDate;
+  day: number;
+  price: Dec;
+  currency: string;
+}
+
+export interface PricePoint {
+  price: Dec;
+  currency: string;
+  date: IsoDate;
+  /** True when the price is older than `staleDays` relative to the requested date. */
+  stale: boolean;
+}
+
+export class PriceIndex {
+  private readonly series = new Map<string, Series<PriceRow>>();
+
+  constructor(
+    prices: Iterable<Price>,
+    readonly staleDays: number = DEFAULT_STALE_DAYS,
+  ) {
+    const groups = groupBy(
+      prices,
+      (p) => p.instrumentId,
+      (p): PriceRow => ({ date: p.date, day: dayNumber(p.date), price: p.price, currency: p.currency }),
+    );
+    for (const [id, rows] of groups) this.series.set(id, new Series(rows, byDate));
+  }
+
+  has(instrumentId: string): boolean {
+    return this.series.has(instrumentId);
+  }
+
+  /** Latest price on or before `date`. The returned `price` is the same Decimal object for the same row (safe to memoize by identity). */
+  latest(instrumentId: string, date: IsoDate, staleDays: number = this.staleDays): PricePoint | null {
+    const row = this.series.get(instrumentId)?.latest(date);
+    if (!row) return null;
+    return { price: row.price, currency: row.currency, date: row.date, stale: isStale(row.day, date, staleDays) };
+  }
+}
+
+// -- FX ----------------------------------------------------------------------
+
+interface FxRow {
+  date: IsoDate;
+  rate: Dec;
+  /** 1/rate, computed on first use. */
+  inverse: Dec | null;
+}
+
+export interface FxPoint {
+  rate: Dec;
+  date: IsoDate;
+  /** True when derived from the quote→base rate. */
+  inverted: boolean;
+}
+
+export class FxIndex {
+  private readonly series = new Map<string, Series<FxRow>>();
+
+  constructor(rates: Iterable<FxRate>) {
+    const groups = groupBy(
+      rates,
+      (r) => `${r.base}|${r.quote}`,
+      (r): FxRow => ({ date: r.date, rate: r.rate, inverse: null }),
+    );
+    for (const [k, rows] of groups) this.series.set(k, new Series(rows, byDate));
+  }
+
+  /** Latest `base`→`quote` rate on or before `date`: identity when equal, else direct, else inverted, else null. */
+  latest(base: string, quote: string, date: IsoDate): FxPoint | null {
+    if (base === quote) return { rate: ONE, date, inverted: false };
+    const direct = this.series.get(`${base}|${quote}`)?.latest(date);
+    if (direct) return { rate: direct.rate, date: direct.date, inverted: false };
+    const inv = this.series.get(`${quote}|${base}`)?.latest(date);
+    if (inv) {
+      inv.inverse ??= ONE.div(inv.rate);
+      return { rate: inv.inverse, date: inv.date, inverted: true };
+    }
+    return null;
+  }
+
+  /** `1 base = rate quote`. Same Decimal object for the same underlying row (safe to memoize by identity). */
+  rate(base: string, quote: string, date: IsoDate): Dec | null {
+    if (base === quote) return ONE;
+    const direct = this.series.get(`${base}|${quote}`)?.latest(date);
+    if (direct) return direct.rate;
+    const inv = this.series.get(`${quote}|${base}`)?.latest(date);
+    if (inv) {
+      inv.inverse ??= ONE.div(inv.rate);
+      return inv.inverse;
+    }
+    return null;
+  }
+}
+
+// -- Valuations ---------------------------------------------------------------
+
+interface ValuationRow {
+  id: string;
+  date: IsoDate;
+  day: number;
+  value: Dec;
+  currency: string;
+  createdAt: string;
+}
+
+export interface ValuationPoint {
+  id: string;
+  value: Dec;
+  currency: string;
+  date: IsoDate;
+  stale: boolean;
+}
+
+function byDateThenCreated(a: ValuationRow, b: ValuationRow): number {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function valuationKey(accountId: string, instrumentId: string | null): string {
+  return `${accountId}|${instrumentId ?? ""}`;
+}
+
+export class ValuationIndex {
+  private readonly series = new Map<string, Series<ValuationRow>>();
+  private readonly accountLevel: string[] = [];
+
+  constructor(
+    valuations: Iterable<Valuation>,
+    readonly staleDays: number = DEFAULT_STALE_DAYS,
+  ) {
+    const groups = groupBy(
+      valuations,
+      (v) => valuationKey(v.accountId, v.instrumentId),
+      (v): ValuationRow => ({
+        id: v.id,
+        date: v.date,
+        day: dayNumber(v.date),
+        value: v.value,
+        currency: v.currency,
+        createdAt: v.createdAt,
+      }),
+    );
+    const accountLevel = new Set<string>();
+    for (const [k, rows] of groups) {
+      this.series.set(k, new Series(rows, byDateThenCreated));
+      if (k.endsWith("|")) accountLevel.add(k.slice(0, -1));
+    }
+    this.accountLevel = [...accountLevel];
+  }
+
+  /** Latest valuation on or before `date` for a position (`instrumentId`) or the whole account (`null`). Same-day duplicates: most recently created wins. */
+  latest(
+    accountId: string,
+    instrumentId: string | null,
+    date: IsoDate,
+    staleDays: number = this.staleDays,
+  ): ValuationPoint | null {
+    const row = this.series.get(valuationKey(accountId, instrumentId))?.latest(date);
+    if (!row) return null;
+    return { id: row.id, value: row.value, currency: row.currency, date: row.date, stale: isStale(row.day, date, staleDays) };
+  }
+
+  /** Whether any account-level (instrumentId = null) valuation exists for the account, on any date. */
+  hasAccountLevel(accountId: string): boolean {
+    return this.series.has(valuationKey(accountId, null));
+  }
+
+  /** Accounts that have at least one account-level valuation. */
+  accountLevelAccounts(): readonly string[] {
+    return this.accountLevel;
+  }
+}

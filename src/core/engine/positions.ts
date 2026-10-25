@@ -1,0 +1,412 @@
+// Position & lot bookkeeping. Pure TS: no DB, no Tauri, no DOM.
+//
+// Applies ledger transactions to a set of positions keyed per account:
+//   instrument positions  `${accountId}|${instrumentId}`
+//   cash positions        `${accountId}|cash:${currency}`   (currency = txn.currency)
+// Sign conventions follow TRANSACTION_TYPES in src/core/model/enums.ts.
+// Lots are FIFO per (account, instrument).
+
+import type { Transaction } from "@/core/db/schema";
+import { Decimal, ONE, ZERO, type Dec } from "@/core/model/decimal";
+import type { IsoDate } from "@/core/model/dates";
+import type { TransactionType } from "@/core/model/enums";
+
+export interface Lot {
+  txnId: string;
+  date: IsoDate;
+  quantity: Dec;
+  /** Total cost of the remaining quantity, incl. fees and taxes, in the position currency. */
+  costNative: Dec;
+  /** Same cost in INR when the FX rate was known at acquisition (INR → identical); else null. */
+  costInr: Dec | null;
+}
+
+export interface Position {
+  key: string;
+  accountId: string;
+  /** null for cash positions. */
+  instrumentId: string | null;
+  /** Cash: the cash currency. Instrument: currency the cost basis is denominated in (txn.currency). */
+  currency: string;
+  /** Units held; for cash, the balance (negative = owed / overdrawn). */
+  quantity: Dec;
+  /** Open FIFO lots (empty for cash). */
+  lots: Lot[];
+  /** Sum of open-lot cost (instrument) or the balance itself (cash). */
+  costNative: Dec;
+  /** Sum of open-lot INR cost; null when any open lot lacks an FX rate (or cash in a non-INR currency). */
+  costInr: Dec | null;
+  /** Realised P&L from SELL/MATURITY, net of fees and taxes, in the position currency. */
+  realizedNative: Dec;
+}
+
+const INR = "INR";
+
+export function instrumentKey(accountId: string, instrumentId: string): string {
+  return `${accountId}|${instrumentId}`;
+}
+
+export function cashKey(accountId: string, currency: string): string {
+  return `${accountId}|cash:${currency}`;
+}
+
+/** Same-day tiebreak (used only when `tradeAt` is absent or equal): inflows before outflows so FIFO sees lots before they are sold. */
+const TYPE_RANK: Record<TransactionType, number> = {
+  OPENING_BALANCE: 0,
+  DEPOSIT: 1,
+  BUY: 2,
+  REWARD: 2,
+  SPLIT: 2,
+  BONUS: 2,
+  CORP_ACTION: 2,
+  GRANT: 2,
+  VEST: 2,
+  EXERCISE: 2,
+  DIVIDEND: 3,
+  INTEREST: 3,
+  COUPON: 3,
+  CARD_PAYMENT: 3,
+  SELL: 4,
+  MATURITY: 4,
+  EXPIRE: 4,
+  WITHDRAWAL: 5,
+  FEE: 5,
+  TAX: 5,
+  CARD_SPEND: 5,
+};
+
+/** Canonical ledger order: tradeDate, tradeAt, type rank (inflows first), createdAt, id. */
+export function compareTransactions(a: Transaction, b: Transaction): number {
+  if (a.tradeDate !== b.tradeDate) return a.tradeDate < b.tradeDate ? -1 : 1;
+  const ta = a.tradeAt ?? "";
+  const tb = b.tradeAt ?? "";
+  if (ta !== tb) return ta < tb ? -1 : 1;
+  const ra = TYPE_RANK[a.type];
+  const rb = TYPE_RANK[b.type];
+  if (ra !== rb) return ra - rb;
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+export function sortTransactions(txns: readonly Transaction[]): Transaction[] {
+  return [...txns].sort(compareTransactions);
+}
+
+function costToInr(cost: Dec, txn: Transaction): Dec | null {
+  if (txn.currency === INR) return cost;
+  if (txn.fxRateToInr) return cost.times(txn.fxRateToInr);
+  return null;
+}
+
+/** Quantity for an in-kind inflow; instruments recorded without a quantity (FDs, bonds) are held as 1 unit. */
+function unitQuantity(txn: Transaction): Dec {
+  return txn.quantity ? txn.quantity.abs() : ONE;
+}
+
+function hasInKindLeg(txn: Transaction): txn is Transaction & { instrumentId: string; quantity: Dec } {
+  return txn.instrumentId !== null && txn.quantity !== null && !txn.quantity.isZero();
+}
+
+/**
+ * Incremental position book. Feed transactions in ledger order via `apply`; read `positions()` at any time.
+ * Anomalies (oversells, missing instrument on a BUY, …) never throw — they are recorded in `warnings`.
+ */
+export class PositionBook {
+  private readonly book = new Map<string, Position>();
+  readonly warnings: string[] = [];
+
+  get size(): number {
+    return this.book.size;
+  }
+
+  get(key: string): Position | undefined {
+    return this.book.get(key);
+  }
+
+  /** Live position objects (mutated by later `apply` calls). */
+  positions(): Position[] {
+    return Array.from(this.book.values());
+  }
+
+  apply(txn: Transaction): void {
+    switch (txn.type) {
+      case "BUY":
+        return this.applyBuy(txn);
+      case "SELL":
+      case "MATURITY":
+        return this.applyDisposal(txn);
+      case "DIVIDEND":
+      case "INTEREST":
+      case "COUPON":
+        return this.cash(txn, txn.amount.minus(txn.taxes));
+      case "REWARD":
+        return this.applyReward(txn);
+      case "DEPOSIT":
+        return this.applyDeposit(txn);
+      case "WITHDRAWAL":
+        return this.applyWithdrawal(txn);
+      case "FEE":
+        // A fee paid in units of a holding removes units, never cash.
+        if (hasInKindLeg(txn)) return this.applyInKindFee(txn);
+        return this.cash(txn, txn.amount.neg());
+      case "TAX":
+      case "CARD_SPEND":
+        return this.cash(txn, txn.amount.neg());
+      case "CARD_PAYMENT":
+        return this.cash(txn, txn.amount);
+      case "SPLIT":
+      case "BONUS":
+      case "CORP_ACTION":
+        return this.applyCorporateAction(txn);
+      case "OPENING_BALANCE":
+        return this.applyOpeningBalance(txn);
+      case "GRANT":
+      case "VEST":
+      case "EXERCISE":
+      case "EXPIRE":
+        return; // ESOP lifecycle: not booked yet
+    }
+  }
+
+  // -- handlers --------------------------------------------------------------
+
+  private applyBuy(txn: Transaction): void {
+    const cost = txn.amount.plus(txn.fees).plus(txn.taxes);
+    this.cash(txn, cost.neg());
+    if (txn.instrumentId === null) {
+      this.warn(txn, "BUY without instrument; only the cash leg was applied");
+      return;
+    }
+    this.addLot(txn, txn.instrumentId, unitQuantity(txn), cost);
+  }
+
+  /** SELL and MATURITY: FIFO-remove quantity (whole position when quantity is null), realise P&L, credit net cash. */
+  private applyDisposal(txn: Transaction): void {
+    const net = txn.amount.minus(txn.fees).minus(txn.taxes);
+    this.cash(txn, net);
+    if (txn.instrumentId === null) {
+      this.warn(txn, `${txn.type} without instrument; only the cash leg was applied`);
+      return;
+    }
+    const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
+    let qty: Dec;
+    if (txn.quantity !== null) qty = txn.quantity.abs();
+    else if (pos.quantity.gt(0)) qty = pos.quantity;
+    else {
+      this.warn(txn, `${txn.type} without quantity on an empty position; nothing removed`);
+      qty = ZERO;
+    }
+    const removed = this.removeFifo(txn, pos, qty);
+    pos.realizedNative = pos.realizedNative.plus(net.minus(removed.costNative));
+  }
+
+  private applyReward(txn: Transaction): void {
+    if (txn.instrumentId === null) {
+      this.warn(txn, "REWARD without instrument; treated as cash");
+      this.cash(txn, txn.amount);
+      return;
+    }
+    this.addLot(txn, txn.instrumentId, unitQuantity(txn), txn.amount);
+  }
+
+  private applyDeposit(txn: Transaction): void {
+    // TODO: carry lots across linked in-kind transfers via transfer_links instead of cost = amount.
+    if (hasInKindLeg(txn)) this.addLot(txn, txn.instrumentId, txn.quantity.abs(), txn.amount);
+    else this.cash(txn, txn.amount);
+  }
+
+  private applyWithdrawal(txn: Transaction): void {
+    if (hasInKindLeg(txn)) {
+      const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
+      this.removeFifo(txn, pos, txn.quantity.abs()); // transfer out: no P&L
+    } else {
+      this.cash(txn, txn.amount.plus(txn.fees).neg());
+    }
+  }
+
+  private applyCorporateAction(txn: Transaction): void {
+    if (txn.instrumentId === null) {
+      this.warn(txn, `${txn.type} without instrument ignored`);
+      return;
+    }
+    if (txn.quantity === null || txn.quantity.isZero()) return;
+    const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
+    if (txn.quantity.gt(0)) this.addLot(txn, txn.instrumentId, txn.quantity, ZERO);
+    else this.scaleDown(txn, pos, txn.quantity.abs());
+  }
+
+  private applyOpeningBalance(txn: Transaction): void {
+    if (txn.instrumentId !== null) this.addLot(txn, txn.instrumentId, unitQuantity(txn), txn.amount);
+    else this.cash(txn, txn.amount);
+  }
+
+  // -- primitives ------------------------------------------------------------
+
+  private cash(txn: Transaction, delta: Dec): void {
+    if (delta.isZero()) return;
+    const key = cashKey(txn.accountId, txn.currency);
+    let pos = this.book.get(key);
+    if (!pos) {
+      pos = {
+        key,
+        accountId: txn.accountId,
+        instrumentId: null,
+        currency: txn.currency,
+        quantity: ZERO,
+        lots: [],
+        costNative: ZERO,
+        costInr: txn.currency === INR ? ZERO : null,
+        realizedNative: ZERO,
+      };
+      this.book.set(key, pos);
+    }
+    pos.quantity = pos.quantity.plus(delta);
+    pos.costNative = pos.quantity;
+    pos.costInr = txn.currency === INR ? pos.quantity : null;
+  }
+
+  private instrumentPosition(accountId: string, instrumentId: string, currency: string): Position {
+    const key = instrumentKey(accountId, instrumentId);
+    let pos = this.book.get(key);
+    if (!pos) {
+      pos = {
+        key,
+        accountId,
+        instrumentId,
+        currency,
+        quantity: ZERO,
+        lots: [],
+        costNative: ZERO,
+        costInr: ZERO,
+        realizedNative: ZERO,
+      };
+      this.book.set(key, pos);
+    }
+    return pos;
+  }
+
+  private addLot(txn: Transaction, instrumentId: string, quantity: Dec, costNative: Dec): void {
+    const pos = this.instrumentPosition(txn.accountId, instrumentId, txn.currency);
+    if (pos.currency !== txn.currency && !costNative.isZero()) {
+      this.warn(txn, `currency ${txn.currency} differs from position currency ${pos.currency}; cost basis is mixed`);
+    }
+    let lotQty = quantity;
+    let lotCost = costNative;
+    if (pos.quantity.isNegative() && quantity.gt(0)) {
+      // An earlier oversell (missing history) left a short quantity; this buy covers it first so lots
+      // never describe units the position does not hold. The cover's cost is the realised cost of that sale.
+      const cover = Decimal.min(quantity, pos.quantity.abs());
+      const coverCost = costNative.times(cover).div(quantity);
+      pos.realizedNative = pos.realizedNative.minus(coverCost);
+      pos.quantity = pos.quantity.plus(cover);
+      lotQty = quantity.minus(cover);
+      lotCost = costNative.minus(coverCost);
+      this.warn(txn, `covers ${cover.toFixed()} units sold short earlier; cost ${coverCost.toFixed()} booked as realised`);
+      if (lotQty.isZero()) {
+        this.recomputeCost(pos);
+        return;
+      }
+    }
+    pos.lots.push({
+      txnId: txn.id,
+      date: txn.tradeDate,
+      quantity: lotQty,
+      costNative: lotCost,
+      costInr: costToInr(lotCost, txn),
+    });
+    pos.quantity = pos.quantity.plus(lotQty);
+    this.recomputeCost(pos);
+  }
+
+  /** Fee paid in kind: FIFO-remove the quantity with no cash leg; the removed cost is a realised loss. */
+  private applyInKindFee(txn: Transaction & { instrumentId: string; quantity: Dec }): void {
+    const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
+    const removed = this.removeFifo(txn, pos, txn.quantity.abs());
+    pos.realizedNative = pos.realizedNative.minus(removed.costNative);
+  }
+
+  /** Remove `qty` FIFO. Returns the cost of what was removed. Oversells go negative and are recorded as warnings. */
+  private removeFifo(txn: Transaction, pos: Position, qty: Dec): { costNative: Dec; costInr: Dec | null } {
+    let remaining = qty;
+    let cost = ZERO;
+    let costInr: Dec | null = ZERO;
+    const lots = pos.lots;
+    while (remaining.gt(0) && lots.length > 0) {
+      const lot = lots[0];
+      if (!lot) break;
+      if (lot.quantity.lte(remaining)) {
+        remaining = remaining.minus(lot.quantity);
+        cost = cost.plus(lot.costNative);
+        costInr = costInr !== null && lot.costInr !== null ? costInr.plus(lot.costInr) : null;
+        lots.shift();
+      } else {
+        const partCost = lot.costNative.times(remaining).div(lot.quantity);
+        const partInr = lot.costInr === null ? null : lot.costInr.times(remaining).div(lot.quantity);
+        lot.quantity = lot.quantity.minus(remaining);
+        lot.costNative = lot.costNative.minus(partCost);
+        if (lot.costInr !== null && partInr !== null) lot.costInr = lot.costInr.minus(partInr);
+        cost = cost.plus(partCost);
+        costInr = costInr !== null && partInr !== null ? costInr.plus(partInr) : null;
+        remaining = ZERO;
+      }
+    }
+    if (remaining.gt(0)) {
+      this.warn(txn, `removes ${remaining.toFixed()} more of ${pos.instrumentId} than held; quantity goes negative`);
+    }
+    pos.quantity = pos.quantity.minus(qty);
+    this.recomputeCost(pos);
+    return { costNative: cost, costInr };
+  }
+
+  /** Reverse split / cancellation: shrink lot quantities pro-rata, preserving total cost (no P&L). */
+  private scaleDown(txn: Transaction, pos: Position, remove: Dec): void {
+    const held = pos.quantity;
+    const newHeld = held.minus(remove);
+    if (held.lte(0) || newHeld.lte(0)) {
+      if (newHeld.lt(0)) this.warn(txn, `removes ${remove.toFixed()} of ${pos.instrumentId} but only ${held.toFixed()} held`);
+      pos.lots.length = 0;
+      pos.quantity = newHeld;
+      this.recomputeCost(pos);
+      return;
+    }
+    const factor = newHeld.div(held);
+    let acc = ZERO;
+    for (const lot of pos.lots) {
+      lot.quantity = lot.quantity.times(factor);
+      acc = acc.plus(lot.quantity);
+    }
+    const last = pos.lots[pos.lots.length - 1];
+    if (last && !acc.eq(newHeld)) last.quantity = last.quantity.plus(newHeld.minus(acc)); // absorb rounding
+    pos.quantity = newHeld;
+    // cost unchanged by construction
+  }
+
+  private recomputeCost(pos: Position): void {
+    let cost = ZERO;
+    let costInr: Dec | null = ZERO;
+    for (const lot of pos.lots) {
+      cost = cost.plus(lot.costNative);
+      costInr = costInr !== null && lot.costInr !== null ? costInr.plus(lot.costInr) : null;
+    }
+    pos.costNative = cost;
+    pos.costInr = costInr;
+  }
+
+  private warn(txn: Transaction, msg: string): void {
+    this.warnings.push(`${txn.tradeDate} ${txn.type} ${txn.id} [${txn.accountId}]: ${msg}`);
+  }
+}
+
+/** Sort and apply all transactions with tradeDate ≤ asOf (all when omitted). */
+export function buildPositionBook(txns: readonly Transaction[], asOf?: IsoDate): PositionBook {
+  const book = new PositionBook();
+  for (const t of sortTransactions(txns)) {
+    if (asOf !== undefined && t.tradeDate > asOf) break;
+    book.apply(t);
+  }
+  return book;
+}
+
+export function buildPositions(txns: readonly Transaction[], asOf?: IsoDate): Position[] {
+  return buildPositionBook(txns, asOf).positions();
+}

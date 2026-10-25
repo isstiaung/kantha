@@ -1,0 +1,73 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createDb, type Db } from "@/core/db/drizzle";
+import type { Executor } from "@/core/db/executor";
+import { runMigrations } from "@/core/db/migrate";
+import { tauriExecutor } from "@/platform/tauriExecutor";
+import { loadMigrations } from "@/platform/migrations";
+import { isTauri } from "@/platform/env";
+
+interface DbContextValue {
+  db: Db;
+  exec: Executor;
+}
+
+const DbContext = createContext<DbContextValue | null>(null);
+
+type State = { status: "loading" } | { status: "ready"; value: DbContextValue } | { status: "error"; error: string };
+
+/**
+ * Opening + migrating happens once per page load. React StrictMode mounts the provider twice in
+ * development; without this the two mounts raced each other through the migrations and the loser
+ * reported "duplicate column" on the first launch after any schema change.
+ */
+let openOnce: Promise<DbContextValue> | null = null;
+function openDatabase(): Promise<DbContextValue> {
+  openOnce ??= (async () => {
+    const exec = isTauri() ? tauriExecutor : await (await import("@/platform/browser/browserExecutor")).createBrowserExecutor();
+    await runMigrations(exec, loadMigrations());
+    return { db: createDb(exec), exec };
+  })().catch((e: unknown) => {
+    openOnce = null; // let a reload (or the next mount) try again
+    throw e;
+  });
+  return openOnce;
+}
+
+export function DbProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<State>({ status: "loading" });
+
+  useEffect(() => {
+    let cancelled = false;
+    openDatabase().then(
+      (value) => {
+        if (!cancelled) setState({ status: "ready", value });
+      },
+      (e: unknown) => {
+        if (!cancelled) setState({ status: "error", error: e instanceof Error ? e.message : String(e) });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (state.status === "loading") {
+    return <div className="flex h-full items-center justify-center text-sm text-neutral-500">Opening database…</div>;
+  }
+  if (state.status === "error") {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+        <div className="text-lg font-semibold">Could not open the database</div>
+        <pre className="max-w-xl whitespace-pre-wrap text-left text-xs text-red-600">{state.error}</pre>
+        <p className="text-xs text-neutral-500">Run inside the Tauri shell (`npm run tauri dev`) or reload for the in-memory browser preview.</p>
+      </div>
+    );
+  }
+  return <DbContext.Provider value={state.value}>{children}</DbContext.Provider>;
+}
+
+export function useDb(): DbContextValue {
+  const v = useContext(DbContext);
+  if (!v) throw new Error("useDb outside DbProvider");
+  return v;
+}

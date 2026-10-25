@@ -1,0 +1,479 @@
+// Values positions on a date in native currency and INR, and classifies them for slicing.
+// Pure TS: no DB, no Tauri, no DOM.
+
+import type { Account, FxRate, Instrument, Price, Transaction, Valuation } from "@/core/db/schema";
+import { ZERO, type Dec } from "@/core/model/decimal";
+import type { IsoDate } from "@/core/model/dates";
+import {
+  LIABILITY_ACCOUNT_TYPES,
+  PORTFOLIO_ACCOUNT_TYPES,
+  type AccountType,
+  type AssetClass,
+  type Geography,
+  type Liquidity,
+} from "@/core/model/enums";
+import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, lastIndexLE, type ValuationPoint } from "./market";
+import type { Position } from "./positions";
+
+export interface ValuedPosition {
+  position: Position;
+  /** Value in `currency`; null when neither price nor valuation was found. */
+  valueNative: Dec | null;
+  /** Value in the base currency (INR); null when unpriced or FX is missing. */
+  valueInr: Dec | null;
+  /** Unit price used (null for cash and valuation-based rows). */
+  priceNative: Dec | null;
+  /** Date of the price/valuation used. */
+  priceDate: IsoDate | null;
+  /** Currency `valueNative` is in: price/valuation currency, or the cash currency. */
+  currency: string;
+  stale: boolean;
+  /** No INR value could be produced (no price/valuation, or no FX). */
+  unpriced: boolean;
+  assetClass: AssetClass;
+  subClass: string | null;
+  geography: Geography;
+  liquidity: Liquidity;
+  accountType: AccountType;
+  isPortfolio: boolean;
+  /** True for the single synthetic row that replaces an account's positions when it has an account-level valuation. */
+  accountLevel: boolean;
+}
+
+/** Everything the engine needs, as plain row arrays. */
+export interface EngineInput {
+  transactions: Transaction[];
+  instruments: Instrument[];
+  accounts: Account[];
+  prices: Price[];
+  fxRates: FxRate[];
+  valuations: Valuation[];
+  baseCurrency?: "INR";
+  staleDays?: number;
+}
+
+export interface ValuationContext {
+  instruments: Map<string, Instrument>;
+  accounts: Map<string, Account>;
+  prices: PriceIndex;
+  fx: FxIndex;
+  valuations: ValuationIndex;
+  /** External cash flows per account, for rolling an account-level valuation forward (the EPF/PPF rule). */
+  cashFlows: AccountCashFlowIndex;
+  baseCurrency: "INR";
+  staleDays?: number;
+  /** Optional memo shared across calls; pass the same instance through a date sweep to skip repeated Decimal work. */
+  memo?: ValuationMemo;
+}
+
+// -- External cash flows ------------------------------------------------------
+
+/** Signed cash effect of a transaction that moves money across the account boundary; null for internal/in-kind events. */
+export function externalCashDelta(t: Transaction): Dec | null {
+  const inKind = t.instrumentId !== null && t.quantity !== null && !t.quantity.isZero();
+  switch (t.type) {
+    case "DEPOSIT":
+      return inKind ? null : t.amount;
+    case "WITHDRAWAL":
+      return inKind ? null : t.amount.plus(t.fees).neg();
+    case "CARD_SPEND":
+      return t.amount.neg();
+    case "CARD_PAYMENT":
+      return t.amount;
+    default:
+      return null;
+  }
+}
+
+/** Cumulative external cash flow per (account, currency), queryable over a date window. */
+export class AccountCashFlowIndex {
+  private readonly series = new Map<string, { dates: string[]; cum: Dec[] }>();
+
+  constructor(txns: Iterable<Transaction>) {
+    const groups = new Map<string, Map<IsoDate, Dec>>();
+    for (const t of txns) {
+      const delta = externalCashDelta(t);
+      if (delta === null || delta.isZero()) continue;
+      const key = `${t.accountId}|${t.currency}`;
+      let byDate = groups.get(key);
+      if (!byDate) {
+        byDate = new Map();
+        groups.set(key, byDate);
+      }
+      byDate.set(t.tradeDate, (byDate.get(t.tradeDate) ?? ZERO).plus(delta));
+    }
+    for (const [key, byDate] of groups) {
+      const dates = [...byDate.keys()].sort();
+      const cum: Dec[] = [];
+      let acc = ZERO;
+      for (const d of dates) {
+        acc = acc.plus(byDate.get(d) ?? ZERO);
+        cum.push(acc);
+      }
+      this.series.set(key, { dates, cum });
+    }
+  }
+
+  /** Net external cash flow into (account, currency) with `after` < tradeDate ≤ `through`. */
+  netBetween(accountId: string, currency: string, after: IsoDate, through: IsoDate): Dec {
+    const s = this.series.get(`${accountId}|${currency}`);
+    if (!s) return ZERO;
+    const hi = lastIndexLE(s.dates, through);
+    const lo = lastIndexLE(s.dates, after);
+    const a = hi < 0 ? ZERO : (s.cum[hi] ?? ZERO);
+    const b = lo < 0 ? ZERO : (s.cum[lo] ?? ZERO);
+    return a.minus(b);
+  }
+}
+
+// -- Classification -----------------------------------------------------------
+
+export function geographyForCountry(country: string | undefined): Geography {
+  switch (country?.toUpperCase()) {
+    case "IN":
+      return "india";
+    case "US":
+      return "us";
+    case "SG":
+      return "singapore";
+    default:
+      return "global";
+  }
+}
+
+/** Asset class of an account valued as a whole (no instrument breakdown). */
+export function defaultAssetClassForAccount(type: AccountType): AssetClass {
+  switch (type) {
+    case "credit_card":
+      return "liability";
+    case "bank":
+      return "cash";
+    case "physical":
+      return "gold";
+    case "epf":
+    case "ppf":
+    case "nps":
+    case "fd_platform":
+    case "bond_platform":
+      return "debt";
+    case "broker":
+    case "mf_folio_set":
+    case "esop_plan":
+      return "equity";
+    default:
+      return "cash";
+  }
+}
+
+function liquidityForAccount(type: AccountType): Liquidity {
+  switch (type) {
+    case "epf":
+    case "ppf":
+    case "nps":
+    case "esop_plan":
+      return "locked";
+    case "physical":
+      return "illiquid";
+    default:
+      return "liquid";
+  }
+}
+
+interface Classification {
+  assetClass: AssetClass;
+  subClass: string | null;
+  geography: Geography;
+  liquidity: Liquidity;
+  accountType: AccountType;
+  isPortfolio: boolean;
+  instrument: Instrument | null;
+}
+
+const FALLBACK_ACCOUNT_TYPE: AccountType = "bank";
+
+function classify(pos: Position, ctx: ValuationContext): Classification {
+  const account = ctx.accounts.get(pos.accountId);
+  const accountType = account?.type ?? FALLBACK_ACCOUNT_TYPE;
+  const isPortfolio = PORTFOLIO_ACCOUNT_TYPES.has(accountType);
+  if (pos.instrumentId === null) {
+    const liability = LIABILITY_ACCOUNT_TYPES.has(accountType);
+    return {
+      assetClass: liability ? "liability" : "cash",
+      subClass: liability ? accountType : pos.currency,
+      geography: geographyForCountry(account?.country),
+      liquidity: "liquid",
+      accountType,
+      isPortfolio,
+      instrument: null,
+    };
+  }
+  const instrument = ctx.instruments.get(pos.instrumentId) ?? null;
+  if (!instrument) {
+    return {
+      assetClass: defaultAssetClassForAccount(accountType),
+      subClass: null,
+      geography: geographyForCountry(account?.country),
+      liquidity: liquidityForAccount(accountType),
+      accountType,
+      isPortfolio,
+      instrument: null,
+    };
+  }
+  return {
+    assetClass: instrument.assetClass,
+    subClass: instrument.subClass ?? instrument.kind,
+    geography: instrument.geography,
+    liquidity: instrument.liquidity,
+    accountType,
+    isPortfolio,
+    instrument,
+  };
+}
+
+// -- Memo ----------------------------------------------------------------------
+
+interface ValueMemo {
+  price: Dec | null;
+  quantity: Dec | null;
+  valueNative: Dec | null;
+  rate: Dec | null;
+  /** The native value `valueInr` was computed from. Kept apart from `valueNative`, which `multiply` overwrites first. */
+  baseOf: Dec | null;
+  valueInr: Dec | null;
+}
+
+/** Per-position-key cache. Decimal objects are immutable, so identity checks tell us when nothing changed. */
+export class ValuationMemo {
+  readonly classes = new Map<string, Classification>();
+  readonly values = new Map<string, ValueMemo>();
+
+  value(key: string): ValueMemo {
+    let m = this.values.get(key);
+    if (!m) {
+      m = { price: null, quantity: null, valueNative: null, rate: null, baseOf: null, valueInr: null };
+      this.values.set(key, m);
+    }
+    return m;
+  }
+}
+
+function classification(pos: Position, ctx: ValuationContext): Classification {
+  const memo = ctx.memo;
+  if (!memo) return classify(pos, ctx);
+  let c = memo.classes.get(pos.key);
+  if (!c) {
+    c = classify(pos, ctx);
+    memo.classes.set(pos.key, c);
+  }
+  return c;
+}
+
+function multiply(price: Dec, quantity: Dec, m: ValueMemo | null): Dec {
+  if (m && m.price === price && m.quantity === quantity && m.valueNative) return m.valueNative;
+  const v = price.times(quantity);
+  if (m) {
+    m.price = price;
+    m.quantity = quantity;
+    m.valueNative = v;
+  }
+  return v;
+}
+
+function toBase(valueNative: Dec, currency: string, date: IsoDate, ctx: ValuationContext, m: ValueMemo | null): Dec | null {
+  if (currency === ctx.baseCurrency) return valueNative;
+  const rate = ctx.fx.rate(currency, ctx.baseCurrency, date);
+  if (rate === null) return null;
+  if (m && m.rate === rate && m.baseOf === valueNative && m.valueInr) return m.valueInr;
+  const v = valueNative.times(rate);
+  if (m) {
+    m.rate = rate;
+    m.baseOf = valueNative;
+    m.valueInr = v;
+  }
+  return v;
+}
+
+// -- Valuation ---------------------------------------------------------------
+
+function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPosition {
+  const cls = classification(pos, ctx);
+  const m = ctx.memo ? ctx.memo.value(pos.key) : null;
+  const staleDays = ctx.staleDays ?? DEFAULT_STALE_DAYS;
+
+  let valueNative: Dec | null = null;
+  let priceNative: Dec | null = null;
+  let priceDate: IsoDate | null = null;
+  let currency = pos.currency;
+  let stale = false;
+
+  if (pos.instrumentId === null) {
+    valueNative = pos.quantity;
+  } else {
+    const id = pos.instrumentId;
+    const fromPrice = (): boolean => {
+      const p = ctx.prices.latest(id, date, staleDays);
+      if (!p) return false;
+      priceNative = p.price;
+      priceDate = p.date;
+      stale = p.stale;
+      currency = p.currency;
+      valueNative = multiply(p.price, pos.quantity, m);
+      return true;
+    };
+    const fromValuation = (): boolean => {
+      const v = ctx.valuations.latest(pos.accountId, id, date, staleDays);
+      if (!v) return false;
+      priceDate = v.date;
+      stale = v.stale;
+      currency = v.currency;
+      valueNative = v.value;
+      return true;
+    };
+    if (cls.instrument?.manualValued) fromValuation() || fromPrice();
+    else fromPrice() || fromValuation();
+  }
+
+  const valueInr = valueNative === null ? null : toBase(valueNative, currency, date, ctx, m);
+  return {
+    position: pos,
+    valueNative,
+    valueInr,
+    priceNative,
+    priceDate,
+    currency,
+    stale,
+    unpriced: valueInr === null,
+    assetClass: cls.assetClass,
+    subClass: cls.subClass,
+    geography: cls.geography,
+    liquidity: cls.liquidity,
+    accountType: cls.accountType,
+    isPortfolio: cls.isPortfolio,
+    accountLevel: false,
+  };
+}
+
+/**
+ * One synthetic row for an account with an account-level valuation: latest valuation ≤ date,
+ * rolled forward by external cash flows (DEPOSIT/WITHDRAWAL/CARD_*) after the valuation date.
+ */
+function valueAccountLevel(
+  accountId: string,
+  overridden: readonly Position[],
+  v: ValuationPoint,
+  date: IsoDate,
+  ctx: ValuationContext,
+): ValuedPosition | null {
+  const account = ctx.accounts.get(accountId);
+  const accountType = account?.type ?? FALLBACK_ACCOUNT_TYPE;
+  const adjustment = ctx.cashFlows.netBetween(accountId, v.currency, v.date, date);
+  // A liability account's valuation is the amount owed (statement balance), so it enters as a negative value.
+  const base = LIABILITY_ACCOUNT_TYPES.has(accountType) ? v.value.abs().neg() : v.value;
+  const valueNative = adjustment.isZero() ? base : base.plus(adjustment);
+  if (valueNative.isZero() && overridden.length === 0) return null;
+
+  // Asset class: the overridden instruments' class when unanimous, else the account-type default.
+  let assetClass: AssetClass | null = null;
+  let costNative = ZERO;
+  let costInr: Dec | null = overridden.length === 0 ? null : ZERO;
+  for (const p of overridden) {
+    if (p.currency === v.currency) costNative = costNative.plus(p.costNative);
+    costInr = costInr !== null && p.costInr !== null ? costInr.plus(p.costInr) : null;
+    if (p.instrumentId === null) continue;
+    const inst = ctx.instruments.get(p.instrumentId);
+    if (!inst) continue;
+    if (assetClass === null) assetClass = inst.assetClass;
+    else if (assetClass !== inst.assetClass) {
+      assetClass = null;
+      break;
+    }
+  }
+  assetClass ??= defaultAssetClassForAccount(accountType);
+
+  const valueInr = toBase(valueNative, v.currency, date, ctx, null);
+  return {
+    position: {
+      key: `${accountId}|valuation`,
+      accountId,
+      instrumentId: null,
+      currency: v.currency,
+      quantity: valueNative,
+      lots: [],
+      costNative,
+      costInr,
+      realizedNative: ZERO,
+    },
+    valueNative,
+    valueInr,
+    priceNative: null,
+    priceDate: v.date,
+    currency: v.currency,
+    stale: v.stale,
+    unpriced: valueInr === null,
+    assetClass,
+    subClass: accountType,
+    geography: geographyForCountry(account?.country),
+    liquidity: liquidityForAccount(accountType),
+    accountType,
+    isPortfolio: PORTFOLIO_ACCOUNT_TYPES.has(accountType),
+    accountLevel: true,
+  };
+}
+
+/**
+ * Value every non-zero position on `date`. Accounts with an account-level valuation on/before `date`
+ * are collapsed into one synthetic row (also emitted for such accounts that have no positions at all).
+ */
+export function valuePositions(positions: readonly Position[], date: IsoDate, ctx: ValuationContext): ValuedPosition[] {
+  const staleDays = ctx.staleDays ?? DEFAULT_STALE_DAYS;
+  const out: ValuedPosition[] = [];
+  const accountLevel = new Map<string, { v: ValuationPoint; positions: Position[] }>();
+  const noAccountLevel = new Set<string>();
+
+  for (const pos of positions) {
+    if (pos.quantity.isZero()) continue;
+    if (ctx.valuations.hasAccountLevel(pos.accountId)) {
+      let entry = accountLevel.get(pos.accountId);
+      if (!entry && !noAccountLevel.has(pos.accountId)) {
+        const v = ctx.valuations.latest(pos.accountId, null, date, staleDays);
+        if (v) {
+          entry = { v, positions: [] };
+          accountLevel.set(pos.accountId, entry);
+        } else {
+          noAccountLevel.add(pos.accountId);
+        }
+      }
+      if (entry) {
+        entry.positions.push(pos);
+        continue;
+      }
+    }
+    out.push(valueOne(pos, date, ctx));
+  }
+
+  for (const accountId of ctx.valuations.accountLevelAccounts()) {
+    if (accountLevel.has(accountId) || noAccountLevel.has(accountId)) continue;
+    const v = ctx.valuations.latest(accountId, null, date, staleDays);
+    if (v) accountLevel.set(accountId, { v, positions: [] });
+  }
+  for (const [accountId, entry] of accountLevel) {
+    const row = valueAccountLevel(accountId, entry.positions, entry.v, date, ctx);
+    if (row) out.push(row);
+  }
+  return out;
+}
+
+/** Build indexes and lookup maps once from raw rows. */
+export function buildValuationContext(input: EngineInput): ValuationContext {
+  const ctx: ValuationContext = {
+    instruments: new Map(input.instruments.map((i) => [i.id, i])),
+    accounts: new Map(input.accounts.map((a) => [a.id, a])),
+    prices: new PriceIndex(input.prices),
+    fx: new FxIndex(input.fxRates),
+    valuations: new ValuationIndex(input.valuations),
+    cashFlows: new AccountCashFlowIndex(input.transactions),
+    baseCurrency: input.baseCurrency ?? "INR",
+  };
+  if (input.staleDays !== undefined) ctx.staleDays = input.staleDays;
+  return ctx;
+}

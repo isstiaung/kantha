@@ -1,0 +1,104 @@
+import { and, asc, count, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
+import type { Db } from "@/core/db/drizzle";
+import { transactions, type Transaction, type NewTransaction } from "@/core/db/schema";
+import type { TransactionType } from "@/core/model/enums";
+import { nowIso, type IsoDate } from "@/core/model/dates";
+import { newId } from "./ids";
+
+export type TransactionInput = Omit<NewTransaction, "id" | "createdAt">;
+
+export interface TransactionFilter {
+  accountId?: string;
+  instrumentId?: string;
+  type?: TransactionType;
+  from?: IsoDate;
+  to?: IsoDate;
+  search?: string;
+  importBatchId?: string;
+}
+
+function whereFor(f: TransactionFilter): SQL | undefined {
+  const conds: SQL[] = [];
+  if (f.accountId) conds.push(eq(transactions.accountId, f.accountId));
+  if (f.instrumentId) conds.push(eq(transactions.instrumentId, f.instrumentId));
+  if (f.type) conds.push(eq(transactions.type, f.type));
+  if (f.from) conds.push(gte(transactions.tradeDate, f.from));
+  if (f.to) conds.push(lte(transactions.tradeDate, f.to));
+  if (f.importBatchId) conds.push(eq(transactions.importBatchId, f.importBatchId));
+  if (f.search) {
+    // The user's text is literal: escape LIKE's own wildcards.
+    const q = `%${f.search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    conds.push(or(sql`${transactions.narration} LIKE ${q} ESCAPE '\\'`, sql`${transactions.notes} LIKE ${q} ESCAPE '\\'`)!);
+  }
+  return conds.length ? and(...conds) : undefined;
+}
+
+export async function listTransactions(
+  db: Db,
+  filter: TransactionFilter = {},
+  page: { limit: number; offset: number } = { limit: 200, offset: 0 },
+): Promise<{ rows: Transaction[]; total: number }> {
+  const where = whereFor(filter);
+  const rows = await db
+    .select()
+    .from(transactions)
+    .where(where)
+    .orderBy(desc(transactions.tradeDate), desc(transactions.createdAt))
+    .limit(page.limit)
+    .offset(page.offset);
+  const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(transactions).where(where);
+  return { rows, total: n };
+}
+
+/** Everything, oldest first — what the engine wants. */
+export async function allTransactions(db: Db): Promise<Transaction[]> {
+  return db.select().from(transactions).orderBy(asc(transactions.tradeDate), asc(transactions.createdAt));
+}
+
+export async function getTransaction(db: Db, id: string): Promise<Transaction | undefined> {
+  return db.query.transactions.findFirst({ where: eq(transactions.id, id) });
+}
+
+export async function createTransaction(db: Db, input: TransactionInput): Promise<Transaction> {
+  const row: NewTransaction = { ...input, id: newId(), createdAt: nowIso() };
+  await db.insert(transactions).values(row);
+  return (await getTransaction(db, row.id))!;
+}
+
+export async function insertTransactions(db: Db, rows: NewTransaction[]): Promise<void> {
+  // SQLite's variable limit is generous (32k) but keep chunks modest for the IPC bridge.
+  const CHUNK = 200;
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    await db.insert(transactions).values(rows.slice(i, i + CHUNK));
+  }
+}
+
+export async function updateTransaction(db: Db, id: string, patch: Partial<TransactionInput>): Promise<Transaction> {
+  await db.update(transactions).set(patch).where(eq(transactions.id, id));
+  return (await getTransaction(db, id))!;
+}
+
+export async function deleteTransaction(db: Db, id: string): Promise<void> {
+  await db.delete(transactions).where(eq(transactions.id, id));
+}
+
+export async function deleteTransactionsByBatch(db: Db, importBatchId: string): Promise<number> {
+  // The proxy driver does not surface `changes`; count first.
+  const [row] = await db.select({ n: count() }).from(transactions).where(eq(transactions.importBatchId, importBatchId));
+  await db.delete(transactions).where(eq(transactions.importBatchId, importBatchId));
+  return row?.n ?? 0;
+}
+
+/** Which of these source hashes already exist (for import dedupe). */
+export async function existingHashes(db: Db, hashes: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  const CHUNK = 500;
+  for (let i = 0; i < hashes.length; i += CHUNK) {
+    const rows = await db
+      .select({ h: transactions.sourceRowHash })
+      .from(transactions)
+      .where(inArray(transactions.sourceRowHash, hashes.slice(i, i + CHUNK)));
+    for (const r of rows) if (r.h) found.add(r.h);
+  }
+  return found;
+}

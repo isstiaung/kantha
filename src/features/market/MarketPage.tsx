@@ -1,0 +1,219 @@
+import { useMemo, useState } from "react";
+import { useAppSettings, useInstruments } from "@/app/queries";
+import type { Instrument, Price } from "@/core/db/schema";
+import { sourceIdsFor } from "@/core/market";
+import { daysBetween, today } from "@/core/model/dates";
+import { Badge, Button, Card, EmptyState, ErrorText, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { fmtDate, fmtMoney } from "@/ui/format";
+import { KIND_LABELS } from "@/ui/labels";
+import { useLatestFx, useLatestPrices, useMarketSettings, useRefreshMarket } from "./hooks";
+import { ManualPriceDialog } from "./ManualPriceDialog";
+
+function fmtTimestamp(iso: string | null | undefined): string {
+  if (!iso) return "never";
+  return iso.replace("T", " ").slice(0, 16) + " UTC";
+}
+
+function fmtPrice(p: Price): string {
+  // NAVs carry four decimals and small prices need more; big numbers read better with two.
+  const digits = p.price.gte(1000) ? 2 : p.price.gte(1) ? 4 : 6;
+  return fmtMoney(p.price, p.currency, digits);
+}
+
+function StatusBadge({ instr, price, staleDays, asOf }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string }) {
+  if (instr.manualValued) return <Badge tone="neutral">valuation</Badge>;
+  if (!price) return <Badge tone="red">no price</Badge>;
+  const age = daysBetween(price.date, asOf);
+  if (age > staleDays) return <Badge tone="amber">stale {age}d</Badge>;
+  return <Badge tone="green">fresh</Badge>;
+}
+
+export function MarketPage() {
+  const instruments = useInstruments();
+  const prices = useLatestPrices();
+  const fx = useLatestFx();
+  const settings = useAppSettings();
+  const market = useMarketSettings();
+  const refresh = useRefreshMarket();
+  const [manualFor, setManualFor] = useState<string | null | "any">(null);
+
+  const asOf = today();
+  const staleDays = settings.data?.staleDays ?? 7;
+  const priceById = useMemo(() => new Map((prices.data ?? []).map((p) => [p.instrumentId, p])), [prices.data]);
+  const rows = useMemo(
+    () => (instruments.data ?? []).map((instr) => ({ instr, price: priceById.get(instr.id), sources: instr.manualValued ? [] : sourceIdsFor(instr) })),
+    [instruments.data, priceById],
+  );
+  const refreshable = rows.filter((r) => r.sources.length > 0).length;
+  const report = refresh.report;
+
+  return (
+    <>
+      <PageHeader
+        title="Market data"
+        subtitle="Daily prices and FX from free sources, cached locally. Manual prices always win."
+        actions={
+          <>
+            <Button onClick={() => setManualFor("any")} disabled={(instruments.data?.length ?? 0) === 0}>
+              Add manual price
+            </Button>
+            <Button variant="primary" disabled={refresh.isPending || refreshable === 0} onClick={() => refresh.mutate({})}>
+              {refresh.isPending ? "Refreshing..." : "Refresh all"}
+            </Button>
+          </>
+        }
+      />
+
+      <Card className="mb-4 px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-neutral-600 dark:text-neutral-400">
+          <span>
+            Last full refresh: <span className="num">{fmtTimestamp(market.data?.lastFullRefreshAt)}</span>
+          </span>
+          <span>
+            Stale after <span className="num">{staleDays}</span> days (Settings)
+          </span>
+          <span>
+            <span className="num">{refreshable}</span> of <span className="num">{rows.length}</span> instruments have a source
+          </span>
+          {refresh.progress && <span className="text-neutral-900 dark:text-neutral-100">{refresh.progress}</span>}
+        </div>
+        {refresh.error && (
+          <div className="mt-2">
+            <ErrorText error={refresh.error} />
+          </div>
+        )}
+        {report && (
+          <div className="mt-2">
+            <div>
+              Updated <span className="num">{report.instruments.filter((r) => r.fetched > 0).length}</span> instruments and{" "}
+              <span className="num">{report.fx.filter((r) => r.fetched > 0).length}</span> FX pairs
+              {report.errors.length > 0 && (
+                <>
+                  , <span className="text-red-700 dark:text-red-300">{report.errors.length} failed</span>
+                </>
+              )}
+              .
+            </div>
+            {report.errors.length > 0 && (
+              <ul className="mt-1 list-disc pl-5 text-red-700 dark:text-red-300">
+                {report.errors.map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {!report && (market.data?.lastErrors.length ?? 0) > 0 && (
+          <details className="mt-2">
+            <summary className="cursor-pointer text-red-700 dark:text-red-300">{market.data!.lastErrors.length} errors in the last refresh</summary>
+            <ul className="mt-1 list-disc pl-5 text-red-700 dark:text-red-300">
+              {market.data!.lastErrors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </Card>
+
+      <h2 className="mb-2 text-sm font-semibold">Prices</h2>
+      {rows.length === 0 ? (
+        <EmptyState title="No instruments yet" hint="Add instruments (with a Yahoo symbol or AMFI code) and refresh to pull prices." />
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <Th>Instrument</Th>
+              <Th>Kind</Th>
+              <Th>Source</Th>
+              <Th right>Last price</Th>
+              <Th>Date</Th>
+              <Th>Status</Th>
+              <Th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ instr, price, sources }) => (
+              <tr key={instr.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+                <Td className="font-medium">
+                  {instr.name}
+                  {instr.symbol && <span className="num ml-1 text-neutral-500">{instr.symbol}</span>}
+                </Td>
+                <Td className="whitespace-nowrap">{KIND_LABELS[instr.kind]}</Td>
+                <Td className="whitespace-nowrap text-xs">
+                  {price?.source === "manual" && <Badge tone="blue">manual</Badge>}
+                  {price?.source !== "manual" && price?.source && <span className="mono">{price.source}</span>}
+                  {!price && sources.length > 0 && <span className="mono text-neutral-500">{sources.join(" / ")}</span>}
+                  {!price && sources.length === 0 && !instr.manualValued && (
+                    <span className="text-neutral-500">none (set a symbol or identifier)</span>
+                  )}
+                </Td>
+                <Td right>{price ? fmtPrice(price) : fmtMoney(null)}</Td>
+                <Td className="num whitespace-nowrap">{fmtDate(price?.date)}</Td>
+                <Td>
+                  <StatusBadge instr={instr} price={price} staleDays={staleDays} asOf={asOf} />
+                </Td>
+                <Td right>
+                  <div className="flex justify-end gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => setManualFor(instr.id)}>
+                      Price
+                    </Button>
+                    {sources.length > 0 && (
+                      <Button size="sm" variant="ghost" disabled={refresh.isPending} onClick={() => refresh.mutate({ instrumentIds: [instr.id] })}>
+                        Refresh
+                      </Button>
+                    )}
+                  </div>
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+
+      <h2 className="mb-2 mt-6 text-sm font-semibold">FX rates</h2>
+      {(fx.data?.length ?? 0) === 0 ? (
+        <div className="text-xs text-neutral-500">No FX rates yet. Refresh all fetches USD/INR, SGD/INR and USD/SGD plus any currency in your ledger.</div>
+      ) : (
+        <Table className="max-w-xl">
+          <thead>
+            <tr>
+              <Th>Pair</Th>
+              <Th right>Rate</Th>
+              <Th>Date</Th>
+              <Th>Source</Th>
+              <Th>Status</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {(fx.data ?? []).map((r) => {
+              const age = daysBetween(r.date, asOf);
+              return (
+                <tr key={`${r.base}/${r.quote}`}>
+                  <Td className="num font-medium">
+                    {r.base}/{r.quote}
+                  </Td>
+                  <Td right>{r.rate.toDecimalPlaces(4).toFixed()}</Td>
+                  <Td className="num whitespace-nowrap">{fmtDate(r.date)}</Td>
+                  <Td className="mono">{r.source}</Td>
+                  <Td>{age > staleDays ? <Badge tone="amber">stale {age}d</Badge> : <Badge tone="green">fresh</Badge>}</Td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </Table>
+      )}
+
+      {manualFor !== null && (
+        <ManualPriceDialog
+          key={manualFor}
+          open
+          onClose={() => setManualFor(null)}
+          instruments={instruments.data ?? []}
+          {...(manualFor !== "any" ? { initialInstrumentId: manualFor } : {})}
+        />
+      )}
+    </>
+  );
+}
+
+export default MarketPage;

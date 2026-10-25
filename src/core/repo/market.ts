@@ -1,0 +1,124 @@
+import { and, asc, eq, desc, sql } from "drizzle-orm";
+import type { Db } from "@/core/db/drizzle";
+import {
+  prices,
+  fxRates,
+  valuations,
+  checkpoints,
+  type Price,
+  type FxRate,
+  type Valuation,
+  type Checkpoint,
+} from "@/core/db/schema";
+import type { Dec } from "@/core/model/decimal";
+import { nowIso, type IsoDate } from "@/core/model/dates";
+import type { CheckpointKind } from "@/core/model/enums";
+import { newId } from "./ids";
+
+export async function allPrices(db: Db): Promise<Price[]> {
+  return db.select().from(prices).orderBy(asc(prices.instrumentId), asc(prices.date));
+}
+
+export async function pricesFor(db: Db, instrumentId: string): Promise<Price[]> {
+  return db.select().from(prices).where(eq(prices.instrumentId, instrumentId)).orderBy(desc(prices.date));
+}
+
+export async function upsertPrices(db: Db, rows: Price[]): Promise<void> {
+  const CHUNK = 200;
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    await db
+      .insert(prices)
+      .values(rows.slice(i, i + CHUNK))
+      .onConflictDoUpdate({
+        target: [prices.instrumentId, prices.date],
+        set: { price: sql`excluded.price`, currency: sql`excluded.currency`, source: sql`excluded.source` },
+      });
+  }
+}
+
+export async function deletePrice(db: Db, instrumentId: string, date: IsoDate): Promise<void> {
+  await db.delete(prices).where(and(eq(prices.instrumentId, instrumentId), eq(prices.date, date)));
+}
+
+export async function allFxRates(db: Db): Promise<FxRate[]> {
+  return db.select().from(fxRates).orderBy(asc(fxRates.base), asc(fxRates.date));
+}
+
+export async function upsertFxRates(db: Db, rows: FxRate[]): Promise<void> {
+  const CHUNK = 200;
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    await db
+      .insert(fxRates)
+      .values(rows.slice(i, i + CHUNK))
+      .onConflictDoUpdate({
+        target: [fxRates.base, fxRates.quote, fxRates.date],
+        set: { rate: sql`excluded.rate`, source: sql`excluded.source` },
+      });
+  }
+}
+
+export async function allValuations(db: Db): Promise<Valuation[]> {
+  return db.select().from(valuations).orderBy(asc(valuations.date));
+}
+
+export async function addValuation(
+  db: Db,
+  v: { accountId: string; instrumentId?: string | null; date: IsoDate; value: Dec; currency: string; note?: string },
+): Promise<Valuation> {
+  const id = newId();
+  await db.insert(valuations).values({
+    id,
+    accountId: v.accountId,
+    instrumentId: v.instrumentId ?? null,
+    date: v.date,
+    value: v.value,
+    currency: v.currency,
+    note: v.note ?? null,
+    createdAt: nowIso(),
+  });
+  return (await db.query.valuations.findFirst({ where: eq(valuations.id, id) }))!;
+}
+
+export async function deleteValuation(db: Db, id: string): Promise<void> {
+  await db.delete(valuations).where(eq(valuations.id, id));
+}
+
+export async function allCheckpoints(db: Db): Promise<Checkpoint[]> {
+  return db.select().from(checkpoints).orderBy(desc(checkpoints.date));
+}
+
+export async function addCheckpoint(
+  db: Db,
+  c: {
+    accountId: string;
+    date: IsoDate;
+    kind: CheckpointKind;
+    instrumentId?: string | null;
+    quantity?: Dec | null;
+    value?: Dec | null;
+    currency: string;
+    source: string;
+    importBatchId?: string | null;
+  },
+): Promise<void> {
+  await db.insert(checkpoints).values({
+    id: newId(),
+    accountId: c.accountId,
+    date: c.date,
+    kind: c.kind,
+    instrumentId: c.instrumentId ?? null,
+    quantity: c.quantity ?? null,
+    value: c.value ?? null,
+    currency: c.currency,
+    source: c.source,
+    importBatchId: c.importBatchId ?? null,
+    createdAt: nowIso(),
+  });
+}
+
+/** Removes the checkpoints an import batch wrote (compensation path of commitImport). */
+export async function deleteCheckpointsByBatch(db: Db, importBatchId: string): Promise<number> {
+  const rows = await db.select({ id: checkpoints.id }).from(checkpoints).where(eq(checkpoints.importBatchId, importBatchId));
+  for (const r of rows) await db.delete(checkpoints).where(eq(checkpoints.id, r.id));
+  return rows.length;
+}

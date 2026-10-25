@@ -1,0 +1,183 @@
+import { useMemo, useState } from "react";
+import type { Account, Instrument, Transaction } from "@/core/db/schema";
+import { D } from "@/core/model/decimal";
+import { today } from "@/core/model/dates";
+import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
+import type { TransactionInput } from "@/core/repo";
+import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
+
+/** Types that need an instrument + quantity. */
+const INSTRUMENT_TYPES = new Set<TransactionType>(["BUY", "SELL", "REWARD", "SPLIT", "BONUS", "CORP_ACTION", "MATURITY"]);
+
+interface Draft {
+  accountId: string;
+  instrumentId: string;
+  type: TransactionType;
+  tradeDate: string;
+  quantity: string;
+  price: string;
+  amount: string;
+  fees: string;
+  taxes: string;
+  currency: string;
+  narration: string;
+  notes: string;
+}
+
+export function TransactionForm({
+  initial,
+  accounts,
+  instruments,
+  onSubmit,
+  onCancel,
+  pending,
+  error,
+}: {
+  initial?: Transaction;
+  accounts: Account[];
+  instruments: Instrument[];
+  onSubmit: (input: TransactionInput) => void;
+  onCancel: () => void;
+  pending?: boolean;
+  error?: unknown;
+}) {
+  const firstAccount = accounts[0];
+  const [f, setF] = useState<Draft>({
+    accountId: initial?.accountId ?? firstAccount?.id ?? "",
+    instrumentId: initial?.instrumentId ?? "",
+    type: initial?.type ?? "BUY",
+    tradeDate: initial?.tradeDate ?? today(),
+    quantity: initial?.quantity?.toFixed() ?? "",
+    price: initial?.price?.toFixed() ?? "",
+    amount: initial?.amount.toFixed() ?? "",
+    fees: initial?.fees.toFixed() ?? "0",
+    taxes: initial?.taxes.toFixed() ?? "0",
+    currency: initial?.currency ?? firstAccount?.currency ?? "INR",
+    narration: initial?.narration ?? "",
+    notes: initial?.notes ?? "",
+  });
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setF((p) => ({ ...p, [k]: v }));
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const account = useMemo(() => accounts.find((a) => a.id === f.accountId), [accounts, f.accountId]);
+  const needsInstrument = INSTRUMENT_TYPES.has(f.type);
+  // Computed while the user types, so partial input ("1,000", ".", "-") must never throw out of render.
+  const computedAmount = useMemo(() => {
+    if (!f.quantity || !f.price || f.amount) return null;
+    try {
+      return D(f.quantity).times(D(f.price)).toFixed();
+    } catch {
+      return null;
+    }
+  }, [f.quantity, f.price, f.amount]);
+
+  function submit() {
+    setLocalError(null);
+    if (!f.accountId) return setLocalError("Pick an account");
+    if (needsInstrument && !f.instrumentId) return setLocalError(`${f.type} needs an instrument`);
+    const amountStr = f.amount || computedAmount;
+    if (!amountStr) return setLocalError("Amount is required (or quantity × price)");
+    try {
+      onSubmit({
+        accountId: f.accountId,
+        instrumentId: f.instrumentId || null,
+        type: f.type,
+        tradeDate: f.tradeDate,
+        quantity: f.quantity ? D(f.quantity) : null,
+        price: f.price ? D(f.price) : null,
+        amount: D(amountStr).abs(),
+        fees: D(f.fees || 0),
+        taxes: D(f.taxes || 0),
+        currency: f.currency.toUpperCase(),
+        narration: f.narration || null,
+        notes: f.notes || null,
+      });
+    } catch (e) {
+      setLocalError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <div className="grid grid-cols-3 gap-3">
+        <Field label="Account" className="col-span-2">
+          <Select
+            required
+            value={f.accountId}
+            onChange={(e) => {
+              const a = accounts.find((x) => x.id === e.target.value);
+              setF((p) => ({ ...p, accountId: e.target.value, currency: a?.currency ?? p.currency }));
+            }}
+          >
+            <option value="">—</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.institution} · {a.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Type">
+          <Select value={f.type} onChange={(e) => set("type", e.target.value as TransactionType)}>
+            {TRANSACTION_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Instrument" className="col-span-2" hint={needsInstrument ? undefined : "Optional — attribute dividends/interest to a holding"}>
+          <Select value={f.instrumentId} onChange={(e) => set("instrumentId", e.target.value)}>
+            <option value="">— cash only —</option>
+            {instruments.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name}
+                {i.symbol ? ` (${i.symbol})` : ""}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Date">
+          <Input type="date" required value={f.tradeDate} onChange={(e) => set("tradeDate", e.target.value)} />
+        </Field>
+        <Field label="Quantity">
+          <Input inputMode="decimal" value={f.quantity} onChange={(e) => set("quantity", e.target.value)} placeholder="10" />
+        </Field>
+        <Field label="Price">
+          <Input inputMode="decimal" value={f.price} onChange={(e) => set("price", e.target.value)} placeholder="1500.50" />
+        </Field>
+        <Field label="Amount (gross)" hint={computedAmount ? `= ${computedAmount}` : "positive; type decides direction"}>
+          <Input inputMode="decimal" value={f.amount} onChange={(e) => set("amount", e.target.value)} placeholder={computedAmount ?? "15005.00"} />
+        </Field>
+        <Field label="Fees">
+          <Input inputMode="decimal" value={f.fees} onChange={(e) => set("fees", e.target.value)} />
+        </Field>
+        <Field label="Taxes (STT/TDS/withholding)">
+          <Input inputMode="decimal" value={f.taxes} onChange={(e) => set("taxes", e.target.value)} />
+        </Field>
+        <Field label="Currency" hint={account && account.currency !== f.currency ? `account cash is ${account.currency}` : undefined}>
+          <Input required value={f.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
+        </Field>
+      </div>
+      <Field label="Narration">
+        <Input value={f.narration} onChange={(e) => set("narration", e.target.value)} />
+      </Field>
+      <Field label="Notes">
+        <Textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} className="min-h-14" />
+      </Field>
+      <ErrorText error={localError ?? error} />
+      <div className="flex justify-end gap-2 pt-1">
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" type="submit" disabled={pending}>
+          {initial ? "Save" : "Add"}
+        </Button>
+      </div>
+    </form>
+  );
+}

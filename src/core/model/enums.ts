@@ -1,0 +1,113 @@
+// Closed vocabularies shared by schema, engine, importers and UI.
+
+export const ACCOUNT_TYPES = [
+  "bank",
+  "broker",
+  "mf_folio_set",
+  "esop_plan",
+  "fd_platform",
+  "bond_platform",
+  "epf",
+  "ppf",
+  "nps",
+  "credit_card",
+  "physical",
+] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+export const ACCOUNT_STATUSES = ["active", "dormant", "closed"] as const;
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
+
+export const INSTRUMENT_KINDS = [
+  "equity",
+  "etf",
+  "mf",
+  "sgb",
+  "bond",
+  "sdi",
+  "fd",
+  "option_grant",
+  "gold_physical",
+  "nps_scheme",
+  "cash",
+  "index",
+] as const;
+export type InstrumentKind = (typeof INSTRUMENT_KINDS)[number];
+
+export const ASSET_CLASSES = ["equity", "debt", "gold", "cash", "liability", "projected"] as const;
+export type AssetClass = (typeof ASSET_CLASSES)[number];
+
+export const GEOGRAPHIES = ["india", "us", "singapore", "global"] as const;
+export type Geography = (typeof GEOGRAPHIES)[number];
+
+export const LIQUIDITIES = ["liquid", "locked", "illiquid"] as const;
+export type Liquidity = (typeof LIQUIDITIES)[number];
+
+/**
+ * Ledger event types. Sign conventions (quantity/amount/fees/taxes are stored as
+ * positive magnitudes unless noted; the type decides direction):
+ *
+ *  BUY              cash −(amount+fees+taxes), position +quantity
+ *  SELL             cash +(amount−fees−taxes), position −quantity
+ *  DIVIDEND/INTEREST/COUPON  cash +(amount−taxes); instrument optional (attribution)
+ *  REWARD           in-kind receipt (units received as a reward): position +quantity, cost = amount
+ *  DEPOSIT          cash +amount; with instrument+quantity → in-kind transfer in
+ *  WITHDRAWAL       cash −(amount+fees); with instrument+quantity → in-kind transfer out
+ *  FEE / TAX        cash −amount (amount may be negative for a reversal/refund, e.g. a brokerage
+ *                   reversal credit in the Zerodha ledger → cash +|amount|; the one sanctioned exception)
+ *  SPLIT/BONUS/CORP_ACTION  position +quantity (quantity may be negative for reverse splits)
+ *  CARD_SPEND       cash −amount (card balance goes negative = owed)
+ *  CARD_PAYMENT     cash +amount (matched to a bank WITHDRAWAL)
+ *  MATURITY         position −quantity, cash +amount
+ *  OPENING_BALANCE  instrument: position +quantity at total cost `amount`; else cash +amount
+ *  GRANT/VEST/EXERCISE/EXPIRE  ESOP lifecycle
+ */
+export const TRANSACTION_TYPES = [
+  "BUY",
+  "SELL",
+  "DIVIDEND",
+  "INTEREST",
+  "COUPON",
+  "REWARD",
+  "DEPOSIT",
+  "WITHDRAWAL",
+  "FEE",
+  "TAX",
+  "SPLIT",
+  "BONUS",
+  "CORP_ACTION",
+  "CARD_SPEND",
+  "CARD_PAYMENT",
+  "MATURITY",
+  "OPENING_BALANCE",
+  "GRANT",
+  "VEST",
+  "EXERCISE",
+  "EXPIRE",
+] as const;
+export type TransactionType = (typeof TRANSACTION_TYPES)[number];
+
+export const FLOW_CLASSES = ["income", "outflow", "internal"] as const;
+export type FlowClass = (typeof FLOW_CLASSES)[number];
+
+export const CHECKPOINT_KINDS = ["balance", "holding"] as const;
+export type CheckpointKind = (typeof CHECKPOINT_KINDS)[number];
+
+export const TARGET_DIMENSIONS = ["asset_class", "geography", "currency"] as const;
+export type TargetDimension = (typeof TARGET_DIMENSIONS)[number];
+
+/** Account types whose balances are liabilities (shown negative). */
+export const LIABILITY_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["credit_card"]);
+
+/** Account types counted in the *portfolio* (returns). Banks/cards are net-worth-only. */
+export const PORTFOLIO_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set([
+  "broker",
+  "mf_folio_set",
+  "esop_plan",
+  "fd_platform",
+  "bond_platform",
+  "epf",
+  "ppf",
+  "nps",
+  "physical",
+]);

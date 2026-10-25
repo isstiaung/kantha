@@ -1,0 +1,63 @@
+// Registry of bespoke parsers + detection.
+//
+// Import UI flow:
+//   const input = { filename, bytes, grid?, password? };
+//   const hit = await detectParser(input);          // PdfPasswordError → prompt, retry with password
+//   const result = await hit.parser.parse(input, { accountCurrency: account.currency });
+//   … hashRows(hit.parser.id, accountId, result.rows) → partitionByHash → commitImport
+//   result.checkpoints → repo.addCheckpoint per entry (resolve instrumentRef first)
+//   result.instrumentsSeen → resolveInstruments (importers/resolve.ts) for the mapping step
+
+import type { BespokeParser, ParseInput } from "./types";
+import { zerodhaTradebook } from "../zerodha/tradebook";
+import { zerodhaLedger } from "../zerodha/ledger";
+import { zerodhaCoin } from "../zerodha/coin";
+import { camsKfintechCas } from "../cas/camsKfintech";
+import { nsdlCdslCas } from "../cas/nsdlCdsl";
+import { indmoneyUsStocks } from "../indmoney/usStocks";
+import { equitylistGrants } from "../equitylist/grants";
+import { FIXED_INCOME_PARSERS } from "../fixedincome";
+import { RETIREMENT_PARSERS } from "../retirement";
+
+export type { BespokeParser, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "./types";
+
+export const PARSERS: readonly BespokeParser[] = [
+  zerodhaTradebook,
+  zerodhaLedger,
+  zerodhaCoin,
+  camsKfintechCas,
+  nsdlCdslCas,
+  indmoneyUsStocks,
+  equitylistGrants,
+  ...FIXED_INCOME_PARSERS,
+  ...RETIREMENT_PARSERS,
+];
+
+export function parserById(id: string): BespokeParser | undefined {
+  return PARSERS.find((p) => p.id === id);
+}
+
+export interface Detection {
+  parser: BespokeParser;
+  confidence: number;
+}
+
+/**
+ * Every parser's opinion, best first, zeros dropped — for a "detected as X, change?"
+ * control in the UI. Runs sequentially: PDF parsers share one cached text extraction
+ * and an encrypted PDF throws `PdfPasswordError` on the first of them.
+ */
+export async function detectAll(input: ParseInput): Promise<Detection[]> {
+  const out: Detection[] = [];
+  for (const parser of PARSERS) {
+    const confidence = await parser.detect(input);
+    if (confidence > 0) out.push({ parser, confidence });
+  }
+  return out.sort((a, b) => b.confidence - a.confidence);
+}
+
+/** The most confident parser, or null when nothing recognises the file (→ generic mapper). */
+export async function detectParser(input: ParseInput): Promise<Detection | null> {
+  const all = await detectAll(input);
+  return all[0] ?? null;
+}

@@ -1,0 +1,273 @@
+// Instrument resolution for imports: a parser's InstrumentRef
+// ({symbol, isin, name}) → an `instruments` row, created with sensible defaults
+// when nothing matches, and remembered in `instrument_aliases` so the next
+// import of the same source resolves without asking.
+//
+// Match order: ISIN (globally unique) → symbol (case-insensitive, same currency)
+// → learned alias (source, raw identifier) → exact name (case-insensitive, same
+// currency) → create. Symbol/name matches insist on the currency because tickers
+// collide across markets (an NSE "ITC" is not a US "ITC"), and on a compatible kind
+// because an option grant on SMPL is not the SMPL share. An alias or name match is
+// skipped when the stored row carries a different ISIN than the reference: same
+// name, different security.
+
+import { eq, sql } from "drizzle-orm";
+import type { Db } from "@/core/db/drizzle";
+import { instruments, type Instrument } from "@/core/db/schema";
+import type { AssetClass, Geography, InstrumentKind, Liquidity } from "@/core/model/enums";
+import * as repo from "@/core/repo";
+import { refKey } from "./bespoke/helpers";
+import type { InstrumentRef } from "./toTransactions";
+import type { InstrumentSeen } from "./bespoke/types";
+
+export interface ResolveDefaults {
+  kind: InstrumentKind;
+  currency: string;
+  assetClass: AssetClass;
+  geography: Geography;
+  exchange?: string;
+  liquidity?: Liquidity;
+  subClass?: string;
+  manualValued?: boolean;
+  priceSource?: string;
+  /** Seed for `instruments.identifiers` (fixed-income terms, source keys). */
+  identifiers?: Record<string, string>;
+}
+
+/** Per-row facts a parser knows that refine the defaults (Zerodha segment, strike currency, FD terms…). */
+export interface ResolveHint {
+  isin?: string;
+  currency?: string;
+  segment?: string;
+  exchange?: string;
+  kind?: InstrumentKind;
+  symbol?: string;
+  terms?: Record<string, string>;
+}
+
+export interface ResolveOptions {
+  /** Alias namespace; defaults to the parser family (see `aliasSourceFor`). */
+  source?: string;
+}
+
+/** Aliases are shared within a source family: a symbol learned from the tradebook serves the ledger's dividend lines. */
+export function aliasSourceFor(parserId: string): string {
+  if (parserId.startsWith("zerodha")) return "zerodha";
+  if (parserId.endsWith("_cas")) return "cas";
+  if (parserId.startsWith("indmoney")) return "indmoney";
+  if (parserId.startsWith("equitylist")) return "equitylist";
+  return parserId;
+}
+
+/**
+ * What an Indian ISIN prefix says about the instrument. INF = issued by an AMC:
+ * a mutual fund unit, or an ETF when it trades on an exchange. IN00 = Government
+ * of India security; here that means a Sovereign Gold Bond (other
+ * G-secs would need a manual kind change). INE = company security (equity).
+ */
+export function kindFromIsin(isin: string, ctx: { traded: boolean }): InstrumentKind | undefined {
+  const u = isin.toUpperCase();
+  if (u.startsWith("INF")) return ctx.traded ? "etf" : "mf";
+  if (u.startsWith("IN00")) return "sgb";
+  if (u.startsWith("INE")) return "equity";
+  return undefined;
+}
+
+export function defaultsForParser(parserId: string, hint: ResolveHint = {}): ResolveDefaults {
+  switch (parserId) {
+    case "zerodha_tradebook":
+    case "nsdl_cdsl_cas": {
+      // Zerodha's MF segment or an explicit MF kind (an NSDL CAS folio section): fund units, not a traded ETF.
+      const mfSegment = (hint.segment ?? "").toUpperCase() === "MF" || hint.kind === "mf";
+      let kind: InstrumentKind = mfSegment ? "mf" : "equity";
+      const fromIsin = hint.isin ? kindFromIsin(hint.isin, { traded: !mfSegment }) : undefined;
+      if (fromIsin) kind = fromIsin;
+      const assetClass: AssetClass = kind === "sgb" ? "gold" : "equity";
+      const d: ResolveDefaults = { kind, currency: "INR", assetClass, geography: "india" };
+      const exchange = hint.exchange ?? (kind === "mf" ? undefined : "NSE");
+      if (exchange) d.exchange = exchange;
+      return d;
+    }
+    case "zerodha_ledger":
+      return { kind: "equity", currency: "INR", assetClass: "equity", geography: "india", exchange: hint.exchange ?? "NSE" };
+    case "zerodha_coin":
+    case "cams_cas":
+      // AMFI category (equity vs debt vs hybrid) is not in the statement; equity is the common case, user adjusts debt funds.
+      return { kind: "mf", currency: "INR", assetClass: "equity", geography: "india" };
+    case "indmoney_us_stocks":
+      return { kind: "equity", currency: "USD", assetClass: "equity", geography: "us", exchange: hint.exchange ?? "US" };
+    case "equitylist_grants": {
+      const currency = (hint.currency ?? "USD").toUpperCase();
+      return { kind: "option_grant", currency, assetClass: "equity", geography: currency === "INR" ? "india" : "us" };
+    }
+    case "fixed_income_holdings": {
+      const kind: InstrumentKind = hint.kind === "bond" || hint.kind === "sdi" ? hint.kind : "fd";
+      return {
+        kind,
+        currency: "INR",
+        assetClass: "debt",
+        geography: "india",
+        liquidity: kind === "fd" ? "locked" : "illiquid",
+        subClass: kind === "fd" ? "FD" : "Bonds",
+        manualValued: true,
+        priceSource: "accrual",
+        ...(hint.terms ? { identifiers: hint.terms } : {}),
+      };
+    }
+    case "nps_protean_statement": {
+      const scheme = hint.symbol?.match(/^NPS-[A-Z]+-([A-Z]+)-T[12]$/)?.[1];
+      return { kind: "nps_scheme", currency: "INR", assetClass: scheme === "E" ? "equity" : "debt", geography: "india", liquidity: "locked", subClass: scheme ? `NPS-${scheme}` : "NPS" };
+    }
+    default:
+      return { kind: hint.kind ?? "equity", currency: hint.currency ?? "INR", assetClass: "equity", geography: "india" };
+  }
+}
+
+/**
+ * Whether a stored instrument may stand in for a reference resolved with `wanted` as its kind.
+ * An option grant is a claim on the parent's shares, never the shares themselves, so grants and
+ * listed instruments never share a row even when ticker and currency agree. Listed kinds stay
+ * interchangeable: the ledger's "equity" default must still find the ETF the tradebook created.
+ */
+function kindCompatible(candidate: InstrumentKind, wanted: InstrumentKind): boolean {
+  return (candidate === "option_grant") === (wanted === "option_grant");
+}
+
+/** A stored row contradicts the reference when both carry an ISIN and they differ. */
+function isinConflict(hit: Instrument, isin: string | undefined): boolean {
+  return isin !== undefined && hit.isin !== null && hit.isin.toUpperCase() !== isin;
+}
+
+function pickMatch(hits: Instrument[], defaults: ResolveDefaults, isin?: string): Instrument | undefined {
+  return hits.find((h) => h.currency.toUpperCase() === defaults.currency.toUpperCase() && kindCompatible(h.kind, defaults.kind) && !isinConflict(h, isin));
+}
+
+async function bySymbol(db: Db, symbol: string): Promise<Instrument[]> {
+  return db
+    .select()
+    .from(instruments)
+    .where(sql`lower(${instruments.symbol}) = ${symbol.toLowerCase()}`);
+}
+
+async function byName(db: Db, name: string): Promise<Instrument[]> {
+  return db
+    .select()
+    .from(instruments)
+    .where(sql`lower(trim(${instruments.name})) = ${name.toLowerCase()}`);
+}
+
+export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: ResolveDefaults, opts: ResolveOptions = {}): Promise<Instrument> {
+  const source = opts.source ?? "import";
+  const isin = ref.isin?.trim().toUpperCase() || undefined;
+  const symbol = ref.symbol?.trim() || undefined;
+  const name = ref.name?.trim() || undefined;
+
+  /** Backfill identifiers the match lacked and learn aliases, so the next import is a direct hit. */
+  const remember = async (hit: Instrument): Promise<Instrument> => {
+    const patch: Partial<Pick<Instrument, "isin" | "symbol">> = {};
+    if (isin && !hit.isin) patch.isin = isin;
+    if (symbol && !hit.symbol) patch.symbol = symbol;
+    const updated = Object.keys(patch).length ? await repo.updateInstrument(db, hit.id, patch) : hit;
+    for (const raw of [symbol, name]) if (raw) await repo.saveAlias(db, source, raw, hit.id);
+    return updated;
+  };
+
+  if (isin) {
+    const hit = await db.query.instruments.findFirst({ where: eq(instruments.isin, isin) });
+    if (hit) return remember(hit);
+  }
+  if (symbol) {
+    const hit = pickMatch(await bySymbol(db, symbol), defaults);
+    if (hit) return remember(hit);
+  }
+  for (const raw of [isin, symbol, name]) {
+    if (!raw) continue;
+    const id = await repo.resolveAlias(db, source, raw);
+    if (!id) continue;
+    const hit = await repo.getInstrument(db, id);
+    // An alias learned from a name points at the row that name meant last time; a different ISIN now means a different security.
+    if (hit && !isinConflict(hit, isin)) return remember(hit);
+  }
+  if (name) {
+    const hit = pickMatch(await byName(db, name), defaults, isin);
+    if (hit) return remember(hit);
+  }
+
+  const created = await repo.createInstrument(db, {
+    kind: defaults.kind,
+    name: name ?? symbol ?? isin ?? "Unknown instrument",
+    symbol: symbol ?? null,
+    isin: isin ?? null,
+    exchange: defaults.exchange ?? null,
+    currency: defaults.currency,
+    assetClass: defaults.assetClass,
+    geography: defaults.geography,
+    liquidity: defaults.liquidity ?? (defaults.kind === "option_grant" ? "illiquid" : "liquid"),
+    subClass: defaults.subClass ?? null,
+    manualValued: defaults.manualValued ?? false,
+    priceSource: defaults.priceSource ?? null,
+    identifiers: defaults.identifiers ?? {},
+  });
+  return remember(created);
+}
+
+export interface ResolveAllOptions extends ResolveOptions {
+  /** Extra facts per ref (e.g. the Zerodha segment from a row's raw) feeding `defaultsForParser`. */
+  hintFor?: (ref: InstrumentRef) => ResolveHint;
+}
+
+/** Resolve every ref a parser saw; keys are `refKey(ref)`. Aliases go under the parser's family source. */
+export async function resolveInstruments(db: Db, refs: readonly InstrumentRef[], parserId: string, opts: ResolveAllOptions = {}): Promise<Map<string, Instrument>> {
+  const source = opts.source ?? aliasSourceFor(parserId);
+  const out = new Map<string, Instrument>();
+  for (const ref of refs) {
+    const key = refKey(ref);
+    if (out.has(key)) continue;
+    // Facts the parser attached to the ref (InstrumentSeen) feed the defaults; per-row hints from the caller refine them.
+    const seen = ref as InstrumentSeen;
+    const hint: ResolveHint = {
+      ...(ref.isin ? { isin: ref.isin } : {}),
+      ...(ref.symbol ? { symbol: ref.symbol } : {}),
+      ...(seen.kind ? { kind: seen.kind } : {}),
+      ...(seen.currency ? { currency: seen.currency } : {}),
+      ...(seen.terms ? { terms: seen.terms } : {}),
+      ...(opts.hintFor?.(ref) ?? {}),
+    };
+    out.set(key, await resolveInstrument(db, ref, defaultsForParser(parserId, hint), { source }));
+  }
+  return out;
+}
+
+/**
+ * Sync lookup for `commitImport({ instrumentIdFor })` / `toNewTransactions`. Indexes
+ * every identifier of every resolved instrument, so a symbol-only ref (ledger
+ * dividend line) finds the instrument the tradebook resolved by ISIN.
+ */
+export function instrumentIdLookup(resolved: ReadonlyMap<string, Instrument>): (ref: InstrumentRef) => string | null {
+  const index = new Map<string, string>();
+  for (const [key, inst] of resolved) {
+    index.set(key, inst.id);
+    if (inst.isin) index.set(`isin:${inst.isin.toUpperCase()}`, inst.id);
+    if (inst.symbol) index.set(`symbol:${inst.symbol.toUpperCase()}`, inst.id);
+    index.set(`name:${inst.name.trim().toLowerCase()}`, inst.id);
+  }
+  return (ref) => {
+    const direct = index.get(refKey(ref));
+    if (direct) return direct;
+    if (ref.isin) {
+      const id = index.get(`isin:${ref.isin.trim().toUpperCase()}`);
+      if (id) return id;
+    }
+    if (ref.symbol) {
+      const id = index.get(`symbol:${ref.symbol.trim().toUpperCase()}`);
+      if (id) return id;
+    }
+    if (ref.name) {
+      const id = index.get(`name:${ref.name.trim().toLowerCase()}`);
+      if (id) return id;
+    }
+    return null;
+  };
+}
+
+export { refKey };

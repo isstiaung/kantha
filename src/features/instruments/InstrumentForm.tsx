@@ -1,0 +1,169 @@
+import { useState } from "react";
+import type { Instrument } from "@/core/db/schema";
+import { ASSET_CLASSES, GEOGRAPHIES, INSTRUMENT_KINDS, LIQUIDITIES, type InstrumentKind } from "@/core/model/enums";
+import type { InstrumentInput } from "@/core/repo";
+import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
+import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
+
+/** Sensible defaults when the user picks a kind. */
+const KIND_DEFAULTS: Record<InstrumentKind, Partial<InstrumentInput>> = {
+  equity: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
+  etf: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
+  mf: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
+  sgb: { assetClass: "gold", geography: "india", currency: "INR", liquidity: "locked", manualValued: false },
+  bond: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: true },
+  sdi: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: true },
+  fd: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "locked", manualValued: true },
+  option_grant: { assetClass: "projected", geography: "us", currency: "USD", liquidity: "illiquid", manualValued: false },
+  gold_physical: { assetClass: "gold", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: true },
+  nps_scheme: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "locked", manualValued: false },
+  cash: { assetClass: "cash", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
+  index: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
+};
+
+export function InstrumentForm({
+  initial,
+  onSubmit,
+  onCancel,
+  pending,
+  error,
+}: {
+  initial?: Instrument;
+  onSubmit: (input: InstrumentInput) => void;
+  onCancel: () => void;
+  pending?: boolean;
+  error?: unknown;
+}) {
+  const [f, setF] = useState<InstrumentInput>({
+    kind: initial?.kind ?? "equity",
+    name: initial?.name ?? "",
+    symbol: initial?.symbol ?? null,
+    isin: initial?.isin ?? null,
+    exchange: initial?.exchange ?? null,
+    currency: initial?.currency ?? "INR",
+    assetClass: initial?.assetClass ?? "equity",
+    subClass: initial?.subClass ?? null,
+    geography: initial?.geography ?? "india",
+    liquidity: initial?.liquidity ?? "liquid",
+    identifiers: initial?.identifiers ?? {},
+    priceSource: initial?.priceSource ?? null,
+    manualValued: initial?.manualValued ?? false,
+    notes: initial?.notes ?? null,
+  });
+  const set = <K extends keyof InstrumentInput>(k: K, v: InstrumentInput[K]) => setF((p) => ({ ...p, [k]: v }));
+  const ids = f.identifiers ?? {};
+  const setId = (k: string, v: string) => {
+    const next = { ...ids };
+    if (v) next[k] = v;
+    else delete next[k];
+    set("identifiers", next);
+  };
+  const nul = (s: string | null | undefined) => (s && s.trim() ? s.trim() : null);
+
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit({
+          ...f,
+          symbol: nul(f.symbol),
+          isin: nul(f.isin),
+          exchange: nul(f.exchange),
+          subClass: nul(f.subClass),
+          priceSource: nul(f.priceSource),
+          notes: nul(f.notes),
+        });
+      }}
+    >
+      <div className="grid grid-cols-3 gap-3">
+        <Field label="Kind">
+          <Select
+            value={f.kind}
+            onChange={(e) => {
+              const kind = e.target.value as InstrumentKind;
+              setF((p) => {
+                // The identifier that only makes sense for the other kind would otherwise be persisted invisibly.
+                const identifiers = { ...(p.identifiers ?? {}) };
+                if (kind !== "mf") delete identifiers.amfi;
+                return { ...p, kind, identifiers, ...(initial ? {} : KIND_DEFAULTS[kind]) };
+              });
+            }}
+          >
+            {INSTRUMENT_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {KIND_LABELS[k]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Name" className="col-span-2">
+          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Infosys Ltd" />
+        </Field>
+        <Field label="Symbol">
+          <Input value={f.symbol ?? ""} onChange={(e) => set("symbol", e.target.value.toUpperCase())} placeholder="INFY" />
+        </Field>
+        <Field label="ISIN">
+          <Input value={f.isin ?? ""} onChange={(e) => set("isin", e.target.value.toUpperCase())} placeholder="INE009A01021" />
+        </Field>
+        <Field label="Exchange">
+          <Input value={f.exchange ?? ""} onChange={(e) => set("exchange", e.target.value.toUpperCase())} placeholder="NSE" />
+        </Field>
+        <Field label="Priced in">
+          <Input required value={f.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
+        </Field>
+        <Field label="Asset class">
+          <Select value={f.assetClass} onChange={(e) => set("assetClass", e.target.value as InstrumentInput["assetClass"])}>
+            {ASSET_CLASSES.map((c) => (
+              <option key={c} value={c}>
+                {ASSET_CLASS_LABELS[c]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Sub-class" hint="e.g. India direct, US direct, Debt MF, FD">
+          <Input value={f.subClass ?? ""} onChange={(e) => set("subClass", e.target.value)} />
+        </Field>
+        <Field label="Geography">
+          <Select value={f.geography} onChange={(e) => set("geography", e.target.value as InstrumentInput["geography"])}>
+            {GEOGRAPHIES.map((g) => (
+              <option key={g} value={g}>
+                {GEO_LABELS[g]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Liquidity">
+          <Select value={f.liquidity ?? "liquid"} onChange={(e) => set("liquidity", e.target.value as InstrumentInput["liquidity"])}>
+            {LIQUIDITIES.map((l) => (
+              <option key={l} value={l}>
+                {LIQUIDITY_LABELS[l]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Yahoo symbol" hint="INFY.NS, AAPL">
+          <Input value={ids.yahoo ?? ""} onChange={(e) => setId("yahoo", e.target.value)} />
+        </Field>
+        <Field label="AMFI scheme code" hint="mfapi.in scheme code">
+          <Input value={ids.amfi ?? ""} onChange={(e) => setId("amfi", e.target.value)} />
+        </Field>
+      </div>
+      <Checkbox
+        label="Manually valued (no market price — value comes from valuations you enter)"
+        checked={!!f.manualValued}
+        onChange={(e) => set("manualValued", e.target.checked)}
+      />
+      <Field label="Notes">
+        <Textarea value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
+      </Field>
+      <ErrorText error={error} />
+      <div className="flex justify-end gap-2 pt-1">
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" type="submit" disabled={pending}>
+          {initial ? "Save" : "Create"}
+        </Button>
+      </div>
+    </form>
+  );
+}

@@ -1,0 +1,326 @@
+// Realised P&L per disposal, FIFO, grouped by Indian financial year and holding-period bucket.
+// Pure TS: no DB, no Tauri, no DOM.
+//
+// TRACKING-GRADE, NOT TAX-GRADE. This answers "what did I actually book this year" from the ledger as it
+// stands. It does not apply grandfathering, indexation, slab rules, set-off, exemptions, or the per-asset
+// legal definitions of long-term; a phase-2 tax module would start from the same lots and add those.
+//
+// Lot consumption is replayed here with the same rules as engine/positions.ts (which does not expose
+// per-sale consumption): same canonical ordering, same cost basis per type, same FIFO, same pro-rata
+// shrink on reverse corporate actions, same "transfer out is not a disposal". The
+// per-position totals must agree with PositionBook.realizedNative.
+//
+// Holding-period buckets (a decision): equity-class assets long-term after 12 months, everything else
+// (debt, gold, cash-like) after 36 months, measured in calendar months from lot date to sale.
+
+import type { Transaction } from "@/core/db/schema";
+import { ONE, ZERO, type Dec } from "@/core/model/decimal";
+import { daysBetween, type IsoDate } from "@/core/model/dates";
+import { PORTFOLIO_ACCOUNT_TYPES, type AssetClass } from "@/core/model/enums";
+import { defaultAssetClassForAccount, type ValuationContext } from "@/core/engine/valuation";
+import type { AnalyticsContext } from "./context";
+import { addMonths, fyLabel, indianFy } from "./periods";
+
+export interface ConsumedLot {
+  acquiredTxnId: string;
+  acquiredDate: IsoDate;
+  quantity: Dec;
+  costNative: Dec;
+  /** Null when no FX could be found for a non-INR acquisition. */
+  costInr: Dec | null;
+  holdingDays: number;
+  longTerm: boolean;
+}
+
+export interface RealisedSale {
+  txnId: string;
+  date: IsoDate;
+  /** Indian FY start year of the sale date. */
+  fy: number;
+  accountId: string;
+  instrumentId: string;
+  assetClass: AssetClass;
+  currency: string;
+  quantity: Dec;
+  /** amount - fees - taxes. */
+  proceedsNative: Dec;
+  costNative: Dec;
+  gainNative: Dec;
+  proceedsInr: Dec | null;
+  costInr: Dec | null;
+  gainInr: Dec | null;
+  /** Gain split by holding period of the consumed lots (pro-rata proceeds); null when any INR leg is missing. */
+  shortTermInr: Dec | null;
+  longTermInr: Dec | null;
+  lots: ConsumedLot[];
+  /** More was sold than the lots held; the uncovered part has zero cost. */
+  oversold: boolean;
+}
+
+export interface FyBucket {
+  shortTermInr: Dec;
+  longTermInr: Dec;
+  totalInr: Dec;
+}
+
+export interface FyRealised extends FyBucket {
+  fy: number;
+  label: string;
+  byAssetClass: Partial<Record<AssetClass, FyBucket>>;
+  sales: RealisedSale[];
+  /** Sales whose INR figures are missing (no FX); their native gain is in `sales` but not in the totals. */
+  unconverted: number;
+}
+
+export interface RealisedReport {
+  sales: RealisedSale[];
+  /** Ascending by FY. */
+  byFy: FyRealised[];
+  totalInr: Dec;
+  warnings: string[];
+}
+
+export interface RealisedOptions {
+  /** Only portfolio accounts (default true). */
+  portfolioOnly?: boolean;
+  accountId?: string;
+  instrumentId?: string;
+  /** Sale-date window, inclusive. */
+  from?: IsoDate;
+  to?: IsoDate;
+}
+
+/** Months after which a disposal is long-term, by asset class. */
+export function longTermMonths(assetClass: AssetClass): number {
+  return assetClass === "equity" ? 12 : 36;
+}
+
+// -- FIFO replay (mirrors engine/positions.ts) -----------------------------------
+
+interface Lot {
+  txnId: string;
+  date: IsoDate;
+  quantity: Dec;
+  costNative: Dec;
+  costInr: Dec | null;
+}
+
+interface Pos {
+  quantity: Dec;
+  lots: Lot[];
+}
+
+function fxAt(ctx: ValuationContext, t: Transaction): Dec | null {
+  if (t.currency === ctx.baseCurrency) return ONE;
+  if (t.fxRateToInr !== null && !t.fxRateToInr.isZero()) return t.fxRateToInr;
+  return ctx.fx.rate(t.currency, ctx.baseCurrency, t.tradeDate);
+}
+
+function unitQuantity(t: Transaction): Dec {
+  return t.quantity ? t.quantity.abs() : ONE;
+}
+
+function hasInKindLeg(t: Transaction): t is Transaction & { instrumentId: string; quantity: Dec } {
+  return t.instrumentId !== null && t.quantity !== null && !t.quantity.isZero();
+}
+
+function removeFifo(pos: Pos, qty: Dec): { consumed: Lot[]; oversold: boolean } {
+  let remaining = qty;
+  const consumed: Lot[] = [];
+  while (remaining.gt(0) && pos.lots.length > 0) {
+    const lot = pos.lots[0]!;
+    if (lot.quantity.lte(remaining)) {
+      consumed.push(lot);
+      remaining = remaining.minus(lot.quantity);
+      pos.lots.shift();
+    } else {
+      const partCost = lot.costNative.times(remaining).div(lot.quantity);
+      const partInr = lot.costInr === null ? null : lot.costInr.times(remaining).div(lot.quantity);
+      consumed.push({ txnId: lot.txnId, date: lot.date, quantity: remaining, costNative: partCost, costInr: partInr });
+      lot.quantity = lot.quantity.minus(remaining);
+      lot.costNative = lot.costNative.minus(partCost);
+      if (lot.costInr !== null && partInr !== null) lot.costInr = lot.costInr.minus(partInr);
+      remaining = ZERO;
+    }
+  }
+  pos.quantity = pos.quantity.minus(qty);
+  return { consumed, oversold: remaining.gt(0) };
+}
+
+function scaleDown(pos: Pos, remove: Dec): void {
+  const held = pos.quantity;
+  const newHeld = held.minus(remove);
+  if (held.lte(0) || newHeld.lte(0)) {
+    pos.lots.length = 0;
+    pos.quantity = newHeld;
+    return;
+  }
+  const factor = newHeld.div(held);
+  let acc = ZERO;
+  for (const lot of pos.lots) {
+    lot.quantity = lot.quantity.times(factor);
+    acc = acc.plus(lot.quantity);
+  }
+  const last = pos.lots[pos.lots.length - 1];
+  if (last && !acc.eq(newHeld)) last.quantity = last.quantity.plus(newHeld.minus(acc));
+  pos.quantity = newHeld;
+}
+
+function emptyBucket(): FyBucket {
+  return { shortTermInr: ZERO, longTermInr: ZERO, totalInr: ZERO };
+}
+
+export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): RealisedReport {
+  const ctx = a.ctx;
+  const portfolioOnly = opts.portfolioOnly ?? true;
+  const book = new Map<string, Pos>();
+  const posOf = (t: Transaction, instrumentId: string): Pos => {
+    const key = `${t.accountId}|${instrumentId}`;
+    let p = book.get(key);
+    if (!p) {
+      p = { quantity: ZERO, lots: [] };
+      book.set(key, p);
+    }
+    return p;
+  };
+  const addLot = (t: Transaction, instrumentId: string, quantity: Dec, costNative: Dec) => {
+    const pos = posOf(t, instrumentId);
+    const rate = fxAt(ctx, t);
+    pos.lots.push({ txnId: t.id, date: t.tradeDate, quantity, costNative, costInr: rate === null ? null : costNative.times(rate) });
+    pos.quantity = pos.quantity.plus(quantity);
+  };
+
+  const sales: RealisedSale[] = [];
+  const warnings: string[] = [];
+
+  for (const t of a.txns) {
+    switch (t.type) {
+      case "BUY":
+        if (t.instrumentId !== null) addLot(t, t.instrumentId, unitQuantity(t), t.amount.plus(t.fees).plus(t.taxes));
+        break;
+      case "REWARD":
+        if (t.instrumentId !== null) addLot(t, t.instrumentId, unitQuantity(t), t.amount);
+        break;
+      case "OPENING_BALANCE":
+        if (t.instrumentId !== null) addLot(t, t.instrumentId, unitQuantity(t), t.amount);
+        break;
+      case "DEPOSIT":
+        if (hasInKindLeg(t)) addLot(t, t.instrumentId, t.quantity.abs(), t.amount);
+        break;
+      case "WITHDRAWAL":
+        if (hasInKindLeg(t)) removeFifo(posOf(t, t.instrumentId), t.quantity.abs()); // transfer out: no P&L
+        break;
+      case "FEE":
+        // fee paid in units: they leave FIFO, no sale line (the engine books the cost as realised loss)
+        if (hasInKindLeg(t)) removeFifo(posOf(t, t.instrumentId), t.quantity.abs());
+        break;
+      case "SPLIT":
+      case "BONUS":
+      case "CORP_ACTION": {
+        if (t.instrumentId === null || t.quantity === null || t.quantity.isZero()) break;
+        const pos = posOf(t, t.instrumentId);
+        if (t.quantity.gt(0)) addLot(t, t.instrumentId, t.quantity, ZERO);
+        else scaleDown(pos, t.quantity.abs());
+        break;
+      }
+      case "SELL":
+      case "MATURITY": {
+        if (t.instrumentId === null) break;
+        const pos = posOf(t, t.instrumentId);
+        let qty: Dec;
+        if (t.quantity !== null) qty = t.quantity.abs();
+        else if (pos.quantity.gt(0)) qty = pos.quantity;
+        else qty = ZERO;
+        const { consumed, oversold } = removeFifo(pos, qty);
+        sales.push(buildSale(ctx, t, t.instrumentId, qty, consumed, oversold));
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  const filtered = sales.filter((s) => {
+    if (portfolioOnly && !PORTFOLIO_ACCOUNT_TYPES.has(ctx.accounts.get(s.accountId)?.type ?? "bank")) return false;
+    if (opts.accountId && s.accountId !== opts.accountId) return false;
+    if (opts.instrumentId && s.instrumentId !== opts.instrumentId) return false;
+    if (opts.from && s.date < opts.from) return false;
+    if (opts.to && s.date > opts.to) return false;
+    return true;
+  });
+
+  const byFyMap = new Map<number, FyRealised>();
+  let totalInr = ZERO;
+  for (const s of filtered) {
+    let fy = byFyMap.get(s.fy);
+    if (!fy) {
+      fy = { fy: s.fy, label: fyLabel(s.fy), ...emptyBucket(), byAssetClass: {}, sales: [], unconverted: 0 };
+      byFyMap.set(s.fy, fy);
+    }
+    fy.sales.push(s);
+    if (s.shortTermInr === null || s.longTermInr === null || s.gainInr === null) {
+      fy.unconverted++;
+      continue;
+    }
+    const cls = (fy.byAssetClass[s.assetClass] ??= emptyBucket());
+    for (const b of [fy, cls]) {
+      b.shortTermInr = b.shortTermInr.plus(s.shortTermInr);
+      b.longTermInr = b.longTermInr.plus(s.longTermInr);
+      b.totalInr = b.totalInr.plus(s.gainInr);
+    }
+    totalInr = totalInr.plus(s.gainInr);
+  }
+  for (const s of filtered) if (s.oversold) warnings.push(`${s.date} ${s.txnId}: sold more than held; uncovered quantity carries zero cost`);
+
+  return { sales: filtered, byFy: [...byFyMap.values()].sort((x, y) => x.fy - y.fy), totalInr, warnings };
+}
+
+function buildSale(ctx: ValuationContext, t: Transaction, instrumentId: string, qty: Dec, consumed: Lot[], oversold: boolean): RealisedSale {
+  const instrument = ctx.instruments.get(instrumentId);
+  const assetClass: AssetClass = instrument?.assetClass ?? defaultAssetClassForAccount(ctx.accounts.get(t.accountId)?.type ?? "broker");
+  const months = longTermMonths(assetClass);
+  const proceedsNative = t.amount.minus(t.fees).minus(t.taxes);
+  const rate = fxAt(ctx, t);
+  const proceedsInr = rate === null ? null : proceedsNative.times(rate);
+
+  let costNative = ZERO;
+  let costInr: Dec | null = ZERO;
+  let longInr: Dec | null = ZERO;
+  const lots: ConsumedLot[] = consumed.map((l) => {
+    const longTerm = addMonths(l.date, months) < t.tradeDate;
+    costNative = costNative.plus(l.costNative);
+    costInr = costInr !== null && l.costInr !== null ? costInr.plus(l.costInr) : null;
+    // Long-term gain is accumulated lot by lot (pro-rata proceeds); the short-term bucket is the remainder,
+    // so the two always sum exactly to the sale's gain and an oversold remainder (no cost) lands in short.
+    if (proceedsInr !== null && l.costInr !== null && longInr !== null && qty.gt(0)) {
+      if (longTerm) longInr = longInr.plus(proceedsInr.times(l.quantity).div(qty).minus(l.costInr));
+    } else {
+      longInr = null;
+    }
+    return { acquiredTxnId: l.txnId, acquiredDate: l.date, quantity: l.quantity, costNative: l.costNative, costInr: l.costInr, holdingDays: daysBetween(l.date, t.tradeDate), longTerm };
+  });
+
+  const gainInr = proceedsInr !== null && costInr !== null ? proceedsInr.minus(costInr) : null;
+  const longTermInr = gainInr === null ? null : longInr;
+  const shortTermInr = gainInr === null || longTermInr === null ? null : gainInr.minus(longTermInr);
+  return {
+    txnId: t.id,
+    date: t.tradeDate,
+    fy: indianFy(t.tradeDate),
+    accountId: t.accountId,
+    instrumentId,
+    assetClass,
+    currency: t.currency,
+    quantity: qty,
+    proceedsNative,
+    costNative,
+    gainNative: proceedsNative.minus(costNative),
+    proceedsInr,
+    costInr,
+    gainInr,
+    shortTermInr,
+    longTermInr,
+    lots,
+    oversold,
+  };
+}

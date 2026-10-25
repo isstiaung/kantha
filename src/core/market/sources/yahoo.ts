@@ -1,0 +1,117 @@
+// Yahoo Finance v8 chart endpoint: NSE/BSE and US equities, ETFs, SGBs, indices, futures.
+// Undocumented but stable for years; needs a browser-like User-Agent or it answers 429/403.
+
+import type { Instrument } from "@/core/db/schema";
+import { D } from "@/core/model/decimal";
+import { addDays, type IsoDate } from "@/core/model/dates";
+import { getJson, type HttpGet } from "../http";
+import type { CorporateAction, DailyPoint, FetchResult, PriceSource } from "../types";
+import { dedupeByDate, isoFromUnix, normalizePrice, unixSeconds } from "../util";
+
+export const YAHOO_SOURCE_ID = "yahoo";
+
+export const YAHOO_HEADERS: Record<string, string> = {
+  "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) kantha/0.1",
+  Accept: "application/json",
+};
+
+/**
+ * Yahoo ticker for an instrument. `identifiers.yahoo` always wins; otherwise derive from the
+ * symbol: `.NS`/`.BO` for Indian listings, bare for US and indices (^NSEI, ^GSPC).
+ */
+export function yahooSymbolFor(instr: Instrument): string | null {
+  const explicit = instr.identifiers["yahoo"]?.trim();
+  if (explicit) return explicit;
+  const sym = instr.symbol?.trim();
+  if (!sym) return null;
+  switch (instr.kind) {
+    case "index":
+      return sym;
+    case "equity":
+    case "etf":
+    case "sgb": {
+      if (instr.geography === "india") {
+        const ex = (instr.exchange ?? "NSE").toUpperCase();
+        if (ex === "NSE") return `${sym}.NS`;
+        if (ex === "BSE") return `${sym}.BO`;
+        return null;
+      }
+      return instr.geography === "us" ? sym : null;
+    }
+    default:
+      return null;
+  }
+}
+
+export function yahooChartUrl(symbol: string, from: IsoDate, to: IsoDate): string {
+  // period2 is exclusive, so ask for the day after `to`.
+  const period1 = unixSeconds(from);
+  const period2 = unixSeconds(addDays(to, 1));
+  return `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?period1=${period1}&period2=${period2}&interval=1d&events=div%2Csplits`;
+}
+
+interface YahooResult {
+  meta?: { currency?: string; symbol?: string; gmtoffset?: number };
+  timestamp?: (number | null)[];
+  events?: {
+    dividends?: Record<string, { amount?: number; date?: number }>;
+    splits?: Record<string, { date?: number; numerator?: number; denominator?: number; splitRatio?: string }>;
+  };
+  indicators?: { quote?: { close?: (number | null)[] }[] };
+}
+
+interface YahooChart {
+  chart?: { result?: YahooResult[] | null; error?: { code?: string; description?: string } | null };
+}
+
+/** Parse a chart response into daily closes (nulls skipped) plus split/dividend events, limited to [from, to]. */
+export function parseYahooChart(raw: unknown, from: IsoDate, to: IsoDate): FetchResult {
+  const chart = (raw as YahooChart | null)?.chart;
+  if (!chart) throw new Error("Yahoo: unexpected response shape");
+  if (chart.error) throw new Error(`Yahoo: ${chart.error.code ?? "error"}: ${chart.error.description ?? ""}`.trim());
+  const result = chart.result?.[0];
+  if (!result) throw new Error("Yahoo: empty result");
+
+  const currency = result.meta?.currency?.toUpperCase();
+  const offset = result.meta?.gmtoffset ?? 0;
+  const timestamps = result.timestamp ?? [];
+  const closes = result.indicators?.quote?.[0]?.close ?? [];
+  if (!currency && timestamps.length > 0) throw new Error("Yahoo: response has no currency");
+
+  const points: DailyPoint[] = [];
+  for (let i = 0; i < timestamps.length; i++) {
+    const ts = timestamps[i];
+    const price = normalizePrice(closes[i]);
+    if (ts === null || ts === undefined || price === null || !currency) continue;
+    points.push({ date: isoFromUnix(ts, offset), price, currency });
+  }
+
+  const corporateActions: CorporateAction[] = [];
+  for (const ev of Object.values(result.events?.splits ?? {})) {
+    if (ev.date === undefined) continue;
+    const ratio = ev.splitRatio ?? (ev.numerator !== undefined && ev.denominator !== undefined ? `${ev.numerator}:${ev.denominator}` : undefined);
+    corporateActions.push(ratio === undefined ? { date: isoFromUnix(ev.date, offset), kind: "split" } : { date: isoFromUnix(ev.date, offset), kind: "split", ratio });
+  }
+  for (const ev of Object.values(result.events?.dividends ?? {})) {
+    if (ev.date === undefined || typeof ev.amount !== "number") continue;
+    corporateActions.push({ date: isoFromUnix(ev.date, offset), kind: "dividend", amount: D(ev.amount) });
+  }
+  corporateActions.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+  return { points: dedupeByDate(points, from, to), corporateActions };
+}
+
+export async function fetchYahooDaily(symbol: string, from: IsoDate, to: IsoDate, http: HttpGet): Promise<FetchResult> {
+  const raw = await getJson(http, yahooChartUrl(symbol, from, to), YAHOO_HEADERS);
+  return parseYahooChart(raw, from, to);
+}
+
+export const yahooSource: PriceSource = {
+  id: YAHOO_SOURCE_ID,
+  supports: (instr) => yahooSymbolFor(instr) !== null,
+  async fetchDaily(instr, from, to, http) {
+    const symbol = yahooSymbolFor(instr);
+    if (!symbol) throw new Error(`No Yahoo symbol for ${instr.name}`);
+    return fetchYahooDaily(symbol, from, to, http);
+  },
+};
