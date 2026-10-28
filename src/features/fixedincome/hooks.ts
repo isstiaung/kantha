@@ -68,7 +68,7 @@ export function useFixedIncomeHoldings() {
             quantity,
             cost,
             valueToday: terms ? unitValueOn(terms, asOf).times(quantity) : null,
-            atMaturity: terms ? maturityValue(terms).times(quantity) : null,
+            atMaturity: terms ? (terms.kind === "rd" || terms.unit === "rupee" ? maturityValue(terms) : maturityValue(terms).times(quantity)) : null,
             nextEvent: terms ? nextEventAfter(terms, asOf) : null,
             status,
           };

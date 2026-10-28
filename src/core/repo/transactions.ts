@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
-import { transactions, type Transaction, type NewTransaction } from "@/core/db/schema";
+import { transactions, transferLinks, type Transaction, type NewTransaction } from "@/core/db/schema";
 import type { TransactionType } from "@/core/model/enums";
 import { nowIso, type IsoDate } from "@/core/model/dates";
 import { newId } from "./ids";
@@ -33,17 +33,28 @@ function whereFor(f: TransactionFilter): SQL | undefined {
   return conds.length ? and(...conds) : undefined;
 }
 
+export type TransactionSortKey = "tradeDate" | "amount" | "type" | "accountId" | "createdAt";
+export interface TransactionSort {
+  by: TransactionSortKey;
+  dir: "asc" | "desc";
+}
+
 export async function listTransactions(
   db: Db,
   filter: TransactionFilter = {},
-  page: { limit: number; offset: number } = { limit: 200, offset: 0 },
+  page: { limit: number; offset: number; sort?: TransactionSort } = { limit: 200, offset: 0 },
 ): Promise<{ rows: Transaction[]; total: number }> {
   const where = whereFor(filter);
+  const sort = page.sort ?? { by: "tradeDate", dir: "desc" };
+  const col = transactions[sort.by];
+  // Amount is stored as TEXT (Decimal); CAST keeps the ordering numeric. Ties fall back to date, then insertion.
+  const primary = sort.by === "amount" ? sql`CAST(${col} AS REAL)` : col;
+  const order = sort.dir === "asc" ? asc : desc;
   const rows = await db
     .select()
     .from(transactions)
     .where(where)
-    .orderBy(desc(transactions.tradeDate), desc(transactions.createdAt))
+    .orderBy(order(primary), order(transactions.tradeDate), order(transactions.createdAt))
     .limit(page.limit)
     .offset(page.offset);
   const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(transactions).where(where);
@@ -80,6 +91,25 @@ export async function updateTransaction(db: Db, id: string, patch: Partial<Trans
 
 export async function deleteTransaction(db: Db, id: string): Promise<void> {
   await db.delete(transactions).where(eq(transactions.id, id));
+}
+
+/**
+ * Transfer links touching any of these transactions (they reference them, so they go first).
+ * Both legs of each link lose `flowClass = "internal"`, as unlinkTransfer leaves them: the leg in
+ * the other account survives and must count as ordinary money flow again.
+ */
+export async function deleteTransferLinksForTransactions(db: Db, txnIds: readonly string[]): Promise<number> {
+  if (txnIds.length === 0) return 0;
+  const touching = or(inArray(transferLinks.outTxnId, [...txnIds]), inArray(transferLinks.inTxnId, [...txnIds]));
+  const links = await db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks).where(touching);
+  if (links.length === 0) return 0;
+  const legs = [...new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]))];
+  await db
+    .update(transactions)
+    .set({ flowClass: null })
+    .where(and(inArray(transactions.id, legs), eq(transactions.flowClass, "internal")));
+  await db.delete(transferLinks).where(touching);
+  return links.length;
 }
 
 export async function deleteTransactionsByBatch(db: Db, importBatchId: string): Promise<number> {

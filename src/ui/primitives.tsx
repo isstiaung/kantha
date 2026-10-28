@@ -116,6 +116,67 @@ export function Table({ children, className = "" }: { children: ReactNode; class
   );
 }
 
+export type SortDir = "asc" | "desc";
+export interface SortState<K extends string = string> {
+  by: K;
+  dir: SortDir;
+}
+
+/** Click to sort by this column; click again to flip. Shows the arrow and exposes aria-sort. */
+export function SortTh<K extends string>({
+  col,
+  sort,
+  onSort,
+  children,
+  right = false,
+  className = "",
+  defaultDir = "asc",
+}: {
+  col: K;
+  sort: SortState<K>;
+  onSort: (s: SortState<K>) => void;
+  children: ReactNode;
+  right?: boolean;
+  className?: string;
+  /** Direction used the first time this column is picked (dates and amounts read better newest/largest first). */
+  defaultDir?: SortDir;
+}) {
+  const active = sort.by === col;
+  const arrow = active ? (sort.dir === "asc" ? "▲" : "▼") : "";
+  return (
+    <th
+      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+      className={`border-b border-neutral-200 bg-neutral-50 px-0 py-0 text-xs font-medium text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 ${right ? "text-right" : "text-left"} ${className}`}
+    >
+      <button
+        type="button"
+        className={`flex w-full items-center gap-1 px-3 py-2 hover:text-neutral-900 dark:hover:text-neutral-100 ${right ? "justify-end" : ""} ${active ? "text-neutral-900 dark:text-neutral-100" : ""}`}
+        onClick={() => onSort({ by: col, dir: active ? (sort.dir === "asc" ? "desc" : "asc") : defaultDir })}
+      >
+        {children}
+        <span className="w-2 text-[10px]" aria-hidden>
+          {arrow}
+        </span>
+      </button>
+    </th>
+  );
+}
+
+/** Client-side sort for small tables. `key` maps a row to a comparable: string, number, Decimal (anything with `comparedTo`) or null. */
+export function sortRows<T, K extends string>(rows: readonly T[], sort: SortState<K>, key: (row: T, by: K) => string | number | { comparedTo(o: unknown): number } | null | undefined): T[] {
+  const dir = sort.dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const x = key(a, sort.by);
+    const y = key(b, sort.by);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1; // blanks last either way
+    if (y == null) return -1;
+    if (typeof x === "object" && "comparedTo" in x) return x.comparedTo(y) * dir;
+    if (typeof x === "number" && typeof y === "number") return (x - y) * dir;
+    return String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: "base" }) * dir;
+  });
+}
+
 export function Th({ children, right = false, className = "" }: { children?: ReactNode; right?: boolean; className?: string }) {
   return (
     <th

@@ -35,7 +35,8 @@ export interface BuiltinPreset {
 
 /** Lower-case, no whitespace, no dots: "Withdrawal Amt." → "withdrawalamt". */
 export function normaliseHeader(h: string): string {
-  return h.toLowerCase().replace(/[\s.]+/g, "");
+  // "Closing Balance*" carries a footnote marker in HDFC's PDF; dots and spaces vary between exports.
+  return h.toLowerCase().replace(/[\s.*]+/g, "");
 }
 
 // -- Shared rule sets -----------------------------------------------------------
@@ -44,6 +45,7 @@ export function normaliseHeader(h: string): string {
 export const BANK_TYPE_RULES: TypeRule[] = [
   // Credits that mention a fee word: keep them as deposits rather than flipping them to FEE.
   { pattern: "\\bREVERS(AL|ED)?\\b|\\bWAIVE[DR]?\\b", type: "DEPOSIT", direction: "credit" },
+  { pattern: "\\bFEES?\\b", type: "FEE", direction: "debit" },
   { pattern: "\\bTDS\\b|TAX\\s+DEDUCTED", type: "TAX", direction: "debit" },
   {
     pattern:
@@ -85,11 +87,30 @@ export const CARD_SKIP_ROW = "\\b(opening|closing|previous|outstanding)\\s+balan
 
 export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
   {
-    id: "hdfc_savings",
+    id: "hdfc_savings_pdf",
     institution: "HDFC Bank",
-    label: "HDFC Bank savings statement",
+    label: "HDFC Bank savings statement (PDF)",
     accountType: "bank",
     confidence: "known",
+    headerSignature: ["Date", "Narration", "Withdrawal Amount", "Deposit Amount", "Closing Balance"],
+    mapping: {
+      version: 1,
+      date: "Date",
+      dateFormat: "DD/MM/YYYY",
+      amount: { mode: "debit_credit", debit: "Withdrawal Amount", credit: "Deposit Amount" },
+      balance: "Closing Balance",
+      narration: "Narration",
+      typeRules: BANK_TYPE_RULES,
+      skipRowPattern: BANK_SKIP_ROW,
+    },
+    notes: "Verified on a real NetBanking PDF statement: Date, Narration, Chq./Ref.No., Value Dt, Withdrawal Amount, Deposit Amount, Closing Balance*.",
+  },
+  {
+    id: "hdfc_savings",
+    institution: "HDFC Bank",
+    label: "HDFC Bank savings statement (XLS)",
+    accountType: "bank",
+    confidence: "guess",
     headerSignature: ["Date", "Narration", "Withdrawal Amt.", "Deposit Amt.", "Closing Balance"],
     mapping: {
       version: 1,
@@ -101,14 +122,14 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
       typeRules: BANK_TYPE_RULES,
       skipRowPattern: BANK_SKIP_ROW,
     },
-    notes: "The XLS export shares the header row.",
+    notes: "Abbreviated headers as seen in older XLS exports; unverified against a real file.",
   },
   {
     id: "axis_savings",
     institution: "Axis Bank",
-    label: "Axis Bank savings statement (DR/CR columns)",
+    label: "Axis Bank savings statement (XLS)",
     accountType: "bank",
-    confidence: "guess",
+    confidence: "known",
     headerSignature: ["Tran Date", "PARTICULARS", "DR", "CR", "BAL"],
     mapping: {
       version: 1,
@@ -120,7 +141,26 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
       typeRules: BANK_TYPE_RULES,
       skipRowPattern: BANK_SKIP_ROW,
     },
-    notes: "Header row reconstructed from memory (Tran Date, CHQNO, PARTICULARS, DR, CR, BAL, SOL). Confirm the date format.",
+    notes: "Verified on real NetBanking XLS exports: SRL NO, Tran Date, CHQNO, PARTICULARS, DR, CR, BAL, SOL.",
+  },
+  {
+    id: "axis_savings_pdf",
+    institution: "Axis Bank",
+    label: "Axis Bank monthly e-statement (PDF)",
+    accountType: "bank",
+    confidence: "known",
+    headerSignature: ["Date", "Transaction Details", "Withdrawal", "Deposits", "Balance"],
+    mapping: {
+      version: 1,
+      date: "Date",
+      dateFormat: "DD-MM-YYYY",
+      amount: { mode: "debit_credit", debit: "Withdrawal", credit: "Deposits" },
+      balance: "Balance",
+      narration: "Transaction Details",
+      typeRules: BANK_TYPE_RULES,
+      skipRowPattern: BANK_SKIP_ROW,
+    },
+    notes: "Verified on real e-mailed relationship statements: the savings table is Date, Transaction Details, Chq No., Withdrawal, Deposits, Balance, between an Opening Balance line and Closing Balance / Total lines; deposit, interest and card sections follow it.",
   },
   {
     id: "axis_savings_typed",
@@ -324,6 +364,11 @@ export interface MatchPresetOptions {
  * `opts.accountType` when given. Longest signature wins, then definition order. Null when
  * nothing matches (the column heuristic takes over).
  */
+/** Header signatures of the presets that fit an account type: what a PDF table builder should prefer. */
+export function headerSignatures(accountType?: AccountType): string[][] {
+  return BUILTIN_PRESETS.filter((p) => accountType === undefined || p.accountType === accountType).map((p) => [...p.headerSignature]);
+}
+
 export function matchBuiltinPreset(grid: Grid, opts: MatchPresetOptions = {}): BuiltinPreset | null {
   const present = new Set(grid.headers.map(normaliseHeader));
   let best: BuiltinPreset | null = null;

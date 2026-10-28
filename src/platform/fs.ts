@@ -1,5 +1,5 @@
 import { dirname, join } from "@tauri-apps/api/path";
-import { exists, mkdir, readDir, readFile, writeFile } from "@tauri-apps/plugin-fs";
+import { exists, mkdir, readDir, readFile, remove, writeFile } from "@tauri-apps/plugin-fs";
 import { isTauri } from "./env";
 import { browserReadBytes, browserWriteBytes } from "./browser/browserFiles";
 
@@ -21,6 +21,18 @@ export async function writeBytes(path: string, bytes: Uint8Array): Promise<void>
     // fall through: the write itself reports a real problem
   }
   await writeFile(path, bytes);
+}
+
+/** Delete everything inside `dir` (the directory itself stays). A missing directory is fine. Returns how many entries went. */
+export async function clearDir(dir: string): Promise<number> {
+  if (!isTauri()) return 0;
+  if (!(await exists(dir))) return 0;
+  let n = 0;
+  for (const entry of await readDir(dir)) {
+    await remove(await join(dir, entry.name), { recursive: true });
+    n += 1;
+  }
+  return n;
 }
 
 /**

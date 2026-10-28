@@ -16,7 +16,9 @@ export type Payout = (typeof PAYOUTS)[number];
 export const COUPON_FREQUENCIES = ["monthly", "quarterly", "half_yearly", "yearly", "at_maturity"] as const;
 export type CouponFrequency = (typeof COUPON_FREQUENCIES)[number];
 
-export type FixedIncomeKind = "fd" | "bond";
+export type FixedIncomeKind = "fd" | "bond" | "rd";
+/** FD unit model: one unit = the whole deposit, or one unit = one rupee of principal (deposits reconstructed from statements with several bookings). */
+export type FixedIncomeUnit = "deposit" | "rupee";
 
 export interface FixedIncomeTerms {
   kind: FixedIncomeKind;
@@ -37,6 +39,22 @@ export interface FixedIncomeTerms {
   couponFrequency?: CouponFrequency;
   issuer?: string;
   platform?: string;
+  /** RD: monthly instalment and number of instalments (principal = instalment × months). */
+  instalment?: Dec;
+  months?: number;
+  /** FD/RD: how a position unit is counted; see FixedIncomeUnit. RDs are always rupee units. */
+  unit?: FixedIncomeUnit;
+  /** Bank's deposit number, when known. */
+  reference?: string;
+}
+
+/** A printed deposit number may mask its middle digits ("12345XXXXX67890"); it matches a full number of the same length digit for digit elsewhere. */
+export function referenceMatches(full: string, printed: string): boolean {
+  if (printed === full) return true;
+  if (printed.length !== full.length) return false;
+  if (!printed.includes("X") && !full.includes("X")) return false;
+  for (let i = 0; i < full.length; i++) if (printed[i] !== "X" && full[i] !== "X" && printed[i] !== full[i]) return false;
+  return true;
 }
 
 /** Identifier keys used for terms; everything else in `identifiers` (yahoo, isin aliases…) is left alone. */
@@ -52,6 +70,10 @@ export const TERM_KEYS = [
   "couponFrequency",
   "issuer",
   "platform",
+  "instalment",
+  "months",
+  "unit",
+  "reference",
 ] as const;
 
 export function isFixedIncomeKind(kind: InstrumentKind): boolean {
@@ -84,8 +106,10 @@ function decOrNull(v: string | undefined): Dec | null {
  * when the map does not say.
  */
 export function parseTerms(identifiers: Record<string, string>, kindHint: FixedIncomeKind = "fd"): FixedIncomeTerms | null {
-  const kind: FixedIncomeKind = identifiers.kind === "bond" || identifiers.kind === "fd" ? identifiers.kind : kindHint;
-  const principal = decOrNull(identifiers.principal);
+  const kind: FixedIncomeKind = identifiers.kind === "bond" || identifiers.kind === "fd" || identifiers.kind === "rd" ? identifiers.kind : kindHint;
+  const instalment = decOrNull(identifiers.instalment);
+  const months = identifiers.months !== undefined ? Number.parseInt(identifiers.months, 10) : NaN;
+  const principal = decOrNull(identifiers.principal) ?? (kind === "rd" && instalment && Number.isFinite(months) ? instalment.times(months) : null);
   const rate = decOrNull(identifiers.rate);
   const couponRate = decOrNull(identifiers.couponRate);
   const faceValue = decOrNull(identifiers.faceValue);
@@ -93,8 +117,9 @@ export function parseTerms(identifiers: Record<string, string>, kindHint: FixedI
   const maturityDate = identifiers.maturityDate ?? "";
   if (!principal || principal.lte(0)) return null;
   if (!isIsoDate(startDate) || !isIsoDate(maturityDate) || maturityDate <= startDate) return null;
-  if (kind === "fd" && (!rate || rate.lt(0))) return null;
+  if ((kind === "fd" || kind === "rd") && (!rate || rate.lt(0))) return null;
   if (kind === "bond" && !couponRate && !rate) return null;
+  if (kind === "rd" && (!instalment || instalment.lte(0) || !Number.isFinite(months) || months <= 0)) return null;
 
   const terms: FixedIncomeTerms = {
     kind,
@@ -110,6 +135,14 @@ export function parseTerms(identifiers: Record<string, string>, kindHint: FixedI
   if (identifiers.couponFrequency) terms.couponFrequency = oneOf(identifiers.couponFrequency, COUPON_FREQUENCIES, "yearly");
   if (identifiers.issuer) terms.issuer = identifiers.issuer;
   if (identifiers.platform) terms.platform = identifiers.platform;
+  if (identifiers.reference) terms.reference = identifiers.reference;
+  if (kind === "rd") {
+    terms.instalment = instalment!;
+    terms.months = months;
+    terms.unit = "rupee";
+  } else if (kind === "fd") {
+    terms.unit = oneOf(identifiers.unit, ["deposit", "rupee"] as const, "deposit");
+  }
   if (kind === "bond") {
     terms.couponRate ??= terms.rate;
     terms.couponFrequency ??= "yearly";
@@ -134,6 +167,10 @@ export function serialiseTerms(t: FixedIncomeTerms): Record<string, string> {
   if (t.couponFrequency) out.couponFrequency = t.couponFrequency;
   if (t.issuer) out.issuer = t.issuer;
   if (t.platform) out.platform = t.platform;
+  if (t.instalment) out.instalment = t.instalment.toFixed();
+  if (t.months !== undefined) out.months = String(t.months);
+  if (t.unit) out.unit = t.unit;
+  if (t.reference) out.reference = t.reference;
   return out;
 }
 

@@ -1,22 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import type { Account, ImportPreset } from "@/core/db/schema";
 import {
   applyMapping,
+  balanceContinuity,
   checkpointFromRows,
+  type BalanceBreak,
   detectAll,
   hashRows,
   instrumentIdLookup,
   loadGrid,
   openingBalanceFromRows,
+  openingPlugsFrom,
   parserById,
   partitionByHash,
   PdfPasswordError,
   resolveInstruments,
   suggestMapping,
   type BespokeParser,
-  type CanonicalRow,
   type ColumnMapping,
   type Detection,
   type Grid,
@@ -24,12 +26,14 @@ import {
   type InstrumentRef,
   type LoadGridOptions,
   type MappingError,
+  type OpeningPlug,
+  type PlugChange,
 } from "@/core/importers";
+import { statementChain } from "@/core/importers/chain";
 import { commitImport, sha256HexBytes, type CommitImportResult } from "@/core/importers/commit";
-import { matchBuiltinPreset, toColumnMapping, type BuiltinPreset } from "@/core/importers/presets";
-import { isFixedIncomeKind, rebuildAccrualPrices } from "@/core/fixedincome";
+import { headerSignatures, matchBuiltinPreset, toColumnMapping, type BuiltinPreset } from "@/core/importers/presets";
+import { applyPrintedTerms, isFixedIncomeKind, linkLateBookings, rebuildAccrualPrices } from "@/core/fixedincome";
 import * as repo from "@/core/repo";
-import { ZERO } from "@/core/model/decimal";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useImportPresets, useInstruments } from "@/app/queries";
 import { ensureImportsDir, pickFiles, readBytes, writeBytes } from "@/platform";
@@ -68,6 +72,8 @@ interface FileResult {
   file: LoadedFile;
   rows: import("@/core/importers").CanonicalRow[];
   errors: MappingError[];
+  /** Set when the file's headers differ from the pick's and a built-in preset mapped it instead. */
+  ownPreset?: string;
 }
 
 interface FilePartition {
@@ -85,6 +91,8 @@ interface Partitioned {
   checkpoint: FilePartition["checkpoint"];
   /** Balance before the earliest row, when the account has nothing on the ledger up to that date. */
   opening: { date: string; balance: import("@/core/model/decimal").Dec; firstRowDate: string; alreadyOnLedger: boolean } | null;
+  /** Opening balances recorded earlier that these rows reach back over; re-derived after import. */
+  priorPlugs: OpeningPlug[];
 }
 
 export function ImportPage() {
@@ -113,7 +121,7 @@ export function ImportPage() {
   const [recordOpening, setRecordOpening] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; openingRecorded: boolean; openingChanges: PlugChange[] } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);
   const [pwValue, setPwValue] = useState("");
   // Last password that opened a file in this pick: card statements share one password across months. Cleared after each pick.
@@ -143,7 +151,7 @@ export function ImportPage() {
     let triedRemembered = false;
     for (;;) {
       try {
-        const loaded = await loadGrid(bytes, filename, { ...opts, ...(password !== undefined ? { password } : {}) });
+        const loaded = await loadGrid(bytes, filename, { pdf: { preferHeaders: headerSignatures(account?.type) }, ...opts, ...(password !== undefined ? { password } : {}) });
         if (password !== undefined) lastPassword.current = password;
         setPwPrompt(null);
         return { path, filename, bytes, grid: loaded.grid, kind: loaded.kind, warnings: loaded.warnings, ...(password !== undefined ? { password } : {}) };
@@ -176,7 +184,11 @@ export function ImportPage() {
 
   const first = files[0];
 
-  /** Same mapping applied to every file; a file whose layout differs surfaces as errors on that file. */
+  /**
+   * The pick's mapping applied to every file with the lead file's headers; a file with a different
+   * layout (an XLS among PDFs) is mapped by the built-in preset that knows it, else it surfaces as
+   * errors on that file.
+   */
   const applied = useMemo<FileResult[] | null>(() => {
     if (files.length === 0 || !account) return null;
     if (parser) {
@@ -187,11 +199,23 @@ export function ImportPage() {
       });
     }
     if (!mapping) return null;
+    const headerKey = (f: LoadedFile) => f.grid.headers.map((h) => h.toLowerCase().replace(/[\s.*]+/g, "")).join("|");
+    const lead = files.find((f) => !f.parseError);
+    const leadKey = lead ? headerKey(lead) : null;
     return files.map((file) => {
       if (file.parseError) return { file, rows: [], errors: [{ rowIndex: -1, message: file.parseError }] };
       try {
-        const r = applyMapping(file.grid, mapping, { accountType: account.type });
-        return { file, rows: r.rows, errors: r.errors };
+        let m = mapping;
+        let ownPreset: string | undefined;
+        if (headerKey(file) !== leadKey) {
+          const p = matchBuiltinPreset(file.grid, { accountType: account.type });
+          if (p) {
+            m = toColumnMapping(p, file.grid, mapping.currency);
+            ownPreset = p.label;
+          }
+        }
+        const r = applyMapping(file.grid, m, { accountType: account.type });
+        return { file, rows: r.rows, errors: r.errors, ...(ownPreset ? { ownPreset } : {}) };
       } catch (e) {
         return { file, rows: [], errors: [{ rowIndex: -1, message: e instanceof Error ? e.message : String(e) }] };
       }
@@ -200,6 +224,26 @@ export function ImportPage() {
 
   const totalRows = applied?.reduce((n, f) => n + f.rows.length, 0) ?? 0;
   const presetNameMissing = !parser && savePreset && presetName.trim() === "";
+  /** Statement running-balance check across all files (bank/card statements carry a balance per row). */
+  const continuity = useMemo(() => {
+    if (!applied) return null;
+    let checked = 0;
+    const breaks: (BalanceBreak & { file: string })[] = [];
+    for (const f of applied) {
+      const c = balanceContinuity(f.rows);
+      checked += c.checked;
+      for (const b of c.breaks) breaks.push({ ...b, file: f.file.filename });
+    }
+    return checked === 0 ? null : { checked, breaks };
+  }, [applied]);
+  /** How the files hand over to each other: each statement must open where the previous one closed. */
+  const chain = useMemo(() => {
+    if (!applied || applied.length < 2) return null;
+    const c = statementChain(applied.map((f) => ({ name: f.file.filename, rows: f.rows })));
+    return c.links.length < 2 ? null : c;
+  }, [applied]);
+  /** A bespoke file can carry holdings or deposit terms without a single transaction (a deposit summary). */
+  const extrasToCommit = parser ? parsedFiles.some((p) => (p.result?.checkpoints.some((c) => c.kind === "holding") ?? false) || (p.result?.instrumentsSeen.some((s) => s.terms) ?? false)) : false;
   /** Cash currency the balance checkpoint is recorded in. */
   const currency = mapping?.currency ?? account?.currency ?? "INR";
 
@@ -342,7 +386,7 @@ export function ImportPage() {
       const next: LoadedFile[] = [];
       for (const f of files) {
         try {
-          const loaded = await loadGrid(f.bytes, f.filename, { headerRow, sheet: mapping.sheet, ...(f.password !== undefined ? { password: f.password } : {}) });
+          const loaded = await loadGrid(f.bytes, f.filename, { headerRow, sheet: mapping.sheet, pdf: { preferHeaders: headerSignatures(account?.type) }, ...(f.password !== undefined ? { password: f.password } : {}) });
           next.push({ ...f, grid: loaded.grid, kind: loaded.kind, warnings: loaded.warnings, parseError: undefined });
         } catch (e) {
           next.push({ ...f, parseError: e instanceof Error ? e.message : String(e) });
@@ -390,7 +434,11 @@ export function ImportPage() {
         opening = { ...earliest, alreadyOnLedger: prior.total > 0 };
         setRecordOpening(prior.total === 0 && !earliest.balance.isZero());
       }
-      setPartitioned({ files: parts, fresh: parts.flatMap((p) => p.fresh), duplicates: parts.flatMap((p) => p.duplicates), checkpoint: best, opening });
+      const fresh = parts.flatMap((p) => p.fresh);
+      let earliestFresh: string | null = null;
+      for (const h of fresh) if (earliestFresh === null || h.row.tradeDate < earliestFresh) earliestFresh = h.row.tradeDate;
+      const priorPlugs = earliestFresh ? await openingPlugsFrom(db, account.id, earliestFresh) : [];
+      setPartitioned({ files: parts, fresh, duplicates: parts.flatMap((p) => p.duplicates), checkpoint: best, opening, priorPlugs });
       setStep("preview");
     } catch (e) {
       setError(e);
@@ -413,6 +461,7 @@ export function ImportPage() {
       // Bespoke path: resolve every referenced instrument once (creating the unknown ones), then link rows and holdings to them.
       let instrumentIdFor: ((ref: InstrumentRef) => string | null) | undefined;
       let instrumentsCreated = 0;
+      let termsUpdated = 0;
       if (parser) {
         const refs = parsedFiles.flatMap((p) => p.result?.instrumentsSeen ?? []);
         const hints = new Map<string, { segment?: string; exchange?: string }>();
@@ -437,35 +486,25 @@ export function ImportPage() {
           if (isFixedIncomeKind(inst.kind)) await rebuildAccrualPrices(db, inst);
         }
         instrumentIdFor = instrumentIdLookup(resolved);
+        // A deposit the ledger already holds takes the bank's printed terms when they differ.
+        const byId = new Map([...resolved.values()].map((i) => [i.id, i]));
+        const touched = new Set<string>();
+        for (const ref of refs) {
+          if (!ref.terms) continue;
+          const id = instrumentIdFor(ref);
+          const inst = id ? byId.get(id) : undefined;
+          if (!inst || !before.has(inst.id) || touched.has(inst.id) || !isFixedIncomeKind(inst.kind)) continue;
+          touched.add(inst.id);
+          if (await applyPrintedTerms(db, inst, ref.terms)) termsUpdated += 1;
+        }
       }
       // the checkpoint rides with whichever file holds the latest closing balance
       const cpOwner = partitioned.files.find((p) => p.checkpoint && partitioned.checkpoint && p.checkpoint.date === partitioned.checkpoint.date);
       // Files with nothing new are not committed, so if the owner is all duplicates the checkpoint rides with the first file that is.
       const cpCarrier = cpOwner && cpOwner.fresh.length > 0 ? cpOwner : partitioned.files.find((p) => p.fresh.length > 0);
-      // The opening balance rides with the first committed file, hashed under its own source so a re-import skips it.
-      let openingRows: HashedRow[] = [];
-      if (recordOpening && partitioned.opening && !partitioned.opening.alreadyOnLedger) {
-        const o = partitioned.opening;
-        const row: CanonicalRow = {
-          tradeDate: o.date,
-          type: "OPENING_BALANCE",
-          amount: o.balance,
-          fees: ZERO,
-          taxes: ZERO,
-          currency,
-          narration: `Opening balance before statement starting ${o.firstRowDate}`,
-          rowIndex: -1,
-          raw: {},
-        };
-        const [hash] = await hashRows(`${parser?.id ?? SOURCE}:opening`, account.id, [row]);
-        if (hash && (await repo.existingHashes(db, [hash])).size === 0) openingRows = [{ row, hash }];
-      }
-      let first = true;
+      // The opening balance rides with the first committed file (commitImport hashes it under its own source so a re-import skips it).
+      let opening = recordOpening && partitioned.opening && !partitioned.opening.alreadyOnLedger ? partitioned.opening : null;
       for (const part of partitioned.files) {
-        if (part.fresh.length === 0) continue;
-        const sha = await sha256HexBytes(part.file.bytes);
-        const storedPath = `${dir}/${day}/${sha.slice(0, 12)}-${part.file.filename}`;
-        await writeBytes(storedPath, part.file.bytes);
         const parsed = parser ? parsedFiles.find((p) => p.path === part.file.path)?.result : undefined;
         const holdingCheckpoints = (parsed?.checkpoints ?? [])
           .filter((c) => c.kind === "holding")
@@ -476,7 +515,11 @@ export function ImportPage() {
             value: c.value ?? null,
             currency: c.currency,
           }));
-        first = false;
+        // A file with nothing new on the ledger still records the holdings or terms it reports, and leaves a batch to show for it.
+        if (part.fresh.length === 0 && holdingCheckpoints.length === 0 && (parsed?.instrumentsSeen.length ?? 0) === 0) continue;
+        const sha = await sha256HexBytes(part.file.bytes);
+        const storedPath = `${dir}/${day}/${sha.slice(0, 12)}-${part.file.filename}`;
+        await writeBytes(storedPath, part.file.bytes);
         results.push(
           await commitImport(db, {
             source: parser?.id ?? SOURCE,
@@ -488,19 +531,33 @@ export function ImportPage() {
             params: parser
               ? { parser: parser.id, files: partitioned.files.length }
               : { mapping: mapping as unknown as Record<string, unknown>, files: partitioned.files.length },
-            fresh: first ? [...openingRows, ...part.fresh] : part.fresh,
+            fresh: part.fresh,
+            opening,
             checkpoint: part === cpCarrier ? partitioned.checkpoint : null,
             holdingCheckpoints,
             instrumentIdFor,
           }),
         );
+        opening = null;
+        // printed month-end values re-anchor the deposits' accrual series
+        const anchored = new Set<string>();
+        for (const h of holdingCheckpoints) if (h.instrumentId && h.value && !anchored.has(h.instrumentId)) anchored.add(h.instrumentId);
+        for (const id of anchored) {
+          const inst = await repo.getInstrument(db, id);
+          if (inst && isFixedIncomeKind(inst.kind)) await rebuildAccrualPrices(db, inst);
+        }
       }
+      // instalments of deposits already added link themselves to them
+      if (account.type === "bank" && results.length > 0) await linkLateBookings(db);
       const r = {
         inserted: results.reduce((n, x) => n + x.inserted, 0),
         batches: results.length,
         checkpointed: results.some((x) => x.checkpointed),
         holdingCheckpoints: results.reduce((n, x) => n + x.holdingCheckpoints, 0),
         instrumentsCreated,
+        termsUpdated,
+        openingRecorded: results.some((x) => x.openingRecorded),
+        openingChanges: results.flatMap((x) => x.openingChanges),
       };
       if (!parser && mapping && savePreset && presetName.trim()) {
         await repo.saveImportPreset(db, {
@@ -648,7 +705,93 @@ export function ImportPage() {
                   Closing balance {fmtMoney(checkpoint.balance, currency)} on {fmtDate(checkpoint.date)} will be recorded as a checkpoint
                 </span>
               )}
+              {continuity && (
+                <Badge tone={continuity.breaks.length ? "red" : "green"}>
+                  Running balance {continuity.breaks.length ? `breaks at ${continuity.breaks.length} row${continuity.breaks.length === 1 ? "" : "s"}` : `consistent across ${continuity.checked} rows`}
+                </Badge>
+              )}
+              {chain && (
+                <Badge tone={chain.breaks.length ? "red" : "green"}>
+                  {chain.breaks.length
+                    ? `Statements do not chain at ${chain.breaks.length} handover${chain.breaks.length === 1 ? "" : "s"}`
+                    : `${chain.links.length} statements chain ${fmtDate(chain.links[0]!.from)} to ${fmtDate(chain.links[chain.links.length - 1]!.to)}`}
+                </Badge>
+              )}
             </div>
+            {applied?.some((f) => f.ownPreset) && (
+              <div className="mt-2 text-xs text-neutral-500">
+                Other layouts in this pick, mapped by their own preset:{" "}
+                {applied
+                  .filter((f) => f.ownPreset)
+                  .map((f) => `${f.file.filename} (${f.ownPreset})`)
+                  .join("; ")}
+              </div>
+            )}
+            {chain && chain.breaks.length > 0 && (
+              <div className="mt-2 rounded-md bg-red-50 p-2 text-xs dark:bg-red-950">
+                <div className="mb-1 text-red-800 dark:text-red-300">
+                  A statement opens with a different balance from the one before it closed with: a month is missing, a file belongs to another account, or rows were lost in one of them.
+                </div>
+                <ul className="space-y-0.5">
+                  {chain.breaks.slice(0, 12).map((b) => (
+                    <li key={`${b.before.name}|${b.after.name}`}>
+                      <span className="font-medium">{b.before.name}</span> closes at {fmtMoney(b.before.closing, currency)} on {fmtDate(b.before.to)}; <span className="font-medium">{b.after.name}</span> opens at {fmtMoney(b.after.opening, currency)} before {fmtDate(b.after.from)} (difference {fmtMoney(b.delta, currency)}{b.overlap ? ", dates overlap" : ""})
+                    </li>
+                  ))}
+                  {chain.breaks.length > 12 && <li className="text-neutral-500">… {chain.breaks.length - 12} more</li>}
+                </ul>
+              </div>
+            )}
+            {continuity && continuity.breaks.length > 0 && (
+              <div className="mt-2 rounded-md bg-red-50 p-2 text-xs dark:bg-red-950">
+                <div className="mb-1 text-red-800 dark:text-red-300">
+                  The statement's own running balance disagrees with the parsed rows here. Delta = statement minus parsed; a positive delta means credits are missing or debits are over-counted.
+                </div>
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>Row</Th>
+                      <Th>Date</Th>
+                      <Th>Narration</Th>
+                      <Th right>Statement</Th>
+                      <Th right>Parsed</Th>
+                      <Th right>Delta</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {continuity.breaks.slice(0, 12).map((b, i) => {
+                      // The parsed cells of this row and its neighbours, as the PDF/sheet layout bucketed them: shows what was folded or mis-filed.
+                      const grid = files.find((f) => f.filename === b.file)?.grid;
+                      const around = grid ? [b.rowIndex - 1, b.rowIndex, b.rowIndex + 1].filter((r) => r >= 0 && r < grid.rows.length) : [];
+                      return (
+                        <Fragment key={i}>
+                          <tr>
+                            <Td className="num">{files.length > 1 ? `${b.file} · ` : ""}{b.rowIndex + 1}</Td>
+                            <Td className="num whitespace-nowrap">{fmtDate(b.tradeDate)}</Td>
+                            <Td className="max-w-md truncate">{b.narration}</Td>
+                            <Td right>{fmtMoney(b.statement, currency)}</Td>
+                            <Td right>{fmtMoney(b.computed, currency)}</Td>
+                            <Td right className={b.delta.isNegative() ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}>{fmtMoney(b.delta, currency)}</Td>
+                          </tr>
+                          {grid && (
+                            <tr>
+                              <Td colSpan={6} className="mono whitespace-pre-wrap text-[11px] leading-4 text-neutral-500">
+                                {around.map((r) => `${r === b.rowIndex ? "▶" : " "} ${r + 1}: ${grid.rows[r]!.map((c) => (c === "" ? "·" : c)).join("  |  ")}`).join("\n")}
+                              </Td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {continuity.breaks.length > 12 && (
+                      <tr>
+                        <Td colSpan={6} className="text-center text-neutral-500">… {continuity.breaks.length - 12} more</Td>
+                      </tr>
+                    )}
+                  </tbody>
+                </Table>
+              </div>
+            )}
             {allErrors.length > 0 && (
               <ul className="mt-2 max-h-32 overflow-auto text-xs text-amber-800 dark:text-amber-300">
                 {allErrors.slice(0, 20).map((e, i) => (
@@ -673,7 +816,7 @@ export function ImportPage() {
               )}
               {parser && !detections.some((d) => d.parser.id === parser.id) && <span className="text-xs text-neutral-500">Parser chosen by hand.</span>}
             </div>
-            <Button variant="primary" disabled={busy || totalRows === 0 || presetNameMissing} onClick={toPreview}>
+            <Button variant="primary" disabled={busy || (totalRows === 0 && !extrasToCommit) || presetNameMissing} onClick={toPreview}>
               Preview import →
             </Button>
           </div>
@@ -721,8 +864,17 @@ export function ImportPage() {
               )}
             </Card>
           )}
+          {partitioned.priorPlugs.length > 0 && partitioned.fresh.length > 0 && (
+            <Card className="p-3 text-xs text-neutral-600">
+              These rows reach back before {partitioned.priorPlugs.length === 1 ? "an opening balance" : `${partitioned.priorPlugs.length} opening balances`} recorded from a later statement (
+              {partitioned.priorPlugs.map((p) => `${fmtMoney(p.impliedBalance, p.currency)} before ${fmtDate(p.firstRowDate ?? p.date)}`).join("; ")}). After the import each one is recomputed:
+              zero when the statements join up, otherwise the difference, labelled so.
+            </Card>
+          )}
           {partitioned.fresh.length === 0 ? (
-            <Card className="p-5 text-sm text-neutral-600">Nothing new in this file — every row is already in the ledger.</Card>
+            <Card className="p-5 text-sm text-neutral-600">
+              {extrasToCommit ? "No transactions in this pick, but it reports holdings or deposit terms; importing records those." : "Nothing new in this file — every row is already in the ledger."}
+            </Card>
           ) : (
             <CanonicalTable rows={partitioned.fresh} currency={currency} />
           )}
@@ -736,8 +888,8 @@ export function ImportPage() {
           )}
           <div className="flex justify-between">
             <Button onClick={() => setStep("map")}>← Back to mapping</Button>
-            <Button variant="primary" disabled={busy || partitioned.fresh.length === 0} onClick={commit}>
-              {busy ? "Importing…" : `Import ${partitioned.fresh.length} rows`}
+            <Button variant="primary" disabled={busy || (partitioned.fresh.length === 0 && !extrasToCommit)} onClick={commit}>
+              {busy ? "Importing…" : partitioned.fresh.length === 0 ? "Record holdings and terms" : `Import ${partitioned.fresh.length} rows`}
             </Button>
           </div>
         </div>
@@ -777,8 +929,21 @@ export function ImportPage() {
             Imported {result.inserted} transactions from {result.batches} file{result.batches === 1 ? "" : "s"}
             {result.checkpointed ? ", recorded a balance checkpoint" : ""}
             {result.holdingCheckpoints ? `, ${result.holdingCheckpoints} holding checkpoint${result.holdingCheckpoints === 1 ? "" : "s"}` : ""}
-            {result.instrumentsCreated ? `, created ${result.instrumentsCreated} new instrument${result.instrumentsCreated === 1 ? "" : "s"}` : ""}.
+            {result.instrumentsCreated ? `, created ${result.instrumentsCreated} new instrument${result.instrumentsCreated === 1 ? "" : "s"}` : ""}
+            {result.termsUpdated ? `, replaced the terms of ${result.termsUpdated} deposit${result.termsUpdated === 1 ? "" : "s"} with the bank's printed ones` : ""}
+            {result.openingRecorded ? ", recorded the opening balance the statement implies" : ""}.
           </div>
+          {result.openingChanges.length > 0 && (
+            <ul className="mt-2 space-y-1 text-xs text-neutral-600">
+              {result.openingChanges.map((c) => (
+                <li key={c.date}>
+                  {c.after.isZero()
+                    ? `Opening balance of ${fmtMoney(c.before, c.currency)} on ${fmtDate(c.date)} set to zero: the earlier rows reach exactly ${fmtMoney(c.impliedBalance, c.currency)}, so the statements join up.`
+                    : `Opening balance on ${fmtDate(c.date)} changed from ${fmtMoney(c.before, c.currency)} to ${fmtMoney(c.after, c.currency)}: the statement shows ${fmtMoney(c.impliedBalance, c.currency)} but the earlier rows reach ${fmtMoney(c.ledger, c.currency)}. Something between the two statements is still missing.`}
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="mt-1 text-xs text-neutral-500">The raw files are archived with the backup set.</div>
           <div className="mt-4 flex gap-2">
             <Button variant="primary" onClick={() => navigate("/transactions")}>

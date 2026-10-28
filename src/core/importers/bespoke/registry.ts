@@ -16,6 +16,8 @@ import { camsKfintechCas } from "../cas/camsKfintech";
 import { nsdlCdslCas } from "../cas/nsdlCdsl";
 import { indmoneyUsStocks } from "../indmoney/usStocks";
 import { equitylistGrants } from "../equitylist/grants";
+import { axisRelationship } from "../axis/relationship";
+import { hdfcFdSummary } from "../hdfc/fdSummary";
 import { FIXED_INCOME_PARSERS } from "../fixedincome";
 import { RETIREMENT_PARSERS } from "../retirement";
 
@@ -29,6 +31,8 @@ export const PARSERS: readonly BespokeParser[] = [
   nsdlCdslCas,
   indmoneyUsStocks,
   equitylistGrants,
+  axisRelationship,
+  hdfcFdSummary,
   ...FIXED_INCOME_PARSERS,
   ...RETIREMENT_PARSERS,
 ];

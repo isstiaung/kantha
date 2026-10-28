@@ -6,6 +6,7 @@ import { fmtDate, fmtMoney, fmtPct, fmtQty } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { FixedIncomeForm, type FixedIncomeFormOutput } from "./FixedIncomeForm";
 import { useCreateFixedIncome, useFixedIncomeHoldings, useUpdateFixedIncome, type FixedIncomeHolding } from "./hooks";
+import { DepositsFound } from "./DepositsFound";
 
 const STATUS_TONE: Record<FixedIncomeHolding["status"], "green" | "amber" | "neutral" | "blue"> = { active: "green", matured: "amber", upcoming: "blue", closed: "neutral" };
 const STATUS_LABEL: Record<FixedIncomeHolding["status"], string> = { active: "Active", matured: "Matured", upcoming: "Starts later", closed: "Closed" };
@@ -101,6 +102,7 @@ export function FixedIncomePage() {
         </div>
       )}
       {data.error && <div className="mb-3 text-xs text-red-600">{String((data.error as Error).message)}</div>}
+      <DepositsFound />
       {rows.length === 0 ? (
         <EmptyState
           title={holdings.length === 0 ? "No fixed-income holdings yet" : "Nothing live"}

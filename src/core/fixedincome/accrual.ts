@@ -107,6 +107,39 @@ export function fdValueOn(t: FixedIncomeTerms, date: IsoDate): Dec {
   return value;
 }
 
+/** Instalment dates of a recurring deposit: `months` monthly instalments from the start date. */
+export function rdInstalmentDates(t: FixedIncomeTerms): IsoDate[] {
+  return Array.from({ length: t.months ?? 0 }, (_, i) => addMonths(t.startDate, i));
+}
+
+/** Principal paid in by `date` (instalments due on or before it). */
+export function rdPaidPrincipal(t: FixedIncomeTerms, date: IsoDate): Dec {
+  const inst = t.instalment ?? ZERO;
+  return inst.times(rdInstalmentDates(t).filter((d) => d <= date).length);
+}
+
+/**
+ * Whole-deposit value of a recurring deposit: every instalment paid by `date` compounds quarterly
+ * from its own date (completed quarters, then simple interest for the stub), capped at maturity.
+ */
+export function rdValueOn(t: FixedIncomeTerms, date: IsoDate): Dec {
+  const inst = t.instalment ?? ZERO;
+  if (inst.isZero()) return ZERO;
+  const d = minDate(date, t.maturityDate);
+  const r = rateFraction(t.rate);
+  const perQuarter = ONE.plus(r.div(4));
+  let value = ZERO;
+  for (const di of rdInstalmentDates(t)) {
+    if (di > d) break;
+    const quarters = periodEnds(di, d, 3);
+    const lastEnd = quarters[quarters.length - 1] ?? di;
+    let v = inst.times(perQuarter.pow(quarters.length));
+    if (lastEnd < d) v = v.times(ONE.plus(r.times(yearFraction(lastEnd, d))));
+    value = value.plus(v);
+  }
+  return value;
+}
+
 /** Interest payout schedule of a non-cumulative FD: `amount` is the whole deposit's payout per period. */
 export function fdPayoutSchedule(t: FixedIncomeTerms): { date: IsoDate; amount: Dec }[] {
   const freq = payoutFrequency(t.payout);
@@ -165,6 +198,7 @@ export function bondValueOn(t: FixedIncomeTerms, date: IsoDate): Dec {
  * bond's face, plus any payout or coupon that falls on that same day.
  */
 export function maturityValue(t: FixedIncomeTerms): Dec {
+  if (t.kind === "rd") return rdValueOn(t, t.maturityDate);
   const principal = t.kind === "fd" ? fdValueOn(t, t.maturityDate) : (t.faceValue ?? t.principal);
   const sameDay = (t.kind === "fd" ? fdPayoutSchedule(t).map((p) => ({ date: p.date, amount: p.amount })) : couponSchedule(t).map((c) => ({ date: c.date, amount: c.amountPerUnit })))
     .filter((e) => e.date === t.maturityDate)
@@ -172,9 +206,25 @@ export function maturityValue(t: FixedIncomeTerms): Dec {
   return principal.plus(sameDay);
 }
 
-/** Per-unit value on a date under the unit model above. */
+/**
+ * Per-unit value on a date. FD "deposit" unit: the whole deposit's value. FD "rupee" unit and
+ * RDs: value per rupee of principal paid in so far (1 before anything is paid), so the engine's
+ * quantity (rupees booked) times this price is the deposit's value.
+ */
 export function unitValueOn(t: FixedIncomeTerms, date: IsoDate): Dec {
-  return t.kind === "fd" ? fdValueOn(t, date) : bondValueOn(t, date);
+  if (t.kind === "bond") return bondValueOn(t, date);
+  if (t.kind === "rd") {
+    const paid = rdPaidPrincipal(t, date);
+    return paid.isZero() ? ONE : rdValueOn(t, date).div(paid);
+  }
+  return t.unit === "rupee" ? fdValueOn(t, date).div(t.principal) : fdValueOn(t, date);
+}
+
+/** Whole-deposit value on a date, whatever the unit model. */
+export function depositValueOn(t: FixedIncomeTerms, date: IsoDate): Dec {
+  if (t.kind === "rd") return rdValueOn(t, date);
+  if (t.kind === "fd") return fdValueOn(t, date);
+  return bondValueOn(t, date);
 }
 
 export interface NextEvent {
@@ -187,6 +237,7 @@ export interface NextEvent {
 /** The next cash event strictly after `date`: a coupon/payout, else maturity; null once matured. */
 export function nextEventAfter(t: FixedIncomeTerms, date: IsoDate): NextEvent | null {
   if (date >= t.maturityDate) return null;
+  if (t.kind === "rd") return { date: t.maturityDate, kind: "maturity", amountPerUnit: maturityValue(t) };
   const upcoming =
     t.kind === "fd"
       ? fdPayoutSchedule(t).map((p) => ({ date: p.date, kind: "payout" as const, amountPerUnit: p.amount }))
@@ -208,12 +259,19 @@ export function accrualPriceSeries(instrument: Pick<Instrument, "id" | "kind" | 
   return accrualPriceSeriesFor(t, instrument.id, instrument.currency, from, to);
 }
 
+/** Decimal places a stored unit price keeps: paise for a whole deposit priced as one unit, eight for rupee units. */
+export function priceDecimals(t: FixedIncomeTerms): number {
+  return t.unit === "rupee" ? 8 : 2;
+}
+
 export function accrualPriceSeriesFor(t: FixedIncomeTerms, instrumentId: string, currency: string, from: IsoDate, to: IsoDate): Price[] {
   const start = maxDate(from, t.startDate);
   const end = minDate(to, t.maturityDate);
   const out: Price[] = [];
+  // a rupee unit is worth about ₹1, so two decimals would be a 1% grid: keep eight for those
+  const places = priceDecimals(t);
   for (let d = start; d <= end; d = addDays(d, 1)) {
-    out.push({ instrumentId, date: d, price: unitValueOn(t, d).toDecimalPlaces(2), currency, source: "accrual" });
+    out.push({ instrumentId, date: d, price: unitValueOn(t, d).toDecimalPlaces(places), currency, source: "accrual" });
   }
   return out;
 }

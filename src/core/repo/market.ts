@@ -36,6 +36,11 @@ export async function upsertPrices(db: Db, rows: Price[]): Promise<void> {
   }
 }
 
+/** Every price of one source for an instrument (an accrual series about to be rebuilt). */
+export async function deletePricesBySource(db: Db, instrumentId: string, source: string): Promise<void> {
+  await db.delete(prices).where(and(eq(prices.instrumentId, instrumentId), eq(prices.source, source)));
+}
+
 export async function deletePrice(db: Db, instrumentId: string, date: IsoDate): Promise<void> {
   await db.delete(prices).where(and(eq(prices.instrumentId, instrumentId), eq(prices.date, date)));
 }

@@ -10,7 +10,7 @@ import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
-import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
+import { isInflowLeg, isOutflowLeg, institutionTokens } from "@/core/transfers/match";
 import { loadEngineInput } from "./load";
 
 export { loadEngineInput } from "./load";
@@ -176,6 +176,10 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
   const statement = cp.value ?? ZERO;
   let engine: Dec | null = null;
   let note: string | undefined;
+  // A deposit the bank's summary reports but the ledger has not booked yet: a to-do, not a discrepancy.
+  if (!pos && instrument && (instrument.kind === "fd" || instrument.kind === "bond" || instrument.kind === "sdi")) {
+    return { ...base, measure: "value", statement, engine: ZERO, diff: statement.neg(), tolerance: CASH_TOLERANCE, status: "warn", note: "not booked yet: add it from Fixed income → Deposits found in bank statements" };
+  }
   if (!pos || pos.quantity.isZero()) engine = ZERO;
   else {
     const [v] = valuePositions([pos], cp.date, e.ctx);
@@ -361,7 +365,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
   }
   for (const inst of input.instruments) {
     const held = heldInstruments.has(inst.id);
-    if (inst.manualValued) {
+    if (inst.manualValued && inst.priceSource !== "accrual") {
       if (!held) continue;
       const missing = (heldIn.get(inst.id) ?? []).filter((acc) => ctx.valuations.latest(acc, inst.id, date, staleDays) === null && ctx.valuations.latest(acc, null, date, staleDays) === null);
       if (missing.length > 0) {
@@ -373,6 +377,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       const p = ctx.prices.latest(inst.id, date, staleDays);
       if (p === null) {
         issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "error", title: `${inst.name} has no price at all`, detail: "It is held but cannot be valued.", route: "/market", instrumentId: inst.id });
+      } else if (p.stale && inst.priceSource === "accrual") {
+        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: still held, but its accrual stopped on ${p.date}`, detail: "Past the maturity date it was booked with and no closure in the statement: renewed, or the terms are wrong? Edit the terms, or import the bank's deposit summary.", route: "/instruments", instrumentId: inst.id });
       } else if (p.stale) {
         const age = daysBetween(p.date, date);
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: last price is ${age} days old`, detail: `Latest price ${p.date} (${p.price.toFixed()} ${p.currency}).`, route: "/market", instrumentId: inst.id });
@@ -400,6 +406,20 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       inr = rate === null ? null : t.amount.times(rate);
     }
     if (inr === null || inr.lt(largeInr)) continue;
+    // Only a leg that names one of the user's other accounts looks like a transfer between them;
+    // salary, vendor and family payments are large too, and are not the transfer page's business.
+    // Bank names inside the counterparty's details are theirs, not ours: a UPI handle ("cred.club@axisb"),
+    // an IFSC code ("HDFC0000001"), an IMPS bank code with a masked account ("/HDFC/XXXXXX0001").
+    // A UPI merchant payment (P2M) is never a transfer between own accounts. Tokens match whole words.
+    const text = (t.narration ?? "")
+      .toLowerCase()
+      .replace(/\S+@\S+/g, " ")
+      .replace(/\b[a-z]{4}0[a-z0-9]{6}\b/g, " ")
+      .replace(/\/[a-z]{2,6}\/x{4,}\d*/g, " ");
+    if (/\bupi\/p2m\b|\bp2m\b/.test(text)) continue;
+    const wordRe = (tok: string) => new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    const namesOwnAccount = input.accounts.some((o) => o.id !== t.accountId && institutionTokens(o.institution).some((tok) => wordRe(tok).test(text)));
+    if (!namesOwnAccount) continue;
     const a = accountById.get(t.accountId);
     issues.push({
       id: `unmatched_transfer:${t.id}`,

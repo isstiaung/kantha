@@ -14,7 +14,7 @@ export {
   ensureImportsDir,
   ensureBackupsDir,
 } from "./paths";
-export { readBytes, writeBytes, listDirRecursive } from "./fs";
+export { readBytes, writeBytes, listDirRecursive, clearDir } from "./fs";
 export { pickFiles, pickSavePath } from "./dialog";
 export type { PickFilesOptions, PickSavePathOptions } from "./dialog";
 export { createBackup, restoreBackup } from "./backup";

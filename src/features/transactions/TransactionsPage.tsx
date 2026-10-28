@@ -3,7 +3,7 @@ import type { Transaction } from "@/core/db/schema";
 import * as repo from "@/core/repo";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, Input, PageHeader, Select, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { TransactionForm } from "./TransactionForm";
 
@@ -15,7 +15,12 @@ export function TransactionsPage() {
   const instruments = useInstruments();
   const [filter, setFilter] = useState<repo.TransactionFilter>({});
   const [offset, setOffset] = useState(0);
-  const txns = useTransactions(filter, { limit: PAGE, offset });
+  const [sort, setSort] = useState<SortState<repo.TransactionSortKey>>({ by: "tradeDate", dir: "desc" });
+  const txns = useTransactions(filter, { limit: PAGE, offset, sort });
+  const changeSort = (s: SortState<repo.TransactionSortKey>) => {
+    setOffset(0);
+    setSort(s);
+  };
   const [editing, setEditing] = useState<Transaction | "new" | null>(null);
 
   const create = useDbMutation((db, input: repo.TransactionInput) => repo.createTransaction(db, input));
@@ -81,13 +86,21 @@ export function TransactionsPage() {
           <Table>
             <thead>
               <tr>
-                <Th>Date</Th>
-                <Th>Account</Th>
-                <Th>Type</Th>
+                <SortTh col="tradeDate" sort={sort} onSort={changeSort} defaultDir="desc">
+                  Date
+                </SortTh>
+                <SortTh col="accountId" sort={sort} onSort={changeSort}>
+                  Account
+                </SortTh>
+                <SortTh col="type" sort={sort} onSort={changeSort}>
+                  Type
+                </SortTh>
                 <Th className="w-full">Instrument / narration</Th>
                 <Th right className="hidden lg:table-cell">Qty</Th>
                 <Th right className="hidden lg:table-cell">Price</Th>
-                <Th right>Amount</Th>
+                <SortTh col="amount" sort={sort} onSort={changeSort} right defaultDir="desc">
+                  Amount
+                </SortTh>
                 <Th />
               </tr>
             </thead>
@@ -154,11 +167,17 @@ export function TransactionsPage() {
               {offset + 1}–{Math.min(offset + PAGE, total)} of {total.toLocaleString("en-IN")}
             </span>
             <div className="flex gap-1">
+              <Button size="sm" disabled={offset === 0} onClick={() => setOffset(0)} aria-label="First page">
+                ⇤
+              </Button>
               <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
                 ← Prev
               </Button>
               <Button size="sm" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>
                 Next →
+              </Button>
+              <Button size="sm" disabled={offset + PAGE >= total} onClick={() => setOffset(Math.floor((total - 1) / PAGE) * PAGE)} aria-label="Last page">
+                ⇥
               </Button>
             </div>
           </div>

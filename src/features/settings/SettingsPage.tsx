@@ -3,15 +3,21 @@ import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppSettings, useDbMutation, useImportBatches } from "@/app/queries";
 import * as repo from "@/core/repo";
+import { deleteImport } from "@/core/importers/commit";
 import { createBackup, restoreBackup } from "@/platform/backup";
 import { isTauri } from "@/platform/env";
+import { clearDir, importsDir } from "@/platform";
 import { useDb } from "@/app/DbProvider";
-import { Button, Card, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Button, Card, Dialog, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { ExportPanel } from "@/features/export/ExportPanel";
 
 export function SettingsPage() {
   const settings = useAppSettings();
   const batches = useImportBatches();
+  // Removing an import undoes everything commitImport wrote for that batch (links first, then checkpoints,
+  // rows, batch; opening balances re-derived), so the file can be imported again after a parser fix.
+  const deleteBatch = useDbMutation(async (db, id: string) => deleteImport(db, id));
+  const [deleting, setDeleting] = useState<{ id: string; filename: string; rowCount: number } | null>(null);
   const { db } = useDb();
   const showDev = import.meta.env.DEV || !isTauri();
   const qc = useQueryClient();
@@ -35,6 +41,51 @@ export function SettingsPage() {
       if (r === null || r === false) setMsg(`${label} cancelled`);
       else setMsg(typeof r === "string" ? `${label}: ${r}` : `${label} done`);
       if (label === "Restore") await qc.invalidateQueries();
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // The app's own dialog, not the browser's prompt box (the desktop WebView answers prompt() with nothing).
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetBackup, setResetBackup] = useState<string | null>(null);
+  const [resetSkipBackup, setResetSkipBackup] = useState(false);
+  const [resetTyped, setResetTyped] = useState("");
+  const resetReady = (resetBackup !== null || resetSkipBackup) && resetTyped.trim() === "DELETE";
+  function openReset() {
+    setResetBackup(null);
+    setResetSkipBackup(false);
+    setResetTyped("");
+    setErr(null);
+    setMsg(null);
+    setResetOpen(true);
+  }
+  async function resetBackupNow() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const path = await createBackup();
+      setResetBackup(path);
+      if (path === null) setMsg("Backup cancelled; nothing deleted");
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function resetNow() {
+    if (!resetReady) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await repo.resetAllData(db);
+      // the archived statement copies belong to the imports that no longer exist
+      const archived = await clearDir(await importsDir());
+      await qc.invalidateQueries();
+      setResetOpen(false);
+      setMsg(`Start over: the database is empty and ${archived} archived statement folder${archived === 1 ? "" : "s"} removed${resetBackup ? `; backup at ${resetBackup}` : ""}. Create your accounts and import the statements again.`);
     } catch (e) {
       setErr(e);
     } finally {
@@ -110,6 +161,69 @@ export function SettingsPage() {
         <ExportPanel />
       </div>
 
+      <Card className="mt-4 p-4">
+        <h2 className="mb-1 text-sm font-semibold">Start over</h2>
+        <p className="mb-3 text-xs text-neutral-500">
+          Empties every account, transaction, holding, price, checkpoint and setting so the whole history can be rebuilt from your statement files. A backup is saved first; if you cancel the backup, nothing is deleted.
+        </p>
+        <Button variant="danger" disabled={busy} onClick={openReset}>
+          Delete all data…
+        </Button>
+      </Card>
+
+      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title="Delete this import" width="max-w-md">
+        {deleting && (
+          <div className="flex flex-col gap-3 text-sm">
+            <p>
+              <span className="font-medium">{deleting.filename}</span>: its {deleting.rowCount} transaction{deleting.rowCount === 1 ? "" : "s"}, checkpoints and any transfer links on those rows are removed, and opening balances of the remaining statements are recomputed. The file can be imported again afterwards.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setDeleting(null)} disabled={deleteBatch.isPending}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deleteBatch.isPending}
+                onClick={() => {
+                  const id = deleting.id;
+                  setDeleting(null);
+                  deleteBatch.mutate(id);
+                }}
+              >
+                Delete import
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
+
+      <Dialog open={resetOpen} onClose={() => setResetOpen(false)} title="Start over" width="max-w-md">
+        <div className="flex flex-col gap-3 text-sm">
+          <p>Every account, transaction, holding, price, checkpoint, preset and setting will be deleted. The schema stays, so you can create accounts and import statements again straight away.</p>
+          <div className="flex items-center gap-2">
+            <Button disabled={busy || resetBackup !== null} onClick={() => void resetBackupNow()}>
+              {resetBackup ? "Backup saved" : "1. Save a backup…"}
+            </Button>
+            {resetBackup && <span className="truncate text-xs text-neutral-500">{resetBackup}</span>}
+          </div>
+          <label className="flex items-center gap-2 text-xs text-neutral-500">
+            <input type="checkbox" checked={resetSkipBackup} onChange={(e) => setResetSkipBackup(e.target.checked)} disabled={resetBackup !== null} />I do not need a backup
+          </label>
+          <Field label="2. Type DELETE to confirm">
+            <Input value={resetTyped} onChange={(e) => setResetTyped(e.target.value)} autoComplete="off" />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" onClick={() => setResetOpen(false)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button type="button" variant="danger" disabled={busy || !resetReady} onClick={() => void resetNow()}>
+              Delete everything
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
       {showDev && (
         <Card className="mt-4 p-4">
           <h2 className="mb-1 text-sm font-semibold">Developer</h2>
@@ -141,6 +255,9 @@ export function SettingsPage() {
               <Th>Source</Th>
               <Th>File</Th>
               <Th right>Rows</Th>
+              <Th right>
+                <span className="sr-only">Actions</span>
+              </Th>
             </tr>
           </thead>
           <tbody>
@@ -150,6 +267,17 @@ export function SettingsPage() {
                 <Td>{b.source}</Td>
                 <Td className="text-xs">{b.filename}</Td>
                 <Td right>{b.rowCount}</Td>
+                <Td right>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Delete import ${b.filename}`}
+                    disabled={deleteBatch.isPending}
+                    onClick={() => setDeleting({ id: b.id, filename: b.filename, rowCount: b.rowCount })}
+                  >
+                    Delete
+                  </Button>
+                </Td>
               </tr>
             ))}
           </tbody>

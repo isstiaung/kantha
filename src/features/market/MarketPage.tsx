@@ -3,7 +3,7 @@ import { useAppSettings, useInstruments } from "@/app/queries";
 import type { Instrument, Price } from "@/core/db/schema";
 import { sourceIdsFor } from "@/core/market";
 import { daysBetween, today } from "@/core/model/dates";
-import { Badge, Button, Card, EmptyState, ErrorText, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, ErrorText, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { useLatestFx, useLatestPrices, useMarketSettings, useRefreshMarket } from "./hooks";
@@ -40,10 +40,25 @@ export function MarketPage() {
   const asOf = today();
   const staleDays = settings.data?.staleDays ?? 7;
   const priceById = useMemo(() => new Map((prices.data ?? []).map((p) => [p.instrumentId, p])), [prices.data]);
-  const rows = useMemo(
-    () => (instruments.data ?? []).map((instr) => ({ instr, price: priceById.get(instr.id), sources: instr.manualValued ? [] : sourceIdsFor(instr) })),
-    [instruments.data, priceById],
-  );
+  type Col = "name" | "kind" | "source" | "price" | "date";
+  const [sort, setSort] = useState<SortState<Col>>({ by: "name", dir: "asc" });
+  const rows = useMemo(() => {
+    const all = (instruments.data ?? []).map((instr) => ({ instr, price: priceById.get(instr.id), sources: instr.manualValued ? [] : sourceIdsFor(instr) }));
+    return sortRows(all, sort, (r, by) => {
+      switch (by) {
+        case "name":
+          return r.instr.name;
+        case "kind":
+          return r.instr.kind;
+        case "source":
+          return r.price?.source ?? r.sources[0] ?? null;
+        case "price":
+          return r.price?.price ?? null;
+        case "date":
+          return r.price?.date ?? null;
+      }
+    });
+  }, [instruments.data, priceById, sort]);
   const refreshable = rows.filter((r) => r.sources.length > 0).length;
   const report = refresh.report;
 
@@ -122,11 +137,11 @@ export function MarketPage() {
         <Table>
           <thead>
             <tr>
-              <Th>Instrument</Th>
-              <Th>Kind</Th>
-              <Th>Source</Th>
-              <Th right>Last price</Th>
-              <Th>Date</Th>
+              <SortTh col="name" sort={sort} onSort={setSort}>Instrument</SortTh>
+              <SortTh col="kind" sort={sort} onSort={setSort}>Kind</SortTh>
+              <SortTh col="source" sort={sort} onSort={setSort}>Source</SortTh>
+              <SortTh col="price" sort={sort} onSort={setSort} right defaultDir="desc">Last price</SortTh>
+              <SortTh col="date" sort={sort} onSort={setSort} defaultDir="desc">Date</SortTh>
               <Th>Status</Th>
               <Th />
             </tr>

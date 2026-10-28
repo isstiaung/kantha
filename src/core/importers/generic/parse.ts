@@ -20,7 +20,7 @@ export const DATE_FORMATS = [
 ] as const;
 export type DateFormat = (typeof DATE_FORMATS)[number];
 
-/** Concrete formats tried by `auto`, most specific first. Slash/dash numeric dates default to DD/MM. */
+/** Concrete formats tried by `auto`, most specific first. Slash/dash numeric dates default to DD/MM. A bare five-digit integer may be an Excel serial; "50000.00" is a figure. */
 const AUTO_ORDER: readonly Exclude<DateFormat, "auto">[] = [
   "YYYY-MM-DD",
   "DD-MMM-YYYY",
@@ -144,7 +144,7 @@ function parseConcrete(s: string, format: Exclude<DateFormat, "auto">): IsoDate 
  * Parse a date cell. Trailing times are ignored; real calendar dates only.
  * `auto` tries unambiguous formats first and falls back to DD/MM (Indian default)
  * for numeric slash/dash dates, then MM/DD only if DD/MM is not a valid date.
- * Bare integers are accepted as Excel serials in `auto` only within 1950–2100.
+ * Bare five-digit integers are accepted as Excel serials in `auto` only within 1950–2100; a figure with decimals never is.
  */
 export function parseDate(s: string, format: DateFormat): IsoDate | null {
   const t = stripTime(s.trim());
@@ -152,7 +152,8 @@ export function parseDate(s: string, format: DateFormat): IsoDate | null {
   if (format !== "auto") return parseConcrete(t, format);
   for (const f of AUTO_ORDER) {
     if (f === "excel-serial") {
-      if (!/^\d{5}(\.\d+)?$/.test(t)) continue;
+      // a figure with decimals ("50000.00") is an amount, never a serial
+      if (!/^\d{5}$/.test(t)) continue;
       const n = Number(t);
       if (n < 18264 || n > 73415) continue; // 1950-01-01 .. 2100-12-31
     }

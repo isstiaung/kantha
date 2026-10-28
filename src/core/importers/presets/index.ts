@@ -5,6 +5,7 @@ export {
   BANK_SKIP_ROW,
   CARD_SKIP_ROW,
   findBuiltinPreset,
+  headerSignatures,
   matchBuiltinPreset,
   normaliseHeader,
   toColumnMapping,

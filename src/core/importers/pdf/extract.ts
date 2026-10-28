@@ -49,7 +49,31 @@ function isPasswordException(e: unknown): e is { name: string; code: number } {
  * order pdf.js emits them (content-stream order, not reading order); callers
  * group them into lines by `y`.
  */
-export async function extractPdfPages(bytes: Uint8Array, opts: ExtractPdfOptions = {}): Promise<PdfPage[]> {
+/**
+ * One parse per file: the import loads the grid, every bespoke parser's `detect` looks at the
+ * text, and the chosen parser parses again, all from the same bytes. Keyed by the buffer object
+ * and the password; a wrong password is not remembered.
+ */
+const extracted = new WeakMap<Uint8Array, Map<string, Promise<PdfPage[]>>>();
+
+export function extractPdfPages(bytes: Uint8Array, opts: ExtractPdfOptions = {}): Promise<PdfPage[]> {
+  const key = opts.password ?? "";
+  let byPassword = extracted.get(bytes);
+  if (!byPassword) {
+    byPassword = new Map();
+    extracted.set(bytes, byPassword);
+  }
+  const hit = byPassword.get(key);
+  if (hit) return hit;
+  const p = extractPdfPagesUncached(bytes, opts).catch((e: unknown) => {
+    byPassword!.delete(key);
+    throw e;
+  });
+  byPassword.set(key, p);
+  return p;
+}
+
+async function extractPdfPagesUncached(bytes: Uint8Array, opts: ExtractPdfOptions = {}): Promise<PdfPage[]> {
   let pdf;
   try {
     // pdf.js takes ownership of the buffer it is handed; copy so callers can reuse `bytes` (e.g. to archive the file).

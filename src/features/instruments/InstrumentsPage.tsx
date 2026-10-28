@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { Instrument } from "@/core/db/schema";
 import * as repo from "@/core/repo";
 import { useDbMutation, useInstruments } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, Input, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
 import { InstrumentForm } from "./InstrumentForm";
 
@@ -15,12 +15,14 @@ export function InstrumentsPage() {
   const update = useDbMutation((db, a: { id: string; patch: Partial<repo.InstrumentInput> }) => repo.updateInstrument(db, a.id, a.patch));
   const remove = useDbMutation((db, id: string) => repo.deleteInstrument(db, id));
 
+  type Col = "name" | "kind" | "symbol" | "isin" | "assetClass" | "geography" | "currency" | "pricing";
+  const [sort, setSort] = useState<SortState<Col>>({ by: "name", dir: "asc" });
   const rows = useMemo(() => {
     const all = instruments.data ?? [];
     const s = q.trim().toLowerCase();
-    if (!s) return all;
-    return all.filter((i) => [i.name, i.symbol, i.isin, i.kind, i.subClass].some((v) => v?.toLowerCase().includes(s)));
-  }, [instruments.data, q]);
+    const filtered = s ? all.filter((i) => [i.name, i.symbol, i.isin, i.kind, i.subClass].some((v) => v?.toLowerCase().includes(s))) : all;
+    return sortRows(filtered, sort, (i, by) => (by === "pricing" ? (i.manualValued ? "manual" : (i.priceSource ?? "auto")) : i[by]));
+  }, [instruments.data, q, sort]);
 
   return (
     <>
@@ -43,14 +45,14 @@ export function InstrumentsPage() {
         <Table>
           <thead>
             <tr>
-              <Th>Name</Th>
-              <Th>Kind</Th>
-              <Th>Symbol</Th>
-              <Th>ISIN</Th>
-              <Th>Class</Th>
-              <Th>Geo</Th>
-              <Th>Ccy</Th>
-              <Th>Pricing</Th>
+              <SortTh col="name" sort={sort} onSort={setSort}>Name</SortTh>
+              <SortTh col="kind" sort={sort} onSort={setSort}>Kind</SortTh>
+              <SortTh col="symbol" sort={sort} onSort={setSort}>Symbol</SortTh>
+              <SortTh col="isin" sort={sort} onSort={setSort}>ISIN</SortTh>
+              <SortTh col="assetClass" sort={sort} onSort={setSort}>Class</SortTh>
+              <SortTh col="geography" sort={sort} onSort={setSort}>Geo</SortTh>
+              <SortTh col="currency" sort={sort} onSort={setSort}>Ccy</SortTh>
+              <SortTh col="pricing" sort={sort} onSort={setSort}>Pricing</SortTh>
               <Th />
             </tr>
           </thead>

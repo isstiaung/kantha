@@ -101,8 +101,10 @@ function resolveAmount(cells: readonly string[], m: AmountMapping, cols: Record<
       if (d !== null && c !== null && !d.isZero() && !c.isZero()) {
         return { ok: false, error: `Both debit (${d.toFixed()}) and credit (${c.toFixed()}) present` };
       }
-      if (d !== null && !d.isZero()) return { ok: true, magnitude: d.abs(), direction: "debit" };
-      if (c !== null && !c.isZero()) return { ok: true, magnitude: c.abs(), direction: "credit" };
+      // A negative figure flips the column's meaning: HDFC prints a reversed card charge or failed ATM
+      // withdrawal as "-1.00" under Withdrawal, i.e. money coming back (and a negative deposit is a debit).
+      if (d !== null && !d.isZero()) return { ok: true, magnitude: d.abs(), direction: d.isNegative() ? "credit" : "debit" };
+      if (c !== null && !c.isZero()) return { ok: true, magnitude: c.abs(), direction: c.isNegative() ? "debit" : "credit" };
       return { ok: true, magnitude: ZERO, direction: d !== null && c === null ? "debit" : "credit" };
     }
     case "signed": {

@@ -194,7 +194,9 @@ const FALLBACK_ACCOUNT_TYPE: AccountType = "bank";
 function classify(pos: Position, ctx: ValuationContext): Classification {
   const account = ctx.accounts.get(pos.accountId);
   const accountType = account?.type ?? FALLBACK_ACCOUNT_TYPE;
-  const isPortfolio = PORTFOLIO_ACCOUNT_TYPES.has(accountType);
+  // Cash follows its account (bank cash and card balances are net-worth-only); a holding is an
+  // investment wherever it sits, including an FD reconstructed inside a bank account.
+  const isPortfolio = PORTFOLIO_ACCOUNT_TYPES.has(accountType) || pos.instrumentId !== null;
   if (pos.instrumentId === null) {
     const liability = LIABILITY_ACCOUNT_TYPES.has(accountType);
     return {

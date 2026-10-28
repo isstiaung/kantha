@@ -4,6 +4,7 @@
 import { useMemo } from "react";
 import type { Account, Instrument } from "@/core/db/schema";
 import { defaultsForParser, type BespokeParser, type Detection, type InstrumentRef, type ParseResult } from "@/core/importers";
+import type { InstrumentSeen } from "@/core/importers/bespoke/types";
 import { KIND_LABELS } from "@/ui/labels";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { Badge, Card, Table, Td, Th } from "@/ui/primitives";
@@ -71,7 +72,16 @@ export function BespokeReview({
           continue;
         }
         const existing = matchExisting(ref, instruments);
-        const kind = existing ? existing.kind : defaultsForParser(parser.id, ref.isin ? { isin: ref.isin } : {}).kind;
+        // what the parser said it met (kind, currency, fixed-income terms) shapes the preview exactly as it shapes the import
+        const seen = ref as InstrumentSeen;
+        const kind = existing
+          ? existing.kind
+          : defaultsForParser(parser.id, {
+              ...(ref.isin ? { isin: ref.isin } : {}),
+              ...(seen.kind ? { kind: seen.kind } : {}),
+              ...(seen.currency ? { currency: seen.currency } : {}),
+              ...(seen.terms ? { terms: seen.terms } : {}),
+            }).kind;
         map.set(key, { ref, existing, kind, rows: counts.get(key) ?? 0 });
       }
     }

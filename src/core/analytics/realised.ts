@@ -16,7 +16,7 @@
 import type { Transaction } from "@/core/db/schema";
 import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
-import { PORTFOLIO_ACCOUNT_TYPES, type AssetClass } from "@/core/model/enums";
+import type { AssetClass } from "@/core/model/enums";
 import { defaultAssetClassForAccount, type ValuationContext } from "@/core/engine/valuation";
 import type { AnalyticsContext } from "./context";
 import { addMonths, fyLabel, indianFy } from "./periods";
@@ -241,7 +241,8 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
   }
 
   const filtered = sales.filter((s) => {
-    if (portfolioOnly && !PORTFOLIO_ACCOUNT_TYPES.has(ctx.accounts.get(s.accountId)?.type ?? "bank")) return false;
+    // every sale is of an instrument, and holdings are investments wherever held; the flag is kept for callers
+    if (portfolioOnly && s.instrumentId === "") return false;
     if (opts.accountId && s.accountId !== opts.accountId) return false;
     if (opts.instrumentId && s.instrumentId !== opts.instrumentId) return false;
     if (opts.from && s.date < opts.from) return false;

@@ -4,7 +4,7 @@ import type { ValuedPosition } from "@/core/engine/valuation";
 import { D, type Dec } from "@/core/model/decimal";
 import { addDays, eachDay, eachMonthEnd, today, type IsoDate } from "@/core/model/dates";
 import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/app/queries";
-import { Badge, Button, Card, EmptyState, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty, titleCase } from "@/ui/format";
 import { NetWorthChart } from "./NetWorthChart";
 import { ASSET_CLASS_COLORS } from "./palette";
@@ -207,17 +207,34 @@ function HoldingsTable({
   accountName: Map<string, string>;
   instrumentName: (id: string) => string;
 }) {
-  const rows = [...valued].sort((a, b) => (b.valueInr ?? D(0)).comparedTo(a.valueInr ?? D(0)));
+  type Col = "account" | "holding" | "qty" | "price" | "value" | "valueInr";
+  const [sort, setSort] = useState<SortState<Col>>({ by: "valueInr", dir: "desc" });
+  const rows = sortRows(valued, sort, (v, by) => {
+    switch (by) {
+      case "account":
+        return accountName.get(v.position.accountId) ?? v.position.accountId;
+      case "holding":
+        return v.position.instrumentId ? instrumentName(v.position.instrumentId) : `Cash ${v.position.currency}`;
+      case "qty":
+        return v.position.quantity;
+      case "price":
+        return v.priceNative ?? null;
+      case "value":
+        return v.valueNative ?? null;
+      case "valueInr":
+        return v.valueInr ?? D(0);
+    }
+  });
   return (
     <Table>
       <thead>
         <tr>
-          <Th>Account</Th>
-          <Th className="w-full">Holding</Th>
-          <Th right>Qty</Th>
-          <Th right>Price</Th>
-          <Th right>Value</Th>
-          <Th right>Value (INR)</Th>
+          <SortTh col="account" sort={sort} onSort={setSort}>Account</SortTh>
+          <SortTh col="holding" sort={sort} onSort={setSort} className="w-full">Holding</SortTh>
+          <SortTh col="qty" sort={sort} onSort={setSort} right defaultDir="desc">Qty</SortTh>
+          <SortTh col="price" sort={sort} onSort={setSort} right defaultDir="desc">Price</SortTh>
+          <SortTh col="value" sort={sort} onSort={setSort} right defaultDir="desc">Value</SortTh>
+          <SortTh col="valueInr" sort={sort} onSort={setSort} right defaultDir="desc">Value (INR)</SortTh>
           <Th />
         </tr>
       </thead>

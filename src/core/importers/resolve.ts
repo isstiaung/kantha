@@ -19,6 +19,7 @@ import * as repo from "@/core/repo";
 import { refKey } from "./bespoke/helpers";
 import type { InstrumentRef } from "./toTransactions";
 import type { InstrumentSeen } from "./bespoke/types";
+import { referenceMatches } from "@/core/fixedincome/terms";
 
 export interface ResolveDefaults {
   kind: InstrumentKind;
@@ -73,7 +74,26 @@ export function kindFromIsin(isin: string, ctx: { traded: boolean }): Instrument
   return undefined;
 }
 
+/** Fixed income, whoever read it: a deposit summary in a bank statement is an FD as much as a Stable Money export is. */
+function fixedIncomeDefaults(hint: ResolveHint): ResolveDefaults {
+  const kind: InstrumentKind = hint.kind === "bond" || hint.kind === "sdi" ? hint.kind : "fd";
+  const rd = hint.terms?.kind === "rd";
+  return {
+    kind,
+    currency: hint.currency ?? "INR",
+    assetClass: "debt",
+    geography: "india",
+    liquidity: kind === "fd" ? "locked" : "illiquid",
+    subClass: kind === "fd" ? (rd ? "RD" : "FD") : "Bonds",
+    manualValued: true,
+    priceSource: "accrual",
+    ...(hint.terms ? { identifiers: hint.terms } : {}),
+  };
+}
+
 export function defaultsForParser(parserId: string, hint: ResolveHint = {}): ResolveDefaults {
+  // What the parser says it met beats its family's usual kind.
+  if (hint.kind === "fd" || hint.kind === "bond" || hint.kind === "sdi" || parserId === "fixed_income_holdings") return fixedIncomeDefaults(hint);
   switch (parserId) {
     case "zerodha_tradebook":
     case "nsdl_cdsl_cas": {
@@ -99,20 +119,6 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
     case "equitylist_grants": {
       const currency = (hint.currency ?? "USD").toUpperCase();
       return { kind: "option_grant", currency, assetClass: "equity", geography: currency === "INR" ? "india" : "us" };
-    }
-    case "fixed_income_holdings": {
-      const kind: InstrumentKind = hint.kind === "bond" || hint.kind === "sdi" ? hint.kind : "fd";
-      return {
-        kind,
-        currency: "INR",
-        assetClass: "debt",
-        geography: "india",
-        liquidity: kind === "fd" ? "locked" : "illiquid",
-        subClass: kind === "fd" ? "FD" : "Bonds",
-        manualValued: true,
-        priceSource: "accrual",
-        ...(hint.terms ? { identifiers: hint.terms } : {}),
-      };
     }
     case "nps_protean_statement": {
       const scheme = hint.symbol?.match(/^NPS-[A-Z]+-([A-Z]+)-T[12]$/)?.[1];
@@ -174,6 +180,12 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
 
   if (isin) {
     const hit = await db.query.instruments.findFirst({ where: eq(instruments.isin, isin) });
+    if (hit) return remember(hit);
+  }
+  // A deposit is the same deposit whatever symbol a parser derived for it: match on the bank's number.
+  const printedRef = defaults.identifiers?.reference;
+  if (printedRef && (defaults.kind === "fd" || defaults.kind === "bond" || defaults.kind === "sdi")) {
+    const hit = (await repo.listInstruments(db)).find((i) => (i.kind === "fd" || i.kind === "bond" || i.kind === "sdi") && !!i.identifiers?.reference && referenceMatches(i.identifiers.reference, printedRef));
     if (hit) return remember(hit);
   }
   if (symbol) {

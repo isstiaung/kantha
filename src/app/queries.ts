@@ -25,7 +25,7 @@ export function useInstruments() {
   return useQuery({ queryKey: keys.instruments, queryFn: () => repo.listInstruments(db) });
 }
 
-export function useTransactions(filter: repo.TransactionFilter, page: { limit: number; offset: number }) {
+export function useTransactions(filter: repo.TransactionFilter, page: { limit: number; offset: number; sort?: repo.TransactionSort }) {
   const { db } = useDb();
   return useQuery({
     queryKey: keys.transactions(filter, page),

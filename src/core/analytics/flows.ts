@@ -154,8 +154,8 @@ class LegClassifier {
    */
   isPortfolioLeg(leg: Leg): boolean {
     if (leg.kind === "world") return false;
-    if (this.isPortfolioAccount(leg.accountId)) return true;
-    return leg.kind === "instrument" && this.heldInPortfolio.has(leg.instrumentId);
+    if (leg.kind === "instrument") return true; // a holding is an investment wherever it is held
+    return this.isPortfolioAccount(leg.accountId);
   }
 
   isPortfolioAccount(accountId: string): boolean {

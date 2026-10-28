@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { createDb, type Db } from "@/core/db/drizzle";
 import type { Executor } from "@/core/db/executor";
 import { runMigrations } from "@/core/db/migrate";
+import { runMaintenance } from "@/core/maintenance";
 import { tauriExecutor } from "@/platform/tauriExecutor";
 import { loadMigrations } from "@/platform/migrations";
 import { isTauri } from "@/platform/env";
@@ -25,7 +26,11 @@ function openDatabase(): Promise<DbContextValue> {
   openOnce ??= (async () => {
     const exec = isTauri() ? tauriExecutor : await (await import("@/platform/browser/browserExecutor")).createBrowserExecutor();
     await runMigrations(exec, loadMigrations());
-    return { db: createDb(exec), exec };
+    const db = createDb(exec);
+    // one-off data maintenance keyed by the rule that needs it; nothing to do on a fresh database
+    const ran = await runMaintenance(db);
+    if (ran.length > 0) console.info(`maintenance ran: ${ran.join(", ")}`);
+    return { db, exec };
   })().catch((e: unknown) => {
     openOnce = null; // let a reload (or the next mount) try again
     throw e;

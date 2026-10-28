@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Account } from "@/core/db/schema";
 import * as repo from "@/core/repo";
 import { useAccounts, useDbMutation } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, titleCase } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
@@ -15,7 +15,9 @@ export function AccountsPage() {
   const update = useDbMutation((db, a: { id: string; patch: Partial<repo.AccountInput> }) => repo.updateAccount(db, a.id, a.patch));
   const remove = useDbMutation((db, id: string) => repo.deleteAccount(db, id));
 
-  const rows = accounts.data ?? [];
+  type Col = "institution" | "name" | "type" | "currency" | "country" | "status" | "openedAt";
+  const [sort, setSort] = useState<SortState<Col>>({ by: "institution", dir: "asc" });
+  const rows = sortRows(accounts.data ?? [], sort, (a, by) => a[by]);
 
   return (
     <>
@@ -39,13 +41,13 @@ export function AccountsPage() {
         <Table>
           <thead>
             <tr>
-              <Th>Institution</Th>
-              <Th>Account</Th>
-              <Th>Type</Th>
-              <Th>Currency</Th>
-              <Th>Country</Th>
-              <Th>Status</Th>
-              <Th>Opened</Th>
+              <SortTh col="institution" sort={sort} onSort={setSort}>Institution</SortTh>
+              <SortTh col="name" sort={sort} onSort={setSort}>Account</SortTh>
+              <SortTh col="type" sort={sort} onSort={setSort}>Type</SortTh>
+              <SortTh col="currency" sort={sort} onSort={setSort}>Currency</SortTh>
+              <SortTh col="country" sort={sort} onSort={setSort}>Country</SortTh>
+              <SortTh col="status" sort={sort} onSort={setSort}>Status</SortTh>
+              <SortTh col="openedAt" sort={sort} onSort={setSort}>Opened</SortTh>
               <Th />
             </tr>
           </thead>

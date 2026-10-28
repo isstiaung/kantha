@@ -86,3 +86,58 @@ export function openingBalanceFromRows(rows: readonly CanonicalRow[]): { date: I
   d.setUTCDate(d.getUTCDate() - 1);
   return { date: d.toISOString().slice(0, 10), balance, firstRowDate: minDate };
 }
+
+/** Signed cash effect of a bank-style row, as the engine will book it. */
+function signedCash(r: CanonicalRow): Dec {
+  return CREDIT_TYPES.has(r.type) ? r.amount.minus(r.fees).minus(r.taxes) : r.amount.plus(r.fees).neg();
+}
+
+export interface BalanceBreak {
+  rowIndex: number;
+  tradeDate: IsoDate;
+  narration: string;
+  /** Running balance printed on the statement for this row. */
+  statement: Dec;
+  /** Balance the parsed rows add up to at this row. */
+  computed: Dec;
+  /** statement − computed: positive means the ledger is missing credits (or over-counting debits). */
+  delta: Dec;
+}
+
+export interface BalanceContinuity {
+  /** Rows that carried a statement balance and were checked. */
+  checked: number;
+  breaks: BalanceBreak[];
+}
+
+/**
+ * Re-adds every row from the statement's implied opening balance and compares with the running
+ * balance the statement prints on each row. A break means the parser missed a row, put an amount
+ * in the wrong column, or mis-typed a credit as a debit; the delta says by how much. After a break
+ * the running total re-syncs to the statement so each break is reported once.
+ */
+export function balanceContinuity(rows: readonly CanonicalRow[]): BalanceContinuity {
+  if (rows.length === 0) return { checked: 0, breaks: [] };
+  const first = rows[0]!;
+  const last = rows[rows.length - 1]!;
+  const ordered = first.tradeDate > last.tradeDate ? [...rows].reverse() : [...rows];
+  const firstPrinted = ordered.findIndex((r) => r.balance !== undefined);
+  if (firstPrinted < 0) return { checked: 0, breaks: [] };
+  // Every row moves the cash; only rows that print a balance are compared (a statement may print
+  // one balance per day, or a cell may be blank). Start from the balance before the first row.
+  let computed = ordered[firstPrinted]!.balance!;
+  for (let i = 0; i <= firstPrinted; i++) computed = computed.minus(signedCash(ordered[i]!));
+  const breaks: BalanceBreak[] = [];
+  let checked = 0;
+  for (const r of ordered) {
+    computed = computed.plus(signedCash(r));
+    if (r.balance === undefined) continue;
+    checked++;
+    const delta = r.balance.minus(computed);
+    if (delta.abs().gt("0.005")) {
+      breaks.push({ rowIndex: r.rowIndex, tradeDate: r.tradeDate, narration: r.narration ?? "", statement: r.balance, computed, delta });
+      computed = r.balance;
+    }
+  }
+  return { checked, breaks };
+}
