@@ -9,12 +9,14 @@ import {
   hashRows,
   instrumentIdLookup,
   loadGrid,
+  openingBalanceFromRows,
   parserById,
   partitionByHash,
   PdfPasswordError,
   resolveInstruments,
   suggestMapping,
   type BespokeParser,
+  type CanonicalRow,
   type ColumnMapping,
   type Detection,
   type Grid,
@@ -27,6 +29,7 @@ import { commitImport, sha256HexBytes, type CommitImportResult } from "@/core/im
 import { matchBuiltinPreset, toColumnMapping, type BuiltinPreset } from "@/core/importers/presets";
 import { isFixedIncomeKind, rebuildAccrualPrices } from "@/core/fixedincome";
 import * as repo from "@/core/repo";
+import { ZERO } from "@/core/model/decimal";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useImportPresets, useInstruments } from "@/app/queries";
 import { ensureImportsDir, pickFiles, readBytes, writeBytes } from "@/platform";
@@ -80,6 +83,8 @@ interface Partitioned {
   duplicates: HashedRow[];
   /** Latest closing balance across all files. */
   checkpoint: FilePartition["checkpoint"];
+  /** Balance before the earliest row, when the account has nothing on the ledger up to that date. */
+  opening: { date: string; balance: import("@/core/model/decimal").Dec; firstRowDate: string; alreadyOnLedger: boolean } | null;
 }
 
 export function ImportPage() {
@@ -105,6 +110,7 @@ export function ImportPage() {
   const [presetName, setPresetName] = useState("");
   const [partitioned, setPartitioned] = useState<Partitioned | null>(null);
   const [showDupes, setShowDupes] = useState(false);
+  const [recordOpening, setRecordOpening] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number } | null>(null);
@@ -372,7 +378,19 @@ export function ImportPage() {
       }
       let best: FilePartition["checkpoint"] = null;
       for (const p of parts) if (p.checkpoint && (!best || p.checkpoint.date > best.date)) best = p.checkpoint;
-      setPartitioned({ files: parts, fresh: parts.flatMap((p) => p.fresh), duplicates: parts.flatMap((p) => p.duplicates), checkpoint: best });
+      // Opening balance implied by the statement's first row; only offered when the ledger is empty up to that date.
+      let opening: Partitioned["opening"] = null;
+      let earliest: ReturnType<typeof openingBalanceFromRows> = null;
+      for (const f of applied) {
+        const o = openingBalanceFromRows(f.rows);
+        if (o && (!earliest || o.firstRowDate < earliest.firstRowDate)) earliest = o;
+      }
+      if (earliest) {
+        const prior = await repo.listTransactions(db, { accountId: account.id, to: earliest.firstRowDate }, { limit: 1, offset: 0 });
+        opening = { ...earliest, alreadyOnLedger: prior.total > 0 };
+        setRecordOpening(prior.total === 0 && !earliest.balance.isZero());
+      }
+      setPartitioned({ files: parts, fresh: parts.flatMap((p) => p.fresh), duplicates: parts.flatMap((p) => p.duplicates), checkpoint: best, opening });
       setStep("preview");
     } catch (e) {
       setError(e);
@@ -424,6 +442,25 @@ export function ImportPage() {
       const cpOwner = partitioned.files.find((p) => p.checkpoint && partitioned.checkpoint && p.checkpoint.date === partitioned.checkpoint.date);
       // Files with nothing new are not committed, so if the owner is all duplicates the checkpoint rides with the first file that is.
       const cpCarrier = cpOwner && cpOwner.fresh.length > 0 ? cpOwner : partitioned.files.find((p) => p.fresh.length > 0);
+      // The opening balance rides with the first committed file, hashed under its own source so a re-import skips it.
+      let openingRows: HashedRow[] = [];
+      if (recordOpening && partitioned.opening && !partitioned.opening.alreadyOnLedger) {
+        const o = partitioned.opening;
+        const row: CanonicalRow = {
+          tradeDate: o.date,
+          type: "OPENING_BALANCE",
+          amount: o.balance,
+          fees: ZERO,
+          taxes: ZERO,
+          currency,
+          narration: `Opening balance before statement starting ${o.firstRowDate}`,
+          rowIndex: -1,
+          raw: {},
+        };
+        const [hash] = await hashRows(`${parser?.id ?? SOURCE}:opening`, account.id, [row]);
+        if (hash && (await repo.existingHashes(db, [hash])).size === 0) openingRows = [{ row, hash }];
+      }
+      let first = true;
       for (const part of partitioned.files) {
         if (part.fresh.length === 0) continue;
         const sha = await sha256HexBytes(part.file.bytes);
@@ -439,6 +476,7 @@ export function ImportPage() {
             value: c.value ?? null,
             currency: c.currency,
           }));
+        first = false;
         results.push(
           await commitImport(db, {
             source: parser?.id ?? SOURCE,
@@ -450,7 +488,7 @@ export function ImportPage() {
             params: parser
               ? { parser: parser.id, files: partitioned.files.length }
               : { mapping: mapping as unknown as Record<string, unknown>, files: partitioned.files.length },
-            fresh: part.fresh,
+            fresh: first ? [...openingRows, ...part.fresh] : part.fresh,
             checkpoint: part === cpCarrier ? partitioned.checkpoint : null,
             holdingCheckpoints,
             instrumentIdFor,
@@ -667,6 +705,21 @@ export function ImportPage() {
             <div className="text-xs text-neutral-500">
               Closing balance {fmtMoney(partitioned.checkpoint.balance, currency)} on {fmtDate(partitioned.checkpoint.date)} will be recorded as a checkpoint.
             </div>
+          )}
+          {partitioned.opening && partitioned.fresh.length > 0 && (
+            <Card className="p-3 text-xs">
+              {partitioned.opening.alreadyOnLedger ? (
+                <span className="text-neutral-500">
+                  The statement implies a balance of {fmtMoney(partitioned.opening.balance, currency)} before {fmtDate(partitioned.opening.firstRowDate)}; the ledger already has entries up to then, so nothing is added.
+                </span>
+              ) : (
+                <Checkbox
+                  label={`Record an opening balance of ${fmtMoney(partitioned.opening.balance, currency)} on ${fmtDate(partitioned.opening.date)} (implied by the first row; needed for the balance to reconcile)`}
+                  checked={recordOpening}
+                  onChange={(e) => setRecordOpening(e.target.checked)}
+                />
+              )}
+            </Card>
           )}
           {partitioned.fresh.length === 0 ? (
             <Card className="p-5 text-sm text-neutral-600">Nothing new in this file — every row is already in the ledger.</Card>

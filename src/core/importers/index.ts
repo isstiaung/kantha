@@ -15,7 +15,7 @@ export {
   type ApplyResult,
 } from "./generic/mapping";
 export { hashRow, hashRows, partitionByHash, sha256Hex, type HashedRow } from "./hash";
-export { toNewTransactions, checkpointFromRows, type ToTransactionsCtx, type InstrumentRef } from "./toTransactions";
+export { toNewTransactions, checkpointFromRows, openingBalanceFromRows, type ToTransactionsCtx, type InstrumentRef } from "./toTransactions";
 export { PARSERS, parserById, detectAll, detectParser, type BespokeParser, type ParseInput, type ParseOptions, type ParseResult, type ParsedCheckpoint, type Detection } from "./bespoke/registry";
 export { resolveInstrument, resolveInstruments, instrumentIdLookup, defaultsForParser, aliasSourceFor, kindFromIsin, type ResolveDefaults, type ResolveHint, type ResolveOptions } from "./resolve";
 export type { InstrumentSeen } from "./bespoke/types";

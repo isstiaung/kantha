@@ -59,3 +59,30 @@ export function checkpointFromRows(rows: readonly CanonicalRow[]): { date: IsoDa
   const chosen = descending ? sameDay[0]! : sameDay[sameDay.length - 1]!;
   return { date: maxDate, balance: chosen.balance };
 }
+
+/** Types whose amount flows into the account's cash (statement credits). */
+const CREDIT_TYPES: ReadonlySet<string> = new Set(["DEPOSIT", "DIVIDEND", "INTEREST", "COUPON", "CARD_PAYMENT", "SELL", "MATURITY", "REWARD"]);
+
+/**
+ * The balance the account held before the statement's first row, implied by that row's
+ * running balance and its own amount (credit: balance − amount; debit: balance + amount).
+ * Dated the day before the first row so an OPENING_BALANCE entry sorts ahead of it.
+ * Null when no row carries a balance.
+ */
+export function openingBalanceFromRows(rows: readonly CanonicalRow[]): { date: IsoDate; balance: Dec; firstRowDate: IsoDate } | null {
+  const withBalance = rows.filter((r): r is CanonicalRow & { balance: Dec } => r.balance !== undefined);
+  if (withBalance.length === 0) return null;
+  const first = rows[0]!;
+  const last = rows[rows.length - 1]!;
+  const descending = first.tradeDate > last.tradeDate;
+  let minDate = withBalance[0]!.tradeDate;
+  for (const r of withBalance) if (r.tradeDate < minDate) minDate = r.tradeDate;
+  const sameDay = withBalance.filter((r) => r.tradeDate === minDate);
+  // the statement's first line in reading order
+  const earliest = descending ? sameDay[sameDay.length - 1]! : sameDay[0]!;
+  const signed = CREDIT_TYPES.has(earliest.type) ? earliest.amount.minus(earliest.fees).minus(earliest.taxes) : earliest.amount.plus(earliest.fees).neg();
+  const balance = earliest.balance.minus(signed);
+  const d = new Date(`${minDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return { date: d.toISOString().slice(0, 10), balance, firstRowDate: minDate };
+}
