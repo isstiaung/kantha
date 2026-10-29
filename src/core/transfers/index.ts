@@ -397,7 +397,34 @@ async function rememberKept(db: Db, fromTxnId: string, toTxnId: string): Promise
 /** The user has looked at a doubtful link and says it is a transfer between their accounts: it stays and is not listed again. */
 export async function keepTransferLink(db: Db, linkId: string): Promise<void> {
   const link = await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, linkId) });
-  if (link) await rememberKept(db, link.outTxnId, link.inTxnId);
+  if (!link) return;
+  const [o, i] = await Promise.all([repo.getTransaction(db, link.outTxnId), repo.getTransaction(db, link.inTxnId)]);
+  if (o && i && !legsFaceEachOther(o, i)) throw new Error("This link cannot be kept: both of its rows now move money the same way, so it is not a transfer. Unlink it.");
+  await rememberKept(db, link.outTxnId, link.inTxnId);
+}
+
+/** Forget that the user kept a link: its legs have changed since they looked, so it is judged again. */
+export async function forgetKeptLink(db: Db, linkId: string): Promise<void> {
+  const link = await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, linkId) });
+  if (!link) return;
+  const current = await listKeptPairs(db);
+  const next = current.filter(([f, t]) => !(f === link.outTxnId && t === link.inTxnId));
+  if (next.length !== current.length) await repo.setSetting(db, KEPT_SETTINGS_KEY, next);
+}
+
+/**
+ * Why a link with a locker's companion row no longer balances, or nothing when it does: the two legs carry different
+ * amounts or currencies, or the companion now moves money the other way (its purchase became a sale).
+ */
+/** A transfer's legs: money leaving one account and arriving in the other. */
+const legsFaceEachOther = (o: Transaction, i: Transaction): boolean => isOutflowLeg(o) && isInflowLeg(i);
+
+export function companionLinkMismatch(o: Transaction, i: Transaction): string[] {
+  const reasons: string[] = [];
+  if (!legsFaceEachOther(o, i)) reasons.push("The locker's row now moves money the other way (its purchase became a sale, or the reverse)");
+  if (o.currency !== i.currency) reasons.push(`The legs are in different currencies (${o.currency} out, ${i.currency} in)`);
+  else if (!o.amount.eq(i.amount)) reasons.push(`${o.amount.toFixed(2)} left and ${i.amount.toFixed(2)} arrived: while they stay linked, the ${o.amount.minus(i.amount).abs().toFixed(2)} between them counts as neither spending nor income`);
+  return reasons;
 }
 
 export interface DoubtfulLink {
@@ -411,15 +438,20 @@ export interface DoubtfulLink {
   reasons: string[];
   /** An unlinked leg that fits one side of the link better, when there is one. */
   better: { leg: Transaction; account: Account; score: number } | null;
+  /** False when the link cannot be a transfer whatever the user says (both legs move money out, or both in): Unlink only. */
+  keepable: boolean;
 }
 
 /**
  * Linked transfers between two statement rows that today's rules would not confirm on their own (score below
  * AUTO_CONFIRM_SCORE): a refund, a merchant payment, a payment to somebody else's account at another bank, two different
  * parties — or simply nothing in the narrations that ties them. Created counterparts, rows written by the app or by
- * hand, and pairs the user linked or kept after looking at them are not second-guessed. Each comes with an unlinked leg that
+ * hand, and pairs the user linked or kept after looking at them are not second-guessed; a link with a locker's companion row
+ * is listed only when its legs stopped carrying the same money. Each comes with an unlinked leg that
  * fits better, if any (an IMPS to one bank linked to a credit in another while the credit in the first sat unlinked).
  */
+const isCashlessCompanion = (t: Transaction): boolean => typeof (t.raw as Record<string, unknown> | null)?.cashless === "string";
+
 export async function doubtfulTransferLinks(db: Db): Promise<DoubtfulLink[]> {
   const [accounts, txns, fxRates, links, kept] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), repo.allFxRates(db), db.select().from(transferLinks), listKeptPairs(db)]);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
@@ -446,7 +478,17 @@ export async function doubtfulTransferLinks(db: Db): Promise<DoubtfulLink[]> {
   for (const link of links) {
     const o = txnById.get(link.outTxnId);
     const i = txnById.get(link.inTxnId);
-    if (!o || !i || !fromStatement(o) || !fromStatement(i) || keptKeys.has(pairKey(o.id, i.id))) continue;
+    if (!o || !i || keptKeys.has(pairKey(o.id, i.id))) continue;
+    // a link with a locker's companion is listed when its two legs no longer carry the same money: the purchase was
+    // corrected after the link was made, by hand or by the app
+    if (isCashlessCompanion(o) || isCashlessCompanion(i)) {
+      const reasons = companionLinkMismatch(o, i);
+      const fromAccount = accountById.get(o.accountId);
+      const toAccount = accountById.get(i.accountId);
+      if (reasons.length > 0 && fromAccount && toAccount) out.push({ link, out: o, in: i, fromAccount, toAccount, score: 0, reasons, better: null, keepable: legsFaceEachOther(o, i) });
+      continue;
+    }
+    if (!fromStatement(o) || !fromStatement(i)) continue;
     const fromAccount = accountById.get(o.accountId);
     const toAccount = accountById.get(i.accountId);
     if (!fromAccount || !toAccount) continue;
@@ -458,7 +500,7 @@ export async function doubtfulTransferLinks(db: Db): Promise<DoubtfulLink[]> {
     };
     for (const c of near(freeIns, o.tradeDate)) if (c.accountId !== o.accountId) consider(c, accountById.get(c.accountId)!, scorePair(o, c, fromAccount, accountById.get(c.accountId)!, fx, opts)?.score);
     for (const c of near(freeOuts, i.tradeDate)) if (c.accountId !== i.accountId) consider(c, accountById.get(c.accountId)!, scorePair(c, i, accountById.get(c.accountId)!, toAccount, fx, opts)?.score);
-    out.push({ link, out: o, in: i, fromAccount, toAccount, score: a.score, reasons: a.reasons, better });
+    out.push({ link, out: o, in: i, fromAccount, toAccount, score: a.score, reasons: a.reasons, better, keepable: legsFaceEachOther(o, i) });
   }
   return out.sort((x, y) => y.out.amount.cmp(x.out.amount) || y.out.tradeDate.localeCompare(x.out.tradeDate));
 }

@@ -31,6 +31,8 @@ export interface FetchResult {
   partial?: boolean;
   /** Identifiers the source settled on the way (a Yahoo symbol found from the ISIN); the refresh stores them on the instrument. */
   resolved?: Record<string, string>;
+  /** What the source wants said about this fetch (a day it could not read); the refresh lists each once. */
+  notes?: string[];
 }
 
 export interface PriceSource {

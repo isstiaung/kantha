@@ -9,6 +9,7 @@ import { sourceListsCashMovements } from "./bespoke/registry";
 import { unattributeReportedIncome } from "@/core/income";
 import { hashedOpeningRow, rederiveOpeningPlugs, type ImpliedOpening, type PlugChange } from "./opening";
 import { toNewTransactions } from "./toTransactions";
+import { balanceCashlessAccounts, CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 
 export interface CommitImportParams {
   source: string;
@@ -228,6 +229,8 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   }
   const openingChanges: PlugChange[] = [];
   if (earliest !== null) for (const accountId of accountIds) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, earliest)));
+  // an account that holds things, not money: the money its deleted purchases and sales moved goes with them
+  for (const a of await repo.listAccounts(db)) if (accountIds.has(a.id) && CASHLESS_ACCOUNT_TYPES.has(a.type)) await balanceCashlessAccounts(db, a.id);
   return { transactions, checkpoints, links, openingChanges, incomeReported, lotsReported: lotsDeleted };
 }
 

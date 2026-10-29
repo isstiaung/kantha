@@ -33,28 +33,72 @@ export function ibjaDate(s: string): IsoDate | null {
 }
 
 /**
- * Rows of the 30-day PDF, one line each: a date, then for a full day twelve figures (999 AM, 999 PM, 995 AM, 995 PM, 916 AM,
- * 916 PM, 750 AM, 750 PM, 585 AM, 585 PM, silver AM, silver PM), or for today before the close six (the AM figures). Prices
- * are per 10 grams. Weekends and holidays carry no figures and are skipped.
+ * Rows of the 30-day PDF, one line each: a date, then the figures per 10 grams. A full day prints AM and PM pairs for 999, 995,
+ * 916, 750 and 585, with or without a silver pair after them (twelve or ten figures); today before the close prints the AM
+ * figures only, with or without silver (six or five). Weekends and holidays carry no figures. Any other count is a layout this
+ * reader does not know: the row is skipped and said, rather than read with its columns shifted. So is a day whose rates do not
+ * stand in the order of their purities (`saneIbjaDay`). A skipped day keeps the estimate.
  */
-export function parseIbjaPdfLines(lines: readonly string[]): Map<IsoDate, IbjaDay> {
+export function parseIbjaPdfLines(lines: readonly string[], skipped: string[] = []): Map<IsoDate, IbjaDay> {
   const out = new Map<IsoDate, IbjaDay>();
   for (const line of lines) {
     const tokens = line.trim().split(/\s+/);
     const date = tokens[0] ? ibjaDate(tokens[0]) : null;
     if (!date) continue;
     const nums = tokens.slice(1).filter((t) => /^\d+(\.\d+)?$/.test(t)).map((t) => D(t));
+    if (nums.length === 0) continue;
     const day: IbjaDay = {};
-    if (nums.length >= 12) IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i * 2 + 1]!.div(10)));
-    else if (nums.length >= 5) IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i]!.div(10)));
-    else continue;
+    if (nums.length === 12 || nums.length === 10) IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i * 2 + 1]!.div(10)));
+    else if (nums.length === 6 || nums.length === 5) IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i]!.div(10)));
+    else {
+      skipped.push(`${date}: ${nums.length} figures, a layout not known`);
+      continue;
+    }
+    if (nums.length >= 10 && !amAndPmAgree(nums)) {
+      skipped.push(`${date}: opening and closing rates more than ${IBJA_MAX_DAY_MOVE.times(100).toFixed()}% apart`);
+      continue;
+    }
+    const why = saneIbjaDay(day);
+    if (why) {
+      skipped.push(`${date}: ${why}`);
+      continue;
+    }
     out.set(date, day);
   }
   return out;
 }
 
+/** The fineness each IBJA column is quoted at, as a share of 999's: 995 → 0.995 / 0.999, and so on. */
+const FINENESS: Record<IbjaPurity, Dec> = { "999": D("0.999"), "995": D("0.995"), "916": D("0.916"), "750": D("0.750"), "585": D("0.585") };
+/** How far a column may stand from its fineness share of 999 (IBJA's own ratios sit within a few tenths of a percent). */
+export const IBJA_RATIO_TOLERANCE = D("0.03");
+/** How far a day's closing rate may stand from its opening rate (the July 2024 duty cut moved gold about 6% in a day). */
+export const IBJA_MAX_DAY_MOVE = D("0.12");
+
+function amAndPmAgree(nums: readonly Dec[]): boolean {
+  for (let i = 0; i < IBJA_PURITIES.length; i++) {
+    const am = nums[i * 2]!;
+    const pm = nums[i * 2 + 1]!;
+    if (am.lte(0) || pm.minus(am).abs().gt(am.times(IBJA_MAX_DAY_MOVE))) return false;
+  }
+  return true;
+}
+
+/** Why a day's rates cannot be IBJA's (999 missing, or a purity not at its fineness share of 999), or null when they can. */
+export function saneIbjaDay(day: IbjaDay): string | null {
+  const fine = day["999"];
+  if (!fine || fine.lte(0)) return "no 999 rate";
+  for (const p of IBJA_PURITIES) {
+    const v = day[p];
+    if (!v || p === "999") continue;
+    const expected = fine.times(FINENESS[p]).div(FINENESS["999"]);
+    if (v.minus(expected).abs().gt(expected.times(IBJA_RATIO_TOLERANCE))) return `${p} at ${v.toFixed(2)} is not ${p}/999 of 999's ${fine.toFixed(2)}`;
+  }
+  return null;
+}
+
 /** The home page's "Previous Dates Rate" table (AM, per 10 g) and today's per-gram cards: the fallback when the PDF cannot be read. */
-export function parseIbjaHome(html: string, today: IsoDate): Map<IsoDate, IbjaDay> {
+export function parseIbjaHome(html: string, today: IsoDate, skipped: string[] = []): Map<IsoDate, IbjaDay> {
   const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
   const out = new Map<IsoDate, IbjaDay>();
   for (const m of text.matchAll(/(\d{2}\/\d{2}\/\d{4})((?:\s+\d{4,7}){5,7})/g)) {
@@ -63,14 +107,20 @@ export function parseIbjaHome(html: string, today: IsoDate): Map<IsoDate, IbjaDa
     if (!date || nums.length < 5) continue;
     const day: IbjaDay = {};
     IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i]!.div(10)));
-    out.set(date, day);
+    const why = saneIbjaDay(day);
+    if (why) skipped.push(`${date}: ${why}`);
+    else out.set(date, day);
   }
   const cards: IbjaDay = {};
   for (const p of IBJA_PURITIES) {
     const m = text.match(new RegExp(`${p} Purity (\\d{3,6}(?:\\.\\d+)?) \\(1 Gram\\)`));
     if (m) cards[p] = D(m[1]!);
   }
-  if (Object.keys(cards).length > 0 && !out.has(today)) out.set(today, cards);
+  if (Object.keys(cards).length > 0 && !out.has(today)) {
+    const why = saneIbjaDay(cards);
+    if (why) skipped.push(`${today}: ${why}`);
+    else out.set(today, cards);
+  }
   return out;
 }
 
@@ -82,23 +132,42 @@ export function ibjaPdfUrl(html: string): string | null {
   return new URL(encodeURI(path), IBJA_HOME).toString();
 }
 
-/** Every rate IBJA's site carries now: the 30-day PDF, with the home page filling any day it lacks. */
-export async function fetchIbjaRates(http: HttpGet, today: IsoDate): Promise<Map<IsoDate, IbjaDay>> {
+/** Every rate IBJA's site carries now: the 30-day PDF, with the home page filling any day it lacks. Rows that could not be read are listed in `skipped`. */
+export async function fetchIbjaRates(http: HttpGet, today: IsoDate): Promise<IbjaRates> {
   const home = await http(IBJA_HOME);
   if (home.status < 200 || home.status >= 300) throw new Error(`IBJA: HTTP ${home.status}`);
   const html = await home.text();
-  const rates = parseIbjaHome(html, today);
+  const skipped: string[] = [];
+  const rates = parseIbjaHome(html, today, skipped);
+  // the page's own table still holds the last few days when the PDF cannot be read; that is said, not passed over
+  let pdfProblem: string | undefined;
   const pdf = ibjaPdfUrl(html);
-  if (pdf) {
+  if (!pdf) pdfProblem = "its home page no longer links the 30-day PDF";
+  else {
     try {
       const res = await http(pdf);
-      if (res.status >= 200 && res.status < 300 && res.bytes) {
+      if (res.status < 200 || res.status >= 300) pdfProblem = `HTTP ${res.status}`;
+      else if (!res.bytes) pdfProblem = "this HTTP client does not return a file's bytes";
+      else {
         const lines = pdfPageLines(await extractPdfPages(await res.bytes())).flat();
-        for (const [date, day] of parseIbjaPdfLines(lines)) rates.set(date, day);
+        const before = rates.size;
+        for (const [date, day] of parseIbjaPdfLines(lines, skipped)) rates.set(date, day);
+        if (rates.size === before && lines.length > 0 && !lines.some((l) => ibjaDate(l.trim().split(/\s+/)[0] ?? ""))) pdfProblem = "no dated rows in it";
       }
-    } catch {
-      // the page's own table still holds the last few days
+    } catch (e) {
+      pdfProblem = e instanceof Error ? e.message : String(e);
     }
   }
-  return rates;
+  // a day the PDF read is not also listed as skipped from the page's table
+  const out: IbjaRates = { rates, skipped: skipped.filter((s) => !rates.has(s.slice(0, 10))) };
+  if (pdfProblem) out.pdfProblem = pdfProblem;
+  return out;
+}
+
+export interface IbjaRates {
+  rates: Map<IsoDate, IbjaDay>;
+  /** Days whose row could not be trusted ("2026-10-28: 9 figures, a layout not known"); they keep the estimate. */
+  skipped: string[];
+  /** Why the 30-day PDF was not read, when it was not: only the home page's last few days were. */
+  pdfProblem?: string;
 }

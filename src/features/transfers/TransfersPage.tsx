@@ -177,9 +177,11 @@ export function TransfersPage() {
                       <Button size="sm" variant="primary" disabled={unlink.isPending} onClick={() => unlink.mutate(d.link.id)}>
                         Unlink
                       </Button>
-                      <Button size="sm" variant="ghost" disabled={keep.isPending} onClick={() => keep.mutate(d.link.id)} title="It is a transfer between your accounts: keep the link and stop listing it">
-                        Keep
-                      </Button>
+                      {d.keepable && (
+                        <Button size="sm" variant="ghost" disabled={keep.isPending} onClick={() => keep.mutate(d.link.id)} title="It is a transfer between your accounts: keep the link and stop listing it">
+                          Keep
+                        </Button>
+                      )}
                     </div>
                   </Td>
                 </tr>

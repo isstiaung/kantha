@@ -5,6 +5,7 @@ import { useDbMutation, useInstruments } from "@/app/queries";
 import { Badge, Button, Dialog, EmptyState, Input, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
 import { InstrumentForm } from "./InstrumentForm";
+import { goldPurityAssumed } from "@/core/market/sources/gold";
 
 export function InstrumentsPage() {
   const instruments = useInstruments();
@@ -69,7 +70,17 @@ export function InstrumentsPage() {
                 </Td>
                 <Td>{GEO_LABELS[i.geography]}</Td>
                 <Td className="num">{i.currency}</Td>
-                <Td>{i.manualValued ? <Badge tone="amber">manual</Badge> : <Badge tone="blue">{i.identifiers.yahoo ?? i.identifiers.amfi ?? "market"}</Badge>}</Td>
+                <Td>
+                  {i.manualValued ? (
+                    <Badge tone="amber">manual</Badge>
+                  ) : goldPurityAssumed(i) ? (
+                    <span title="Its purity is not set, so it is valued as 24 carat. Edit it to set 22k or 18k for jewellery.">
+                      <Badge tone="amber">gold 24k, assumed</Badge>
+                    </span>
+                  ) : (
+                    <Badge tone="blue">{i.identifiers.gold ? `gold ${i.identifiers.gold}` : (i.identifiers.yahoo ?? i.identifiers.amfi ?? "market")}</Badge>
+                  )}
+                </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
                     <Button size="sm" variant="ghost" onClick={() => setEditing(i)}>

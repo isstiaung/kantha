@@ -6,14 +6,15 @@
 // the proceeds leaving (a WITHDRAWAL). The account's cash stays at zero, the holding keeps its cost and purchase date, and a
 // sale still realises its gain. A companion can be paired with the bank's own row as a transfer like any other. Companions
 // follow their purchase or sale: created, updated or removed whenever this runs (after an edit on the Transactions page, an
-// import, and on every open).
+// import or a deleted import, and on every open). A companion keeps its transfer link when its purchase changes; while the
+// link's two legs carry different money, Transfers and Reconcile list it as doubtful.
 
 import type { Db } from "@/core/db/drizzle";
 import type { Transaction } from "@/core/db/schema";
 import { ZERO } from "@/core/model/decimal";
 import type { AccountType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
-import { unlinkTransfer } from "@/core/transfers";
+import { forgetKeptLink, unlinkTransfer } from "@/core/transfers";
 import { transferLinks } from "@/core/db/schema";
 import { eq, or } from "drizzle-orm";
 
@@ -56,6 +57,13 @@ export async function balanceCashlessAccounts(db: Db, accountId?: string): Promi
         await repo.createTransaction(db, { accountId: a.id, instrumentId: null, type, tradeDate: s.tradeDate, quantity: null, price: null, amount, fees: ZERO, taxes: ZERO, currency: s.currency, narration, raw: { cashless: s.id } });
         changed++;
       } else if (c.type !== type || !c.amount.eq(amount) || c.tradeDate !== s.tradeDate || c.currency !== s.currency) {
+        // a link to the bank's payment stays: when the money changed (not a date alone), a link the user kept is looked at again,
+        // and Transfers and Reconcile list it as doubtful while its two legs carry different money, so the difference is
+        // the user's to settle rather than lost inside an internal movement or dropped with their link
+        if (c.type !== type || !c.amount.eq(amount) || c.currency !== s.currency) {
+          const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, c.id), eq(transferLinks.inTxnId, c.id)));
+          if (link) await forgetKeptLink(db, link.id);
+        }
         await repo.updateTransaction(db, c.id, { type, amount, tradeDate: s.tradeDate, currency: s.currency, narration });
         changed++;
       }

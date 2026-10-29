@@ -124,7 +124,7 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
     if (calls++ > 0 && delayMs > 0) await sleep(delayMs);
   };
   const notes: string[] = [];
-  const ctx: RunContext = { db, http, asOf, force, pace, progress, note: (m) => notes.push(m) };
+  const ctx: RunContext = { db, http, asOf, force, pace, progress, note: (m) => void (notes.includes(m) || notes.push(m)) };
 
   const wantFx = opts.fx ?? opts.instrumentIds === undefined;
   const fx = wantFx ? await refreshFx(ctx, opts.fxSource ?? frankfurterSource) : [];
@@ -260,6 +260,7 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   }
   if (!used || !result) return { ...base, source: candidates[0]?.id ?? null, fetched: 0, from, error: failures.join("; ") };
 
+  for (const n of result.notes ?? []) ctx.note(n);
   const manual = await manualPriceDates(ctx.db, instr.id);
   const sourceId = used.id;
   // the feed's split events are kept, so holdings that span a split can be adjusted. Within the window it served, the

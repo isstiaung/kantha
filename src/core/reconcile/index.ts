@@ -3,6 +3,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import { sourceIdsFor } from "@/core/market";
+import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook, instrumentKey, type PositionBook } from "@/core/engine/positions";
 import { buildValuationContext, valuePositions, type ValuationContext } from "@/core/engine/valuation";
@@ -330,7 +331,8 @@ export type HealthKind =
   | "reconstructed_holdings"
   | "missing_counterparts"
   | "doubtful_transfers"
-  | "deposit_check";
+  | "deposit_check"
+  | "assumed_purity";
 
 /** A listed price older than this is not a quiet market but a feed that ended: the instrument was wound up, merged or delisted. */
 export const FEED_ENDED_DAYS = 90;
@@ -483,6 +485,9 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
         }
       }
     }
+    if (held && goldPurityAssumed(inst)) {
+      issues.push({ id: `assumed_purity:${inst.id}`, kind: "assumed_purity", severity: "info", title: `${inst.name} is valued as 24 carat gold (999): its purity is assumed`, detail: "Coins and bars are usually 24 carat. Jewellery is usually 22 carat (916) or 18 carat (750), worth about 8% or 25% less a gram. Set its purity on the Instruments page; the value follows at the next refresh.", route: "/instruments", instrumentId: inst.id });
+    }
     if (!inst.manualValued && sourceIdsFor(inst).length === 0) {
       issues.push({ id: `no_price_source:${inst.id}`, kind: "no_price_source", severity: held ? "warn" : "info", title: `${inst.name} has no price source`, detail: held ? "No feed can price it from its symbol or identifiers; add one (yahoo / amfi / gold) or mark it manually valued." : "Not currently held.", route: "/instruments", instrumentId: inst.id });
     }
@@ -561,8 +566,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       id: "doubtful_transfers",
       kind: "doubtful_transfers",
       severity: "warn",
-      title: `${doubtful.length} linked transfer${doubtful.length === 1 ? "" : "s"} (${total.toFixed(2)}) may not be between your accounts`,
-      detail: `${each.join("; ")}. Until unlinked they count as money moved, not spent or earned. Transfers → "May not be between your accounts": Unlink each one that is not yours, Keep one that is.`,
+      title: `${doubtful.length} linked transfer${doubtful.length === 1 ? "" : "s"} (${total.toFixed(2)}) may not be between your accounts, or no longer balance`,
+      detail: `${each.join("; ")}. Until unlinked they count as money moved, not spent or earned. Transfers → "May not be between your accounts": Unlink each one that is not yours, Keep one that is (a difference you keep stays inside the transfer).`,
       route: "/transfers",
     });
   }
