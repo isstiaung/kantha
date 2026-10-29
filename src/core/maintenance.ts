@@ -11,6 +11,7 @@ import { attributeReportedIncome } from "@/core/income";
 import { writeOffOnClose } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
 import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import * as repo from "@/core/repo";
@@ -65,6 +66,14 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       for (const accountId of b.accounts) await reconstructAfterLedgerChange(db, accountId);
       // bonds the reconstruction or a redemption changed are priced from their evidence
       await priceBondsFromEvidence(db);
+    },
+  },
+  {
+    key: "cashless-accounts",
+    every: true,
+    what: "an account that holds things, not money (gold in a locker), keeps no cash: each purchase gets the money arriving from outside, each sale the proceeds leaving",
+    run: async (db) => {
+      await balanceCashlessAccounts(db);
     },
   },
   {

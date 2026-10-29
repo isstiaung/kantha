@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Db } from "@/core/db/drizzle";
 import type { Transaction } from "@/core/db/schema";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { releaseIncomeMatchesOf } from "@/core/income";
 import * as repo from "@/core/repo";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
@@ -38,7 +39,10 @@ export function TransactionsPage() {
   // a reconstruction stands on the ledger: a hand edit to an ordinary row rebuilds it, so splits multiply what is held now
   const followLedger = async (db: Db, before: Transaction | undefined, after: Transaction | undefined) => {
     const row = after ?? before;
-    if (!row || isReconstructed(before) || isReconstructed(after)) return;
+    if (!row) return;
+    // an account that holds things, not money, keeps no cash: its purchases and sales get their money's other side
+    for (const accountId of new Set([before?.accountId, after?.accountId].filter((x): x is string => !!x))) await balanceCashlessAccounts(db, accountId);
+    if (isReconstructed(before) || isReconstructed(after)) return;
     for (const accountId of new Set([before?.accountId, after?.accountId].filter((x): x is string => !!x))) await reconstructAfterLedgerChange(db, accountId);
   };
   const create = useDbMutation(async (db, input: repo.TransactionInput) => {

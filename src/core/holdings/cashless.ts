@@ -1,0 +1,65 @@
+// Accounts that hold things, not money: a bank locker of gold coins, jewellery at home.
+//
+// A purchase recorded in such an account (BUY) takes its cost out of the account's own cash, which it never holds: the money
+// came from a bank or from before the records begin. So every purchase gets a companion row of that money arriving from
+// outside on the same day (a DEPOSIT of what the purchase cost, fees and taxes included), and every sale a companion row of
+// the proceeds leaving (a WITHDRAWAL). The account's cash stays at zero, the holding keeps its cost and purchase date, and a
+// sale still realises its gain. A companion can be paired with the bank's own row as a transfer like any other. Companions
+// follow their purchase or sale: created, updated or removed whenever this runs (after an edit on the Transactions page, an
+// import, and on every open).
+
+import type { Db } from "@/core/db/drizzle";
+import type { Transaction } from "@/core/db/schema";
+import { ZERO } from "@/core/model/decimal";
+import type { AccountType } from "@/core/model/enums";
+import * as repo from "@/core/repo";
+import { unlinkTransfer } from "@/core/transfers";
+import { transferLinks } from "@/core/db/schema";
+import { eq, or } from "drizzle-orm";
+
+/** Account types that hold things, never cash. */
+export const CASHLESS_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["physical"]);
+
+const companionOf = (t: Transaction): string | null => {
+  const v = (t.raw as Record<string, unknown> | null)?.cashless;
+  return typeof v === "string" ? v : null;
+};
+
+/** Bring every cashless account's companions in line with its purchases and sales; returns how many rows changed. */
+export async function balanceCashlessAccounts(db: Db, accountId?: string): Promise<number> {
+  const accounts = (await repo.listAccounts(db)).filter((a) => CASHLESS_ACCOUNT_TYPES.has(a.type) && (!accountId || a.id === accountId));
+  let changed = 0;
+  for (const a of accounts) {
+    const rows = (await repo.listTransactions(db, { accountId: a.id }, { limit: 1_000_000, offset: 0 })).rows;
+    const companions = new Map<string, Transaction>();
+    for (const t of rows) {
+      const of = companionOf(t);
+      if (of) companions.set(of, t);
+    }
+    const sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL") && !companionOf(t));
+    const wanted = new Set(sources.map((t) => t.id));
+    // companions whose purchase or sale is gone
+    for (const [of, c] of companions) {
+      if (wanted.has(of)) continue;
+      const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, c.id), eq(transferLinks.inTxnId, c.id)));
+      if (link) await unlinkTransfer(db, link.id);
+      await repo.deleteTransaction(db, c.id);
+      changed++;
+    }
+    for (const s of sources) {
+      const buy = s.type === "BUY";
+      const amount = buy ? s.amount.plus(s.fees).plus(s.taxes) : s.amount.minus(s.fees).minus(s.taxes);
+      const type = buy ? "DEPOSIT" : "WITHDRAWAL";
+      const narration = buy ? `Paid from outside this account for the purchase on ${s.tradeDate}` : `Proceeds of the sale on ${s.tradeDate} leave this account`;
+      const c = companions.get(s.id);
+      if (!c) {
+        await repo.createTransaction(db, { accountId: a.id, instrumentId: null, type, tradeDate: s.tradeDate, quantity: null, price: null, amount, fees: ZERO, taxes: ZERO, currency: s.currency, narration, raw: { cashless: s.id } });
+        changed++;
+      } else if (c.type !== type || !c.amount.eq(amount) || c.tradeDate !== s.tradeDate || c.currency !== s.currency) {
+        await repo.updateTransaction(db, c.id, { type, amount, tradeDate: s.tradeDate, currency: s.currency, narration });
+        changed++;
+      }
+    }
+  }
+  return changed;
+}

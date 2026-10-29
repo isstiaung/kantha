@@ -43,6 +43,7 @@ import { reconstructAfterLedgerChange, reconstructHoldings } from "@/core/holdin
 import { today } from "@/core/model/dates";
 import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
+import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import * as repo from "@/core/repo";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useImportPresets, useInstruments } from "@/app/queries";
@@ -695,6 +696,8 @@ export function ImportPage() {
         }
       }
       if (settled && redeemed) settled.lines.push(...redeemed.lines);
+      // an account that holds things, not money, keeps no cash
+      if (results.length > 0) await balanceCashlessAccounts(db, account.id);
       // bonds the reconstruction or a redemption changed are priced from their evidence
       if (account.type === "broker" || account.type === "bank") await priceBondsFromEvidence(db);
       const r = {
