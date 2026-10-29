@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Account, Instrument, Transaction } from "@/core/db/schema";
-import { D } from "@/core/model/decimal";
+import { D, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import type { TransactionInput } from "@/core/repo";
@@ -22,6 +22,17 @@ interface Draft {
   currency: string;
   narration: string;
   notes: string;
+}
+
+/** A number as people type it: "₹5,678.91", "1,00,000", " 70 ". Null while it is not one yet ("", ".", "-"). */
+export function toDec(s: string): Dec | null {
+  const t = s.replace(/[₹,\s]/g, "").replace(/^Rs\.?/i, "");
+  if (t === "" || !/^-?\d*\.?\d+$|^-?\d+\.$/.test(t)) return null;
+  try {
+    return D(t);
+  } catch {
+    return null;
+  }
 }
 
 export function TransactionForm({
@@ -57,37 +68,52 @@ export function TransactionForm({
     notes: initial?.notes ?? "",
   });
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setF((p) => ({ ...p, [k]: v }));
+  // which of quantity / price / amount the user typed: the third follows from the other two until it is typed itself
+  const [typed, setTyped] = useState<{ price: boolean; amount: boolean }>({ price: !!initial?.price, amount: !!initial });
+  const setLinked = (k: "quantity" | "price" | "amount", v: string) => {
+    const t = { price: k === "price" ? v.trim() !== "" : typed.price, amount: k === "amount" ? v.trim() !== "" : typed.amount };
+    setTyped(t);
+    setF((p) => {
+      const next = { ...p, [k]: v };
+      const q = toDec(next.quantity);
+      const pr = toDec(next.price);
+      const am = toDec(next.amount);
+      if (!t.amount && q && pr) next.amount = q.times(pr).toDecimalPlaces(2).toFixed(2);
+      else if (!t.price && k !== "price" && q && !q.isZero() && am) next.price = am.div(q).toDecimalPlaces(4).toFixed();
+      return next;
+    });
+  };
   const [localError, setLocalError] = useState<string | null>(null);
 
   const account = useMemo(() => accounts.find((a) => a.id === f.accountId), [accounts, f.accountId]);
   const needsInstrument = INSTRUMENT_TYPES.has(f.type);
   // Computed while the user types, so partial input ("1,000", ".", "-") must never throw out of render.
   const computedAmount = useMemo(() => {
-    if (!f.quantity || !f.price || f.amount) return null;
-    try {
-      return D(f.quantity).times(D(f.price)).toFixed();
-    } catch {
-      return null;
-    }
-  }, [f.quantity, f.price, f.amount]);
+    const q = toDec(f.quantity);
+    const pr = toDec(f.price);
+    return q && pr ? q.times(pr).toDecimalPlaces(2).toFixed(2) : null;
+  }, [f.quantity, f.price]);
 
   function submit() {
     setLocalError(null);
     if (!f.accountId) return setLocalError("Pick an account");
     if (needsInstrument && !f.instrumentId) return setLocalError(`${f.type} needs an instrument`);
-    const amountStr = f.amount || computedAmount;
-    if (!amountStr) return setLocalError("Amount is required (or quantity × price)");
+    const amount = toDec(f.amount) ?? (computedAmount ? D(computedAmount) : null);
+    if (!amount) return setLocalError("Amount is required (or quantity × price)");
+    for (const [label, v] of [["Quantity", f.quantity], ["Price", f.price], ["Fees", f.fees], ["Taxes", f.taxes]] as const) {
+      if (v.trim() !== "" && toDec(v) === null) return setLocalError(`${label} is not a number: ${v}`);
+    }
     try {
       onSubmit({
         accountId: f.accountId,
         instrumentId: f.instrumentId || null,
         type: f.type,
         tradeDate: f.tradeDate,
-        quantity: f.quantity ? D(f.quantity) : null,
-        price: f.price ? D(f.price) : null,
-        amount: D(amountStr).abs(),
-        fees: D(f.fees || 0),
-        taxes: D(f.taxes || 0),
+        quantity: toDec(f.quantity),
+        price: toDec(f.price),
+        amount: amount.abs(),
+        fees: toDec(f.fees) ?? D(0),
+        taxes: toDec(f.taxes) ?? D(0),
         currency: f.currency.toUpperCase(),
         narration: f.narration || null,
         notes: f.notes || null,
@@ -147,13 +173,13 @@ export function TransactionForm({
           <Input type="date" required value={f.tradeDate} onChange={(e) => set("tradeDate", e.target.value)} />
         </Field>
         <Field label="Quantity">
-          <Input inputMode="decimal" value={f.quantity} onChange={(e) => set("quantity", e.target.value)} placeholder="10" />
+          <Input inputMode="decimal" value={f.quantity} onChange={(e) => setLinked("quantity", e.target.value)} placeholder="10" />
         </Field>
         <Field label="Price">
-          <Input inputMode="decimal" value={f.price} onChange={(e) => set("price", e.target.value)} placeholder="1500.50" />
+          <Input inputMode="decimal" value={f.price} onChange={(e) => setLinked("price", e.target.value)} placeholder="1500.50" />
         </Field>
-        <Field label="Amount (gross)" hint={computedAmount ? `= ${computedAmount}` : "positive; type decides direction"}>
-          <Input inputMode="decimal" value={f.amount} onChange={(e) => set("amount", e.target.value)} placeholder={computedAmount ?? "15005.00"} />
+        <Field label="Amount (gross)" hint={typed.amount && computedAmount && toDec(f.amount) && !toDec(f.amount)!.eq(D(computedAmount)) ? `quantity × price = ${computedAmount}` : "filled from quantity × price; type a total to override"}>
+          <Input inputMode="decimal" value={f.amount} onChange={(e) => setLinked("amount", e.target.value)} placeholder="quantity × price" />
         </Field>
         <Field label="Fees">
           <Input inputMode="decimal" value={f.fees} onChange={(e) => set("fees", e.target.value)} />
