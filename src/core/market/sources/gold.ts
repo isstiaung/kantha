@@ -1,8 +1,9 @@
-// Gold in INR per gram, derived from COMEX front-month futures (GC=F, USD per troy ounce) and USD/INR.
-// IBJA publishes the official Indian rate, but only as a web page/PDF with no stable download, so
-// this derivation is the automatic source; a manual price for the day always overrides it.
-// Indian retail quotes differ from this by import duty, GST and dealer spread, so treat it as a
-// mark-to-market estimate, not a sale price.
+// Gold in INR per gram at the Indian rate. Where IBJA has published the day's rate (its site carries the last 30 days;
+// every refresh stores them, so exact history builds up), that rate is the price: the closing rate at the instrument's
+// purity. Before that, the price is COMEX front-month gold (GC=F, USD per troy ounce) at USD/INR, plus India's import duty
+// in force that day (basic customs duty with its cess): what the IBJA rate tracks, within the domestic premium or discount
+// of the day. A manual price for the day always overrides both. GST is not in it: IBJA rates exclude it, and a holding is
+// valued at what it is worth, not what buying it again would cost.
 
 import type { Instrument } from "@/core/db/schema";
 import { D, type Dec } from "@/core/model/decimal";
@@ -10,8 +11,36 @@ import type { IsoDate } from "@/core/model/dates";
 import type { HttpGet } from "../http";
 import type { DailyPoint, FetchResult, PriceSource } from "../types";
 import { fetchYahooDaily } from "./yahoo";
+import { fetchIbjaRates, type IbjaDay, type IbjaPurity } from "./ibja";
 
-export const GOLD_SOURCE_ID = "derived:gcf";
+export const GOLD_SOURCE_ID = "gold:india";
+
+/** India's effective import duty on gold (basic customs duty with AIDC / surcharge), from each date on. */
+export const INDIA_GOLD_IMPORT_DUTY: readonly (readonly [IsoDate, string])[] = [
+  ["2000-01-01", "0.01"], // a specific duty of about ₹300 per 10 g
+  ["2012-01-17", "0.02"],
+  ["2012-03-17", "0.04"],
+  ["2013-01-21", "0.06"],
+  ["2013-06-05", "0.08"],
+  ["2013-08-13", "0.10"],
+  ["2019-07-05", "0.125"],
+  ["2021-02-02", "0.1075"],
+  ["2022-06-30", "0.15"],
+  ["2024-07-23", "0.06"],
+  ["2026-05-13", "0.15"],
+];
+
+export function indiaGoldImportDuty(date: IsoDate): Dec {
+  let rate = "0";
+  for (const [from, r] of INDIA_GOLD_IMPORT_DUTY) if (date >= from) rate = r;
+  return D(rate);
+}
+
+/** The IBJA purity column for a fineness: 0.999 → 999, 0.916 → 916, 0.750 → 750 (995 and 585 as printed). */
+export function ibjaPurityOf(purity: Dec): IbjaPurity | null {
+  const s = purity.toFixed(3);
+  return s === "0.999" ? "999" : s === "0.995" ? "995" : s === "0.916" ? "916" : s === "0.750" ? "750" : s === "0.585" ? "585" : null;
+}
 export const GCF_SYMBOL = "GC=F";
 export const TROY_OUNCE_GRAMS = D("31.1034768");
 
@@ -40,6 +69,8 @@ export interface GoldSourceDeps {
   usdInr: (date: IsoDate) => Dec | null;
   /** GC=F daily closes; defaults to Yahoo. Injected so tests and the orchestrator can memoise it. */
   fetchGcf?: (from: IsoDate, to: IsoDate, http: HttpGet) => Promise<DailyPoint[]>;
+  /** IBJA's published rates by date; defaults to its site. Injected for tests. */
+  fetchIbja?: (http: HttpGet, today: IsoDate) => Promise<Map<IsoDate, IbjaDay>>;
 }
 
 export function createGoldSource(deps: GoldSourceDeps): PriceSource {
@@ -55,6 +86,10 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
     }
     return p;
   };
+  // IBJA's rates are the same for every gold instrument in a run: read its site once (a failure leaves the estimate)
+  const fetchIbja = deps.fetchIbja ?? fetchIbjaRates;
+  let ibja: Promise<Map<IsoDate, IbjaDay>> | null = null;
+  const ibjaRates = (http: HttpGet, today: IsoDate) => (ibja ??= fetchIbja(http, today).catch(() => new Map<IsoDate, IbjaDay>()));
   return {
     id: GOLD_SOURCE_ID,
     supports: (instr) => goldPurityFor(instr) !== null,
@@ -71,7 +106,19 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
           missingFx++;
           continue;
         }
-        points.push({ date: p.date, price: derivedGoldInrPerGram(p.price, rate, purity), currency: "INR" });
+        // the Indian rate: the international price landed with the import duty of the day
+        points.push({ date: p.date, price: derivedGoldInrPerGram(p.price, rate, purity).times(D(1).plus(indiaGoldImportDuty(p.date))).toDecimalPlaces(2), currency: "INR" });
+      }
+      // IBJA's own rate wherever it is published: exact, and it replaces the estimate for that day
+      const column = ibjaPurityOf(purity);
+      if (column) {
+        const byDate = new Map(points.map((p) => [p.date, p]));
+        for (const [date, day] of await ibjaRates(http, to)) {
+          const price = day[column as IbjaPurity];
+          if (!price || date < from || date > to) continue;
+          byDate.set(date, { date, price: price.toDecimalPlaces(2), currency: "INR" });
+        }
+        points.splice(0, points.length, ...[...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)));
       }
       if (points.length === 0 && missingFx > 0) throw new Error("No USD/INR rate stored yet; refresh FX first");
       return { points };

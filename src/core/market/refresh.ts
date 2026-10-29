@@ -13,7 +13,7 @@ import { realSleep, withRetry, type HttpGet, type RetryOptions, type Sleep } fro
 import { createDefaultSources, resolveSources } from "./resolve";
 import { fundsWithoutCode, resolveAmfiCodes } from "./sources/amfiCodes";
 import { frankfurterSource } from "./sources/frankfurter";
-import { currenciesInUse, earliestTransactionDate, latestFxDate, latestFeedPriceDate, manualPriceDates, earliestFeedPriceDate } from "./store";
+import { currenciesInUse, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
 import type { CorporateAction, FetchResult, FxSource, PriceSource } from "./types";
 import { errorMessage, glitchDates } from "./util";
 
@@ -216,6 +216,9 @@ async function instrumentStart(db: Db, instrumentId: string, source: PriceSource
   const earliest = await earliestFeedPriceDate(db, instrumentId);
   // a new leading source (mfapi once the scheme code is known) gets to fill the history the old one could not
   if (earliest !== null && wanted < earliest && memo.backfilled[instrumentId] !== `${wanted}|${source.id}`) return { from: wanted, backfill: true, eventsOnly: false, latest };
+  // a series another source stored (a source replaced: gold at the Indian rate) is fetched again in full, once
+  const storedBy = await latestFeedPriceSource(db, instrumentId);
+  if (storedBy !== null && storedBy !== source.id && memo.backfilled[instrumentId] !== `${wanted}|${source.id}`) return { from: wanted, backfill: true, eventsOnly: false, latest };
   // the prices are there; only the events are not known from the start: a source that reports none resumes from the latest price
   const eventsFrom = memo.eventsFrom[instrumentId];
   if (source.reportsCorporateActions && (eventsFrom === undefined || eventsFrom > wanted)) return { from: wanted, backfill: true, eventsOnly: true, latest };

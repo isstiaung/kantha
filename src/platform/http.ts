@@ -14,14 +14,15 @@ export const httpGet: HttpGet = async (url, init) => {
   if (isTauri()) {
     const { fetch: tauriFetch } = await import("@tauri-apps/plugin-http");
     const res = await tauriFetch(url, { method: "GET", headers, connectTimeout: 20_000, signal });
-    // the body is read here, under the same timeout, so a stalled download surfaces as an error too
-    const text = await res.text();
-    return { status: res.status, text: async () => text };
+    // the body is read here, under the same timeout, so a stalled download surfaces as an error too; kept as bytes so a
+    // binary download (a PDF) survives, and decoded as text on demand
+    const body = new Uint8Array(await res.arrayBuffer());
+    return { status: res.status, text: async () => new TextDecoder().decode(body), bytes: async () => body };
   }
   try {
     const res = await window.fetch(url, { method: "GET", headers, signal });
-    const text = await res.text();
-    return { status: res.status, text: async () => text };
+    const body = new Uint8Array(await res.arrayBuffer());
+    return { status: res.status, text: async () => new TextDecoder().decode(body), bytes: async () => body };
   } catch (e) {
     const host = new URL(url).host;
     const reason = e instanceof Error ? e.message : String(e);

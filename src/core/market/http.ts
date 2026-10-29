@@ -5,6 +5,8 @@
 export interface HttpResponse {
   status: number;
   text(): Promise<string>;
+  /** The raw body, for a binary download (IBJA's PDF). */
+  bytes?(): Promise<Uint8Array>;
 }
 
 export type HttpGet = (url: string, init?: { headers?: Record<string, string> }) => Promise<HttpResponse>;

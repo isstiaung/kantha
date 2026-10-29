@@ -48,7 +48,8 @@
         { "url": "https://api.mfapi.in/*" },
         { "url": "https://portal.amfiindia.com/*" },
         { "url": "https://api.frankfurter.app/*" },
-        { "url": "https://api.frankfurter.dev/*" }
+        { "url": "https://api.frankfurter.dev/*" },
+        { "url": "https://ibjarates.com/*" }
       ]
     }
   ]
