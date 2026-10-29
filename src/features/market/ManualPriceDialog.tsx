@@ -3,6 +3,7 @@ import type { Instrument } from "@/core/db/schema";
 import { today } from "@/core/model/dates";
 import { Button, Dialog, ErrorText, Field, Input, Select } from "@/ui/primitives";
 import { useAddManualPrice } from "./hooks";
+import { CurrencySelect } from "@/features/common/CurrencySelect";
 
 export function ManualPriceDialog({
   open,
@@ -63,7 +64,7 @@ export function ManualPriceDialog({
             <Input required inputMode="decimal" className="num" value={price} placeholder="0.00" onChange={(e) => setPrice(e.target.value)} />
           </Field>
           <Field label="Currency">
-            <Input required value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+            <CurrencySelect required value={currency} onChange={setCurrency} />
           </Field>
         </div>
         <p className="text-[11px] text-neutral-500">A manual price replaces the fetched price for that day and is never overwritten by a refresh.</p>

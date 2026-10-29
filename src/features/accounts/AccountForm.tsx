@@ -5,9 +5,9 @@ import type { AccountInput } from "@/core/repo";
 import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
 import { titleCase } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
+import { CurrencySelect } from "@/features/common/CurrencySelect";
 
 const COUNTRIES = ["IN", "US", "SG"];
-const CURRENCIES = ["INR", "USD", "SGD", "EUR", "GBP", "AED"];
 
 export function AccountForm({
   initial,
@@ -77,24 +77,7 @@ export function AccountForm({
           </Select>
         </Field>
         <Field label="Cash currency" hint="The currency the account's balance is kept in; a forex card in SGD is an SGD account.">
-          <Select
-            required
-            value={CURRENCIES.includes(f.currency) ? f.currency : "other"}
-            onChange={(e) => {
-              if (e.target.value !== "other") set("currency", e.target.value);
-              else set("currency", "");
-            }}
-          >
-            {CURRENCIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-            <option value="other">Other…</option>
-          </Select>
-          {!CURRENCIES.includes(f.currency) && (
-            <Input className="mt-1" required placeholder="ISO code, e.g. JPY" value={f.currency} onChange={(e) => set("currency", e.target.value.toUpperCase().slice(0, 4))} />
-          )}
+          <CurrencySelect required value={f.currency} onChange={(c) => set("currency", c)} />
         </Field>
         <Field label="Country">
           <Input list="countries" required value={f.country} onChange={(e) => set("country", e.target.value.toUpperCase())} />

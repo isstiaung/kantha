@@ -4,6 +4,7 @@ import { ASSET_CLASSES, GEOGRAPHIES, INSTRUMENT_KINDS, LIQUIDITIES, type Instrum
 import type { InstrumentInput } from "@/core/repo";
 import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
+import { CurrencySelect } from "@/features/common/CurrencySelect";
 
 /** Sensible defaults when the user picks a kind. */
 const KIND_DEFAULTS: Record<InstrumentKind, Partial<InstrumentInput>> = {
@@ -110,7 +111,7 @@ export function InstrumentForm({
           <Input value={f.exchange ?? ""} onChange={(e) => set("exchange", e.target.value.toUpperCase())} placeholder="NSE" />
         </Field>
         <Field label="Priced in">
-          <Input required value={f.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
+          <CurrencySelect required value={f.currency} onChange={(c) => set("currency", c)} />
         </Field>
         <Field label="Asset class">
           <Select value={f.assetClass} onChange={(e) => set("assetClass", e.target.value as InstrumentInput["assetClass"])}>

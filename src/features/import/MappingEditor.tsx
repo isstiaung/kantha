@@ -2,6 +2,7 @@ import type { AmountMapping, ColumnMapping, Grid, TypeRule } from "@/core/import
 import { DATE_FORMATS, type DateFormat } from "@/core/importers";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { Button, Checkbox, Field, Input, Select } from "@/ui/primitives";
+import { CurrencySelect } from "@/features/common/CurrencySelect";
 
 function ColumnSelect({
   value,
@@ -166,7 +167,7 @@ export function MappingEditor({
           <ColumnSelect value={mapping.isin} onChange={(v) => set("isin", v)} headers={headers} />
         </Field>
         <Field label="Currency">
-          <Input value={mapping.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
+          <CurrencySelect required value={mapping.currency} onChange={(c) => set("currency", c)} />
         </Field>
         <Field label="Skip rows matching (regex)" className="col-span-3">
           <Input value={mapping.skipRowPattern ?? ""} onChange={(e) => set("skipRowPattern", e.target.value || undefined)} placeholder="e.g. ^Opening Balance" />

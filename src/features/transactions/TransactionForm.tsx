@@ -5,6 +5,7 @@ import { today } from "@/core/model/dates";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import type { TransactionInput } from "@/core/repo";
 import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
+import { CurrencySelect } from "@/features/common/CurrencySelect";
 
 /** Types that need an instrument + quantity. */
 const INSTRUMENT_TYPES = new Set<TransactionType>(["BUY", "SELL", "REWARD", "SPLIT", "BONUS", "CORP_ACTION", "MATURITY"]);
@@ -188,7 +189,7 @@ export function TransactionForm({
           <Input inputMode="decimal" value={f.taxes} onChange={(e) => set("taxes", e.target.value)} />
         </Field>
         <Field label="Currency" hint={account && account.currency !== f.currency ? `account cash is ${account.currency}` : undefined}>
-          <Input required value={f.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
+          <CurrencySelect required value={f.currency} onChange={(c) => set("currency", c)} />
         </Field>
       </div>
       <Field label="Narration">
