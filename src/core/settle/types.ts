@@ -109,6 +109,10 @@ export interface OpenItem {
   accountId?: string;
   instrumentId?: string;
   route: OpenItemRoute;
+  /** Added to the route: "?events=<instrumentId>" opens that holding's Events list. */
+  routeSearch?: string;
+  /** What the route's button says, when not the page's name ("Events"). */
+  routeLabel?: string;
   /** For a plan entry: its place in the plan (1 = next). */
   planOrder?: number;
   /** For a plan entry: the source. */

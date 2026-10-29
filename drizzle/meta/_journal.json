@@ -36,6 +36,13 @@
       "when": 1793246855293,
       "tag": "0004_corporate_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1793286287115,
+      "tag": "0005_fund_events",
+      "breakpoints": true
     }
   ]
 }

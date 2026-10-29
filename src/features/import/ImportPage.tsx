@@ -44,6 +44,8 @@ import { today } from "@/core/model/dates";
 import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
+import { absentFromSnapshot } from "@/core/holdings/snapshot";
+import { ZERO } from "@/core/model/decimal";
 import * as repo from "@/core/repo";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useImportPresets, useInstruments } from "@/app/queries";
@@ -396,7 +398,7 @@ export function ImportPage() {
       try {
         const result = await p.parse(
           { filename: f.filename, bytes: f.bytes, grid: f.grid, ...(f.password !== undefined ? { password: f.password } : {}) },
-          { accountCurrency: acct.currency },
+          { accountCurrency: acct.currency, account: { institution: acct.institution, name: acct.name, type: acct.type } },
         );
         out.push({ filename: f.filename, path: f.path, result });
       } catch (e) {
@@ -638,6 +640,13 @@ export function ImportPage() {
             value: c.value ?? null,
             currency: c.currency,
           }));
+        // a statement of every holding the account had that day: what the ledger holds beyond them is recorded at zero
+        if (parsed?.completeHoldings) {
+          const listed = new Set(holdingCheckpoints.map((h) => h.instrumentId).filter((id): id is string => id !== null));
+          for (const a of absentFromSnapshot(await repo.allTransactions(db), account.id, parsed.completeHoldings, listed)) {
+            holdingCheckpoints.push({ date: parsed.completeHoldings, instrumentId: a.instrumentId, quantity: ZERO, value: null, currency });
+          }
+        }
         // A file with nothing new on the ledger still records the holdings, terms or closing balance it reports (a month
         // with no card activity is still a month-end balance), and leaves a batch to show for it.
         const newBalance = part.checkpoint ? !(await repo.hasBalanceCheckpoint(db, account.id, part.checkpoint.date, part.checkpoint.balance)) : false;

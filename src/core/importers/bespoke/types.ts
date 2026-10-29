@@ -86,11 +86,22 @@ export interface ParseResult {
    * same source and account supersedes it (a part-year Tax P&L re-downloaded at year end).
    */
   period?: { from: IsoDate; to: IsoDate };
+  /**
+   * The holding checkpoints are every holding the target account had on this date (a depository statement lists every
+   * security in the demat account): an instrument the ledger holds there that is not among them was not held. The import
+   * records it at zero, so the difference shows (a fund wound up, a share extinguished).
+   */
+  completeHoldings?: IsoDate;
 }
 
 export interface ParseOptions {
   /** Cash currency of the target account; rows in another currency say so explicitly. */
   accountCurrency: string;
+  /**
+   * The account the file is being imported into. A statement covering several accounts (a depository CAS: demat accounts
+   * with different brokers, fund folios) keeps only what belongs to this one and says what it left out.
+   */
+  account?: { institution: string; name: string; type: AccountType };
   /** EquityList: vest tranches dated ≤ asOf are emitted as VEST rows; defaults to today. */
   asOf?: IsoDate;
   /** EquityList: listed-parent ticker when the export has no ticker column. */

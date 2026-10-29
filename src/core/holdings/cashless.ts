@@ -37,7 +37,8 @@ export async function balanceCashlessAccounts(db: Db, accountId?: string): Promi
       const of = companionOf(t);
       if (of) companions.set(of, t);
     }
-    const sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL") && !companionOf(t));
+    // a fund event's payout writes its own money leaving
+    const sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL") && !companionOf(t) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined);
     const wanted = new Set(sources.map((t) => t.id));
     // companions whose purchase or sale is gone
     for (const [of, c] of companions) {

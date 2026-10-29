@@ -24,6 +24,7 @@ import {
 } from "@/core/transfers";
 import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
+import { useConfirm } from "@/ui/confirm";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import type { Db } from "@/core/db/drizzle";
 
@@ -62,6 +63,7 @@ export function TransfersPage() {
   const links = useQuery({ queryKey: LINKS_KEY, queryFn: () => listTransferLinks(db) });
   const [manualOpen, setManualOpen] = useState(false);
   const [lastAuto, setLastAuto] = useState<string | null>(null);
+  const [ask, confirmDialog] = useConfirm();
 
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
@@ -326,8 +328,8 @@ export function TransfersPage() {
                     size="sm"
                     variant="ghost"
                     disabled={unlink.isPending}
-                    onClick={() => {
-                      if (window.confirm("Unlink this transfer? Both legs go back to the review queue.")) unlink.mutate(link.id);
+                    onClick={async () => {
+                      if (await ask("Unlink this transfer? Both legs go back to the review queue.", "Unlink")) unlink.mutate(link.id);
                     }}
                   >
                     Unlink
@@ -339,6 +341,7 @@ export function TransfersPage() {
         </Table>
       )}
 
+      {confirmDialog}
       <Dialog open={manualOpen} onClose={() => setManualOpen(false)} title="Link two transactions" width="max-w-4xl">
         {manualOpen && (
           <ManualLink

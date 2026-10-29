@@ -20,7 +20,14 @@
 //   WITHDRAWAL (in kind)      instrument        world             amount, else qty x price on the day
 //   CARD_PAYMENT / CARD_SPEND world / cash      cash / world      externalCashDelta
 //   OPENING_BALANCE           world             cash|instrument   amount (a contribution on that date)
+//   side-pocket DEPOSIT       main fund         side pocket       qty x price on the day (else its cost)
+//   merger DEPOSIT            old scheme*       new scheme        qty x price on the day (else its cost)
+//   merger WITHDRAWAL         old scheme        new scheme*       qty x price on the day (else its cost)
+//   demerger DEPOSIT          (no parent named on the row)        never a flow
 //   REWARD, SPLIT, BONUS, CORP_ACTION, GRANT, VEST, EXERCISE, EXPIRE   never flows (return, not money)
+//
+// * a counterpart leg: the other scheme of a merger, classed as that holding for every scope but never inside a single
+//   holding's scope, so the move is counted once on each side, each at its own scheme's price.
 //
 // Consequences per scope:
 //   portfolio  : DEPOSIT/WITHDRAWAL/OPENING_BALANCE into or out of portfolio accounts. A transfer between
@@ -97,7 +104,8 @@ export interface FlowExtraction {
 
 type Leg =
   | { kind: "cash"; accountId: string; currency: string }
-  | { kind: "instrument"; accountId: string; instrumentId: string }
+  /** `counterpart`: the other scheme of a merger's row, never inside a single holding's scope (see the table above). */
+  | { kind: "instrument"; accountId: string; instrumentId: string; counterpart?: true }
   | { kind: "world" };
 
 const WORLD: Leg = { kind: "world" };
@@ -107,6 +115,8 @@ interface Movement {
   to: Leg;
   /** Unsigned, in txn.currency; null means "value the in-kind quantity at market". */
   amount: Dec | null;
+  /** With no market price, the value to use instead (a carved row's cost, as an unpriced holding is valued at cost). */
+  atCost?: Dec;
 }
 
 /**
@@ -199,6 +209,7 @@ function legInScope(leg: Leg, scope: Scope, cls: LegClassifier): boolean {
     case "instrument":
       return (
         leg.kind === "instrument" &&
+        leg.counterpart !== true &&
         leg.instrumentId === scope.instrumentId &&
         (scope.accountId === undefined || leg.accountId === scope.accountId)
       );
@@ -207,6 +218,34 @@ function legInScope(leg: Leg, scope: Scope, cls: LegClassifier): boolean {
     case "geography":
       return cls.isPortfolioLeg(leg) && cls.geography(leg) === scope.geography;
   }
+}
+
+/** In-kind rows that move units between holdings already in the portfolio: a demerger, a side pocket, a merger. */
+const CARVED_IN_KIND: ReadonlySet<unknown> = new Set(["demerger", "side_pocket", "merger"]);
+export const carvedInKind = (t: Transaction): boolean => CARVED_IN_KIND.has((t.raw as Record<string, unknown> | null)?.inKind);
+
+/**
+ * A carved in-kind row moves value between two holdings of one account: no flow for the portfolio, the account or a
+ * class both sit in, but a flow for a single holding's scope, valued at the row's units at that day's price. A side pocket's
+ * allotment is the move out of the main fund (raw.from) into the side pocket; the main fund keeps its units, so no other row
+ * shows it. A merger moves the old scheme out on its WITHDRAWAL (raw.to) and the new scheme in on its DEPOSITs (raw.from); the
+ * other scheme of each is a counterpart leg, so each side counts its own row once, at its own price. A demerger's rows name no
+ * parent and stay no flow anywhere.
+ */
+function carvedMovement(t: Transaction, inst: Leg): Movement | null {
+  const r = (t.raw as Record<string, unknown> | null) ?? {};
+  const merger = r.inKind === "merger";
+  const other = (id: unknown): Leg | null => (typeof id === "string" && id !== "" ? { kind: "instrument", accountId: t.accountId, instrumentId: id, ...(merger ? { counterpart: true as const } : {}) } : null);
+  const atCost = t.amount.isZero() ? {} : { atCost: t.amount };
+  if (t.type === "DEPOSIT" && (merger || r.inKind === "side_pocket")) {
+    const from = other(r.from);
+    return from ? { from, to: inst, amount: null, ...atCost } : null;
+  }
+  if (t.type === "WITHDRAWAL" && merger) {
+    const to = other(r.to);
+    return to ? { from: inst, to, amount: null, ...atCost } : null;
+  }
+  return null;
 }
 
 /** The value movement a transaction represents, or null when it moves nothing across any boundary. */
@@ -235,8 +274,9 @@ export function movementOf(t: Transaction): Movement | null {
       if (delta === null) {
         // in-kind transfer of an instrument
         if (!inst) return null;
-        // a demerged company's units are carved out of a holding already in the portfolio: no money came in
-        if ((t.raw as Record<string, unknown> | null)?.inKind === "demerger") return null;
+        // a demerged company's units are carved out of a holding already in the portfolio: no money came in; so are a
+        // side pocket's, and a merged scheme's units are the same money in another fund: a move between two holdings
+        if (carvedInKind(t)) return carvedMovement(t, inst);
         const amount = t.amount.isZero() ? null : t.amount;
         return t.type === "DEPOSIT" ? { from: WORLD, to: inst, amount } : { from: inst, to: WORLD, amount };
       }
@@ -285,12 +325,15 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     let currency = t.currency;
     if (amountNative === null) {
       const p = t.instrumentId ? a.ctx.prices.latest(t.instrumentId, t.tradeDate) : null;
-      if (!p || t.quantity === null) {
+      if (p && t.quantity !== null) {
+        amountNative = p.price.times(t.quantity.abs());
+        currency = p.currency;
+      } else if (mv.atCost) {
+        amountNative = mv.atCost;
+      } else {
         warnings.push(`${t.tradeDate} ${t.type} ${t.id}: in-kind transfer without amount or price; counted as zero`);
         continue;
       }
-      amountNative = p.price.times(t.quantity.abs());
-      currency = p.currency;
     }
     if (amountNative.isZero()) continue;
 

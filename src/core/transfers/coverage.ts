@@ -33,10 +33,10 @@ const isMirror = (t: Transaction) => !!(t.raw as Record<string, unknown> | null)
 const isPlug = (t: Transaction) => t.type === "OPENING_BALANCE" && t.instrumentId === null && (t.raw as Record<string, unknown> | null)?.impliedBalance !== undefined;
 const dayNumber = (iso: IsoDate): number => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
 
-/** A row the app wrote (a created counterpart, a plug, a settlement, a reconstruction): never a statement or a hand entry. */
+/** A row the app wrote (a created counterpart, a plug, a settlement, a reconstruction, a fund event's row): never a statement or a hand entry. */
 export function writtenByApp(t: Transaction): boolean {
   const raw = (t.raw as Record<string, unknown> | null) ?? {};
-  return ["mirrorOf", "standsOn", "settles", "redeems", "reconstructed", "impliedBalance", "adjustment"].some((k) => raw[k] !== undefined);
+  return ["mirrorOf", "standsOn", "settles", "redeems", "reconstructed", "impliedBalance", "adjustment", "fundEvent"].some((k) => raw[k] !== undefined);
 }
 
 /** Per account, the merged spans its cash-listing statements cover. */
@@ -123,6 +123,42 @@ export function statementCoverage(
       merged.push({ ...s });
     }
     out.set(accountId, merged.map((m) => ({ from: m.from, to: m.to })));
+  }
+  return out;
+}
+
+/**
+ * The statements there were as of a date: one whose period starts on or before it, or, with no period, one with a row or
+ * a printed balance dated on or before it. One that has nothing dated at all (no period, no rows, no balances) is kept. The
+ * rows and checkpoints given may be cut to the date already: a batch that holds rows (its row count) but none of those given
+ * is one dated after it.
+ */
+export function batchesAsOf<B extends Pick<ImportBatch, "id" | "params" | "rowCount">>(batches: readonly B[], txns: readonly Transaction[], checkpoints: readonly Checkpoint[], asOf: IsoDate): B[] {
+  const seen = new Set<string>();
+  const dated = new Set<string>();
+  for (const t of txns) {
+    if (!t.importBatchId) continue;
+    dated.add(t.importBatchId);
+    if (t.tradeDate <= asOf) seen.add(t.importBatchId);
+  }
+  for (const c of checkpoints) {
+    if (!c.importBatchId) continue;
+    dated.add(c.importBatchId);
+    if (c.date <= asOf) seen.add(c.importBatchId);
+  }
+  return batches.filter((b) => {
+    const period = periodOfBatch(b.params);
+    if (period) return period.from <= asOf;
+    return seen.has(b.id) || (!dated.has(b.id) && b.rowCount === 0);
+  });
+}
+
+/** Coverage as of a date: spans that start after it go, and the rest end on it at the latest. */
+export function coverageAsOf(coverage: Map<string, CoveredSpan[]>, asOf: IsoDate): Map<string, CoveredSpan[]> {
+  const out = new Map<string, CoveredSpan[]>();
+  for (const [accountId, spans] of coverage) {
+    const cut = spans.filter((s) => s.from <= asOf).map((s) => ({ from: s.from, to: s.to > asOf ? asOf : s.to }));
+    if (cut.length > 0) out.set(accountId, cut);
   }
   return out;
 }

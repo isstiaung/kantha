@@ -3,6 +3,7 @@ import type { Db } from "@/core/db/drizzle";
 import { corporateActions, checkpoints, goalLinks, instrumentAliases, instruments, prices, reportedIncome, transactions, valuations, type Instrument, type NewInstrument } from "@/core/db/schema";
 import { nowIso } from "@/core/model/dates";
 import { newId } from "./ids";
+import { countFundEventsFor } from "./fundEvents";
 
 export type InstrumentInput = Omit<NewInstrument, "id" | "createdAt" | "updatedAt">;
 
@@ -40,6 +41,8 @@ export async function deleteInstrument(db: Db, id: string): Promise<void> {
   if (vals > 0) blockers.push(`${vals} valuation${vals === 1 ? "" : "s"}`);
   const [{ n: goals } = { n: 0 }] = await db.select({ n: count() }).from(goalLinks).where(eq(goalLinks.instrumentId, id));
   if (goals > 0) blockers.push(`${goals} goal link${goals === 1 ? "" : "s"}`);
+  const events = await countFundEventsFor(db, id);
+  if (events > 0) blockers.push(`${events} fund event${events === 1 ? "" : "s"}`);
   if (blockers.length > 0) throw new Error(`Instrument still has ${blockers.join(", ")}; delete or re-link them first`);
   // what only describes the instrument goes with it; a reported dividend stays, now without an instrument
   await db.update(reportedIncome).set({ instrumentId: null }).where(eq(reportedIncome.instrumentId, id));

@@ -10,8 +10,10 @@ import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { useAnalytics } from "@/features/returns/useAnalytics";
 import { GoalForm } from "./GoalForm";
 import { useGoalLinks, useGoals } from "./hooks";
+import { useConfirm } from "@/ui/confirm";
 
 export function GoalsPage() {
+  const [ask, confirmDialog] = useConfirm();
   const { analytics, isLoading } = useAnalytics();
   const goals = useGoals();
   const links = useGoalLinks();
@@ -46,6 +48,7 @@ export function GoalsPage() {
 
   return (
     <>
+      {confirmDialog}
       <PageHeader
         title="Goals"
         subtitle="Buckets of your holdings earmarked for something, with a simple compounding projection."
@@ -75,8 +78,8 @@ export function GoalsPage() {
               linkLabel={linkLabel}
               onEdit={() => setEditing(p.goal)}
               onLinks={() => setLinking(p.goal)}
-              onDelete={() => {
-                if (confirm(`Delete goal "${p.goal.name}" and its links?`)) remove.mutate(p.goal.id);
+              onDelete={async () => {
+                if (await ask(`Delete the goal "${p.goal.name}" and its links?`, "Delete")) remove.mutate(p.goal.id);
               }}
             />
           ))}

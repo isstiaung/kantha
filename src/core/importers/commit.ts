@@ -10,6 +10,7 @@ import { unattributeReportedIncome } from "@/core/income";
 import { hashedOpeningRow, rederiveOpeningPlugs, type ImpliedOpening, type PlugChange } from "./opening";
 import { toNewTransactions } from "./toTransactions";
 import { balanceCashlessAccounts, CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
+import { applyFundEvents } from "@/core/fundevents";
 
 export interface CommitImportParams {
   source: string;
@@ -158,6 +159,8 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     const mirrorsReplaced = await replaceMirrorsWithRows(db, p.accountId, rows as unknown as Transaction[]);
     // and the ones it covers without showing are not this account's money
     const mirrorsDropped = sourceListsCashMovements(p.source) ? await dropMirrorsDisprovedByRows(db, p.accountId, rows as unknown as Transaction[]) : 0;
+    // a fund's payout finds its bank credit again in a re-imported statement
+    await refreshFundEvents(db);
     return {
       batchId: batch.id,
       inserted: rows.length,
@@ -231,7 +234,21 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   if (earliest !== null) for (const accountId of accountIds) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, earliest)));
   // an account that holds things, not money: the money its deleted purchases and sales moved goes with them
   for (const a of await repo.listAccounts(db)) if (accountIds.has(a.id) && CASHLESS_ACCOUNT_TYPES.has(a.type)) await balanceCashlessAccounts(db, a.id);
+  // a fund's payout whose bank credit went with this statement is marked so, and its event says to pick it again
+  await refreshFundEvents(db);
   return { transactions, checkpoints, links, openingChanges, incomeReported, lotsReported: lotsDeleted };
+}
+
+/**
+ * Re-apply the fund events after the ledger under them changed. Never fails an import: whatever it could not do is done
+ * on the next open, when the maintenance runs it again.
+ */
+async function refreshFundEvents(db: Db): Promise<void> {
+  try {
+    if ((await repo.listFundEvents(db)).length > 0) await applyFundEvents(db);
+  } catch {
+    // the every-open maintenance applies them again
+  }
 }
 
 export interface SupersededImport {
@@ -334,6 +351,8 @@ export async function deleteAccountWithData(db: Db, accountId: string): Promise<
   await unattributeReportedIncome(db, await repo.listReportedIncome(db, { accountId }));
   await repo.deleteReportedIncomeByAccount(db, accountId);
   await repo.deleteReportedLotsByAccount(db, accountId);
+  // fund events recorded on its holdings go with it; their rows are among the account's rows below
+  await repo.deleteFundEventsByAccount(db, accountId);
   const rest = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
   await repo.deleteTransferLinksForTransactions(db, rest.map((r) => r.id));
   await repo.deleteTransactionsByAccount(db, accountId);

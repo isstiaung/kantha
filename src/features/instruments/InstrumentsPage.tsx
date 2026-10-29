@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import type { Instrument } from "@/core/db/schema";
 import * as repo from "@/core/repo";
 import { useDbMutation, useInstruments } from "@/app/queries";
@@ -6,11 +7,27 @@ import { Badge, Button, Dialog, EmptyState, Input, PageHeader, SortTh, Table, Td
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
 import { InstrumentForm } from "./InstrumentForm";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
+import { FundEventsDialog } from "./FundEventsDialog";
 
 export function InstrumentsPage() {
   const instruments = useInstruments();
   const [editing, setEditing] = useState<Instrument | "new" | null>(null);
   const [q, setQ] = useState("");
+  const [deleting, setDeleting] = useState<Instrument | null>(null);
+  // /instruments?events=<id> opens that holding's Events list (a To settle item links there)
+  const [params, setParams] = useSearchParams();
+  const eventsFor = params.get("events");
+  const eventsInstrument = eventsFor ? ((instruments.data ?? []).find((i) => i.id === eventsFor) ?? null) : null;
+  const openEvents = (id: string | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (id) next.set("events", id);
+        else next.delete("events");
+        return next;
+      },
+      { replace: id === null },
+    );
 
   const create = useDbMutation((db, input: repo.InstrumentInput) => repo.createInstrument(db, input));
   const update = useDbMutation((db, a: { id: string; patch: Partial<repo.InstrumentInput> }) => repo.updateInstrument(db, a.id, a.patch));
@@ -83,16 +100,13 @@ export function InstrumentsPage() {
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => openEvents(i.id)} title="What the fund did to this holding that no trade shows: payouts, side pockets, mergers">
+                      Events
+                    </Button>
                     <Button size="sm" variant="ghost" onClick={() => setEditing(i)}>
                       Edit
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        if (confirm(`Delete ${i.name}?`)) remove.mutate(i.id);
-                      }}
-                    >
+                    <Button size="sm" variant="ghost" onClick={() => setDeleting(i)}>
                       Delete
                     </Button>
                   </div>
@@ -102,6 +116,23 @@ export function InstrumentsPage() {
           </tbody>
         </Table>
       )}
+
+      <FundEventsDialog instrument={eventsInstrument} instruments={instruments.data ?? []} onClose={() => openEvents(null)} />
+
+      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title="Delete instrument">
+        {deleting && (
+          <div className="space-y-3 text-sm">
+            <p>Delete {deleting.name}?</p>
+            <p className="text-xs text-neutral-500">Its prices go with it. An instrument that rows, checkpoints, goals or fund events still use cannot be deleted.</p>
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setDeleting(null)}>Cancel</Button>
+              <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(deleting.id, { onSettled: () => setDeleting(null) })}>
+                Delete
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
 
       <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New instrument" : "Edit instrument"} width="max-w-2xl">
         {editing !== null && (

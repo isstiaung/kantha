@@ -13,6 +13,7 @@ export {
   ensureDir,
   ensureImportsDir,
   ensureBackupsDir,
+  statementsDir,
 } from "./paths";
 export { readBytes, writeBytes, listDirRecursive, clearDir } from "./fs";
 export { pickFiles, pickSavePath } from "./dialog";

@@ -61,9 +61,18 @@ export type Liquidity = (typeof LIQUIDITIES)[number];
  *  BONUS/CORP_ACTION  position +quantity as a new zero-cost lot dated by the row (bonus shares cost
  *                   nil and are acquired on allotment); negative quantity scales the lots down. A
  *                   CORP_ACTION with quantity 0 and raw.costFraction f moves f of every open lot's
- *                   cost out (a demerger's apportionment): units and dates unchanged
+ *                   cost out (a demerger's apportionment): units and dates unchanged. f is below 1,
+ *                   except a return of capital's (raw.returnOfCapital) at or above the cost, which is 1.
+ *                   Its place in the day is fixed: before the day's purchases, or, for a return
+ *                   of capital, after them and before the day's income and sales
  *  raw.acquiredDate on a row that adds a lot dates the lot for the holding period (a demerged
  *                   company's units keep the parent's purchase date)
+ *  raw.inKind "demerger" | "side_pocket" | "merger" on an in-kind DEPOSIT or WITHDRAWAL: units carved out of
+ *                   or folded into a holding already in the portfolio; never an external flow for
+ *                   the portfolio, an account or a class. For one fund's returns a side pocket's or merger's
+ *                   row moves value between the two funds (raw.from, raw.to) at that day's price
+ *  SELL with quantity 0 and raw.returnOfCapital: cash +amount out of the holding with nothing realised; the
+ *                   cost it returns left the lots with the CORP_ACTION costFraction row beside it
  *  CARD_SPEND       cash −amount (card balance goes negative = owed)
  *  CARD_PAYMENT     cash +amount (matched to a bank WITHDRAWAL)
  *  MATURITY         position −quantity, cash +amount
@@ -94,6 +103,13 @@ export const TRANSACTION_TYPES = [
   "EXPIRE",
 ] as const;
 export type TransactionType = (typeof TRANSACTION_TYPES)[number];
+
+/**
+ * What a fund does to a holding that no trade records. A payout that extinguishes units (a wind-up tranche, a side
+ * pocket's payment), a payout that keeps them (income, or a return of capital), a side-pocket allotment, a scheme merger.
+ */
+export const FUND_EVENT_KINDS = ["payout_extinguish", "payout_keep", "side_pocket", "merger"] as const;
+export type FundEventKind = (typeof FUND_EVENT_KINDS)[number];
 
 export const FLOW_CLASSES = ["income", "outflow", "internal"] as const;
 export type FlowClass = (typeof FLOW_CLASSES)[number];

@@ -54,7 +54,8 @@ export async function settleRedemptionsPaidToBank(db: Db): Promise<SettlementRes
   // a payout already standing for one sale is not another's (two redemptions with the same proceeds)
   const usedPayout = new Set<string>();
   const out: SettlementResult = { linked: 0, lines: [], accounts: [] };
-  const sales = txns.filter((t) => brokers.has(t.accountId) && t.type === "SELL" && t.instrumentId && fundIds.has(t.instrumentId) && !settledSale.has(t.id)).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
+  // a fund event's payout says itself where its money went
+  const sales = txns.filter((t) => brokers.has(t.accountId) && t.type === "SELL" && t.instrumentId && fundIds.has(t.instrumentId) && !settledSale.has(t.id) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
   for (const sale of sales) {
     const proceeds = sale.amount.minus(sale.fees).minus(sale.taxes);
     const last = addDays(sale.tradeDate, SETTLEMENT_DAYS);

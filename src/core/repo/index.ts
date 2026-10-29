@@ -11,3 +11,4 @@ export * from "./maintenance";
 export * from "./income";
 export * from "./lots";
 export * from "./corporateActions";
+export * from "./fundEvents";

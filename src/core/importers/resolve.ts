@@ -169,6 +169,13 @@ async function byName(db: Db, name: string): Promise<Instrument[]> {
     .where(sql`lower(trim(${instruments.name})) = ${name.toLowerCase()}`);
 }
 
+/** The exchange symbol a company's printed name spells: "SAMPLE MOTORS LIMITED" → "SAMPLEMOTORS". Null for a name too long to be one. */
+export function symbolSpelledBy(name: string): string | null {
+  const head = name.split("#")[0]!.toUpperCase().replace(/\b(LIMITED|LTD\.?|EQUITY SHARES?|EQ)\b.*$/, "");
+  const s = head.replace(/[^A-Z0-9&-]/g, "");
+  return s.length >= 2 && s.length <= 20 ? s : null;
+}
+
 export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: ResolveDefaults, opts: ResolveOptions = {}): Promise<Instrument> {
   const source = opts.source ?? "import";
   const isin = ref.isin?.trim().toUpperCase() || undefined;
@@ -188,6 +195,17 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
   if (isin) {
     const hit = await db.query.instruments.findFirst({ where: eq(instruments.isin, isin) });
     if (hit) return remember(hit);
+    // a share re-issued under a new ISIN at a face-value split or consolidation keeps its issuer code and class (the first
+    // nine characters) and gets a new serial: the one share the ledger knows under the old ISIN is that share. It keeps its
+    // ISIN; the new one is learned as an alias, so the next import is a direct hit
+    if (/^INE/.test(isin) && isin.slice(7, 9) === "01") {
+      const prefix = isin.slice(0, 9);
+      const same = (await repo.listInstruments(db)).filter((i) => i.isin && i.isin !== isin && i.isin.startsWith(prefix) && (i.kind === "equity" || i.kind === "etf"));
+      if (same.length === 1) {
+        await repo.saveAlias(db, source, isin, same[0]!.id);
+        return remember(same[0]!);
+      }
+    }
   }
   // A deposit is the same deposit whatever symbol a parser derived for it: match on the bank's number.
   const printedRef = defaults.identifiers?.reference;
@@ -212,6 +230,14 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
   }
   if (name) {
     const hit = pickMatch(await byName(db, name), defaults, isin);
+    if (hit) return remember(hit);
+  }
+  // a listed company's name written out where only its ISIN and name are printed (a depository statement): "SAMPLE MOTORS
+  // LIMITED" is the share an import knew as SAMPLEMOTORS without an ISIN. Only a share without an ISIN of its own matches,
+  // and it learns this one
+  const spelled = isin && /^INE/.test(isin) && isin.slice(7, 9) === "01" && name ? symbolSpelledBy(name) : null;
+  if (spelled) {
+    const hit = (await bySymbol(db, spelled)).find((i) => (i.kind === "equity" || i.kind === "etf") && !i.isin && i.currency === defaults.currency);
     if (hit) return remember(hit);
   }
 

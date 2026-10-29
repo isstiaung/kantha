@@ -9,7 +9,7 @@ import { addDays, nowIso, type IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
-import { isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
+import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
 import { buildPositionBook } from "@/core/engine/positions";
 import { ledgerBalance } from "@/core/reconcile/balance";
 import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, isInflowLeg, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
@@ -29,6 +29,17 @@ export interface SuggestOptions {
   fxTolerancePct?: number;
   /** Only consider pairs where at least one leg is dated on/after this; keeps post-import runs cheap. */
   since?: IsoDate;
+  /** Only what there was on this date: rows and balances dated after it, statements that start after it, and links to
+   * rows after it are left out. */
+  asOf?: IsoDate;
+}
+
+/** The rows dated on or before `asOf` and the links between two of them (all of both without a date). */
+function cutToAsOf<L extends { outTxnId: string; inTxnId: string }>(txns: Transaction[], links: L[], asOf: IsoDate | undefined): { txns: Transaction[]; links: L[] } {
+  if (asOf === undefined) return { txns, links };
+  const cut = txns.filter((t) => t.tradeDate <= asOf);
+  const ids = new Set(cut.map((t) => t.id));
+  return { txns: cut, links: links.filter((l) => ids.has(l.outTxnId) && ids.has(l.inTxnId)) };
 }
 
 export interface TransferLinkView {
@@ -90,13 +101,14 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
   const maxDays = opts.maxDays ?? DEFAULT_MAX_DAYS;
   const fxTolerancePct = opts.fxTolerancePct ?? DEFAULT_FX_TOLERANCE_PCT;
 
-  const [accounts, txns, fxRates, links, rejected] = await Promise.all([
+  const [accounts, allTxns, fxRates, allLinks, rejected] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allFxRates(db),
     db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
     listRejectedPairs(db),
   ]);
+  const { txns, links } = cutToAsOf(allTxns, allLinks, opts.asOf);
   const accountById = new Map<string, Account>(accounts.map((a) => [a.id, a]));
   const linked = new Set<string>();
   for (const l of links) {
@@ -159,13 +171,15 @@ function dayNumber(iso: IsoDate): number {
 }
 
 export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
-  const [accounts, txns, checkpoints, links, paired] = await Promise.all([
+  const [accounts, allTxns, allCheckpoints, allLinks, paired] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allCheckpoints(db),
     db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
     suggestTransfers(db, opts),
   ]);
+  const { txns, links } = cutToAsOf(allTxns, allLinks, opts.asOf);
+  const checkpoints = opts.asOf === undefined ? allCheckpoints : allCheckpoints.filter((c) => c.date <= opts.asOf!);
   const taken = new Set<string>();
   for (const l of links) {
     taken.add(l.outTxnId);
@@ -176,7 +190,7 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
     taken.add(s.to.id);
   }
   // what each account's imported statements cover: their whole periods, joined where they chain exactly
-  const coverage = await loadStatementCoverage(db, txns);
+  const coverage = await loadStatementCoverage(db, opts.asOf === undefined ? txns : allTxns, opts.asOf);
   // rows and checkpoints entered by hand (no batch) still show the account on their own day
   const handDays = new Map<string, Set<IsoDate>>();
   for (const t of txns) if (t.importBatchId === null && !writtenByApp(t)) handDays.set(t.accountId, (handDays.get(t.accountId) ?? new Set()).add(t.tradeDate));
@@ -208,11 +222,15 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
 
 /**
  * Statement coverage with the balance join: the ledger without created counterparts must reach an account's printed
- * closing balances on both sides of a gap for the statements to cover it.
+ * closing balances on both sides of a gap for the statements to cover it. With `asOf`, only what there was on that date:
+ * rows and balances dated after it and statements that start after it are left out, and no span reaches past it.
  */
-export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[]): Promise<Map<string, CoveredSpan[]>> {
-  const [batches, checkpoints, accounts] = await Promise.all([repo.listImportBatches(db), repo.allCheckpoints(db), repo.listAccounts(db)]);
-  const all = txns ?? (await repo.allTransactions(db));
+export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[], asOf?: IsoDate): Promise<Map<string, CoveredSpan[]>> {
+  const [allBatches, allCheckpoints, accounts] = await Promise.all([repo.listImportBatches(db), repo.allCheckpoints(db), repo.listAccounts(db)]);
+  const given = txns ?? (await repo.allTransactions(db));
+  const all = asOf === undefined ? given : given.filter((t) => t.tradeDate <= asOf);
+  const checkpoints = asOf === undefined ? allCheckpoints : allCheckpoints.filter((c) => c.date <= asOf);
+  const batches = asOf === undefined ? allBatches : batchesAsOf(allBatches, given, allCheckpoints, asOf);
   const own = new Map<string, Transaction[]>();
   for (const t of all) if (!(t.raw as Record<string, unknown> | null)?.mirrorOf) own.set(t.accountId, [...(own.get(t.accountId) ?? []), t]);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
@@ -229,7 +247,8 @@ export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[
     memo.set(key, ok);
     return ok;
   };
-  return statementCoverage(batches, all, checkpoints, reconciledAt);
+  const coverage = statementCoverage(batches, all, checkpoints, reconciledAt);
+  return asOf === undefined ? coverage : coverageAsOf(coverage, asOf);
 }
 
 /**

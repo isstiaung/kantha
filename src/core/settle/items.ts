@@ -9,7 +9,7 @@
 //   plan      a source still to import, in the suggested order, then the rest
 
 import type { Db } from "@/core/db/drizzle";
-import type { Account, Instrument, Transaction } from "@/core/db/schema";
+import type { Account, Checkpoint, Instrument, Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
 import { FxIndex } from "@/core/engine/market";
 import { netWorthAt } from "@/core/engine/networth";
@@ -21,7 +21,7 @@ import * as repo from "@/core/repo";
 import { dataHealth, reconcileAccounts, type ReconciliationLine } from "@/core/reconcile";
 import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { loadEngineInput } from "@/core/reconcile/load";
-import { loadStatementCoverage, suggestMirrors } from "@/core/transfers";
+import { batchesAsOf, loadStatementCoverage, suggestMirrors } from "@/core/transfers";
 import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
 import { overdueReportedIncome } from "@/core/income";
 import { termsOf } from "@/core/fixedincome/terms";
@@ -58,10 +58,17 @@ const label = (a: Pick<Account, "institution" | "name">) => `${a.institution} ·
 
 interface Context {
   asOf: IsoDate;
+  /** Built only from what there was on asOf (OpenItemsOptions.cut). */
+  cut: boolean;
   accounts: Account[];
   accountById: Map<string, Account>;
   instruments: Map<string, Instrument>;
+  /** The rows read (cut to asOf when `cut`). */
   txns: Transaction[];
+  /** Every row, whatever its date: what a statement's batch holds tells whether it was there on asOf. */
+  allTxns: Transaction[];
+  /** The printed balances and holdings read (cut to asOf when `cut`). */
+  checkpoints: Checkpoint[];
   fx: FxIndex;
   valued: ValuedPosition[];
 }
@@ -75,25 +82,43 @@ function stake(ctx: Context, amount: Dec, currency: string, measure: StakeMeasur
 function stakeInr(amount: Dec, measure: StakeMeasure): AtStake {
   return { amount: amount.abs(), currency: INR, inr: amount.abs(), measure };
 }
+export interface OpenItemsOptions {
+  /**
+   * Only what there was on asOf: rows, printed balances and holdings dated after it, statements that start after it,
+   * transfer links to rows after it and bank credits after it that a broker's reported income was matched to are left out, and
+   * no statement covers a day after it. The rebuild check builds To settle this way, so a statement imported later does not
+   * settle an item of the past; the app's own list reads everything, as Reconcile does.
+   */
+  cut?: boolean;
+}
+
 /** Every open item, unranked. */
-export async function openItems(db: Db, asOf: IsoDate = today()): Promise<OpenItem[]> {
-  const [accounts, instrumentList, txns, fxRates, input] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), repo.allFxRates(db), loadEngineInput(db)]);
+export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItemsOptions = {}): Promise<OpenItem[]> {
+  const [accounts, instrumentList, allTxns, fxRates, input, allCheckpoints, allBatches] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), repo.allFxRates(db), loadEngineInput(db), repo.allCheckpoints(db), repo.listImportBatches(db)]);
+  const cut = opts.cut === true;
+  const checkpoints = cut ? allCheckpoints.filter((c) => c.date <= asOf) : allCheckpoints;
   const ctx: Context = {
     asOf,
+    cut,
     accounts,
     accountById: new Map(accounts.map((a) => [a.id, a])),
     instruments: new Map(instrumentList.map((i) => [i.id, i])),
-    txns,
+    txns: cut ? allTxns.filter((t) => t.tradeDate <= asOf) : allTxns,
+    allTxns,
+    checkpoints,
     fx: new FxIndex(fxRates),
     valued: netWorthAt(input, asOf).valued,
   };
-  const batches = await repo.listImportBatches(db);
-  const holdingCheckpoints = new Set((await repo.allCheckpoints(db)).filter((c) => c.kind === "holding").map((c) => c.accountId));
+  const batches = cut ? batchesAsOf(allBatches, allTxns, allCheckpoints, asOf) : allBatches;
+  const holdingCheckpoints = new Set(checkpoints.filter((c) => c.kind === "holding").map((c) => c.accountId));
   const known = (s: PlanSource) => sourceState(ctx, batches, holdingCheckpoints, s);
   const untracked = untrackedMoney(ctx, known);
+  const measured = await mismatches(db, ctx);
+  // a statement that disagrees about an instrument supersedes a doubt about it (an ended feed, the holding unconfirmed)
+  const disputed = new Set(measured.map((m) => m.instrumentId).filter((id): id is string => !!id));
   return [
-    ...(await mismatches(db, ctx)),
-    ...(await doubts(db, ctx)),
+    ...measured,
+    ...(await doubts(db, ctx)).filter((d) => !d.instrumentId || !disputed.has(d.instrumentId)),
     ...(await gaps(db, ctx, untracked)),
     ...planItems(known, untracked),
   ];
@@ -103,7 +128,7 @@ export async function openItems(db: Db, asOf: IsoDate = today()): Promise<OpenIt
 
 async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
   const out: OpenItem[] = [];
-  const checkpoints = await repo.allCheckpoints(db);
+  const checkpoints = ctx.checkpoints;
   for (const r of await reconcileAccounts(db, ctx.asOf)) {
     const a = r.account;
     for (const line of r.lines) {
@@ -112,22 +137,47 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
       const more = line.diff.gt(0) ? "more than" : "less than";
       const unit = line.measure === "quantity" ? `${line.diff.abs().toFixed()} units` : fmtMoney(line.diff.abs(), line.currency);
       const settlers: Settler[] = [];
+      // a fund the statement holds none of while the ledger still does: its payouts are recorded on its Events list
+      let fundGone: string | null = null;
       if (line.basis === "holding") {
-        settlers.push({ guideId: holdingsGuideFor(a), to: line.date, why: "it lists what the depository or fund house held for you on that date" });
+        const inst = line.instrumentId ? ctx.instruments.get(line.instrumentId) : undefined;
+        const gone = line.statement.isZero() && (line.engine?.gt(0) ?? false);
+        if (gone && inst?.kind === "mf") {
+          // the statement holds none: what the units became is in the fund house's records and the broker's fund trades
+          settlers.push({ guideId: "cams-cas", to: line.date, why: "it lists every payout and redemption of the fund's folio, and when the units went" });
+          if (a.type === "broker") settlers.push({ guideId: "zerodha-tradebook-mf", to: line.date, why: "a redemption through the broker is a sale in its fund tradebook" });
+          fundGone = inst.id;
+        } else if (gone && a.type === "broker") {
+          settlers.push({ guideId: "zerodha-tradebook-equity", to: line.date, why: "a sale the ledger lacks is in the tradebook" });
+          settlers.push({ guideId: "depository-cas", to: line.date, why: "an earlier month's statement shows when the units left" });
+        } else {
+          settlers.push({ guideId: holdingsGuideFor(a), to: line.date, why: "it lists what the depository or fund house held for you on that date" });
+        }
       } else {
         const from = await lastAgreed(ctx, a, checkpoints, line);
         settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? `it itemises every movement between the balance that agreed on ${fmtDay(from)} and this one` : "it itemises every movement up to this balance" });
+      }
+      // units off are worth what a unit was last priced at (the statement's own value per unit has no price history)
+      let unitsAtStake: AtStake | null = null;
+      if (line.measure === "quantity" && line.instrumentId) {
+        const price = (await repo.pricesFor(db, line.instrumentId)).filter((p) => p.date <= line.date).sort((x, y) => x.date.localeCompare(y.date)).at(-1);
+        if (price) unitsAtStake = stake(ctx, line.diff.abs().times(price.price), price.currency, "off");
       }
       out.push({
         id: `mismatch:${a.id}:${line.basis}:${line.instrumentId ?? "cash"}`,
         kind: "mismatch",
         title: `${label(a)}: ${subject === "cash" ? "cash" : subject} is ${unit} ${more} the statement shows on ${fmtDay(line.date)}`,
-        detail: `The statement shows ${line.measure === "quantity" ? line.statement.toFixed() : fmtMoney(line.statement, line.currency)}; the ledger gives ${line.engine === null ? "nothing comparable" : line.measure === "quantity" ? line.engine.toFixed() : fmtMoney(line.engine, line.currency)}.${line.note ? ` ${line.note}` : ""} A row the statement has and the ledger lacks (a charge, an interest credit, a payment) is what such a difference usually is.`,
-        atStake: line.measure === "quantity" ? null : stake(ctx, line.diff, line.currency, "off"),
+        detail:
+          line.measure === "quantity"
+            ? fundGone
+              ? `The statement shows ${line.statement.toFixed()} units; the ledger holds ${line.engine?.toFixed() ?? "none"}.${line.note ? ` ${line.note}.` : ""} A fund wound up or side-pocketed pays its units out in tranches. Record the fund's payouts on its Events list: each one extinguishes units, and the last takes what remains. That settles it.`
+              : `The statement shows ${line.statement.toFixed()} units; the ledger holds ${line.engine?.toFixed() ?? "none"}.${line.note ? ` ${line.note}.` : ""} Units the ledger has no row for (a trade, a corporate action, units paid as a dividend, a fund's payout extinguishing them) are what such a difference usually is.`
+            : `The statement shows ${fmtMoney(line.statement, line.currency)}; the ledger gives ${line.engine === null ? "nothing comparable" : fmtMoney(line.engine, line.currency)}.${line.note ? ` ${line.note}` : ""} A row the statement has and the ledger lacks (a charge, an interest credit, a payment) is what such a difference usually is.`,
+        atStake: line.measure === "quantity" ? unitsAtStake : stake(ctx, line.diff, line.currency, "off"),
         settlers,
         accountId: a.id,
         ...(line.instrumentId ? { instrumentId: line.instrumentId } : {}),
-        route: "/import",
+        ...(fundGone ? { route: "/instruments" as const, routeSearch: `?events=${fundGone}`, routeLabel: "Events" } : { route: "/import" as const }),
       });
     }
   }
@@ -265,7 +315,7 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
   }
 
   // broker holdings no depository statement has confirmed lately: one item per account
-  const checkpoints = await repo.allCheckpoints(db);
+  const checkpoints = ctx.checkpoints;
   for (const a of ctx.accounts.filter((x) => x.type === "broker")) {
     const positions = ctx.valued.filter((v) => v.position.accountId === a.id && v.position.instrumentId && v.position.quantity.gt(0));
     if (positions.length === 0) continue;
@@ -357,8 +407,8 @@ function untrackedMoney(ctx: Context, known: (s: PlanSource) => SourceState): Ma
 
 async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Promise<OpenItem[]> {
   const out: OpenItem[] = [];
-  const coverage = await loadStatementCoverage(db, ctx.txns);
-  const checkpoints = await repo.allCheckpoints(db);
+  const coverage = ctx.cut ? await loadStatementCoverage(db, ctx.allTxns, ctx.asOf) : await loadStatementCoverage(db, ctx.txns);
+  const checkpoints = ctx.checkpoints;
   const appWritten = (t: Transaction) => {
     const raw = (t.raw as Record<string, unknown> | null) ?? {};
     return raw.impliedBalance !== undefined || raw.adjustment !== undefined;
@@ -434,7 +484,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
   }
 
   // transfers between the user's accounts whose other side no statement shows yet
-  const pending = await suggestMirrors(db);
+  const pending = await suggestMirrors(db, ctx.cut ? { asOf: ctx.asOf } : {});
   const byTo = new Map<string, typeof pending>();
   for (const m of pending) byTo.set(m.toAccount.id, [...(byTo.get(m.toAccount.id) ?? []), m]);
   for (const [toId, list] of byTo) {
@@ -455,7 +505,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
   }
 
   // income a broker reported that no bank statement shows
-  const overdue = await overdueReportedIncome(db, ctx.asOf);
+  const overdue = await overdueReportedIncome(db, ctx.asOf, ctx.cut ? { credits: new Set(ctx.txns.map((t) => t.id)) } : {});
   const byAccount = new Map<string, typeof overdue>();
   for (const r of overdue) byAccount.set(r.accountId, [...(byAccount.get(r.accountId) ?? []), r]);
   for (const [accountId, rows] of byAccount) {
@@ -472,6 +522,27 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
       settlers: [{ guideId: "account-statement", from: dates[0]!, to: dates.at(-1)!, why: `the statement of the bank account ${a.institution} pays into, for those days` }],
       accountId,
       route: "/import",
+    });
+  }
+
+  // a fund's payout recorded as paid into an account the app does not have, or into a bank credit that is gone
+  for (const t of ctx.txns) {
+    const raw = (t.raw as Record<string, unknown> | null) ?? {};
+    if (raw.fundEventRole !== "paid" || typeof raw.fundEvent !== "string" || !(raw.untracked || raw.creditMissing) || t.tradeDate > ctx.asOf) continue;
+    const holding = typeof raw.holding === "string" ? ctx.instruments.get(raw.holding) : undefined;
+    const name = holding?.name ?? "A fund";
+    out.push({
+      id: `gap:payout:${raw.fundEvent}`,
+      kind: "gap",
+      title: raw.untracked ? `${name}: ${fmtMoney(t.amount, t.currency)} paid into an account not in the app` : `${name}: ${fmtMoney(t.amount, t.currency)} paid into a bank credit that is gone`,
+      detail: raw.untracked
+        ? `The fund paid it on ${fmtDay(t.tradeDate)}. The ledger has it leaving to an account the app does not have, so net worth is right but the money is not traced. Import that account's statement, then tick the credit in the payout on the fund's Events list.`
+        : `The fund paid it on ${fmtDay(t.tradeDate)}. The bank credit the payout was linked to is no longer in the ledger, perhaps because its statement was deleted. Import the statement again, or tick the credit afresh in the payout on the fund's Events list.`,
+      atStake: stake(ctx, t.amount, t.currency, "unrecorded"),
+      settlers: [{ guideId: "account-statement", from: t.tradeDate, to: addDays(t.tradeDate, 15), why: "the statement of the account the fund paid into shows the credit" }],
+      ...(holding ? { instrumentId: holding.id } : {}),
+      route: "/instruments",
+      ...(holding ? { routeSearch: `?events=${holding.id}`, routeLabel: "Events" } : {}),
     });
   }
 

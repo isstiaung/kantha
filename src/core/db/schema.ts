@@ -6,6 +6,7 @@ import type {
   AssetClass,
   CheckpointKind,
   FlowClass,
+  FundEventKind,
   Geography,
   InstrumentKind,
   Liquidity,
@@ -265,6 +266,31 @@ export const corporateActions = sqliteTable(
   (t) => [uniqueIndex("corporate_actions_uidx").on(t.instrumentId, t.date, t.kind)],
 );
 
+/**
+ * What a fund did to a holding that no trade records: a payout extinguishing units, a payout keeping them, a side-pocket
+ * allotment, a scheme merger. The app writes the event's ledger rows (raw.fundEvent = id) and rewrites them when it changes.
+ * `params` holds the kind's figures, Decimals as strings (src/core/fundevents).
+ */
+export const fundEvents = sqliteTable(
+  "fund_events",
+  {
+    id: text().primaryKey(),
+    instrumentId: text("instrument_id")
+      .notNull()
+      .references(() => instruments.id),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    kind: text().$type<FundEventKind>().notNull(),
+    date: text().notNull(),
+    params: json<Record<string, unknown>>()().notNull().default({}),
+    note: text(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("fund_events_instrument_idx").on(t.instrumentId, t.date), index("fund_events_account_idx").on(t.accountId)],
+);
+
 export const importBatches = sqliteTable("import_batches", {
   id: text().primaryKey(),
   source: text().notNull(), // importer id, e.g. "generic", "zerodha_tradebook"
@@ -351,6 +377,8 @@ export type ImportBatch = typeof importBatches.$inferSelect;
 export type ReportedIncomeRow = typeof reportedIncome.$inferSelect;
 export type ReportedLotRow = typeof reportedLots.$inferSelect;
 export type CorporateActionRow = typeof corporateActions.$inferSelect;
+export type FundEventRow = typeof fundEvents.$inferSelect;
+export type NewFundEventRow = typeof fundEvents.$inferInsert;
 export type NewReportedLotRow = typeof reportedLots.$inferInsert;
 export type NewReportedIncomeRow = typeof reportedIncome.$inferInsert;
 export type ImportPreset = typeof importPresets.$inferSelect;

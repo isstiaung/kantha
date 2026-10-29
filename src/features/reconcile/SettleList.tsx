@@ -117,8 +117,8 @@ function ItemRow({ item, onAccept, onApply }: { item: OpenItem; onAccept: (i: Op
               Apply…
             </Button>
           )}
-          <Link to={item.route}>
-            <Button size="sm">{ROUTE_LABEL[item.route]}</Button>
+          <Link to={item.route + (item.routeSearch ?? "")}>
+            <Button size="sm">{item.routeLabel ?? ROUTE_LABEL[item.route]}</Button>
           </Link>
           <Button size="sm" variant="ghost" onClick={() => onAccept(item)} title="It cannot be settled: keep it aside with your reason">
             Accept…

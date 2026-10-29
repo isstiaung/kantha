@@ -40,7 +40,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import type { Instrument, ReportedIncomeRow, Transaction } from "@/core/db/schema";
-import { buildPositionBook } from "@/core/engine/positions";
+import { acquiredOn, buildPositionBook } from "@/core/engine/positions";
 import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { commitImport, deleteImport } from "@/core/importers/commit";
 import { hashRows } from "@/core/importers/hash";
@@ -84,17 +84,21 @@ interface SplitRatio {
   ratio: Dec;
 }
 
-/** The ledger's acquisitions of one instrument with the units not yet claimed by a reported lot. */
+/**
+ * The ledger's acquisitions of one instrument with the units not yet claimed by a reported lot. A row that carries its lot's
+ * purchase date (raw.acquiredDate: a demerger's units, a side pocket's, a merged scheme's) is matched by that
+ * date, as the broker's report dates the lot; the splits after the day it arrived multiply it.
+ */
 class Acquisitions {
-  private readonly rows: { day: number; left: Dec; corporate: boolean }[];
+  private readonly rows: { day: number; arrived: number; left: Dec; corporate: boolean }[];
   constructor(ledger: readonly Transaction[], instrumentId: string, private readonly splits: readonly SplitRatio[]) {
     this.rows = ledger
       .filter((t) => t.instrumentId === instrumentId && ACQUIRING.has(t.type) && t.quantity !== null && t.quantity.gt(0))
-      .map((t) => ({ day: dayNumber(t.tradeDate), left: t.quantity!, corporate: CORPORATE_ROWS.has(t.type) }));
+      .map((t) => ({ day: dayNumber(acquiredOn(t)), arrived: dayNumber(t.tradeDate), left: t.quantity!, corporate: CORPORATE_ROWS.has(t.type) }));
   }
   /** A row this run booked that a later lot may claim (a split's new units, a bonus a dividend proved). */
   add(date: IsoDate, quantity: Dec, corporate: boolean): void {
-    if (quantity.gt(0)) this.rows.push({ day: dayNumber(date), left: quantity, corporate });
+    if (quantity.gt(0)) this.rows.push({ day: dayNumber(date), arrived: dayNumber(date), left: quantity, corporate });
   }
   /** What one unit acquired on `day` had become by `exitDay`: the product of the splits between the two. */
   factor(day: number, exitDay: number): Dec {
@@ -114,7 +118,7 @@ class Acquisitions {
     // a lot with a cost was paid for: it never stands on split or bonus units, which cost nothing (a missing purchase stays visible)
     for (const a of [...this.rows].filter((a) => Math.abs(a.day - d) <= window && a.left.gt(0) && (which === "corporate" ? a.corporate : !a.corporate)).sort((p, q) => Math.abs(p.day - d) - Math.abs(q.day - d))) {
       if (need.lte(QTY_TOLERANCE)) break;
-      const f = this.factor(a.day, x);
+      const f = this.factor(a.arrived, x);
       const available = a.left.times(f);
       const take = available.lt(need) ? available : need;
       a.left = a.left.minus(take.div(f));

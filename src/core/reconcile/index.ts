@@ -64,6 +64,9 @@ export interface AccountReconciliation {
   transactionsAfter: Transaction[];
 }
 
+/** How long after a bond's redemption a depository statement may still list its units. */
+export const REDEMPTION_LAG_DAYS = 45;
+
 /** Account types whose "balance" checkpoint is the cash ledger rather than the whole account's value. */
 const CASH_BASIS_TYPES: ReadonlySet<AccountType> = new Set(["bank", "credit_card", "broker"]);
 
@@ -182,9 +185,38 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
   const book = bookAt(e, cp.date);
   const pos = book.get(instrumentKey(account.id, cp.instrumentId));
   if (cp.quantity !== null) {
-    const engine = pos?.quantity ?? ZERO;
+    let engine = pos?.quantity ?? ZERO;
+    let note: string | undefined;
+    // a depository statement "as on" a date has not seen that date's trades, which settle the next day (T+1)
+    if (cp.source === "nsdl_cdsl_cas") {
+      const sameDay = e.txns.filter((t) => t.accountId === account.id && t.instrumentId === cp.instrumentId && t.tradeDate === cp.date && (t.type === "BUY" || t.type === "SELL"));
+      if (sameDay.length > 0) {
+        engine = sameDay.reduce((q, t) => (t.type === "BUY" ? q.minus(t.quantity ?? ZERO) : q.plus(t.quantity ?? ZERO)), engine);
+        note = "the day's own trades settle the next day, so the statement has not seen them; they are left out here";
+      }
+    }
+    // a bond that repaid part of its principal: the ledger books the repayment as units redeemed at face, while the
+    // depository still counts those units (each now worth less face); count them back for the comparison
+    if (instrument && (instrument.kind === "bond" || instrument.kind === "sdi")) {
+      const partial = e.txns
+        .filter((t) => t.accountId === account.id && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && (t.raw as Record<string, unknown> | null)?.redemption === "partial")
+        .reduce((s, t) => s.plus(t.quantity ?? ZERO), ZERO);
+      // only while units remain: after the final redemption nothing is held, whatever was repaid in parts before
+      if (partial.gt(0) && engine.gt(0)) {
+        engine = engine.plus(partial);
+        note = `${partial.toFixed()} of the units were booked as redeemed in part-redemptions; the depository still counts them, so they are counted back here`;
+      }
+    }
+    // a bond redeemed shortly before the statement date, against the issuer's payment: depositories extinguish redeemed
+    // units some days after the money is paid, so the statement can still list them. The ledger is right
+    if (instrument && (instrument.kind === "bond" || instrument.kind === "sdi") && engine.isZero() && cp.quantity.gt(0)) {
+      const redeemed = e.txns.find((t) => t.accountId === account.id && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && t.tradeDate >= addDaysIso(cp.date, -REDEMPTION_LAG_DAYS) && (t.raw as Record<string, unknown> | null)?.redemption === "full" && (cp.quantity !== null && (t.quantity?.eq(cp.quantity) ?? false)));
+      if (redeemed) {
+        return { ...base, measure: "quantity", statement: cp.quantity, engine, diff: ZERO, tolerance: HOLDING_QTY_TOLERANCE, status: "ok", note: `redeemed on ${redeemed.tradeDate} for ${redeemed.amount.toFixed(2)}; the depository had not yet removed the units by the statement date, and its next statement should not list them` };
+      }
+    }
     const diff = engine.minus(cp.quantity);
-    return { ...base, measure: "quantity", statement: cp.quantity, engine, diff, tolerance: HOLDING_QTY_TOLERANCE, status: statusFor(diff, cp.quantity, HOLDING_QTY_TOLERANCE) };
+    return { ...base, measure: "quantity", statement: cp.quantity, engine, diff, tolerance: HOLDING_QTY_TOLERANCE, status: statusFor(diff, cp.quantity, HOLDING_QTY_TOLERANCE), ...(note ? { note } : {}) };
   }
   const statement = cp.value ?? ZERO;
   let engine: Dec | null = null;

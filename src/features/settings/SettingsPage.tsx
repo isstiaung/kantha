@@ -11,8 +11,11 @@ import { clearDir, importsDir } from "@/platform";
 import { useDb } from "@/app/DbProvider";
 import { Button, Card, Dialog, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { ExportPanel } from "@/features/export/ExportPanel";
+import { RebuildCheck } from "./RebuildCheck";
+import { useConfirm } from "@/ui/confirm";
 
 export function SettingsPage() {
+  const [ask, confirmDialog] = useConfirm();
   const settings = useAppSettings();
   const batches = useImportBatches();
   // Removing an import undoes everything commitImport wrote for that batch (links first, then checkpoints,
@@ -104,6 +107,7 @@ export function SettingsPage() {
 
   return (
     <>
+      {confirmDialog}
       <PageHeader title="Settings" />
       <div className="grid grid-cols-2 gap-4">
         <Card className="p-4">
@@ -119,8 +123,8 @@ export function SettingsPage() {
             <Button
               variant="danger"
               disabled={busy}
-              onClick={() => {
-                if (confirm("Restoring replaces ALL current data with the backup. Continue?")) run("Restore", restoreBackup);
+              onClick={async () => {
+                if (await ask("Restoring replaces all current data with the backup.", "Restore")) await run("Restore", restoreBackup);
               }}
             >
               Restore from backup…
@@ -167,6 +171,8 @@ export function SettingsPage() {
       <div className="mt-4">
         <ExportPanel />
       </div>
+
+      <RebuildCheck />
 
       <Card className="mt-4 p-4">
         <h2 className="mb-1 text-sm font-semibold">Start over</h2>

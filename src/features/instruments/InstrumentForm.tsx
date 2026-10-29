@@ -145,7 +145,9 @@ export function InstrumentForm({
         </Field>
         {f.kind === "gold_physical" && (
           <Field label="Purity" hint="Held in grams; priced daily from the gold rate at this purity">
-            <Select value={ids.gold ?? "24k"} onChange={(e) => setId("gold", e.target.value)}>
+            {/* an unset purity shows as unset: showing 24k would make picking 24k no change, and nothing would be saved */}
+            <Select value={ids.gold ?? ""} onChange={(e) => setId("gold", e.target.value)}>
+              <option value="">Not set (valued as 24 carat, assumed)</option>
               <option value="24k">24 carat (999)</option>
               <option value="22k">22 carat (916, most jewellery)</option>
               <option value="18k">18 carat (750)</option>

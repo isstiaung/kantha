@@ -10,6 +10,7 @@ import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/a
 import { Badge, Button, Dialog, EmptyState, Input, PageHeader, Select, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { TransactionForm } from "./TransactionForm";
+import { useConfirm } from "@/ui/confirm";
 
 const isReconstructed = (t: Transaction | undefined): boolean => !!(t?.raw as Record<string, unknown> | null | undefined)?.reconstructed;
 
@@ -24,6 +25,7 @@ function plugLabel(t: { type: string; raw: Record<string, unknown> | null }): st
 }
 
 export function TransactionsPage() {
+  const [ask, confirmDialog] = useConfirm();
   const accounts = useAccounts();
   const instruments = useInstruments();
   const [filter, setFilter] = useState<repo.TransactionFilter>({});
@@ -82,6 +84,7 @@ export function TransactionsPage() {
 
   return (
     <>
+      {confirmDialog}
       <PageHeader
         title="Transactions"
         subtitle={`${total.toLocaleString("en-IN")} ledger entries`}
@@ -187,8 +190,8 @@ export function TransactionsPage() {
                           size="sm"
                           variant="ghost"
                           aria-label="Delete transaction"
-                          onClick={() => {
-                            if (confirm("Delete this transaction?")) remove.mutate(t.id);
+                          onClick={async () => {
+                            if (await ask("Delete this transaction?", "Delete")) remove.mutate(t.id);
                           }}
                         >
                           ✕

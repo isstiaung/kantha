@@ -85,6 +85,8 @@ export interface IncomeMatch {
 
 export interface IncomeMatchOptions {
   windowDays?: number;
+  /** Only these rows were there (as of a date): a line matched to a credit not among them is still unmatched. */
+  credits?: ReadonlySet<string>;
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -345,7 +347,9 @@ export async function unattributeReportedIncome(db: Db, rows: readonly ReportedI
 /** Reported income whose payment window has closed with no bank credit found, for the health check. Lines without an instrument can never match and are left out. */
 export async function overdueReportedIncome(db: Db, asOf: IsoDate, opts: IncomeMatchOptions = {}): Promise<ReportedIncomeRow[]> {
   const windowDays = opts.windowDays ?? INCOME_WINDOW_DAYS;
-  return (await repo.listReportedIncome(db, { unmatched: true })).filter((r) => r.instrumentId !== null && addDays(r.date, windowDays) <= asOf);
+  const credits = opts.credits;
+  const rows = credits === undefined ? await repo.listReportedIncome(db, { unmatched: true }) : (await repo.allReportedIncome(db)).filter((r) => r.matchedTxnId === null || !credits.has(r.matchedTxnId));
+  return rows.filter((r) => r.instrumentId !== null && addDays(r.date, windowDays) <= asOf);
 }
 
 /** The reported rows matched to these transactions (a bank import being deleted), so the caller can see what it undoes. */

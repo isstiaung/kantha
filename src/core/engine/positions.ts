@@ -75,14 +75,28 @@ const TYPE_RANK: Record<TransactionType, number> = {
   CARD_SPEND: 5,
 };
 
-/** Canonical ledger order: tradeDate, tradeAt, type rank (inflows first), createdAt, id. */
+/**
+ * A CORP_ACTION that moves cost out (raw.costFraction) has a fixed place in its day, so the lots it trims never depend on
+ * which row was stored first. A carve-out (a side pocket, a demerger) is measured on the units held settled, so it comes
+ * before the day's purchases, which keep their whole cost. A return of capital is measured on what the day's purchases brought
+ * (a payout takes what the ledger holds that day), so it comes after them and before the day's income and sales.
+ */
+function rankOf(t: Transaction): number {
+  if (t.type === "CORP_ACTION" && (t.quantity === null || t.quantity.isZero())) {
+    const r = t.raw as Record<string, unknown> | null;
+    if (typeof r?.costFraction === "string") return r.returnOfCapital === true ? 2.5 : 1.5;
+  }
+  return TYPE_RANK[t.type];
+}
+
+/** Canonical ledger order: tradeDate, tradeAt, type rank (inflows first; see rankOf), createdAt, id. */
 export function compareTransactions(a: Transaction, b: Transaction): number {
   if (a.tradeDate !== b.tradeDate) return a.tradeDate < b.tradeDate ? -1 : 1;
   const ta = a.tradeAt ?? "";
   const tb = b.tradeAt ?? "";
   if (ta !== tb) return ta < tb ? -1 : 1;
-  const ra = TYPE_RANK[a.type];
-  const rb = TYPE_RANK[b.type];
+  const ra = rankOf(a);
+  const rb = rankOf(b);
   if (ra !== rb) return ra - rb;
   if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -124,13 +138,26 @@ export function insertByDate<L extends { date: string }>(lots: L[], lot: L): voi
   else lots.splice(i, 0, lot);
 }
 
-/** The share of every open lot's cost a CORP_ACTION row moves out (a demerger's apportionment), or null. */
+/**
+ * The share of every open lot's cost a CORP_ACTION row moves out (a demerger's apportionment; a side pocket's or a return
+ * of capital's), or null. Only a return of capital (raw.returnOfCapital) may move all of it: one at or above the cost
+ * takes the cost to nil.
+ */
 export function costMovedOut(t: Transaction): Dec | null {
   if (t.type !== "CORP_ACTION" || (t.quantity !== null && !t.quantity.isZero())) return null;
-  const f = (t.raw as Record<string, unknown> | null)?.costFraction;
+  const r = t.raw as Record<string, unknown> | null;
+  const f = r?.costFraction;
   if (typeof f !== "string") return null;
   const d = new Decimal(f);
-  return d.gt(0) && d.lt(1) ? d : null;
+  return d.gt(0) && (d.lt(1) || (d.eq(1) && r?.returnOfCapital === true)) ? d : null;
+}
+
+/**
+ * A SELL of no units that returns capital: the cash leaves the holding and nothing is realised, because the cost it
+ * returns already left the lots with the CORP_ACTION costFraction row beside it.
+ */
+export function returnsCapital(t: Transaction): boolean {
+  return (t.type === "SELL" || t.type === "MATURITY") && (t.quantity === null || t.quantity.isZero()) && (t.raw as Record<string, unknown> | null)?.returnOfCapital === true;
 }
 
 export class PositionBook {
@@ -213,6 +240,7 @@ export class PositionBook {
   private applyDisposal(txn: Transaction): void {
     const net = txn.amount.minus(txn.fees).minus(txn.taxes);
     this.cash(txn, net);
+    if (returnsCapital(txn)) return; // a return of capital: its cost already left the lots
     if (txn.instrumentId === null) {
       this.warn(txn, `${txn.type} without instrument; only the cash leg was applied`);
       return;

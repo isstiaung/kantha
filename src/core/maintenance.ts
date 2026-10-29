@@ -12,6 +12,7 @@ import { writeOffOnClose } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
 import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
+import { applyFundEvents } from "@/core/fundevents";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import * as repo from "@/core/repo";
@@ -66,6 +67,14 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       for (const accountId of b.accounts) await reconstructAfterLedgerChange(db, accountId);
       // bonds the reconstruction or a redemption changed are priced from their evidence
       await priceBondsFromEvidence(db);
+    },
+  },
+  {
+    key: "fund-events",
+    every: true,
+    what: "write each fund event's ledger rows (payouts, side pockets, mergers), rewrite those whose event or ledger changed, and remove the rows of events that are gone",
+    run: async (db) => {
+      await applyFundEvents(db);
     },
   },
   {

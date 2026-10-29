@@ -18,7 +18,7 @@ import { ONE, ZERO, type Dec, Decimal } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
 import type { AssetClass } from "@/core/model/enums";
 import { defaultAssetClassForAccount, type ValuationContext } from "@/core/engine/valuation";
-import { acquiredOn, costMovedOut, insertByDate } from "@/core/engine/positions";
+import { acquiredOn, costMovedOut, insertByDate, returnsCapital } from "@/core/engine/positions";
 import type { AnalyticsContext } from "./context";
 import { addMonths, fyLabel, indianFy } from "./periods";
 
@@ -256,7 +256,8 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
       }
       case "SELL":
       case "MATURITY": {
-        if (t.instrumentId === null) break;
+        // a return of capital realises nothing: its CORP_ACTION row took the cost it returns off the lots
+        if (t.instrumentId === null || returnsCapital(t)) break;
         const pos = posOf(t, t.instrumentId);
         let qty: Dec;
         if (t.quantity !== null) qty = t.quantity.abs();
