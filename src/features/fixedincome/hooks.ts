@@ -9,6 +9,7 @@ import * as repo from "@/core/repo";
 import { buildPositions } from "@/core/engine/positions";
 import {
   createFixedIncomeHolding,
+  depositChecks,
   isFixedIncomeKind,
   maturityValue,
   nextEventAfter,
@@ -17,8 +18,8 @@ import {
   updateFixedIncomeHolding,
   type FixedIncomeTerms,
   type NewFixedIncomeHolding,
-  type NextEvent,
-} from "@/core/fixedincome";
+  type DepositCheck,
+  type NextEvent, holdingValueOn } from "@/core/fixedincome";
 
 export interface FixedIncomeHolding {
   instrument: Instrument;
@@ -35,6 +36,8 @@ export interface FixedIncomeHolding {
   atMaturity: Dec | null;
   nextEvent: NextEvent | null;
   status: "upcoming" | "active" | "matured" | "closed";
+  /** The deposit against the bank's own figures: a printed maturity amount the terms miss, RD instalments missing from the ledger. */
+  checks: DepositCheck[];
 }
 
 export const fixedIncomeKeys = { holdings: ["fixedincome", "holdings"] as const };
@@ -50,8 +53,14 @@ export function useFixedIncomeHoldings() {
       const [instruments, transactions, accounts] = await Promise.all([repo.listInstruments(db), repo.allTransactions(db), repo.listAccounts(db)]);
       const positions = buildPositions(transactions);
       const asOf = today();
-      const holdings = instruments
-        .filter((i) => isFixedIncomeKind(i.kind))
+      const fixed = instruments.filter((i) => isFixedIncomeKind(i.kind));
+      // what the engine values each holding at (the anchored accrual series), so this page agrees with net worth
+      const engineValues = new Map<string, import("@/core/model/decimal").Dec | null>();
+      for (const i of fixed) {
+        const q = positions.filter((p) => p.instrumentId === i.id).reduce((acc, p) => acc.plus(p.quantity), ZERO);
+        engineValues.set(i.id, await holdingValueOn(db, i, q, asOf));
+      }
+      const holdings = fixed
         .map((instrument): FixedIncomeHolding => {
           const mine = positions.filter((p) => p.instrumentId === instrument.id);
           const quantity = mine.reduce((acc, p) => acc.plus(p.quantity), ZERO);
@@ -67,10 +76,11 @@ export function useFixedIncomeHoldings() {
             account,
             quantity,
             cost,
-            valueToday: terms ? unitValueOn(terms, asOf).times(quantity) : null,
+            valueToday: engineValues.get(instrument.id) ?? (terms ? unitValueOn(terms, asOf).times(quantity) : null),
             atMaturity: terms ? (terms.kind === "rd" || terms.unit === "rupee" ? maturityValue(terms) : maturityValue(terms).times(quantity)) : null,
             nextEvent: terms ? nextEventAfter(terms, asOf) : null,
             status,
+            checks: depositChecks(instrument, transactions.filter((t) => t.instrumentId === instrument.id), asOf),
           };
         })
         .sort((a, b) => (a.terms?.maturityDate ?? "9999").localeCompare(b.terms?.maturityDate ?? "9999"));

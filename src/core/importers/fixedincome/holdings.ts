@@ -96,6 +96,7 @@ function compoundingOf(text: string, payout: Payout): Compounding {
 
 export const fixedIncomeHoldings: BespokeParser = {
   id: "fixed_income_holdings",
+  cashMovements: false,
   label: "Fixed-income holdings table (FD / bond platform export)",
   accountTypes: ["fd_platform", "bond_platform", "bank"],
 

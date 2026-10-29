@@ -29,6 +29,11 @@ export async function deleteImportBatch(db: Db, id: string): Promise<void> {
   await db.delete(importBatches).where(eq(importBatches.id, id));
 }
 
+/** Presets tied to an account that is going away keep working for any account. */
+export async function detachImportPresetsFromAccount(db: Db, accountId: string): Promise<void> {
+  await db.update(importPresets).set({ accountId: null }).where(eq(importPresets.accountId, accountId));
+}
+
 export async function listImportPresets(db: Db): Promise<ImportPreset[]> {
   return db.select().from(importPresets).orderBy(importPresets.name);
 }

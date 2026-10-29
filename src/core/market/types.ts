@@ -14,7 +14,7 @@ export interface DailyPoint {
   currency: string;
 }
 
-/** Splits and dividends reported by a feed. Stored nowhere yet; later phases turn them into CORP_ACTION suggestions. */
+/** Splits and dividends reported by a feed. Splits are stored (`corporate_actions`) and applied by holdings reconstruction. */
 export interface CorporateAction {
   date: IsoDate;
   kind: "split" | "dividend";
@@ -27,11 +27,22 @@ export interface CorporateAction {
 export interface FetchResult {
   points: DailyPoint[];
   corporateActions?: CorporateAction[];
+  /** Only the latest point could be fetched (the history stalled); the refresh does not count the range as back-filled. */
+  partial?: boolean;
+  /** Identifiers the source settled on the way (a Yahoo symbol found from the ISIN); the refresh stores them on the instrument. */
+  resolved?: Record<string, string>;
 }
 
 export interface PriceSource {
   /** Written to `prices.source`, so keep it stable. */
   id: string;
+  /**
+   * Whether `fetchDaily` returns the splits in its range and serves closes adjusted for every split up to the time of the fetch,
+   * as Yahoo does (`close` is split-adjusted; only `adjclose` also takes dividends out). Such a source is asked for the whole
+   * history once, so no split is missed, and the refresh multiplies each close by the splits after its date, so the stored price
+   * is what traded that day and values the units the ledger held that day.
+   */
+  reportsCorporateActions?: boolean;
   supports(instr: Instrument): boolean;
   /** Daily closes in [from, to] inclusive. An empty `points` means "no data", letting the caller fall through to the next source. */
   fetchDaily(instr: Instrument, from: IsoDate, to: IsoDate, http: HttpGet): Promise<FetchResult>;

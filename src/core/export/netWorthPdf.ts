@@ -170,7 +170,7 @@ export async function snapshotToPdf(s: Snapshot, generatedAt: Date = new Date())
   w.line(`As of ${s.asOf}`, 11, { color: MUTED, gap: 14 });
   w.line(`Total net worth  ${fmtInr(s.point.totalInr)}`, 15, { font: bold, gap: 4 });
   w.line(`Portfolio (investments only)  ${fmtInr(s.point.portfolioInr)}      Liabilities  ${fmtInr(s.point.liabilitiesInr)}`, 10, { color: MUTED, gap: 6 });
-  if (s.point.unpricedCount > 0) w.line(`${s.point.unpricedCount} position(s) could not be valued in INR and are excluded from every figure above.`, 9, { color: MUTED });
+  if (s.point.unpricedCount > 0) w.line(`${s.point.unpricedCount} position(s) have no price: carried at cost where a cost is known, otherwise excluded from every figure above.`, 9, { color: MUTED });
 
   const total = s.point.totalInr;
   const share = (v: Dec) => (total.isZero() ? null : v.div(total).times(100));

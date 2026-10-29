@@ -7,7 +7,7 @@ import { titleCase } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 
 const COUNTRIES = ["IN", "US", "SG"];
-const CURRENCIES = ["INR", "USD", "SGD"];
+const CURRENCIES = ["INR", "USD", "SGD", "EUR", "GBP", "AED"];
 
 export function AccountForm({
   initial,
@@ -76,13 +76,25 @@ export function AccountForm({
             ))}
           </Select>
         </Field>
-        <Field label="Cash currency">
-          <Input list="currencies" required value={f.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
-          <datalist id="currencies">
+        <Field label="Cash currency" hint="The currency the account's balance is kept in; a forex card in SGD is an SGD account.">
+          <Select
+            required
+            value={CURRENCIES.includes(f.currency) ? f.currency : "other"}
+            onChange={(e) => {
+              if (e.target.value !== "other") set("currency", e.target.value);
+              else set("currency", "");
+            }}
+          >
             {CURRENCIES.map((c) => (
-              <option key={c} value={c} />
+              <option key={c} value={c}>
+                {c}
+              </option>
             ))}
-          </datalist>
+            <option value="other">Other…</option>
+          </Select>
+          {!CURRENCIES.includes(f.currency) && (
+            <Input className="mt-1" required placeholder="ISO code, e.g. JPY" value={f.currency} onChange={(e) => set("currency", e.target.value.toUpperCase().slice(0, 4))} />
+          )}
         </Field>
         <Field label="Country">
           <Input list="countries" required value={f.country} onChange={(e) => set("country", e.target.value.toUpperCase())} />
@@ -102,6 +114,9 @@ export function AccountForm({
       <div className="grid grid-cols-2 gap-3">
         <Field label="Last 4 digits" hint="Card or account number tail; helps match transfers and card payments">
           <Input value={ids.last4 ?? ""} onChange={(e) => setId("last4", e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="4821" maxLength={4} inputMode="numeric" />
+        </Field>
+        <Field label="Also named in narrations as" hint="Other names bank statements use for money going to or from this account, comma-separated. A Zerodha account already knows Indian Clearing Corp / BSE StAR MF / ICCL (Coin pays for funds that way).">
+          <Input value={ids.narrationNames ?? ""} onChange={(e) => setId("narrationNames", e.target.value)} placeholder="Indian Clearing Corp, BSE StAR MF" />
         </Field>
         <Field label="UPI / client ID" hint="Optional; appears in narrations">
           <Input value={ids.upi ?? ""} onChange={(e) => setId("upi", e.target.value)} placeholder="name@okhdfcbank" />

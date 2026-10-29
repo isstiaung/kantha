@@ -88,7 +88,10 @@ export function periodRange(kind: PeriodKind, asOf: IsoDate, earliest: IsoDate |
   return { kind, from, to: asOf, clamped };
 }
 
-/** Dates to value a series on: daily up to three years, month-ends beyond; always includes both ends. */
+/**
+ * Report dates (the Returns chart): daily up to three years, month-ends beyond; always includes both ends.
+ * The TWR does not depend on this sampling: every day with a flow is valued on top of these (returns.ts).
+ */
 export function sampleDates(from: IsoDate, to: IsoDate): IsoDate[] {
   if (from >= to) return [from];
   const span = (Date.parse(to) - Date.parse(from)) / 86_400_000;

@@ -24,24 +24,44 @@ export interface ScopeReturns {
   gainInr: Dec;
   xirr: XirrResult;
   twr: TwrResult;
+  /** What the TWR chain-links: every report date, plus every flow day with the value just before its flows. */
   series: SeriesPoint[];
 }
 
-export function scopeReturns(a: AnalyticsContext, scope: Scope, from: IsoDate, to: IsoDate, series?: SeriesPoint[]): ScopeReturns {
-  const flows = extractFlows(a, scope, from, to);
-  const s = series ?? scopeSeries(a, [scope], sampleDates(from, to))[0] ?? [];
+/** Days the scope has an external flow on: the TWR cuts its window there (twr.ts). */
+function flowDays(x: FlowExtraction): Set<IsoDate> {
+  return new Set(x.flows.map((f) => f.date));
+}
+
+/** The rows that are the scope's own external flows: everything else on a flow day belongs to `before` (context.ts). */
+function flowTxns(x: FlowExtraction): Set<string> {
+  return new Set(x.flows.map((f) => f.txnId));
+}
+
+function assemble(flows: FlowExtraction, series: SeriesPoint[]): ScopeReturns {
   return {
-    scope,
-    key: scopeKey(scope),
+    scope: flows.scope,
+    key: scopeKey(flows.scope),
     flows,
     startValueInr: flows.startValueInr,
     endValueInr: flows.endValueInr,
     netContributionInr: flows.netContributionInr,
     gainInr: flows.gainInr,
     xirr: xirr(toCashFlows(flows)),
-    twr: twr(s, flowsAsCashFlows(flows.flows)),
-    series: s,
+    twr: twr(series, flowsAsCashFlows(flows.flows)),
+    series,
   };
+}
+
+/**
+ * Returns of one scope over (from, to]. A supplied `series` should carry the scope's flow days with
+ * `before` (`scopeSeries` with flow days); without them the TWR reads each flow as arriving right after
+ * the previous point.
+ */
+export function scopeReturns(a: AnalyticsContext, scope: Scope, from: IsoDate, to: IsoDate, series?: SeriesPoint[]): ScopeReturns {
+  const flows = extractFlows(a, scope, from, to);
+  const s = series ?? scopeSeries(a, [scope], sampleDates(from, to), [flowDays(flows)], [flowTxns(flows)])[0] ?? [];
+  return assemble(flows, s);
 }
 
 export interface BenchmarkComparison {
@@ -94,8 +114,9 @@ export function returnsReport(a: AnalyticsContext, from: IsoDate, to: IsoDate): 
   const { accounts, instruments } = activeScopes(a, from, to);
   const portfolio: Scope = { kind: "portfolio" };
   const scopes: Scope[] = [portfolio, ...accounts, ...instruments];
-  const series = scopeSeries(a, scopes, dates);
-  const results = scopes.map((s, i) => scopeReturns(a, s, from, to, series[i] ?? []));
+  const flows = scopes.map((s) => extractFlows(a, s, from, to));
+  const series = scopeSeries(a, scopes, dates, flows.map(flowDays), flows.map(flowTxns));
+  const results = flows.map((f, i) => assemble(f, series[i] ?? []));
 
   const p = results[0]!;
   // Opening value plus flows, without the closing value: the benchmark supplies its own terminal value.

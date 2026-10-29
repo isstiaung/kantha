@@ -1,8 +1,12 @@
 // HDFC Bank NetBanking "Fixed Deposit Summary" PDF: one row per live deposit with the bank's
 // printed terms (account number, principal, maturity amount and date, rate, start date). No
 // transactions and no month-end values: it exists to give open deposits their real terms.
+// The maturity amount is kept and picks the convention that reproduces it: HDFC's is
+// anniversary quarters on actual days (366 in a leap year), the amount rounded down to the rupee.
 
-import { serialiseTerms, type FixedIncomeTerms } from "@/core/fixedincome/terms";
+import { addMonths, fitConvention, maturityGap, maturityValue as modelMaturity } from "@/core/fixedincome/accrual";
+import { monthsBetween, serialiseTerms, type FixedIncomeTerms } from "@/core/fixedincome/terms";
+import { daysBetween } from "@/core/model/dates";
 import type { BespokeParser, InstrumentSeen, ParseInput, ParseOptions, ParseResult } from "../bespoke/types";
 import { parseAmount, parseDate } from "../generic/parse";
 import { gridFromCells } from "../generic/parseFile";
@@ -14,6 +18,7 @@ const SIGNATURE = ["Account No", "Principal Amount", "Maturity Amount", "Maturit
 
 export const hdfcFdSummary: BespokeParser = {
   id: "hdfc_fd_summary",
+  cashMovements: false,
   label: "HDFC Bank fixed deposit summary (NetBanking PDF)",
   accountTypes: ["bank"],
 
@@ -56,22 +61,40 @@ export const hdfcFdSummary: BespokeParser = {
         return;
       }
       const currency = (r[iCcy] ?? "").trim() || opts.accountCurrency;
-      const terms: FixedIncomeTerms = {
+      const cumulative = maturityValue.gt(principal);
+      const printed: FixedIncomeTerms = {
         kind: "fd",
         principal,
         rate,
         startDate,
         maturityDate,
         compounding: "quarterly",
-        payout: maturityValue.gt(principal) ? "cumulative" : "quarterly",
+        payout: cumulative ? "cumulative" : "quarterly",
         issuer: "HDFC Bank",
         reference,
         unit: "deposit",
+        // the summary prints no tenure: start to maturity, in whole months when it is that
+        ...termOf(startDate, maturityDate),
+        // a payout deposit's maturity amount is its principal; a cumulative one's is what the convention must reproduce
+        ...(cumulative ? { maturityAmount: maturityValue } : {}),
       };
+      const terms = fitConvention(printed);
+      const gap = maturityGap(terms);
       const tail = reference.slice(-5);
+      if (gap && !gap.isZero()) {
+        warnings.push(`Deposit …${tail}: the bank prints ${maturityValue.toFixed(2)} at maturity, but ${rate.toFixed()}% from ${startDate} to ${maturityDate} gives ${modelMaturity(terms).toFixed(2)} under every convention the app knows; the printed terms are kept and the difference is shown on the deposit`);
+      }
       instrumentsSeen.push({ symbol: `FD-${tail}`, name: `FD ${tail} · HDFC Bank`, kind: "fd", currency, terms: serialiseTerms(terms) });
     });
     if (instrumentsSeen.length === 0) warnings.push("No deposits found in the summary");
     return { rows: [], warnings, checkpoints: [], instrumentsSeen };
   },
 };
+
+/** The term from start to maturity: whole months when it is that, else months and the days left over. */
+function termOf(startDate: string, maturityDate: string): { termMonths: number; termDays?: number } {
+  let months = Math.max(0, monthsBetween(startDate, maturityDate));
+  if (months > 0 && addMonths(startDate, months) > maturityDate) months--;
+  const days = daysBetween(addMonths(startDate, months), maturityDate);
+  return days > 0 ? { termMonths: months, termDays: days } : { termMonths: months };
+}

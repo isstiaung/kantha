@@ -15,6 +15,8 @@ export interface CashFlow {
   date: IsoDate;
   /** Investor perspective: contributions negative, receipts positive. */
   amount: Dec;
+  /** Income paid out of the scope (a dividend, interest): the TWR gives it to the period that held the holding. */
+  income?: boolean;
 }
 
 export type XirrResult = { rate: Dec; iterations: number } | { rate: null; reason: string };

@@ -112,6 +112,13 @@ export async function deleteTransferLinksForTransactions(db: Db, txnIds: readonl
   return links.length;
 }
 
+/** Every row of an account (after its transfer links are gone). */
+export async function deleteTransactionsByAccount(db: Db, accountId: string): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(transactions).where(eq(transactions.accountId, accountId));
+  await db.delete(transactions).where(eq(transactions.accountId, accountId));
+  return row?.n ?? 0;
+}
+
 export async function deleteTransactionsByBatch(db: Db, importBatchId: string): Promise<number> {
   // The proxy driver does not surface `changes`; count first.
   const [row] = await db.select({ n: count() }).from(transactions).where(eq(transactions.importBatchId, importBatchId));

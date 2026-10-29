@@ -42,13 +42,50 @@ export interface InstrumentSeen extends InstrumentRef {
   terms?: Record<string, string>;
 }
 
+/**
+ * Income a source reports an instrument paid, which the source itself never received: Indian
+ * dividends, SGB and bond interest go to the bank. Not a ledger row; the app matches it
+ * to the bank credit after import (core/income).
+ */
+export interface ReportedIncome {
+  kind: "DIVIDEND" | "INTEREST";
+  /** Ex-date (dividend) or record date (interest): the bank credit follows within weeks. */
+  date: IsoDate;
+  instrumentRef: InstrumentRef;
+  quantity?: Dec;
+  perUnit?: Dec;
+  /** Gross amount as reported; the bank may receive it net of TDS. */
+  amount: Dec;
+  currency: string;
+}
+
+/** A sold lot as a broker's report describes it: what was acquired when and at what cost, and when it went. */
+export interface ReportedLot {
+  instrumentRef: InstrumentRef;
+  section: string;
+  entryDate: IsoDate;
+  exitDate: IsoDate;
+  quantity: Dec;
+  buyValue: Dec;
+  sellValue: Dec;
+}
+
 export interface ParseResult {
   rows: CanonicalRow[];
   /** Human-readable notes: skipped lines, unrecognised narrations, non-zero opening balances. Never fatal. */
   warnings: string[];
   checkpoints: ParsedCheckpoint[];
-  /** Every distinct instrument referenced by `rows` or `checkpoints`, for the one-time mapping step. */
+  /** Every distinct instrument referenced by `rows`, `checkpoints` or `reportedIncome`, for the one-time mapping step. */
   instrumentsSeen: InstrumentSeen[];
+  /** Dividends / interest the source reports but did not receive (see ReportedIncome). */
+  reportedIncome?: ReportedIncome[];
+  /** Sold lots with their entry dates and costs, for reconstructing acquisitions the ledger never saw. */
+  lots?: ReportedLot[];
+  /**
+   * The period a summary report covers. A later import whose period overlaps an earlier one of the
+   * same source and account supersedes it (a part-year Tax P&L re-downloaded at year end).
+   */
+  period?: { from: IsoDate; to: IsoDate };
 }
 
 export interface ParseOptions {
@@ -66,6 +103,13 @@ export interface BespokeParser {
   label: string;
   /** Account types this source makes sense for (UI filters the account picker). */
   accountTypes: AccountType[];
+  /**
+   * Whether the source lists the account's own cash movements (a bank statement, a broker funds
+   * ledger, an exchange history). False for a tradebook, a tax summary, a holdings or grants report:
+   * their rows and balances say nothing about what money came in or went out, so they do not count
+   * as statement coverage when the other side of a transfer is created. Default true.
+   */
+  cashMovements?: boolean;
   /**
    * Confidence 0..1 that this parser owns the file. Must be cheap: headers,
    * filename, first pages' text. May throw `PdfPasswordError` for an encrypted

@@ -1,10 +1,12 @@
 import { Fragment, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { useInstruments } from "@/app/queries";
 import type { Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
+import { adjustToStatementCheckpoints } from "@/core/importers/opening";
+import { reconstructHoldings } from "@/core/holdings/reconstruct";
 import { dataHealth, reconcileAccounts, type AccountReconciliation, type HealthIssue, type ReconciliationLine } from "@/core/reconcile";
 import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
@@ -46,6 +48,23 @@ export function ReconcilePage() {
   const { db } = useDb();
   const instruments = useInstruments();
   const [asOf, setAsOf] = useState(today());
+  const qc = useQueryClient();
+  const [adjusted, setAdjusted] = useState<{ accountId: string; text: string } | null>(null);
+  const adjust = useMutation({
+    mutationFn: (accountId: string) => adjustToStatementCheckpoints(db, accountId),
+    onSuccess: (r, accountId) => {
+      setAdjusted({ accountId, text: r.length === 0 ? "Nothing to adjust: every statement balance is already reached." : `Recorded ${r.length} balance adjustment${r.length === 1 ? "" : "s"}: ${r.map((x) => `${fmtMoney(x.amount, x.currency)} on ${fmtDate(x.date)}`).join(", ")}.` });
+      void qc.invalidateQueries();
+    },
+  });
+  const [rebuilt, setRebuilt] = useState<{ accountId: string; text: string } | null>(null);
+  const rebuild = useMutation({
+    mutationFn: (accountId: string) => reconstructHoldings(db, accountId),
+    onSuccess: (r, accountId) => {
+      setRebuilt({ accountId, text: `Rebuilt from the current ledger, reports and splits: ${r.created} row${r.created === 1 ? "" : "s"} (${r.fromSplits} from splits, ${r.fromLots} from sold lots, ${r.fromIncome} from income quantities).` });
+      void qc.invalidateQueries();
+    },
+  });
   const recon = useQuery({ queryKey: ["reconcile", asOf], queryFn: () => reconcileAccounts(db, asOf) });
   const health = useQuery({ queryKey: ["dataHealth", asOf], queryFn: () => dataHealth(db, asOf) });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -116,6 +135,19 @@ export function ReconcilePage() {
                           <div className="text-xs">
                             <div className="font-medium">{r.account.name}</div>
                             <div className="text-neutral-500">{r.account.institution}</div>
+                            {(r.account.type === "bank" || r.account.type === "credit_card") && r.lines.some((l) => l.basis === "cash" && l.status !== "ok") && (
+                              <Button
+                                size="sm"
+                                className="mt-1"
+                                disabled={adjust.isPending}
+                                onClick={() => adjust.mutate(r.account.id)}
+                                title="Where the ledger cannot reach a statement balance (a month the bank never printed), record the difference on that day and take the bank's figure"
+                              >
+                                Adjust to statements
+                              </Button>
+                            )}
+                            {adjusted?.accountId === r.account.id && <div className="mt-1 max-w-xs text-neutral-500">{adjusted.text}</div>}
+                            {adjust.error && adjust.variables === r.account.id ? <ErrorText error={adjust.error} /> : null}
                           </div>
                         )}
                       </Td>
@@ -212,7 +244,13 @@ export function ReconcilePage() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate">{issue.title}</div>
                   {issue.detail && <div className="truncate text-xs text-neutral-500" title={issue.detail}>{issue.detail}</div>}
+                  {issue.kind === "reconstructed_holdings" && rebuilt && rebuilt.accountId === issue.accountId && <div className="text-xs text-neutral-600 dark:text-neutral-300">{rebuilt.text}</div>}
                 </div>
+                {issue.kind === "reconstructed_holdings" && issue.accountId && (
+                  <Button size="sm" variant="ghost" onClick={() => rebuild.mutate(issue.accountId!)} disabled={rebuild.isPending} title="Re-read the broker's reports, the stored splits and the ledger as it stands now; rows you edited keep the edit">
+                    Rebuild
+                  </Button>
+                )}
                 <Link to={issue.route} className="whitespace-nowrap text-xs text-sky-700 hover:underline dark:text-sky-400">
                   {ROUTE_LABELS[issue.route]} →
                 </Link>

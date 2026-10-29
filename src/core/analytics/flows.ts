@@ -235,6 +235,8 @@ export function movementOf(t: Transaction): Movement | null {
       if (delta === null) {
         // in-kind transfer of an instrument
         if (!inst) return null;
+        // a demerged company's units are carved out of a holding already in the portfolio: no money came in
+        if ((t.raw as Record<string, unknown> | null)?.inKind === "demerger") return null;
         const amount = t.amount.isZero() ? null : t.amount;
         return t.type === "DEPOSIT" ? { from: WORLD, to: inst, amount } : { from: inst, to: WORLD, amount };
       }
@@ -344,8 +346,10 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
 
 /** Flows only (no opening/closing value), as dated cash flows. */
 export function flowsAsCashFlows(flows: readonly ExternalFlow[]): CashFlow[] {
-  return flows.map((f) => ({ date: f.date, amount: f.amountInr }));
+  return flows.map((f) => (INCOME_FLOW_TYPES.has(f.type) ? { date: f.date, amount: f.amountInr, income: true } : { date: f.date, amount: f.amountInr }));
 }
+/** Income a holding pays out of its scope: after a sale it belongs to the period that held it (twr.ts). */
+const INCOME_FLOW_TYPES: ReadonlySet<TransactionType> = new Set(["DIVIDEND", "INTEREST", "COUPON"]);
 
 /** The XIRR input: -opening value on `from`, the flows, +closing value on `to`. Zero values are omitted. */
 export function toCashFlows(x: FlowExtraction): CashFlow[] {

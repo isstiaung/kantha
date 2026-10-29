@@ -46,10 +46,8 @@ export function aggregateValued(date: IsoDate, valued: readonly ValuedPosition[]
   let unpricedCount = 0;
   for (const v of valued) {
     const value = v.valueInr;
-    if (value === null) {
-      unpricedCount++;
-      continue;
-    }
+    if (v.unpriced) unpricedCount++;
+    if (value === null) continue;
     const key = v.assetClass + "|" + (v.subClass ?? "") + "|" + v.position.accountId + "|" + v.currency + "|" + v.geography + "|" + v.liquidity;
     const b = buckets.get(key);
     if (b === undefined) buckets.set(key, { sample: v, value });

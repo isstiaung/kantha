@@ -43,6 +43,7 @@ export interface ResolveHint {
   exchange?: string;
   kind?: InstrumentKind;
   symbol?: string;
+  name?: string;
   terms?: Record<string, string>;
 }
 
@@ -61,16 +62,21 @@ export function aliasSourceFor(parserId: string): string {
 }
 
 /**
- * What an Indian ISIN prefix says about the instrument. INF = issued by an AMC:
- * a mutual fund unit, or an ETF when it trades on an exchange. IN00 = Government
- * of India security; here that means a Sovereign Gold Bond (other
- * G-secs would need a manual kind change). INE = company security (equity).
+ * What an Indian ISIN says about the instrument. INF = issued by an AMC: a mutual fund
+ * unit, or an ETF when it trades on an exchange. IN00 = Government of India security: a
+ * Sovereign Gold Bond when the symbol or name says so ("SGBMAR29X", "SOVEREIGN GOLD BOND …"),
+ * otherwise a G-sec / T-bill (kind "bond"); with no symbol or name to go on, SGB is assumed.
+ * INE = company security: a debenture / bond when the type code (characters 8–9) is 07 or 08
+ * ("INE123A07011"), else equity.
  */
-export function kindFromIsin(isin: string, ctx: { traded: boolean }): InstrumentKind | undefined {
+export function kindFromIsin(isin: string, ctx: { traded: boolean; symbol?: string; name?: string }): InstrumentKind | undefined {
   const u = isin.toUpperCase();
   if (u.startsWith("INF")) return ctx.traded ? "etf" : "mf";
-  if (u.startsWith("IN00")) return "sgb";
-  if (u.startsWith("INE")) return "equity";
+  if (u.startsWith("IN00")) {
+    const label = `${ctx.symbol ?? ""} ${ctx.name ?? ""}`.trim();
+    return label === "" || /\bSGB|sovereign gold|gold\s*bonds?/i.test(label) ? "sgb" : "bond";
+  }
+  if (u.startsWith("INE")) return /^0[78]$/.test(u.slice(7, 9)) ? "bond" : "equity";
   return undefined;
 }
 
@@ -96,14 +102,15 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
   if (hint.kind === "fd" || hint.kind === "bond" || hint.kind === "sdi" || parserId === "fixed_income_holdings") return fixedIncomeDefaults(hint);
   switch (parserId) {
     case "zerodha_tradebook":
+    case "zerodha_taxpnl":
     case "nsdl_cdsl_cas": {
       // Zerodha's MF segment or an explicit MF kind (an NSDL CAS folio section): fund units, not a traded ETF.
       const mfSegment = (hint.segment ?? "").toUpperCase() === "MF" || hint.kind === "mf";
       let kind: InstrumentKind = mfSegment ? "mf" : "equity";
-      const fromIsin = hint.isin ? kindFromIsin(hint.isin, { traded: !mfSegment }) : undefined;
+      const fromIsin = hint.isin ? kindFromIsin(hint.isin, { traded: !mfSegment, ...(hint.symbol ? { symbol: hint.symbol } : {}), ...(hint.name ? { name: hint.name } : {}) }) : undefined;
       if (fromIsin) kind = fromIsin;
-      const assetClass: AssetClass = kind === "sgb" ? "gold" : "equity";
-      const d: ResolveDefaults = { kind, currency: "INR", assetClass, geography: "india" };
+      const assetClass: AssetClass = kind === "sgb" ? "gold" : kind === "bond" ? "debt" : "equity";
+      const d: ResolveDefaults = { kind, currency: "INR", assetClass, geography: "india", ...(kind === "bond" ? { subClass: "Bonds" } : {}) };
       const exchange = hint.exchange ?? (kind === "mf" ? undefined : "NSE");
       if (exchange) d.exchange = exchange;
       return d;
@@ -185,7 +192,10 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
   // A deposit is the same deposit whatever symbol a parser derived for it: match on the bank's number.
   const printedRef = defaults.identifiers?.reference;
   if (printedRef && (defaults.kind === "fd" || defaults.kind === "bond" || defaults.kind === "sdi")) {
-    const hit = (await repo.listInstruments(db)).find((i) => (i.kind === "fd" || i.kind === "bond" || i.kind === "sdi") && !!i.identifiers?.reference && referenceMatches(i.identifiers.reference, printedRef));
+    const same = (await repo.listInstruments(db)).filter((i) => (i.kind === "fd" || i.kind === "bond" || i.kind === "sdi") && !!i.identifiers?.reference && referenceMatches(i.identifiers.reference, printedRef));
+    // a renewal chain books one holding per term under the same number: the term the printed start date falls in
+    const start = defaults.identifiers?.startDate;
+    const hit = (start ? same.find((i) => (i.identifiers?.startDate ?? "") <= start && start < (i.identifiers?.maturityDate ?? "9999")) : undefined) ?? same.at(-1) ?? same[0];
     if (hit) return remember(hit);
   }
   if (symbol) {
@@ -240,6 +250,7 @@ export async function resolveInstruments(db: Db, refs: readonly InstrumentRef[],
     const hint: ResolveHint = {
       ...(ref.isin ? { isin: ref.isin } : {}),
       ...(ref.symbol ? { symbol: ref.symbol } : {}),
+      ...(ref.name ? { name: ref.name } : {}),
       ...(seen.kind ? { kind: seen.kind } : {}),
       ...(seen.currency ? { currency: seen.currency } : {}),
       ...(seen.terms ? { terms: seen.terms } : {}),

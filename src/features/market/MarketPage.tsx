@@ -72,8 +72,11 @@ export function MarketPage() {
             <Button onClick={() => setManualFor("any")} disabled={(instruments.data?.length ?? 0) === 0}>
               Add manual price
             </Button>
-            <Button variant="primary" disabled={refresh.isPending || refreshable === 0} onClick={() => refresh.mutate({})}>
-              {refresh.isPending ? "Refreshing..." : "Refresh all"}
+            <Button disabled={refresh.isPending} onClick={() => refresh.mutate({ force: true })} title="Fetch every instrument's whole price history again, from a week before its first transaction">
+              Re-fetch full history
+            </Button>
+            <Button variant="primary" disabled={refresh.isPending} onClick={() => refresh.mutate({})} title={refreshable === 0 ? "No instrument has a price feed yet; this fetches the FX rates (USD, SGD to INR)" : "Fetch prices for every instrument with a feed, and the FX rates"}>
+              {refresh.isPending ? "Refreshing..." : refreshable === 0 ? "Refresh all (FX only)" : "Refresh all"}
             </Button>
           </>
         }
@@ -113,6 +116,13 @@ export function MarketPage() {
               <ul className="mt-1 list-disc pl-5 text-red-700 dark:text-red-300">
                 {report.errors.map((e) => (
                   <li key={e}>{e}</li>
+                ))}
+              </ul>
+            )}
+            {report.notes.length > 0 && (
+              <ul className="mt-1 list-disc pl-5 text-neutral-600 dark:text-neutral-400">
+                {report.notes.map((n) => (
+                  <li key={n}>{n}</li>
                 ))}
               </ul>
             )}

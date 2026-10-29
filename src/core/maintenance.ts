@@ -3,7 +3,16 @@
 // as done the first time through. Tasks must be idempotent and must not need the user.
 
 import type { Db } from "@/core/db/drizzle";
-import { isFixedIncomeKind, rebuildAccrualPrices } from "@/core/fixedincome";
+import { healDeposits, isFixedIncomeKind, priceBondsFromEvidence, rebuildAccrualPrices, termsOf } from "@/core/fixedincome";
+import { today } from "@/core/model/dates";
+import { kindFromIsin } from "@/core/importers/resolve";
+import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
+import { attributeReportedIncome } from "@/core/income";
+import { writeOffOnClose } from "@/core/importers/opening";
+import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
+import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { bookBondRedemptions } from "@/core/holdings/redemptions";
+import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import * as repo from "@/core/repo";
 
 export const MAINTENANCE_DONE_KEY = "maintenance.done";
@@ -12,6 +21,8 @@ export interface MaintenanceTask {
   key: string;
   /** What it does, for the log line. */
   what: string;
+  /** Runs on every open, not once (a deposit's rolling maturity). */
+  every?: boolean;
   run: (db: Db) => Promise<void>;
 }
 
@@ -23,6 +34,89 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       for (const i of await repo.listInstruments(db)) if (isFixedIncomeKind(i.kind)) await rebuildAccrualPrices(db, i);
     },
   },
+  {
+    key: "roll-auto-renew",
+    every: true,
+    what: "move each auto-renewing deposit whose term has run out into its next term and extend its accrual series",
+    run: async (db) => {
+      const asOf = today();
+      for (const i of await repo.listInstruments(db)) {
+        const t = isFixedIncomeKind(i.kind) ? termsOf(i) : null;
+        if (t?.autoRenew && t.maturityDate <= asOf) await rebuildAccrualPrices(db, i, asOf);
+      }
+    },
+  },
+  {
+    key: "drop-disproved-mirrors",
+    every: true,
+    what: "remove created transfer counterparts that a statement of that account covers and does not show (a mirror created after the statement that disproves it)",
+    run: async (db) => {
+      await dropMirrorsDisprovedByStatements(db);
+    },
+  },
+  {
+    key: "settle-redemptions",
+    every: true,
+    what: "pair each fund redemption with the bare bank credit that paid it, retire bonds whose principal reached the bank, and rebuild the broker's reconstruction when its cash changed",
+    run: async (db) => {
+      const r = await settleRedemptionsPaidToBank(db);
+      for (const accountId of r.accounts) await reconstructAfterLedgerChange(db, accountId);
+      const b = await bookBondRedemptions(db);
+      for (const accountId of b.accounts) await reconstructAfterLedgerChange(db, accountId);
+      // bonds the reconstruction or a redemption changed are priced from their evidence
+      await priceBondsFromEvidence(db);
+    },
+  },
+  {
+    key: "close-dated-accounts",
+    every: true,
+    what: "an account with a closing date that has passed is closed: its status follows and the balance still on its ledger is written off the next day",
+    run: async (db) => {
+      const asOf = today();
+      for (const a of await repo.listAccounts(db)) {
+        if (!a.closedAt || a.closedAt > asOf) continue;
+        if (a.status !== "closed") await repo.updateAccount(db, a.id, { status: "closed" });
+        await writeOffOnClose(db, a.id, a.closedAt);
+      }
+    },
+  },
+  {
+    key: "retype-tax-payments",
+    what: "a GST or income-tax challan paid from a bank account and imported as a fee (the fee rule's GST) becomes a withdrawal: money leaving, not a charge of the account",
+    run: async (db) => {
+      const banks = new Set((await repo.listAccounts(db)).filter((a) => a.type === "bank").map((a) => a.id));
+      const rule = BANK_TYPE_RULES.find((r) => r.type === "WITHDRAWAL" && r.direction === "debit");
+      if (!rule) return;
+      const re = new RegExp(rule.pattern, "i");
+      for (const t of await repo.allTransactions(db)) if (banks.has(t.accountId) && t.type === "FEE" && t.instrumentId === null && re.test(t.narration ?? "")) await repo.updateTransaction(db, t.id, { type: "WITHDRAWAL" });
+    },
+  },
+  {
+    key: "match-income",
+    every: true,
+    what: "match reported dividends and interest to bank credits under the current rules (several lines in one credit, rupee rounding, relative TDS tolerance), so data imported before a rule improved gets it too",
+    run: async (db) => {
+      await attributeReportedIncome(db);
+    },
+  },
+  {
+    key: "deposit-exactness",
+    what: "bring every deposit up to its bank's convention and figures: link late bookings, split renewals, settle closed rates, derive bond terms, rebuild the series",
+    run: async (db) => {
+      await healDeposits(db);
+    },
+  },
+  {
+    key: "rekind-isin",
+    what: "re-read the kind of instruments created from an ISIN by an earlier version: a government security whose symbol or name does not say SGB, or a debenture ISIN (type code 07/08), becomes a bond",
+    run: async (db) => {
+      for (const i of await repo.listInstruments(db)) {
+        if (!i.isin || (i.kind !== "sgb" && i.kind !== "equity")) continue;
+        const kind = kindFromIsin(i.isin, { traded: true, ...(i.symbol ? { symbol: i.symbol } : {}), name: i.name });
+        if (kind === "bond") await repo.updateInstrument(db, i.id, { kind: "bond", assetClass: "debt", subClass: "Bonds" });
+      }
+    },
+  },
 ];
 
 /** Run the tasks not yet recorded as done; returns the keys that ran. */
@@ -30,8 +124,9 @@ export async function runMaintenance(db: Db, tasks: readonly MaintenanceTask[] =
   const done = new Set((await repo.getSetting<string[]>(db, MAINTENANCE_DONE_KEY)) ?? []);
   const ran: string[] = [];
   for (const t of tasks) {
-    if (done.has(t.key)) continue;
+    if (!t.every && done.has(t.key)) continue;
     await t.run(db);
+    if (t.every) continue; // housekeeping every open; not a one-off worth logging
     done.add(t.key);
     await repo.setSetting(db, MAINTENANCE_DONE_KEY, [...done]);
     ran.push(t.key);

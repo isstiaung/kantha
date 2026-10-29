@@ -1,8 +1,12 @@
 import type { Db } from "@/core/db/drizzle";
+import type { ImportBatch, Transaction } from "@/core/db/schema";
 import type { Dec } from "@/core/model/decimal";
 import { nowIso, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import type { HashedRow } from "./hash";
+import { dropMirrorsDisprovedByRows, replaceMirrorsWithRows } from "@/core/transfers";
+import { sourceListsCashMovements } from "./bespoke/registry";
+import { unattributeReportedIncome } from "@/core/income";
 import { hashedOpeningRow, rederiveOpeningPlugs, type ImpliedOpening, type PlugChange } from "./opening";
 import { toNewTransactions } from "./toTransactions";
 
@@ -20,6 +24,12 @@ export interface CommitImportParams {
   opening?: ImpliedOpening | null;
   /** Statement holdings (CAS closing units, demat snapshot); written as "holding" checkpoints on the same batch. */
   holdingCheckpoints?: readonly { date: IsoDate; instrumentId: string | null; quantity: Dec | null; value: Dec | null; currency: string }[];
+  /** Further statement balances the file reports (a report's opening balance next to its closing one); same dedupe as `checkpoint`. */
+  extraBalanceCheckpoints?: readonly { date: IsoDate; balance: Dec }[];
+  /** Dividends / interest the source reports but did not receive; stored for matching against bank credits. */
+  reportedIncome?: readonly { kind: "DIVIDEND" | "INTEREST"; date: IsoDate; instrumentId: string | null; symbol?: string; isin?: string; quantity?: Dec; perUnit?: Dec; amount: Dec; currency: string }[];
+  /** Sold lots a report describes (entry date, cost), stored for reconstructing acquisitions the ledger never saw. */
+  lots?: readonly { instrumentId: string | null; symbol?: string; isin?: string; section: string; entryDate: IsoDate; exitDate: IsoDate; quantity: Dec; buyValue: Dec; sellValue: Dec }[];
   instrumentIdFor?: (ref: { symbol?: string; isin?: string; name?: string }) => string | null;
 }
 
@@ -32,6 +42,14 @@ export interface CommitImportResult {
   openingRecorded: boolean;
   /** Earlier-recorded plugs this statement reached back over, re-derived or removed. */
   openingChanges: PlugChange[];
+  /** Counterpart rows created from another account's statement that this statement's own rows replaced. */
+  mirrorsReplaced: number;
+  /** Created counterparts this statement covers but does not show, removed with their links. */
+  mirrorsDropped: number;
+  /** Reported dividends / interest stored for matching. */
+  incomeReported: number;
+  /** Sold lots stored for reconstruction. */
+  lotsReported: number;
 }
 
 /**
@@ -59,16 +77,20 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
       makeId: repo.newId,
     });
     await repo.insertTransactions(db, rows);
-    if (p.checkpoint) {
+    let checkpointed = false;
+    for (const cp of [...(p.checkpoint ? [p.checkpoint] : []), ...(p.extraBalanceCheckpoints ?? [])]) {
+      // the same closing balance from an overlapping file is not written twice
+      if (await repo.hasBalanceCheckpoint(db, p.accountId, cp.date, cp.balance)) continue;
       await repo.addCheckpoint(db, {
         accountId: p.accountId,
-        date: p.checkpoint.date,
+        date: cp.date,
         kind: "balance",
-        value: p.checkpoint.balance,
+        value: cp.balance,
         currency: p.currency,
         source: p.source,
         importBatchId: batch.id,
       });
+      if (cp === p.checkpoint) checkpointed = true;
     }
     const existingHoldings = (p.holdingCheckpoints?.length ?? 0) > 0 ? await repo.allCheckpoints(db) : [];
     let holdingsWritten = 0;
@@ -89,19 +111,70 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
         importBatchId: batch.id,
       });
     }
+    // A balance adjustment left behind by a report this one replaced follows the new report when it
+    // carries a checkpoint on that date; with no checkpoint left on its date it has nothing to stand on and goes.
+    const written = new Set([...(p.checkpoint ? [p.checkpoint.date] : []), ...(p.extraBalanceCheckpoints ?? []).map((c) => c.date)]);
+    const onDate = new Set((await repo.allCheckpoints(db)).filter((c) => c.accountId === p.accountId && c.kind === "balance").map((c) => c.date));
+    for (const t of (await repo.listTransactions(db, { accountId: p.accountId }, { limit: 1_000_000, offset: 0 })).rows) {
+      if (t.importBatchId !== null || t.type !== "OPENING_BALANCE" || (t.raw as Record<string, unknown> | null)?.adjustment !== "statement_gap") continue;
+      if (written.has(t.tradeDate)) await repo.updateTransaction(db, t.id, { importBatchId: batch.id });
+      else if (!onDate.has(t.tradeDate)) await repo.deleteTransaction(db, t.id);
+    }
+    if (p.reportedIncome && p.reportedIncome.length > 0) {
+      const now = nowIso();
+      await repo.insertReportedIncome(
+        db,
+        p.reportedIncome.map((r) => ({
+          id: repo.newId(),
+          accountId: p.accountId,
+          instrumentId: r.instrumentId,
+          importBatchId: batch.id,
+          kind: r.kind,
+          date: r.date,
+          quantity: r.quantity ?? null,
+          perUnit: r.perUnit ?? null,
+          amount: r.amount,
+          currency: r.currency,
+          symbol: r.symbol ?? null,
+          isin: r.isin ?? null,
+          source: p.source,
+          createdAt: now,
+        })),
+      );
+    }
+    if (p.lots && p.lots.length > 0) {
+      const now = nowIso();
+      await repo.insertReportedLots(
+        db,
+        p.lots.map((l) => ({ id: repo.newId(), accountId: p.accountId, instrumentId: l.instrumentId, importBatchId: batch.id, symbol: l.symbol ?? null, isin: l.isin ?? null, section: l.section, entryDate: l.entryDate, exitDate: l.exitDate, quantity: l.quantity, buyValue: l.buyValue, sellValue: l.sellValue, source: p.source, createdAt: now })),
+      );
+    }
     // Rows dated on/before an earlier-recorded opening plug change what that plug has to cover.
     let earliest: IsoDate | null = null;
     for (const h of p.fresh) if (earliest === null || h.row.tradeDate < earliest) earliest = h.row.tradeDate;
     const openingChanges = earliest ? await rederiveOpeningPlugs(db, p.accountId, earliest) : [];
+    // last, once nothing else can fail: this account's own rows replace the counterparts created for it
+    const mirrorsReplaced = await replaceMirrorsWithRows(db, p.accountId, rows as unknown as Transaction[]);
+    // and the ones it covers without showing are not this account's money
+    const mirrorsDropped = sourceListsCashMovements(p.source) ? await dropMirrorsDisprovedByRows(db, p.accountId, rows as unknown as Transaction[]) : 0;
     return {
       batchId: batch.id,
       inserted: rows.length,
-      checkpointed: p.checkpoint !== null,
+      checkpointed,
       holdingCheckpoints: holdingsWritten,
       openingRecorded: opening !== null,
       openingChanges,
+      mirrorsReplaced,
+      mirrorsDropped,
+      incomeReported: p.reportedIncome?.length ?? 0,
+      lotsReported: p.lots?.length ?? 0,
     };
   } catch (e) {
+    // links on the batch's rows would refuse the row delete; they go first
+    const ids = (await repo.listTransactions(db, { importBatchId: batch.id }, { limit: 1_000_000, offset: 0 }).catch(() => ({ rows: [] as { id: string }[] }))).rows.map((r) => r.id);
+    await repo.deleteTransferLinksForTransactions(db, ids).catch(() => 0);
+    await repo.deleteReportedIncomeByBatch(db, batch.id).catch(() => 0);
+    await repo.deleteReportedLotsByBatch(db, batch.id).catch(() => 0);
     await repo.deleteCheckpointsByBatch(db, batch.id).catch(() => 0);
     await repo.deleteTransactionsByBatch(db, batch.id).catch(() => 0);
     await repo.deleteImportBatch(db, batch.id).catch(() => undefined);
@@ -114,6 +187,10 @@ export interface DeleteImportResult {
   checkpoints: number;
   links: number;
   openingChanges: PlugChange[];
+  /** Reported dividends / interest removed with the batch; their bank matches were undone first. */
+  incomeReported: number;
+  /** Sold lots removed with the batch. */
+  lotsReported: number;
 }
 
 /**
@@ -128,12 +205,139 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   let earliest: IsoDate | null = null;
   for (const r of rows) if (earliest === null || r.tradeDate < earliest) earliest = r.tradeDate;
   const links = await repo.deleteTransferLinksForTransactions(db, rows.map((r) => r.id));
+  // the bank rows this report re-typed go back to what they were before its matches are forgotten
+  const income = await repo.listReportedIncome(db, { importBatchId: batchId });
+  await unattributeReportedIncome(db, income);
+  const incomeReported = await repo.deleteReportedIncomeByBatch(db, batchId);
+  const lotsDeleted = await repo.deleteReportedLotsByBatch(db, batchId);
   const checkpoints = await repo.deleteCheckpointsByBatch(db, batchId);
+  // rows the app wrote that stand on one of these (a redemption's payout: raw.standsOn) say nothing once it is gone
+  const goneIds = new Set(rows.map((r) => r.id));
+  for (const t of await repo.allTransactions(db)) {
+    const on = (t.raw as Record<string, unknown> | null)?.standsOn;
+    if (typeof on !== "string" || !goneIds.has(on) || t.importBatchId === batchId) continue;
+    await repo.deleteTransferLinksForTransactions(db, [t.id]);
+    await repo.deleteTransaction(db, t.id);
+  }
   const transactions = await repo.deleteTransactionsByBatch(db, batchId);
+  const batch = (await repo.listImportBatches(db)).find((b) => b.id === batchId);
   await repo.deleteImportBatch(db, batchId);
+  // holdings reconstructed for this account were built on evidence or ledger rows that are gone now: the caller rebuilds them
+  if (batch?.accountId && batch.source !== "holdings_reconstruction") {
+    for (const b of await repo.listImportBatches(db)) if (b.source === "holdings_reconstruction" && b.accountId === batch.accountId) await deleteImport(db, b.id);
+  }
   const openingChanges: PlugChange[] = [];
   if (earliest !== null) for (const accountId of accountIds) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, earliest)));
-  return { transactions, checkpoints, links, openingChanges };
+  return { transactions, checkpoints, links, openingChanges, incomeReported, lotsReported: lotsDeleted };
+}
+
+export interface SupersededImport {
+  batchId: string;
+  filename: string;
+  period: { from: IsoDate; to: IsoDate };
+}
+
+/** The period a summary report covers, as `commitImport` stores it in the batch params. */
+export function periodOfBatch(params: Record<string, unknown>): { from: IsoDate; to: IsoDate } | null {
+  const p = params.period as { from?: unknown; to?: unknown } | undefined;
+  return p && typeof p.from === "string" && typeof p.to === "string" ? { from: p.from, to: p.to } : null;
+}
+
+export interface ImportConflicts {
+  /** The same file (sha256) is already imported for this source and account: skip it. */
+  duplicate?: ImportBatch;
+  /** An earlier import covers a period that contains this one: the smaller report has nothing to add. */
+  containing?: ImportBatch;
+  /** Earlier imports whose periods overlap this one only partly: neither can replace the other. */
+  partial: ImportBatch[];
+  /** Earlier imports whose periods lie inside this one: `supersedeOverlappingImports` removes them. */
+  replaces: ImportBatch[];
+}
+
+/** What a report's parse carries that an import batch may or may not have stored (`params.features`): a re-import that brings more is an upgrade. */
+export function featuresOf(parsed: { reportedIncome?: readonly unknown[]; lots?: readonly unknown[] }): string[] {
+  return [...(parsed.reportedIncome?.length ? ["income"] : []), ...(parsed.lots?.length ? ["lots"] : [])];
+}
+
+/** What stands in the way of importing a summary report for this period. */
+export async function importConflicts(db: Db, p: { source: string; accountId: string; period: { from: IsoDate; to: IsoDate }; sha256?: string; features?: readonly string[] }): Promise<ImportConflicts> {
+  const out: ImportConflicts = { partial: [], replaces: [] };
+  for (const b of await repo.listImportBatches(db)) {
+    if (b.source !== p.source || b.accountId !== p.accountId) continue;
+    if (p.sha256 !== undefined && b.sha256 === p.sha256) {
+      // the same file again is a duplicate — unless this parse carries evidence the earlier import never stored (the app has since learned to read it)
+      const stored = new Set(Array.isArray(b.params.features) ? (b.params.features as string[]) : []);
+      const upgrade = (p.features ?? []).some((f) => !stored.has(f));
+      if (!upgrade) {
+        out.duplicate ??= b;
+        continue;
+      }
+    }
+    const period = periodOfBatch(b.params);
+    if (!period || period.from > p.period.to || period.to < p.period.from) continue;
+    const inside = period.from >= p.period.from && period.to <= p.period.to;
+    if (inside) {
+      out.replaces.push(b);
+      continue;
+    }
+    if (period.from <= p.period.from && period.to >= p.period.to) out.containing ??= b;
+    else out.partial.push(b);
+  }
+  return out;
+}
+
+/**
+ * A summary report (a Tax P&L for a financial year, or part of one) replaces any earlier import
+ * of the same source into the same account whose period lies inside its own, the same period
+ * included: a part-year download re-taken at year end must not leave two sets of the same charges.
+ * A larger or partly overlapping earlier import is never removed (see `importConflicts`).
+ * Balance adjustments the user accepted on the removed report's checkpoints are kept: they
+ * are detached from the batch before it goes. Returns what was removed; the caller re-checks
+ * duplicates afterwards, since the removed rows no longer count as existing.
+ */
+export async function supersedeOverlappingImports(db: Db, p: { source: string; accountId: string; period: { from: IsoDate; to: IsoDate } }): Promise<SupersededImport[]> {
+  const out: SupersededImport[] = [];
+  for (const b of await repo.listImportBatches(db)) {
+    if (b.source !== p.source || b.accountId !== p.accountId) continue;
+    const period = periodOfBatch(b.params);
+    if (!period || period.from < p.period.from || period.to > p.period.to) continue;
+    const rows = (await repo.listTransactions(db, { importBatchId: b.id }, { limit: 1_000_000, offset: 0 })).rows;
+    for (const r of rows) {
+      if (r.type === "OPENING_BALANCE" && (r.raw as Record<string, unknown> | null)?.adjustment === "statement_gap") await repo.updateTransaction(db, r.id, { importBatchId: null });
+    }
+    await deleteImport(db, b.id);
+    out.push({ batchId: b.id, filename: b.filename, period });
+  }
+  return out;
+}
+
+export interface DeleteAccountResult {
+  imports: number;
+  transactions: number;
+}
+
+/**
+ * Remove an account and everything that hangs off it: each of its imports (links, checkpoints,
+ * rows, batch), then its remaining rows (manual ones, plugs), checkpoints and valuations, then
+ * the account. Instruments it held stay; they may be held elsewhere.
+ */
+export async function deleteAccountWithData(db: Db, accountId: string): Promise<DeleteAccountResult> {
+  const total = (await repo.listTransactions(db, { accountId }, { limit: 1, offset: 0 })).total;
+  // rows that reference the account and would refuse its deletion go first, before anything is removed
+  await repo.detachImportPresetsFromAccount(db, accountId);
+  await repo.deleteGoalLinksByAccount(db, accountId);
+  const batches = (await repo.listImportBatches(db)).filter((b) => b.accountId === accountId);
+  for (const b of batches) await deleteImport(db, b.id);
+  await unattributeReportedIncome(db, await repo.listReportedIncome(db, { accountId }));
+  await repo.deleteReportedIncomeByAccount(db, accountId);
+  await repo.deleteReportedLotsByAccount(db, accountId);
+  const rest = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  await repo.deleteTransferLinksForTransactions(db, rest.map((r) => r.id));
+  await repo.deleteTransactionsByAccount(db, accountId);
+  await repo.deleteCheckpointsByAccount(db, accountId);
+  await repo.deleteValuationsByAccount(db, accountId);
+  await repo.deleteAccount(db, accountId);
+  return { imports: batches.length, transactions: total };
 }
 
 export async function sha256HexBytes(bytes: Uint8Array): Promise<string> {

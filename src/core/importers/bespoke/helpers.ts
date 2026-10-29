@@ -225,6 +225,8 @@ export function finishResult(r: ParseResult): ParseResult {
   const refs: InstrumentRef[] = [];
   for (const row of r.rows) if (row.instrumentRef) refs.push(row.instrumentRef);
   for (const c of r.checkpoints) if (c.instrumentRef) refs.push(c.instrumentRef);
+  for (const i of r.reportedIncome ?? []) refs.push(i.instrumentRef);
+  for (const l of r.lots ?? []) refs.push(l.instrumentRef);
   r.instrumentsSeen = uniqueRefs(refs);
   return r;
 }

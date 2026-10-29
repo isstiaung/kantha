@@ -78,6 +78,8 @@ export function BespokeReview({
           ? existing.kind
           : defaultsForParser(parser.id, {
               ...(ref.isin ? { isin: ref.isin } : {}),
+              ...(ref.symbol ? { symbol: ref.symbol } : {}),
+              ...(ref.name ? { name: ref.name } : {}),
               ...(seen.kind ? { kind: seen.kind } : {}),
               ...(seen.currency ? { currency: seen.currency } : {}),
               ...(seen.terms ? { terms: seen.terms } : {}),
@@ -88,6 +90,8 @@ export function BespokeReview({
     return [...map.values()].sort((a, b) => refLabel(a.ref).localeCompare(refLabel(b.ref)));
   }, [files, instruments, parser.id]);
   const checkpoints = useMemo(() => files.flatMap((f) => (f.result?.checkpoints ?? []).map((c) => ({ file: f.filename, ...c }))), [files]);
+  const income = useMemo(() => files.flatMap((f) => f.result?.reportedIncome ?? []), [files]);
+  const periods = useMemo(() => files.flatMap((f) => (f.result?.period ? [{ file: f.filename, ...f.result.period }] : [])), [files]);
   const newCount = seen.filter((s) => !s.existing).length;
 
   return (
@@ -168,6 +172,20 @@ export function BespokeReview({
               </tbody>
             </Table>
           </div>
+        </Card>
+      )}
+
+      {income.length > 0 && (
+        <Card className="p-4">
+          <div className="mb-1 text-sm font-medium">Reported dividends &amp; interest</div>
+          <div className="text-xs text-neutral-600 dark:text-neutral-400">
+            {income.filter((i) => i.kind === "DIVIDEND").length} dividend and {income.filter((i) => i.kind === "INTEREST").length} interest payments, {income.reduce((n, i) => n.plus(i.amount), income[0]!.amount.minus(income[0]!.amount)).toFixed(2)} {income[0]!.currency} in all. They were paid to your bank, not to this account, so they are not booked here: after the import each one is matched to the bank credit of the same amount (or 90% of it after TDS) within 60 days of the ex-date, and that credit becomes the instrument's dividend or interest. Unmatched ones show on the Reconcile page.
+          </div>
+          {periods.length > 0 && (
+            <div className="mt-2 text-xs text-neutral-500">
+              Covers {periods.map((p) => `${fmtDate(p.from)} – ${fmtDate(p.to)}`).join(", ")}. An earlier import of the same or a shorter period inside it is replaced; the same file again is skipped.
+            </div>
+          )}
         </Card>
       )}
 

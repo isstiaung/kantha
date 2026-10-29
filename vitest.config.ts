@@ -8,5 +8,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // The on-disk module cache keeps `import.meta.glob` expansions (src/platform/migrations.ts) from
+    // before a new drizzle migration existed; the suite is small enough to do without it.
+    fsModuleCache: false,
   },
 });

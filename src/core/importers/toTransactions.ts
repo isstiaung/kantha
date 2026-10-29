@@ -69,9 +69,20 @@ const CREDIT_TYPES: ReadonlySet<string> = new Set(["DEPOSIT", "DIVIDEND", "INTER
  * Dated the day before the first row so an OPENING_BALANCE entry sorts ahead of it.
  * Null when no row carries a balance.
  */
-export function openingBalanceFromRows(rows: readonly CanonicalRow[]): { date: IsoDate; balance: Dec; firstRowDate: IsoDate } | null {
+/** A card statement's running balance is the amount owed: it rises with spends and falls with payments. Rows typed CARD_* say so by themselves. */
+export function statementIsLiability(rows: readonly CanonicalRow[], opts: { liability?: boolean } = {}): boolean {
+  return opts.liability ?? rows.some((r) => r.type === "CARD_SPEND" || r.type === "CARD_PAYMENT");
+}
+
+/**
+ * Balance the statement implies before its first row, on the statement's own basis: cash for an
+ * asset account, amount owed for a liability. `liability` flips the direction every row
+ * moves the balance; it is inferred from CARD_* rows when the caller does not say.
+ */
+export function openingBalanceFromRows(rows: readonly CanonicalRow[], opts: { liability?: boolean } = {}): { date: IsoDate; balance: Dec; firstRowDate: IsoDate; liability: boolean } | null {
   const withBalance = rows.filter((r): r is CanonicalRow & { balance: Dec } => r.balance !== undefined);
   if (withBalance.length === 0) return null;
+  const liability = statementIsLiability(rows, opts);
   const first = rows[0]!;
   const last = rows[rows.length - 1]!;
   const descending = first.tradeDate > last.tradeDate;
@@ -80,11 +91,11 @@ export function openingBalanceFromRows(rows: readonly CanonicalRow[]): { date: I
   const sameDay = withBalance.filter((r) => r.tradeDate === minDate);
   // the statement's first line in reading order
   const earliest = descending ? sameDay[sameDay.length - 1]! : sameDay[0]!;
-  const signed = CREDIT_TYPES.has(earliest.type) ? earliest.amount.minus(earliest.fees).minus(earliest.taxes) : earliest.amount.plus(earliest.fees).neg();
-  const balance = earliest.balance.minus(signed);
+  const moved = liability ? signedCash(earliest).neg() : signedCash(earliest);
+  const balance = earliest.balance.minus(moved);
   const d = new Date(`${minDate}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - 1);
-  return { date: d.toISOString().slice(0, 10), balance, firstRowDate: minDate };
+  return { date: d.toISOString().slice(0, 10), balance, firstRowDate: minDate, liability };
 }
 
 /** Signed cash effect of a bank-style row, as the engine will book it. */
@@ -116,21 +127,23 @@ export interface BalanceContinuity {
  * in the wrong column, or mis-typed a credit as a debit; the delta says by how much. After a break
  * the running total re-syncs to the statement so each break is reported once.
  */
-export function balanceContinuity(rows: readonly CanonicalRow[]): BalanceContinuity {
+export function balanceContinuity(rows: readonly CanonicalRow[], opts: { liability?: boolean } = {}): BalanceContinuity {
   if (rows.length === 0) return { checked: 0, breaks: [] };
+  const liability = statementIsLiability(rows, opts);
+  const move = (r: CanonicalRow) => (liability ? signedCash(r).neg() : signedCash(r));
   const first = rows[0]!;
   const last = rows[rows.length - 1]!;
   const ordered = first.tradeDate > last.tradeDate ? [...rows].reverse() : [...rows];
   const firstPrinted = ordered.findIndex((r) => r.balance !== undefined);
   if (firstPrinted < 0) return { checked: 0, breaks: [] };
-  // Every row moves the cash; only rows that print a balance are compared (a statement may print
-  // one balance per day, or a cell may be blank). Start from the balance before the first row.
+  // Every row moves the balance (cash, or amount owed on a card); only rows that print a balance are
+  // compared (a statement may print one balance per day, or a cell may be blank). Start from the balance before the first row.
   let computed = ordered[firstPrinted]!.balance!;
-  for (let i = 0; i <= firstPrinted; i++) computed = computed.minus(signedCash(ordered[i]!));
+  for (let i = 0; i <= firstPrinted; i++) computed = computed.minus(move(ordered[i]!));
   const breaks: BalanceBreak[] = [];
   let checked = 0;
   for (const r of ordered) {
-    computed = computed.plus(signedCash(r));
+    computed = computed.plus(move(r));
     if (r.balance === undefined) continue;
     checked++;
     const delta = r.balance.minus(computed);

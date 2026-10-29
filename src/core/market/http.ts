@@ -56,11 +56,24 @@ export function withRetry(http: HttpGet, opts: RetryOptions = {}): HttpGet {
 }
 
 /** GET a body as text; non-2xx becomes an HttpError carrying a snippet of the body. */
-export async function getText(http: HttpGet, url: string, headers?: Record<string, string>): Promise<string> {
-  const res = await http(url, headers ? { headers } : undefined);
-  const body = await res.text();
-  if (res.status < 200 || res.status >= 300) throw new HttpError(url, res.status, body);
-  return body;
+/** Attempts at reading a body whose connection dropped mid-way ("terminated"); a GET is safe to repeat. */
+export const BODY_READ_ATTEMPTS = 3;
+
+export async function getText(http: HttpGet, url: string, headers?: Record<string, string>, opts: { attempts?: number; sleep?: Sleep } = {}): Promise<string> {
+  const attempts = opts.attempts ?? BODY_READ_ATTEMPTS;
+  const sleep = opts.sleep ?? realSleep;
+  for (let attempt = 1; ; attempt++) {
+    const res = await http(url, headers ? { headers } : undefined);
+    try {
+      const body = await res.text();
+      if (res.status < 200 || res.status >= 300) throw new HttpError(url, res.status, body);
+      return body;
+    } catch (e) {
+      // a status error is final; a body that could not be read is a dropped connection, worth another request
+      if (e instanceof HttpError || attempt >= attempts) throw e;
+      await sleep(250 * attempt);
+    }
+  }
 }
 
 /** GET and parse JSON. The result is `unknown`; parsers validate shape themselves. */

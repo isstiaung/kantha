@@ -59,6 +59,7 @@ const COMPLETED_RE = /complete|success|allot|executed|done|confirmed/i;
 
 export const zerodhaCoin: BespokeParser = {
   id: "zerodha_coin",
+  cashMovements: false,
   label: "Zerodha Coin mutual-fund orders",
   accountTypes: ["mf_folio_set", "broker"],
 

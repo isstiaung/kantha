@@ -65,6 +65,7 @@ export const zerodhaTradebook: BespokeParser = {
   id: "zerodha_tradebook",
   label: "Zerodha Console tradebook",
   accountTypes: ["broker"],
+  cashMovements: false,
 
   async detect(input) {
     return detectScore(input);

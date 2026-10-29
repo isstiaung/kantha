@@ -8,11 +8,16 @@ import {
   AUTO_CONFIRM_SCORE,
   autoConfirm,
   confirmTransfer,
+  doubtfulTransferLinks,
   isInflowLeg,
+  keepTransferLink,
   isOutflowLeg,
   listTransferLinks,
   rejectSuggestion,
   suggestTransfers,
+  suggestMirrors,
+  mirrorTransfer,
+  mirrorAll,
   unlinkTransfer,
   type SuggestOptions,
   type TransferSuggestion,
@@ -58,14 +63,20 @@ export function TransfersPage() {
 
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
-  const confirm = useDbMutation((db, s: { fromTxnId: string; toTxnId: string; note?: string }) => confirmTransfer(db, s));
+  // a pair confirmed here was looked at: it is never listed as doubtful (bulk confirmation is "Confirm all", ≥ AUTO_CONFIRM_SCORE only)
+  const confirm = useDbMutation((db, s: { fromTxnId: string; toTxnId: string; note?: string }) => confirmTransfer(db, { ...s, reviewed: true }));
   const reject = useDbMutation((db, s: { fromTxnId: string; toTxnId: string }) => rejectSuggestion(db, s.fromTxnId, s.toTxnId));
   const unlink = useDbMutation((db, linkId: string) => unlinkTransfer(db, linkId));
   const auto = useDbMutation((db, o: SuggestOptions) => autoConfirm(db, { ...o, minScore: AUTO_CONFIRM_SCORE }));
+  const mirrors = useQuery({ queryKey: ["transfers", "mirrors", opts] as const, queryFn: () => suggestMirrors(db, opts) });
+  const mirror = useDbMutation((db, m: { legId: string; toAccountId: string }) => mirrorTransfer(db, m.legId, m.toAccountId));
+  const mirrorEvery = useDbMutation((db, o: SuggestOptions) => mirrorAll(db, o));
+  const doubtful = useQuery({ queryKey: ["transfers", "doubtful"] as const, queryFn: () => doubtfulTransferLinks(db) });
+  const keep = useDbMutation((db, linkId: string) => keepTransferLink(db, linkId));
 
   const rows = suggestions.data ?? [];
   const highCount = rows.filter((s) => s.score >= AUTO_CONFIRM_SCORE).length;
-  const error = confirm.error ?? reject.error ?? unlink.error ?? auto.error ?? suggestions.error ?? links.error;
+  const error = confirm.error ?? reject.error ?? unlink.error ?? auto.error ?? keep.error ?? suggestions.error ?? links.error ?? doubtful.error;
 
   return (
     <>
@@ -85,6 +96,7 @@ export function TransfersPage() {
                   onSuccess: (r) => setLastAuto(`Linked ${r.linked.length} pair${r.linked.length === 1 ? "" : "s"}${r.skippedAmbiguous ? `, skipped ${r.skippedAmbiguous} ambiguous` : ""}`),
                 })
               }
+              title={`Links every suggestion scoring ${AUTO_CONFIRM_SCORE} or more; the rest wait for you to confirm or reject them one by one`}
             >
               Confirm all ≥ {AUTO_CONFIRM_SCORE} ({highCount})
             </Button>
@@ -105,6 +117,114 @@ export function TransfersPage() {
           {lastAuto && <span className="ml-3 text-emerald-700 dark:text-emerald-400">{lastAuto}</span>}
         </div>
       </div>
+
+      {(doubtful.data?.length ?? 0) > 0 && (
+        <div className="mb-4">
+          <div className="mb-2 flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-semibold">May not be between your accounts ({doubtful.data!.length})</h2>
+            <span className="text-xs text-neutral-500">
+              These links would not be made today: a refund or reversal, a merchant payment, money sent to someone else's account at another bank, two different people, or nothing in either narration that ties them. A linked pair counts as money moved, not spent or earned. Unlink the ones that are not yours; keep one that is and it is not listed again.
+            </span>
+          </div>
+          <Table>
+            <thead>
+              <tr>
+                <Th>From</Th>
+                <Th />
+                <Th>To</Th>
+                <Th right>Score</Th>
+                <Th>Why</Th>
+                <Th />
+              </tr>
+            </thead>
+            <tbody>
+              {doubtful.data!.map((d) => (
+                <tr key={d.link.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+                  <Td>
+                    <Leg t={d.out} account={d.fromAccount} />
+                  </Td>
+                  <Td className="text-neutral-400">→</Td>
+                  <Td>
+                    <Leg t={d.in} account={d.toAccount} />
+                  </Td>
+                  <Td right>
+                    <Badge tone={d.score === 0 ? "neutral" : "amber"}>{d.score.toFixed(2)}</Badge>
+                  </Td>
+                  <Td className="max-w-72 text-xs text-neutral-600 dark:text-neutral-400">
+                    {d.reasons.join("; ")}
+                    {d.better && (
+                      <div className="mt-0.5 text-neutral-500">
+                        Fits better: {d.better.account.institution} · {d.better.account.name} {fmtDate(d.better.leg.tradeDate)} {fmtMoney(d.better.leg.amount, d.better.leg.currency)} (score {d.better.score.toFixed(2)}); unlink this and it is suggested.
+                      </div>
+                    )}
+                  </Td>
+                  <Td right>
+                    <div className="flex justify-end gap-1">
+                      <Button size="sm" variant="primary" disabled={unlink.isPending} onClick={() => unlink.mutate(d.link.id)}>
+                        Unlink
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={keep.isPending} onClick={() => keep.mutate(d.link.id)} title="It is a transfer between your accounts: keep the link and stop listing it">
+                        Keep
+                      </Button>
+                    </div>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+
+      {(mirrors.data?.length ?? 0) > 0 && (
+        <div className="mb-4">
+          <div className="mb-2 flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-semibold">Missing the other side</h2>
+            <span className="text-xs text-neutral-500">
+              These rows name one of your other accounts but that account has no matching row, usually because its statement is not imported. Creating the other side records the money as moved, not spent or earned.
+            </span>
+            <Button size="sm" variant="primary" disabled={mirrorEvery.isPending} onClick={() => mirrorEvery.mutate(opts)}>
+              Create all ({mirrors.data!.length})
+            </Button>
+          </div>
+          <Table>
+            <thead>
+              <tr>
+                <Th>Date</Th>
+                <Th>From</Th>
+                <Th>Narration</Th>
+                <Th right>Amount</Th>
+                <Th>Other side in</Th>
+                <Th right />
+              </tr>
+            </thead>
+            <tbody>
+              {mirrors.data!.slice(0, 50).map((m) => (
+                <tr key={m.leg.id}>
+                  <Td className="num whitespace-nowrap">{fmtDate(m.leg.tradeDate)}</Td>
+                  <Td className="text-xs">
+                    {m.fromAccount.institution} · {m.fromAccount.name}
+                  </Td>
+                  <Td className="w-full max-w-0">
+                    <div className="truncate text-xs" title={m.leg.narration ?? ""}>
+                      {m.leg.narration}
+                    </div>
+                  </Td>
+                  <Td right className="whitespace-nowrap">{fmtMoney(m.leg.amount, m.leg.currency)}</Td>
+                  <Td className="text-xs">
+                    {m.toAccount.institution} · {m.toAccount.name}
+                  </Td>
+                  <Td right>
+                    <Button size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
+                      Create
+                    </Button>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {mirrors.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">… {mirrors.data!.length - 50} more</div>}
+        </div>
+      )}
 
       <h2 className="mb-2 text-sm font-semibold">Suggestions</h2>
       {rows.length === 0 ? (

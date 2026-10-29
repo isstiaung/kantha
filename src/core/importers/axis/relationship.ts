@@ -9,7 +9,7 @@
 // date) and a month-end valuation checkpoint, so the deposit scanner can book it with the real
 // terms instead of implying them.
 
-import { addMonths } from "@/core/fixedincome/accrual";
+import { addMonths, fitConvention } from "@/core/fixedincome/accrual";
 import { serialiseTerms, type FixedIncomeTerms } from "@/core/fixedincome/terms";
 import type { IsoDate } from "@/core/model/dates";
 import { D } from "@/core/model/decimal";
@@ -126,23 +126,31 @@ export function parseDepositSummary(lines: readonly string[]): DepositSummaryRow
   return out;
 }
 
-/** Terms as the fixed-income engine stores them; an RD's principal is instalment × months. */
+/**
+ * Terms as the fixed-income engine stores them; an RD's principal is instalment × months. The printed
+ * maturity value and term are kept, and the convention that reproduces the maturity value is picked:
+ * Axis's is (1 + r/4)^quarters (an RD: Σ R(1 + r/4)^(j/3)), rounded to the nearest rupee.
+ */
 export function depositTerms(d: DepositSummaryRow): FixedIncomeTerms {
   const rd = d.typeCode === "RD";
-  return {
+  // a cumulative deposit's maturity value exceeds its principal; equal means the interest is paid out
+  const cumulative = rd || d.maturityValue.gt(d.principal);
+  return fitConvention({
     kind: rd ? "rd" : "fd",
     principal: rd ? d.principal.times(d.months) : d.principal,
     rate: d.ratePct,
     startDate: d.startDate,
     maturityDate: d.endDate,
     compounding: "quarterly",
-    // a cumulative deposit's maturity value exceeds its principal; equal means the interest is paid out
-    payout: rd || d.maturityValue.gt(d.principal) ? "cumulative" : "quarterly",
+    payout: cumulative ? "cumulative" : "quarterly",
     issuer: "Axis Bank",
     reference: d.reference,
     unit: rd ? "rupee" : "deposit",
     ...(rd ? { instalment: d.principal, months: d.months } : {}),
-  };
+    termMonths: d.months,
+    ...(d.days > 0 ? { termDays: d.days } : {}),
+    ...(cumulative ? { maturityAmount: d.maturityValue } : {}),
+  });
 }
 
 function depositHoldings(lines: readonly string[], periodEnd: IsoDate | null, warnings: string[]): { instrumentsSeen: InstrumentSeen[]; checkpoints: ParsedCheckpoint[] } {

@@ -55,7 +55,15 @@ export type Liquidity = (typeof LIQUIDITIES)[number];
  *  WITHDRAWAL       cash −(amount+fees); with instrument+quantity → in-kind transfer out
  *  FEE / TAX        cash −amount (amount may be negative for a reversal/refund, e.g. a brokerage
  *                   reversal credit in the Zerodha ledger → cash +|amount|; the one sanctioned exception)
- *  SPLIT/BONUS/CORP_ACTION  position +quantity (quantity may be negative for reverse splits)
+ *  SPLIT            position +quantity (negative for a reverse split): every open lot is rescaled by
+ *                   (held+quantity)/held, keeping its cost and acquisition date (a sub-division is the
+ *                   same shares cut finer); with nothing held, a zero-cost lot
+ *  BONUS/CORP_ACTION  position +quantity as a new zero-cost lot dated by the row (bonus shares cost
+ *                   nil and are acquired on allotment); negative quantity scales the lots down. A
+ *                   CORP_ACTION with quantity 0 and raw.costFraction f moves f of every open lot's
+ *                   cost out (a demerger's apportionment): units and dates unchanged
+ *  raw.acquiredDate on a row that adds a lot dates the lot for the holding period (a demerged
+ *                   company's units keep the parent's purchase date)
  *  CARD_SPEND       cash −amount (card balance goes negative = owed)
  *  CARD_PAYMENT     cash +amount (matched to a bank WITHDRAWAL)
  *  MATURITY         position −quantity, cash +amount

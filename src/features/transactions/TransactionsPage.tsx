@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
+import type { Db } from "@/core/db/drizzle";
 import type { Transaction } from "@/core/db/schema";
+import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { releaseIncomeMatchesOf } from "@/core/income";
 import * as repo from "@/core/repo";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
@@ -7,8 +10,17 @@ import { Badge, Button, Dialog, EmptyState, Input, PageHeader, Select, SortTh, T
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { TransactionForm } from "./TransactionForm";
 
+const isReconstructed = (t: Transaction | undefined): boolean => !!(t?.raw as Record<string, unknown> | null | undefined)?.reconstructed;
+
 const PAGE = 100;
 const CREDIT_TYPES = new Set<TransactionType>(["SELL", "DIVIDEND", "INTEREST", "COUPON", "DEPOSIT", "CARD_PAYMENT", "MATURITY"]);
+
+/** Cash plugs the app wrote read as what they are, not as "OPENING_BALANCE". */
+function plugLabel(t: { type: string; raw: Record<string, unknown> | null }): string | null {
+  if (t.type !== "OPENING_BALANCE") return null;
+  const kind = t.raw?.adjustment;
+  return kind === "statement_gap" ? "ADJUSTMENT" : kind === "closed" ? "WRITE-OFF" : null;
+}
 
 export function TransactionsPage() {
   const accounts = useAccounts();
@@ -23,9 +35,31 @@ export function TransactionsPage() {
   };
   const [editing, setEditing] = useState<Transaction | "new" | null>(null);
 
-  const create = useDbMutation((db, input: repo.TransactionInput) => repo.createTransaction(db, input));
-  const update = useDbMutation((db, a: { id: string; patch: Partial<repo.TransactionInput> }) => repo.updateTransaction(db, a.id, a.patch));
-  const remove = useDbMutation((db, id: string) => repo.deleteTransaction(db, id));
+  // a reconstruction stands on the ledger: a hand edit to an ordinary row rebuilds it, so splits multiply what is held now
+  const followLedger = async (db: Db, before: Transaction | undefined, after: Transaction | undefined) => {
+    const row = after ?? before;
+    if (!row || isReconstructed(before) || isReconstructed(after)) return;
+    for (const accountId of new Set([before?.accountId, after?.accountId].filter((x): x is string => !!x))) await reconstructAfterLedgerChange(db, accountId);
+  };
+  const create = useDbMutation(async (db, input: repo.TransactionInput) => {
+    const t = await repo.createTransaction(db, input);
+    await followLedger(db, undefined, t);
+    return t;
+  });
+  const update = useDbMutation(async (db, a: { id: string; patch: Partial<repo.TransactionInput> }) => {
+    const before = await repo.getTransaction(db, a.id);
+    const t = await repo.updateTransaction(db, a.id, a.patch);
+    // a row taken off a dividend or interest (re-typed, or its instrument removed) frees the reported line it paid
+    if (before && (before.type !== t.type || before.instrumentId !== t.instrumentId)) await releaseIncomeMatchesOf(db, t.id);
+    await followLedger(db, before, t);
+    return t;
+  });
+  const remove = useDbMutation(async (db, id: string) => {
+    const before = await repo.getTransaction(db, id);
+    await releaseIncomeMatchesOf(db, id);
+    await repo.deleteTransaction(db, id);
+    await followLedger(db, before, undefined);
+  });
 
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
   const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
@@ -125,7 +159,7 @@ export function TransactionsPage() {
                       </div>
                     </Td>
                     <Td>
-                      <Badge tone={credit ? "green" : t.type === "BUY" ? "blue" : "neutral"}>{t.type}</Badge>
+                      <Badge tone={credit ? "green" : t.type === "BUY" ? "blue" : "neutral"}>{plugLabel(t) ?? t.type}</Badge>
                     </Td>
                     <Td className="w-full max-w-0">
                       {i && <div className="truncate font-medium" title={i.name}>{i.name}</div>}
@@ -133,9 +167,9 @@ export function TransactionsPage() {
                     </Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(t.quantity)}</Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{t.price ? fmtMoney(t.price, t.currency, 2) : "—"}</Td>
-                    <Td right className={`whitespace-nowrap ${credit ? "text-emerald-700 dark:text-emerald-400" : ""}`}>
-                      {credit ? "+" : "−"}
-                      {fmtMoney(t.amount, t.currency)}
+                    <Td right className={`whitespace-nowrap ${credit !== t.amount.isNegative() ? "text-emerald-700 dark:text-emerald-400" : ""}`}>
+                      {credit !== t.amount.isNegative() ? "+" : "−"}
+                      {fmtMoney(t.amount.abs(), t.currency)}
                       {!t.fees.plus(t.taxes).isZero() && (
                         <div className="text-[11px] font-normal text-neutral-500">fees+tax {fmtMoney(t.fees.plus(t.taxes), t.currency)}</div>
                       )}

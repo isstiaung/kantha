@@ -1,6 +1,6 @@
 import { eq, asc, count, or, and } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
-import { instruments, instrumentAliases, transactions, type Instrument, type NewInstrument } from "@/core/db/schema";
+import { corporateActions, checkpoints, goalLinks, instrumentAliases, instruments, prices, reportedIncome, transactions, valuations, type Instrument, type NewInstrument } from "@/core/db/schema";
 import { nowIso } from "@/core/model/dates";
 import { newId } from "./ids";
 
@@ -30,11 +30,21 @@ export async function updateInstrument(db: Db, id: string, patch: Partial<Instru
 }
 
 export async function deleteInstrument(db: Db, id: string): Promise<void> {
-  const [{ n } = { n: 0 }] = await db
-    .select({ n: count() })
-    .from(transactions)
-    .where(eq(transactions.instrumentId, id));
-  if (n > 0) throw new Error(`Instrument has ${n} transactions; delete them first`);
+  // rows that carry money or units stay: the user deletes or re-links them first
+  const blockers: string[] = [];
+  const [{ n: txns } = { n: 0 }] = await db.select({ n: count() }).from(transactions).where(eq(transactions.instrumentId, id));
+  if (txns > 0) blockers.push(`${txns} transaction${txns === 1 ? "" : "s"}`);
+  const [{ n: cps } = { n: 0 }] = await db.select({ n: count() }).from(checkpoints).where(eq(checkpoints.instrumentId, id));
+  if (cps > 0) blockers.push(`${cps} statement checkpoint${cps === 1 ? "" : "s"}`);
+  const [{ n: vals } = { n: 0 }] = await db.select({ n: count() }).from(valuations).where(eq(valuations.instrumentId, id));
+  if (vals > 0) blockers.push(`${vals} valuation${vals === 1 ? "" : "s"}`);
+  const [{ n: goals } = { n: 0 }] = await db.select({ n: count() }).from(goalLinks).where(eq(goalLinks.instrumentId, id));
+  if (goals > 0) blockers.push(`${goals} goal link${goals === 1 ? "" : "s"}`);
+  if (blockers.length > 0) throw new Error(`Instrument still has ${blockers.join(", ")}; delete or re-link them first`);
+  // what only describes the instrument goes with it; a reported dividend stays, now without an instrument
+  await db.update(reportedIncome).set({ instrumentId: null }).where(eq(reportedIncome.instrumentId, id));
+  await db.delete(prices).where(eq(prices.instrumentId, id));
+  await db.delete(corporateActions).where(eq(corporateActions.instrumentId, id));
   await db.delete(instrumentAliases).where(eq(instrumentAliases.instrumentId, id));
   await db.delete(instruments).where(eq(instruments.id, id));
 }

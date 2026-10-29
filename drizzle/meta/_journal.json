@@ -15,6 +15,27 @@
       "when": 1792934660922,
       "tag": "0001_account_identifiers_link_note",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1793211456166,
+      "tag": "0002_reported_income",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1793222640728,
+      "tag": "0003_reported_lots",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1793246855293,
+      "tag": "0004_corporate_actions",
+      "breakpoints": true
     }
   ]
 }

@@ -1,9 +1,31 @@
-// Time-weighted return: chain-linked sub-period returns from a value series, with external flows timed
-// at the END of the sub-period they fall in:  r_i = (V_i - C_i) / V_{i-1} - 1, where C_i is the net
-// contribution in (d_{i-1}, d_i]. Flows arrive in the investor convention of xirr.ts (contribution
-// negative), so C_i = -sum(flows). Pure TS; numbers inside, Decimal at the boundary.
+// Time-weighted return: the window is cut into sub-periods at every day with an external flow, each
+// sub-period's return is measured on the money that was actually in the scope, and the returns are
+// chain-linked. The size and timing of the money moved in and out do not change the result.
+//
+// VALUATION POINTS come from the engine: `value` is the scope at the end of the point's date (the same
+// valuation net worth uses, at cost before a first price). On a day with flows the caller also
+// supplies `before`: the holdings the scope carried into that day, valued at that day's prices, i.e. the
+// scope immediately before the day's flows (context.ts `scopeSeries` with flow days). Flows are placed at
+// the close of their day, after the market has moved the holdings already there:
+//
+//   up to the flows   a = before / V_prev
+//   the flows         b = (V + out) / (before + in)
+//
+// `in` / `out` are the day's gross money into / out of the scope (portfolio perspective; flows arrive in
+// the investor convention of xirr.ts, contribution negative). `b` is exactly 1 when the money is worth at
+// the close what it cost (cash, a fund bought at that day's NAV, a sale at the close); otherwise it holds
+// what the flow itself made or lost: a trade away from the close, fees, income paid out.
+//
+// A point with flows but no `before` (a caller that did not value the flow day) is read as if the money
+// moved right after the previous point (before = V_prev). That is coarser; the Returns page never uses it.
+//
+// Nothing in the scope means nothing to earn on: a sub-period that starts at zero is not measured, so a
+// holding sold to zero and bought again skips the empty stretch. Income that arrives once the scope is
+// empty (a dividend paid after the sale) is added to the close of the last measured sub-period. A value
+// that turns negative (a ledger gap, not a return) skips that sub-period and is counted; nothing is
+// floored. Decimal throughout.
 
-import { D, type Dec } from "@/core/model/decimal";
+import { ONE, ZERO, D, type Dec } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
 import type { SeriesPoint } from "./context";
 import type { CashFlow } from "./xirr";
@@ -16,55 +38,112 @@ export interface TwrResult {
   /** (1 + cumulative)^(365/days) - 1; null when cumulative is null or the series spans no days. */
   annualised: Dec | null;
   days: number;
+  /** Sub-periods chain-linked (a flow day counts two: up to its flows, and the flows to the close). */
   subPeriods: number;
-  /** Sub-periods skipped because the opening value was zero or negative (nothing to earn a return on). */
+  /**
+   * Sub-periods with something in them that could not be measured: value that appeared with nothing at
+   * the start (no flow behind it), a negative value, or income with no earlier sub-period to belong to.
+   * Stretches where the scope is simply empty are neither measured nor skipped.
+   */
   skipped: number;
   /** Growth-of-one index at each series point, for charting. */
   growth: { date: IsoDate; index: Dec }[];
   reason: string | null;
 }
 
+const byDate = <T extends { date: IsoDate }>(x: T, y: T): number => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
+
 export function twr(series: readonly SeriesPoint[], flows: readonly CashFlow[]): TwrResult {
-  const pts = [...series].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+  const pts = [...series].sort(byDate);
   const empty = (reason: string): TwrResult => ({ cumulative: null, annualised: null, days: 0, subPeriods: 0, skipped: 0, growth: [], reason });
   if (pts.length < 2) return empty("need at least two valuation points");
 
-  // Net contribution per sub-period, portfolio perspective (+ = money added).
-  const sorted = [...flows].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+  const sorted = flows.filter((f) => !f.amount.isZero()).sort(byDate);
   let fi = 0;
   while (fi < sorted.length && sorted[fi]!.date <= pts[0]!.date) fi++; // flows on/before the first point are in its value
 
-  let index = 1;
-  let skipped = 0;
-  let measured = 0;
-  const growth: { date: IsoDate; index: Dec }[] = [{ date: pts[0]!.date, index: D(1) }];
+  const st = {
+    index: ONE,
+    measured: 0,
+    skipped: 0,
+    /** Money at the close of the last measured sub-period (its numerator); late income is added to it. */
+    lastClose: null as Dec | null,
+  };
+  const link = (start: Dec, end: Dec): void => {
+    if (start.gt(0) && !end.isNeg()) {
+      st.index = st.index.times(end).div(start);
+      st.measured++;
+      st.lastClose = end;
+    } else if (!start.isZero() || !end.isZero()) {
+      st.skipped++;
+      st.lastClose = null;
+    }
+  };
+
+  const growth: { date: IsoDate; index: Dec }[] = [{ date: pts[0]!.date, index: ONE }];
   for (let i = 1; i < pts.length; i++) {
     const prev = pts[i - 1]!;
     const cur = pts[i]!;
-    let contribution = 0;
+    let inflow = ZERO;
+    let outflow = ZERO;
+    let income = ZERO;
     while (fi < sorted.length && sorted[fi]!.date <= cur.date) {
-      contribution -= sorted[fi]!.amount.toNumber();
+      const a = sorted[fi]!.amount;
+      if (a.isNeg()) inflow = inflow.minus(a);
+      else {
+        outflow = outflow.plus(a);
+        if (sorted[fi]!.income) income = income.plus(a);
+      }
       fi++;
     }
-    const v0 = prev.value.toNumber();
-    if (v0 > 0) {
-      // A loss bigger than the opening value (possible with end-of-day timing) floors the factor at zero.
-      const factor = Math.max(0, (cur.value.toNumber() - contribution) / v0);
-      index *= factor;
-      measured++;
-    } else {
-      skipped++;
+    // income paid out of a scope that held nothing at the start of the day belongs to the last period that held the holding,
+    // even when the holding is bought again the same day: give it to that period first, then measure the rest of the day
+    if (income.gt(0) && (cur.before ?? prev.value).isZero() && st.lastClose !== null && st.lastClose.gt(0)) {
+      const grown = st.lastClose.plus(income);
+      st.index = st.index.times(grown).div(st.lastClose);
+      st.lastClose = grown;
+      outflow = outflow.minus(income);
+      if (inflow.isZero() && outflow.isZero()) {
+        if (!cur.value.isZero()) st.skipped++;
+        growth.push({ date: cur.date, index: st.index });
+        continue;
+      }
     }
-    growth.push({ date: cur.date, index: D(index) });
+
+    if (inflow.isZero() && outflow.isZero()) {
+      link(prev.value, cur.value);
+    } else {
+      const before = cur.before ?? prev.value;
+      if (cur.before !== undefined) link(prev.value, before);
+      const base = before.plus(inflow);
+      if (base.gt(0)) {
+        link(base, cur.value.plus(outflow));
+      } else if (before.isZero() && inflow.isZero()) {
+        // Money out of an empty scope: income paid after the holding was sold. It belongs to the last
+        // sub-period that held something; with none in the window it cannot be measured.
+        const close = st.lastClose;
+        if (close !== null && close.gt(0)) {
+          const grown = close.plus(outflow);
+          st.index = st.index.times(grown).div(close);
+          st.lastClose = grown;
+        } else {
+          st.skipped++;
+        }
+        if (!cur.value.isZero()) st.skipped++; // value that appeared with nothing behind it
+      } else {
+        link(base, cur.value.plus(outflow)); // a negative scope: counted as skipped
+      }
+    }
+    growth.push({ date: cur.date, index: st.index });
   }
 
+  const { index, measured, skipped } = st;
   const days = daysBetween(pts[0]!.date, pts[pts.length - 1]!.date);
-  if (measured === 0) return { ...empty("no sub-period had a positive opening value"), days, skipped, growth };
-  const cumulative = index - 1;
-  const annualised = days > 0 && index > 0 ? Math.pow(index, 365 / days) - 1 : days > 0 && index === 0 ? -1 : null;
+  if (measured === 0) return { ...empty("no sub-period had money in it at its start"), days, skipped, growth };
+  const annualised = days <= 0 ? null : index.isZero() ? D(-1) : index.pow(D(365).div(days)).minus(1);
   return {
-    cumulative: D(cumulative),
-    annualised: annualised === null ? null : D(annualised),
+    cumulative: index.minus(1),
+    annualised,
     days,
     subPeriods: measured,
     skipped,

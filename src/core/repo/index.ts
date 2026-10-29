@@ -8,3 +8,6 @@ export * from "./settings";
 export * from "./targets";
 export * from "./goals";
 export * from "./maintenance";
+export * from "./income";
+export * from "./lots";
+export * from "./corporateActions";

@@ -10,20 +10,23 @@
 // it); a non-zero one is the visible gap.
 
 import type { Db } from "@/core/db/drizzle";
-import type { Transaction } from "@/core/db/schema";
+import type { Account, Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
 import type { IsoDate } from "@/core/model/dates";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import * as repo from "@/core/repo";
+import { ledgerBalance, plugToReach } from "@/core/reconcile/balance";
 import { hashRows, type HashedRow } from "./hash";
 import type { CanonicalRow } from "./types";
 
 export interface ImpliedOpening {
   /** Day before the first row: the plug's trade date. */
   date: IsoDate;
-  /** Balance the statement shows before its first row. */
+  /** Balance the statement shows before its first row, on its own basis (amount owed on a card). */
   balance: Dec;
   firstRowDate: IsoDate;
+  /** The statement is a liability's: the plug is the negated figure on the cash ledger. */
+  liability?: boolean;
 }
 
 export function openingNarration(o: { firstRowDate: IsoDate | null }): string {
@@ -35,7 +38,8 @@ export function openingRow(o: ImpliedOpening, currency: string): CanonicalRow {
   return {
     tradeDate: o.date,
     type: "OPENING_BALANCE",
-    amount: o.balance,
+    // the ledger carries a card as negative cash; the plug carries the statement's figure in raw.impliedBalance
+    amount: o.liability ? o.balance.neg() : o.balance,
     fees: ZERO,
     taxes: ZERO,
     currency,
@@ -93,13 +97,9 @@ export interface PlugChange {
   after: Dec;
 }
 
-function cashBefore(txns: readonly Transaction[], accountId: string, currency: string, date: IsoDate, excludeId: string): Dec {
-  const book = buildPositionBook(
-    txns.filter((t) => t.id !== excludeId),
-    date,
-  );
-  const pos = book.positions().find((p) => p.accountId === accountId && p.instrumentId === null && p.currency === currency);
-  return pos ? pos.quantity : ZERO;
+/** What the account reads on `date` without the row `excludeId`, by the one rule balance checkpoints use (cash, owed on cards). */
+function ledgerOn(txns: readonly Transaction[], account: Pick<Account, "id" | "type">, currency: string, date: IsoDate, excludeId: string): Dec {
+  return ledgerBalance(buildPositionBook(txns.filter((t) => t.id !== excludeId), date), account, currency);
 }
 
 /**
@@ -110,19 +110,125 @@ function cashBefore(txns: readonly Transaction[], accountId: string, currency: s
 export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoDate): Promise<PlugChange[]> {
   const plugs = await openingPlugsFrom(db, accountId, from);
   if (plugs.length === 0) return [];
+  const account = (await repo.listAccounts(db)).find((a) => a.id === accountId);
+  if (!account) throw new Error("Account not found");
   let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
   const changes: PlugChange[] = [];
   for (const plug of plugs) {
-    const ledger = cashBefore(txns, accountId, plug.currency, plug.date, plug.id);
-    const after = plug.impliedBalance.minus(ledger);
+    const ledger = ledgerOn(txns, account, plug.currency, plug.date, plug.id);
+    const after = plugToReach(account, plug.impliedBalance, ledger);
     if (after.eq(plug.amount)) continue;
     const base = { date: plug.date, currency: plug.currency, impliedBalance: plug.impliedBalance, ledger, before: plug.amount };
-    const narration = after.isZero()
-      ? `${openingNarration(plug)} (the earlier statements reach exactly this balance: nothing to add)`
-      : `${openingNarration(plug)} (statement shows ${plug.impliedBalance.toFixed(2)}, earlier rows reach ${ledger.toFixed(2)})`;
-    const updated = await repo.updateTransaction(db, plug.id, { amount: after, narration });
+    const row = txns.find((t) => t.id === plug.id);
+    const kind = (row?.raw as Record<string, unknown> | null)?.adjustment;
+    // an adjustment keeps saying what it is; an opening plug says what it covers now
+    const narration =
+      kind === "statement_gap" || kind === "closed"
+        ? (row?.narration ?? null)
+        : after.isZero()
+          ? `${openingNarration(plug)} (the earlier statements reach exactly this balance: nothing to add)`
+          : `${openingNarration(plug)} (statement shows ${plug.impliedBalance.toFixed(2)}, earlier rows reach ${ledger.toFixed(2)})`;
+    const updated = await repo.updateTransaction(db, plug.id, { amount: after, ...(narration !== null ? { narration } : {}) });
     txns = txns.map((t) => (t.id === plug.id ? updated : t));
     changes.push({ ...base, after });
   }
   return changes;
+}
+
+export interface StatementAdjustment {
+  date: IsoDate;
+  currency: string;
+  statement: Dec;
+  ledger: Dec;
+  amount: Dec;
+}
+
+/**
+ * Accept the bank's figure wherever the ledger cannot reach it: at every balance
+ * checkpoint of the account, in date order, where the ledger through that day differs from the
+ * statement, a cash plug for the difference is written on that day, tagged like an opening plug
+ * (`raw.impliedBalance`) so a statement that fills the gap later re-derives it to zero.
+ * Checkpoints the ledger already matches get nothing. Idempotent: a day that has a plug keeps it
+ * and is re-derived instead.
+ */
+export async function adjustToStatementCheckpoints(db: Db, accountId: string): Promise<StatementAdjustment[]> {
+  const account = (await repo.listAccounts(db)).find((a) => a.id === accountId);
+  if (!account) throw new Error("Account not found");
+  const checkpoints = (await repo.allCheckpoints(db))
+    .filter((c) => c.accountId === accountId && c.kind === "balance" && c.value !== null && c.instrumentId === null)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  if (checkpoints.length === 0) return [];
+  const out: StatementAdjustment[] = [];
+  let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
+  const plugOn = new Set(txns.filter(isCashPlug).map((t) => t.tradeDate));
+  for (const cp of checkpoints) {
+    if (plugOn.has(cp.date)) continue;
+    // the same rule Reconcile reads the account by: a card reads as amount owed
+    const ledger = ledgerOn(txns, account, cp.currency, cp.date, "");
+    const amount = plugToReach(account, cp.value!, ledger);
+    if (amount.abs().lte("0.005")) continue;
+    const created = await repo.createTransaction(db, {
+      accountId,
+      instrumentId: null,
+      type: "OPENING_BALANCE",
+      tradeDate: cp.date,
+      quantity: null,
+      price: null,
+      amount,
+      fees: ZERO,
+      taxes: ZERO,
+      currency: cp.currency,
+      narration: `Balance adjustment to the statement of ${cp.date} (statement shows ${cp.value!.toFixed(2)}, the ledger reaches ${ledger.toFixed(2)}: a gap in the statements)`,
+      notes: null,
+      importBatchId: cp.importBatchId ?? null,
+      raw: { impliedBalance: cp.value!.toFixed(), firstRowDate: cp.date, adjustment: "statement_gap" },
+    });
+    txns = [...txns, created].sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : 0));
+    plugOn.add(cp.date);
+    out.push({ date: cp.date, currency: cp.currency, statement: cp.value!, ledger, amount });
+  }
+  // earlier plugs may shift what later ones have to cover
+  await rederiveOpeningPlugs(db, accountId, checkpoints[0]!.date);
+  return out;
+}
+
+/**
+ * An account closed on `date` (an expired prepaid card, a shut savings account) ends at zero:
+ * whatever cash the ledger still shows on that day is written off with a dated cash plug.
+ * Returns the amount written off, or null when the balance was already zero.
+ */
+export async function writeOffOnClose(db: Db, accountId: string, date: IsoDate): Promise<{ currency: string; amount: Dec } | null> {
+  const account = (await repo.listAccounts(db)).find((a) => a.id === accountId);
+  if (!account) throw new Error("Account not found");
+  const txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  if (txns.some((t) => isCashPlug(t) && (t.raw as Record<string, unknown> | null)?.adjustment === "closed")) return null;
+  // the ledger may go on past the closing date (the leftover encashed after the card expired): the account ends after its
+  // last row, and only what is left then is written off
+  const lastRow = txns.filter((t) => !isCashPlug(t)).reduce<IsoDate | null>((m, t) => (m === null || t.tradeDate > m ? t.tradeDate : m), null);
+  if (lastRow !== null && lastRow > date) date = lastRow;
+  // the closing day still shows the balance (its statement does too); from the next day there is nothing
+  const next = new Date(`${date}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  const nextDay = next.toISOString().slice(0, 10);
+  const balance = ledgerOn(txns, account, account.currency, nextDay, "");
+  if (balance.isZero()) return null;
+  // a plug that reads "the account is at zero from here": tagged with impliedBalance 0, so any later re-derivation keeps it at zero
+  const amount = plugToReach(account, ZERO, balance);
+  await repo.createTransaction(db, {
+    accountId,
+    instrumentId: null,
+    type: "OPENING_BALANCE",
+    tradeDate: nextDay,
+    quantity: null,
+    price: null,
+    amount,
+    fees: ZERO,
+    taxes: ZERO,
+    currency: account.currency,
+    narration: `Account closed on ${date}: remaining balance of ${balance.toFixed(2)} ${account.currency} written off the next day`,
+    notes: null,
+    importBatchId: null,
+    raw: { impliedBalance: "0", firstRowDate: nextDay, adjustment: "closed" },
+  });
+  return { currency: account.currency, amount };
 }

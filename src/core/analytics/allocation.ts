@@ -75,8 +75,9 @@ export function allocation(valued: readonly ValuedPosition[], targets: readonly 
   for (const key of keys) {
     const valueInr = byKey.get(key) ?? ZERO;
     const targetPct = targetByKey.get(key) ?? null;
-    const actualPct = total.isZero() ? ZERO : valueInr.div(total).times(100);
-    const gapInr = targetPct === null ? null : targetPct.div(100).times(total).minus(valueInr);
+    // a total at or below zero (oversold holdings, nothing priced) has no shares to apportion
+    const actualPct = total.lte(0) ? ZERO : valueInr.div(total).times(100);
+    const gapInr = targetPct === null || total.lte(0) ? null : targetPct.div(100).times(total).minus(valueInr);
     rows.push({ key, targetPct, actualPct, valueInr, gapInr, gapPct: targetPct === null ? null : targetPct.minus(actualPct) });
   }
   rows.sort((a, b) => b.valueInr.comparedTo(a.valueInr));
@@ -94,6 +95,7 @@ export interface RebalanceMove {
  * a target are left alone. Moves below `minInr` (default 1,000) are noise and dropped.
  */
 export function rebalanceMoves(alloc: Allocation, minInr: Dec = D(1000)): RebalanceMove[] {
+  if (alloc.totalInr.lte(0)) return []; // nothing to move around until the holdings are right
   const surplus = alloc.rows.filter((r) => r.gapInr !== null && r.gapInr.lt(0)).map((r) => ({ key: r.key, left: r.gapInr!.neg() }));
   const deficit = alloc.rows.filter((r) => r.gapInr !== null && r.gapInr.gt(0)).map((r) => ({ key: r.key, left: r.gapInr! }));
   surplus.sort((a, b) => b.left.comparedTo(a.left));

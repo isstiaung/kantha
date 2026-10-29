@@ -45,6 +45,13 @@ export function normaliseHeader(h: string): string {
 export const BANK_TYPE_RULES: TypeRule[] = [
   // Credits that mention a fee word: keep them as deposits rather than flipping them to FEE.
   { pattern: "\\bREVERS(AL|ED)?\\b|\\bWAIVE[DR]?\\b", type: "DEPOSIT", direction: "credit" },
+  // A tax paid to the government (a GST or income-tax challan) is money leaving, not a charge of the account: before the
+  // fee rule, whose "GST" means the GST a bank adds to its own charges
+  {
+    pattern: "GST\\s*COLLECTION|GST\\s*PAYMENT|GSTPAYMENT|\\bCPIN\\b|\\bCHALLAN\\b|INCOME\\s*TAX|ADVANCE\\s*TAX|SELF\\s*ASSESSMENT|\\bCBDT\\b|TIN[-\\s]?NSDL|\\bOLTAS\\b|TAX\\s*PAYMENT|E-?PAY\\s*TAX",
+    type: "WITHDRAWAL",
+    direction: "debit",
+  },
   { pattern: "\\bFEES?\\b", type: "FEE", direction: "debit" },
   { pattern: "\\bTDS\\b|TAX\\s+DEDUCTED", type: "TAX", direction: "debit" },
   {
@@ -186,7 +193,7 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
     institution: "Canara Bank",
     label: "Canara Bank savings statement",
     accountType: "bank",
-    confidence: "guess",
+    confidence: "known",
     headerSignature: ["Txn Date", "Description", "Branch Code", "Debit", "Credit", "Balance"],
     mapping: {
       version: 1,
@@ -198,7 +205,7 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
       typeRules: BANK_TYPE_RULES,
       skipRowPattern: BANK_SKIP_ROW,
     },
-    notes: "Needs a real Canara net-banking export to confirm the header names.",
+    notes: "Verified on real NetBanking CSV exports: Txn Date, Value Date, Cheque No., Description, Branch Code, Debit, Credit, Balance; every cell wrapped as =\"…\".",
   },
   {
     id: "boi_savings",

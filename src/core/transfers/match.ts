@@ -121,6 +121,130 @@ export function matchAmount(out: Transaction, inn: Transaction, fx: FxIndex, fxT
 
 const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the", "card", "india", "of", "and", "co", "inc", "securities", "broking"]);
 
+/** Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKHDFC"). */
+const GATEWAY_PREFIXES = ["atom", "razorpay", "billdesk", "payu", "ccavenue", "cashfree", "juspay", "instamojo"];
+const GATEWAY_RE = new RegExp(`\\b(?:${GATEWAY_PREFIXES.join("|")})(?=[a-z]{3,})`, "g");
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Does a narration name this institution as a counterparty of ours? Bank names inside the other
+ * party's details do not count: the bank half of a UPI handle ("cred.club@axisb"), an IFSC code
+ * ("HDFC0000123"), an IMPS bank code with a masked account ("/HDFC/XXXXXX0001"). A UPI merchant
+ * payment ("UPI/P2M/<ref>/<merchant>/…") is read by its merchant field alone: a broker collects
+ * through a merchant handle, so "Zerodha Broking Ltd" there names it, while the bank printed after
+ * it is the merchant's and nobody's of ours. Tokens match whole words, with two readings of the
+ * other party's own identifiers: the user half of a UPI handle names the institution when it
+ * starts with it ("zerodha1@hdfcbank", "zerodha.payment@…", but not "sbicard@…" for SBI), and a
+ * payment gateway's name glued in front is peeled off ("ATOMZERODHA").
+ */
+/** The merchant field of a UPI merchant payment, or null when the narration is not one. */
+export function p2mMerchant(text: string): string | null {
+  const m = text.match(/\bupi\/p2m\/[^/]*\/([^/]*)/i);
+  return m ? m[1]!.trim() : null;
+}
+
+export function narrationNamesInstitution(narration: string | null | undefined, institution: string): boolean {
+  const handles: string[] = [];
+  const merchant = p2mMerchant(narration ?? "");
+  const text = (merchant ?? narration ?? "")
+    .toLowerCase()
+    .replace(/(\S+)@\S+/g, (_, local: string) => {
+      handles.push(local.replace(/^[^a-z0-9]+/, ""));
+      return " ";
+    })
+    .replace(/\b[a-z]{4}0[a-z0-9]{6}\b/g, " ")
+    .replace(/[/-][a-z]{2,6}[/-]x{4,}\d*/g, " ")
+    .replace(GATEWAY_RE, "$& ");
+  const own = new Set(institution.toLowerCase().split(/[^a-z0-9]+/));
+  return institutionTokens(institution).some((tok) => {
+    const t = escapeRe(tok);
+    // "CANARA ROBECO MUTUAL FUND", "HDFC LIFE", "SBI FUNDS MANAGEMENT": the bank's name inside a group company's names the company
+    for (const m of text.matchAll(new RegExp(`\\b${t}\\b`, "g"))) if (!groupCompanyAfter(text.slice(m.index + m[0].length), own)) return true;
+    // "upi-…-zerodha1@hdfcbank": the party's handle is theirs; a token at its start followed by a digit, a separator or nothing
+    return handles.some((h) => new RegExp(`^${t}(?:[0-9._-]|$)`).test(h) || new RegExp(`(?:^|[._-])${t}(?:[0-9._-]|$)`).test(h));
+  });
+}
+
+/**
+ * Words that, right after a bank's name, make it a group company's: a fund house, an insurer, a securities or pension arm
+ * ("CANARA ROBECO", "HDFC MUTUAL FUND", "SBI FUNDS MANAGEMENT", "ICICI PRUDENTIAL", "ICICI LOMBARD", "KOTAK SECURITIES",
+ * "HDFC LIFE", "AXIS MAX LIFE", "CANARA HSBC LIFE"). Such a narration is money to or from that company, never the bank account.
+ */
+const GROUP_COMPANY_WORDS = ["robeco", "hsbc", "max", "mutual", "mf", "amc", "asset", "assets", "fund", "funds", "prudential", "pru", "lombard", "life", "securities", "sec", "ergo", "general", "insurance", "pension", "trustee", "trustees", "capital", "cap", "direct", "investments"];
+/** Words a group company's name may put between the bank's and its line of business ("KOTAK MAHINDRA ASSET MANAGEMENT"). */
+const GROUP_BRIDGE_WORDS = new Set(["mahindra"]);
+
+/** Whether the text right after a bank's name reads as a group company's line of business that `own` (the account's institution words) does not share. */
+function groupCompanyAfter(rest: string, own: ReadonlySet<string>): boolean {
+  const words = rest.split(/[^a-z0-9]+/).filter(Boolean).slice(0, 3);
+  let w = words[0];
+  if (w !== undefined && GROUP_BRIDGE_WORDS.has(w)) w = words[1];
+  if (w === undefined) return false;
+  // a cut-short word ("MUTUA", "SECURIT") counts from three letters on
+  const group = GROUP_COMPANY_WORDS.find((g) => g === w || (w!.length >= 3 && g.startsWith(w!)));
+  return group !== undefined && !own.has(group) && !own.has(w);
+}
+
+/**
+ * Other names an account goes by in bank narrations: what the user typed into the account's
+ * "also named in narrations as" box, plus what the app knows about the institution — Zerodha's Coin
+ * pays for mutual funds through BSE StAR MF, so the bank shows Indian Clearing Corporation.
+ */
+export const BUILTIN_NARRATION_NAMES: Readonly<Record<string, readonly string[]>> = {
+  zerodha: ["Indian Clearing Corp", "BSE StAR MF", "ICCL"],
+};
+
+export function accountNarrationNames(account: Pick<Account, "institution" | "identifiers">): string[] {
+  return [...ownNarrationNames(account), ...builtinNarrationNames(account)];
+}
+
+function ownNarrationNames(account: Pick<Account, "identifiers">): string[] {
+  return (account.identifiers?.narrationNames ?? "")
+    .split(/[,;\n]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3);
+}
+
+function builtinNarrationNames(account: Pick<Account, "institution">): string[] {
+  return institutionTokens(account.institution).flatMap((tok) => BUILTIN_NARRATION_NAMES[tok] ?? []);
+}
+
+/**
+ * A phrase as it may appear in a narration: words in order, separators optional ("bsestarmfrzp"), the
+ * last word possibly cut short or run into the next ("CLEARINGCORPOR", "ICCLZERODHA") when the phrase
+ * has several words, a long last one, or is one the app itself vouches for; a single short name the
+ * user typed ("Demo") must stand as a whole word, or it would claim every "DEMOCRAT".
+ */
+function phraseRe(phrase: string, trusted: boolean): RegExp | null {
+  const words = phrase.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.length === 0) return null;
+  const last = words[words.length - 1]!;
+  const openEnded = trusted || words.length >= 2 || last.length >= 6;
+  return new RegExp(`\\b${words.map(escapeRe).join("[^a-z0-9]*")}${openEnded ? "" : "\\b"}`);
+}
+
+/** Accounts that collect money through a UPI merchant handle: a merchant payment can name these, never a bank or a card. */
+const MERCHANT_COLLECTING_TYPES: ReadonlySet<string> = new Set(["broker", "mf_folio_set", "fd_platform", "bond_platform", "nps", "physical"]);
+
+/** `narrationNamesInstitution` for an account: its institution, or any of its other narration names. */
+export function narrationNamesAccount(narration: string | null | undefined, account: Pick<Account, "institution" | "identifiers"> & { type?: Account["type"] }): boolean {
+  // "UPI/P2M/…/ICICI LOMBARD…/ICICI BANK LTD" is a premium to a group company, not money into an ICICI savings account
+  if (p2mMerchant(narration ?? "") !== null && account.type !== undefined && !MERCHANT_COLLECTING_TYPES.has(account.type)) return false;
+  if (narrationNamesInstitution(narration, account.institution)) return true;
+  const extra = [...ownNarrationNames(account).map((n) => ({ n, trusted: false })), ...builtinNarrationNames(account).map((n) => ({ n, trusted: true }))];
+  if (extra.length === 0) return false;
+  const handles: string[] = [];
+  const merchant = p2mMerchant(narration ?? "");
+  const text = (merchant ?? narration ?? "").toLowerCase().replace(/(\S+)@\S+/g, (_, local: string) => {
+    handles.push(local.replace(/^[^a-z0-9]+/, ""));
+    return " ";
+  });
+  return extra.some(({ n, trusted }) => {
+    const re = phraseRe(n, trusted);
+    return re !== null && (re.test(text) || handles.some((h) => re.test(h)));
+  });
+}
+
 /** Distinctive words of an institution name, e.g. "HDFC Bank" → ["hdfc"], "Bank of India" → ["bank of india"]. */
 export function institutionTokens(institution: string): string[] {
   const words = institution
@@ -155,9 +279,227 @@ export function accountLast4(a: Account): string | null {
 
 const TRANSFER_KEYWORDS = /\b(NEFT|IMPS|RTGS|UPI|ACH|FUND\s*TRANSFER|AUTOPAY|AUTO\s*PAY|CC\s*PAYMENT|CARD\s*PAYMENT|REMITTANCE|LRS|ZERODHA|INDMONEY|CRED)\b/i;
 
+// -- What a narration says about the other side ----------------------------------------------------------------------------
+
+/**
+ * Indian banks by IFSC prefix (the first four letters of a branch code) and the names a narration prints for them. A bank
+ * that merged keeps its code in old narrations and names its successor (`into`): an account at the successor answers to both
+ * (Syndicate → Canara, Lakshmi Vilas → DBS). `roots` are lower-case letters only; a root that is an everyday word on its own
+ * carries "bank" ("yesbank", "indianbank").
+ */
+const BANKS: readonly { name: string; codes: readonly string[]; roots: readonly string[]; into?: string }[] = [
+  { name: "HDFC Bank", codes: ["HDFC"], roots: ["hdfc"] },
+  { name: "Axis Bank", codes: ["UTIB"], roots: ["axis", "utibank"] },
+  { name: "ICICI Bank", codes: ["ICIC"], roots: ["icici"] },
+  { name: "State Bank of India", codes: ["SBIN"], roots: ["sbi", "statebankofindia"] },
+  { name: "Canara Bank", codes: ["CNRB"], roots: ["canara"] },
+  { name: "Syndicate Bank", codes: ["SYNB"], roots: ["syndicatebank"], into: "Canara Bank" },
+  { name: "Kotak Mahindra Bank", codes: ["KKBK"], roots: ["kotak", "kotakmahindra"] },
+  { name: "IndusInd Bank", codes: ["INDB"], roots: ["indusind"] },
+  { name: "Yes Bank", codes: ["YESB"], roots: ["yesbank"] },
+  { name: "IDFC First Bank", codes: ["IDFB"], roots: ["idfc", "idfcfirst"] },
+  { name: "Federal Bank", codes: ["FDRL"], roots: ["federalbank"] },
+  { name: "Punjab National Bank", codes: ["PUNB"], roots: ["pnb", "punjabnational"] },
+  { name: "Oriental Bank of Commerce", codes: ["ORBC"], roots: ["orientalbankofcommerce"], into: "Punjab National Bank" },
+  { name: "United Bank of India", codes: ["UTBI"], roots: ["unitedbankofindia"], into: "Punjab National Bank" },
+  { name: "Bank of Baroda", codes: ["BARB"], roots: ["bankofbaroda"] },
+  { name: "Vijaya Bank", codes: ["VIJB"], roots: ["vijayabank"], into: "Bank of Baroda" },
+  { name: "Dena Bank", codes: ["BKDN"], roots: ["denabank"], into: "Bank of Baroda" },
+  { name: "Union Bank of India", codes: ["UBIN"], roots: ["unionbankofindia", "unionbank"] },
+  { name: "Andhra Bank", codes: ["ANDB"], roots: ["andhrabank"], into: "Union Bank of India" },
+  { name: "Corporation Bank", codes: ["CORP"], roots: ["corporationbank"], into: "Union Bank of India" },
+  { name: "Indian Bank", codes: ["IDIB"], roots: ["indianbank"] },
+  { name: "Allahabad Bank", codes: ["ALLA"], roots: ["allahabadbank"], into: "Indian Bank" },
+  { name: "Indian Overseas Bank", codes: ["IOBA"], roots: ["iob", "indianoverseas"] },
+  { name: "Bank of India", codes: ["BKID"], roots: ["bankofindia"] },
+  { name: "Central Bank of India", codes: ["CBIN"], roots: ["centralbankofindia"] },
+  { name: "UCO Bank", codes: ["UCBA"], roots: ["ucobank"] },
+  { name: "Bank of Maharashtra", codes: ["MAHB"], roots: ["bankofmaharashtra"] },
+  { name: "Punjab & Sind Bank", codes: ["PSIB"], roots: ["punjabandsind", "punjabsind"] },
+  { name: "IDBI Bank", codes: ["IBKL"], roots: ["idbi"] },
+  { name: "Karur Vysya Bank", codes: ["KVBL"], roots: ["kvb", "karurvysya"] },
+  { name: "City Union Bank", codes: ["CIUB"], roots: ["cityunion"] },
+  { name: "Tamilnad Mercantile Bank", codes: ["TMBL"], roots: ["tamilnadmercantile"] },
+  { name: "South Indian Bank", codes: ["SIBL"], roots: ["southindianbank"] },
+  { name: "Karnataka Bank", codes: ["KARB"], roots: ["karnatakabank"] },
+  { name: "RBL Bank", codes: ["RATN"], roots: ["rbl", "ratnakar"] },
+  { name: "AU Small Finance Bank", codes: ["AUBL"], roots: ["aubank", "ausmallfinance"] },
+  { name: "Equitas Small Finance Bank", codes: ["ESFB"], roots: ["equitas"] },
+  { name: "Ujjivan Small Finance Bank", codes: ["UJVN"], roots: ["ujjivan"] },
+  { name: "Unity Small Finance Bank", codes: ["UNBA"], roots: ["unitysmallfinance"] },
+  { name: "Suryoday Small Finance Bank", codes: ["SURY"], roots: ["suryoday"] },
+  { name: "ESAF Small Finance Bank", codes: ["ESMF"], roots: ["esaf"] },
+  { name: "Jana Small Finance Bank", codes: ["JSFB"], roots: ["janasmallfinance"] },
+  { name: "Utkarsh Small Finance Bank", codes: ["UTKS"], roots: ["utkarsh"] },
+  { name: "Bandhan Bank", codes: ["BDBL"], roots: ["bandhanbank"] },
+  { name: "DBS Bank", codes: ["DBSS"], roots: ["dbs"] },
+  { name: "Lakshmi Vilas Bank", codes: ["LAVB"], roots: ["lakshmivilas"], into: "DBS Bank" },
+  { name: "Dhanlaxmi Bank", codes: ["DLXB"], roots: ["dhanlaxmi"] },
+  { name: "Jammu & Kashmir Bank", codes: ["JAKA"], roots: ["jkbank", "jammuandkashmir"] },
+  { name: "DCB Bank", codes: ["DCBL"], roots: ["dcbbank"] },
+  { name: "CSB Bank", codes: ["CSBK"], roots: ["csbbank", "catholicsyrian"] },
+  { name: "Saraswat Bank", codes: ["SRCB"], roots: ["saraswat"] },
+  { name: "NKGSB Co-op Bank", codes: ["NKGS"], roots: ["nkgsb"] },
+  { name: "Tamil Nadu State Apex Co-op Bank", codes: ["TNSC"], roots: [] },
+  { name: "Standard Chartered", codes: ["SCBL"], roots: ["standardchartered"] },
+  { name: "Citibank", codes: ["CITI"], roots: ["citi", "citibank"] },
+  { name: "HSBC", codes: ["HSBC"], roots: ["hsbc"] },
+  { name: "Deutsche Bank", codes: ["DEUT"], roots: ["deutsche"] },
+  { name: "Barclays", codes: ["BARC"], roots: ["barclays"] },
+  { name: "Airtel Payments Bank", codes: ["AIRP"], roots: ["airtelpayments"] },
+  { name: "Paytm Payments Bank", codes: ["PYTM"], roots: ["paytmpayments"] },
+  { name: "Fino Payments Bank", codes: ["FINO"], roots: ["finopayments"] },
+  { name: "India Post Payments Bank", codes: ["IPOS"], roots: ["indiapostpayments", "ippb"] },
+  { name: "Jio Payments Bank", codes: ["JIOP"], roots: ["jiopayments"] },
+  { name: "NSDL Payments Bank", codes: ["NSPB"], roots: ["nsdlpayments"] },
+];
+const BANK_BY_CODE = new Map<string, number>(BANKS.flatMap((b, i) => b.codes.map((c) => [c, i] as [string, number])));
+const BANK_SUCCESSOR = new Map(BANKS.filter((b) => b.into).map((b) => [b.name, b.into!]));
+/** Whether a bank a narration names is this account's bank, or one that merged into it. */
+const isBankOf = (named: string, bank: string) => named === bank || BANK_SUCCESSOR.get(named) === bank;
+/** What may follow a bank's name in a narration field: "HDFC BANK LTD", "INDUSIND BANK LIMITE" (cut short). */
+const BANK_NAME_TAILS = ["banklimited", "bankltd", "limited", "ltd"];
+const compact = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
+const stripBankTail = (s: string) => s.replace(/(?:banklimited|bankltd|bank|limited|ltd)$/, "");
+
+/** The bank a narration field ("HDFC BANK LTD", "STATE BANK OF INDIA (SBI)", "KOTAKMAH", "/HDFC/") is the name of, if exactly one. */
+function bankOfField(field: string): number | null {
+  const f = compact(field.replace(/\([^)]*\)/g, " "));
+  if (f.length < 3) return null;
+  const hits = new Set<number>();
+  BANKS.forEach((b, i) => {
+    for (const r of b.roots) {
+      const rest = f.startsWith(r) ? f.slice(r.length) : null;
+      // the name, then nothing or the start of "bank limited"; or the name itself cut short by the statement's column width
+      if ((rest !== null && (rest === "" || BANK_NAME_TAILS.some((t) => t.startsWith(rest)))) || (f.length >= 7 && r.startsWith(f))) hits.add(i);
+    }
+  });
+  return hits.size === 1 ? [...hits][0]! : null;
+}
+
+/**
+ * The bank an account of ours is, when it is a bank account the table knows: by its institution or one of the names the
+ * user gave it. Cards, brokers and platforms keep money with whichever bank they like, so a bank code says nothing of them.
+ */
+export function bankOfAccount(account: Pick<Account, "institution" | "identifiers" | "type">): string | null {
+  if (account.type !== "bank") return null;
+  for (const name of [account.institution, ...ownNarrationNames(account)]) {
+    const n = stripBankTail(compact(name));
+    if (n.length < 2) continue;
+    const i = BANKS.findIndex((b) => b.roots.some((r) => stripBankTail(r) === n) || b.codes.includes(n.toUpperCase()));
+    if (i >= 0) return BANKS[i]!.name;
+  }
+  return null;
+}
+
+/** A UPI handle with the party's own half ("SAMPLE12-3@OKHDFCBANK", "cred.club@axisb"): the bank after the @ is the app's, nobody's account. */
+const UPI_HANDLE_RE = /[A-Za-z0-9._]+(?:-\d+)?@[A-Za-z][A-Za-z0-9.]*/g;
+
+/**
+ * The banks a narration names as the other party's: an IFSC ("CNRB0001234", or cut short at the end of the narration), an IMPS
+ * bank code before a masked account ("-CNRB-XXXXXXX1234", "/HDFC/XXXX0001"), or a field that is a bank's name ("/HDFC BANK LTD",
+ * ",STATE BANK OF INDIA (SBI),", "/KOTAKMAH/", Canara's "UPI/CR/…/HDFC/…"). A narration prints the counterparty's bank, never
+ * the account's own, in every layout seen (HDFC, Axis, Canara).
+ */
+export function counterpartyBanks(narration: string | null | undefined): Set<string> {
+  const text = (narration ?? "").replace(UPI_HANDLE_RE, " ");
+  const found = new Set<number>();
+  for (const m of text.matchAll(/(?<![A-Za-z0-9])([A-Za-z]{4})0([A-Za-z0-9]{6}(?![A-Za-z0-9])|[A-Za-z0-9]{0,5}\s*$)/g)) {
+    // a UPI app's routing code is not the payee's bank: PhonePe's YESB0YBLUPI, a merchant route HDFC0MERUPI (a branch part
+    // that reads UPI, or carries no digit, is no branch)
+    const branch = (m[2] ?? "").trim().toUpperCase();
+    if (branch.length === 6 && (branch.includes("UPI") || !/\d/.test(branch))) continue;
+    const i = BANK_BY_CODE.get(m[1]!.toUpperCase());
+    if (i !== undefined) found.add(i);
+  }
+  for (const m of text.matchAll(/(?:^|[-/\s])([A-Za-z]{4})[-/]X{3,}/gi)) {
+    const i = BANK_BY_CODE.get(m[1]!.toUpperCase());
+    if (i !== undefined) found.add(i);
+  }
+  for (const field of text.split(/[/,]/)) {
+    const i = bankOfField(field);
+    if (i !== null) found.add(i);
+  }
+  return new Set([...found].map((i) => BANKS[i]!.name));
+}
+
+/** A reversal, refund, return or chargeback: the undoing of an earlier movement, never money from another account of ours. */
+const REVERSAL_RE = /(?<![a-z])(?:rev|rvsl|reversal|reversed|refund|refunded|rfnd|chargeback|chgbk)(?![a-z])|(?<![a-z])(?:upi|neft|imps|rtgs)[\s/-]*ret(?:urn|urned)?(?![a-z])/i;
+export function isReversal(narration: string | null | undefined): boolean {
+  return REVERSAL_RE.test(narration ?? "");
+}
+
+/**
+ * A payment to or from a merchant: a UPI merchant payment (Axis "UPI/P2M/…", "UPI TO MERCHANT"), a card or POS purchase
+ * ("POS …", Axis "PURCHASE AT …", Canara "<MERCHANT><CITY>IN-dd/mm/yy hh:mm:ss"), a payment gateway debit (HDFC "<ref>/<MERCHANT>").
+ * A merchant is not a bank account, so between two bank accounts such a leg is never a transfer.
+ */
+const MERCHANT_RE = /^\s*(?:UPI\/P2M\/|UPI (?:TO|FROM) MERCHANT\b|POS\b|\.?DC INTL POS|PURCHASE AT\b|\d{6,}\/[A-Za-z])|-Purchase\s*$/i;
+const CARD_POS_RE = /[A-Za-z]IN-\d{2}\/\d{2}\/\d{2} \d{2}:\d{2}/;
+export function paysMerchant(narration: string | null | undefined): boolean {
+  const n = narration ?? "";
+  return MERCHANT_RE.test(n) || CARD_POS_RE.test(n);
+}
+
+/** The other party a narration names, in the layouts the banks print: HDFC UPI / IMPS / NEFT, Axis UPI / NEFT, Canara UPI / NEFT. */
+const PARTY_RES: readonly RegExp[] = [
+  /^UPI-([^-@]+)-\S*@/i, // HDFC: UPI-<name>-<handle>@<app>-<IFSC>-<ref>-<remark>
+  /^IMPS-\d+-([^-]+)-[A-Za-z]{4}-X{3,}/i, // HDFC: IMPS-<ref>-<name>-<bank>-<masked account>
+  /^NEFT (?:DR|CR)-[A-Za-z]{4}0[A-Za-z0-9]{6}-([^-]+)-/i, // HDFC, Canara: NEFT DR-<IFSC>-<name>-…
+  /^UPI\/P2[AM]\/\d+\/([^/]+)\//i, // Axis: UPI/P2A/<ref>/<name>/…
+  /^UPI\/(?:CR|DR)\/\d+\/([^/]+)\//i, // Canara: UPI/CR/<ref>/<name>/<bank>/…
+  /^UPI TRANSFER (?:TO|FROM) (.+?)\s*\(/i, // Axis (older)
+  /^UPI (?:TO|FROM) MERCHANT\s*:?\s*(?:TO:)?\s*(.+?)\s*\(/i,
+  /^NEFT TRANSFER (?:TO|FROM) (.+?)\s*\(/i,
+  /^NEFT\/[^/]+\/([^/]+)\//i, // Axis: NEFT/<UTR>/<name>/<bank>/
+];
+/** Words that name nobody in particular: company forms, rails, honorifics. */
+const PARTY_NOISE = ["private", "limited", "ltd", "pvt", "india", "indian", "the", "and", "services", "service", "technologies", "technology", "software", "solutions", "payments", "payment", "bank", "enterprises", "corporation", "corp", "company", "internet", "online", "mrs", "miss", "smt", "shri", "sri", "upi", "neft", "imps", "transfer", "from", "merchant", "self", "account", "money", "fund", "funds"];
+
+function partyWords(narration: string | null | undefined): string[] {
+  const n = narration ?? "";
+  for (const re of PARTY_RES) {
+    const m = n.match(re);
+    if (!m) continue;
+    // a cut-short word ("PRIVA", "LIMITE") is the noise word it starts
+    const words = m[1]!.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 3 && !/^x+$/.test(w) && !PARTY_NOISE.some((p) => p.startsWith(w)));
+    return words;
+  }
+  return [];
+}
+
+/**
+ * Whether the two narrations name two different parties: each names someone, and no word of one is (the start of) a word of
+ * the other. A transfer between our own accounts names us on both sides ("A B SAMPL" / "A B SAMPLE NAMEHERE"); a payment to
+ * one person and a credit from another are two movements.
+ */
+export function namesDifferentParties(a: string | null | undefined, b: string | null | undefined): boolean {
+  const wa = partyWords(a);
+  const wb = partyWords(b);
+  if (wa.length === 0 || wb.length === 0) return false;
+  return !wa.some((x) => wb.some((y) => x.startsWith(y) || y.startsWith(x)));
+}
+
+/** A reference both narrations print (a UPI / IMPS RRN of twelve digits or more): the same payment seen from both ends. */
+export function sharedReference(a: string | null | undefined, b: string | null | undefined): string | null {
+  const refs = (s: string | null | undefined) => new Set((s ?? "").replace(UPI_HANDLE_RE, " ").match(/(?<!\d)\d{12,}(?!\d)/g) ?? []);
+  const rb = refs(b);
+  for (const r of refs(a)) if (rb.has(r)) return r;
+  return null;
+}
+
 export interface HintResult {
   score: number;
   hints: string[];
+}
+
+/** Does this leg's narration point at that account: its name, or its bank's code as the only bank it names? */
+function legNamesAccount(narration: string | null, account: Account): string | null {
+  if (narrationNamesAccount(narration, account)) return `names ${account.institution}`;
+  const bank = bankOfAccount(account);
+  const banks = counterpartyBanks(narration);
+  if (bank !== null && banks.size === 1 && isBankOf([...banks][0]!, bank)) return `names ${account.institution}'s bank code`;
+  return null;
 }
 
 export function narrationHints(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account): HintResult {
@@ -166,12 +508,14 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
   const outText = (out.narration ?? "").toLowerCase();
   const inText = (inn.narration ?? "").toLowerCase();
 
-  if (institutionTokens(toAccount.institution).some((tok) => outText.includes(tok))) {
-    hints.push(`outflow narration names ${toAccount.institution}`);
+  const outNames = legNamesAccount(out.narration, toAccount);
+  if (outNames) {
+    hints.push(`outflow narration ${outNames}`);
     score += 0.6;
   }
-  if (institutionTokens(fromAccount.institution).some((tok) => inText.includes(tok))) {
-    hints.push(`inflow narration names ${fromAccount.institution}`);
+  const inNames = legNamesAccount(inn.narration, fromAccount);
+  if (inNames) {
+    hints.push(`inflow narration ${inNames}`);
     score += 0.6;
   }
   const toLast4 = accountLast4(toAccount);
@@ -184,6 +528,11 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
     hints.push(`inflow narration carries ${fromAccount.name} last-4 ${fromLast4}`);
     score += 0.6;
   }
+  const ref = sharedReference(out.narration, inn.narration);
+  if (ref) {
+    hints.push(`both narrations carry reference …${ref.slice(-4)}`);
+    score += 0.6;
+  }
   const kw = TRANSFER_KEYWORDS.exec(out.narration ?? "") ?? TRANSFER_KEYWORDS.exec(inn.narration ?? "");
   if (kw) {
     hints.push(`transfer keyword "${kw[1]!.toUpperCase()}"`);
@@ -192,53 +541,97 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
   return { score: Math.min(1, score), hints };
 }
 
+/**
+ * Why two legs cannot be one transfer between these accounts, whatever their dates and amounts say, or null:
+ * - a reversal / refund / return / chargeback undoes an earlier movement in its own account (unless it names the other account:
+ *   a card's credit balance refunded to the bank);
+ * - a merchant payment never moves money between two bank accounts;
+ * - a narration that names the other party's bank names the account the money went to or came from: when the candidate is a
+ *   bank account of ours at another bank, it is somebody else's;
+ * - two narrations that name two different parties are two movements.
+ */
+export function pairContradiction(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account): string | null {
+  if (isReversal(inn.narration) && !narrationNamesAccount(inn.narration, fromAccount)) return "the inflow is a reversal or refund, not money from the other account";
+  if (isReversal(out.narration) && !narrationNamesAccount(out.narration, toAccount)) return "the outflow is a reversal, not money to the other account";
+  if (toAccount.type === "bank" && paysMerchant(out.narration)) return "the outflow pays a merchant (card, POS, gateway or UPI merchant payment)";
+  if (fromAccount.type === "bank" && paysMerchant(inn.narration)) return "the inflow comes from a merchant (card, POS, gateway or UPI merchant payment)";
+  // the same payment reference on both legs is one payment: a bank code or a name read off either narration does not undo that
+  if (sharedReference(out.narration, inn.narration)) return null;
+  const toBank = bankOfAccount(toAccount);
+  const outBanks = counterpartyBanks(out.narration);
+  if (toBank !== null && outBanks.size > 0 && ![...outBanks].some((b) => isBankOf(b, toBank))) return `the outflow went to an account at ${[...outBanks].join(" / ")}, not at ${toAccount.institution}`;
+  const fromBank = bankOfAccount(fromAccount);
+  const inBanks = counterpartyBanks(inn.narration);
+  if (fromBank !== null && inBanks.size > 0 && ![...inBanks].some((b) => isBankOf(b, fromBank))) return `the inflow came from an account at ${[...inBanks].join(" / ")}, not at ${fromAccount.institution}`;
+  if (namesDifferentParties(out.narration, inn.narration)) return "the two narrations name different parties";
+  return null;
+}
+
 // -- Pair scoring ----------------------------------------------------------------
 
-export function scorePair(
-  out: Transaction,
-  inn: Transaction,
-  fromAccount: Account,
-  toAccount: Account,
-  fx: FxIndex,
-  opts: MatchOptions,
-): TransferSuggestion | null {
-  if (out.accountId === inn.accountId) return null;
+export type PairJudgement = { ok: true; suggestion: TransferSuggestion } | { ok: false; reason: string };
+
+/** Score a pair, or say why it is not one. */
+export function judgePair(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account, fx: FxIndex, opts: MatchOptions): PairJudgement {
+  if (out.accountId === inn.accountId) return { ok: false, reason: "both legs are in the same account" };
   const gap = daysBetween(out.tradeDate, inn.tradeDate);
   const dScore = dateScore(gap, opts.maxDays);
-  if (dScore === 0) return null;
+  if (dScore === 0) return { ok: false, reason: `${Math.abs(gap)} days apart (more than ${opts.maxDays})` };
   const amount = matchAmount(out, inn, fx, opts.fxTolerancePct);
-  if (!amount) return null;
+  if (!amount) return { ok: false, reason: "the amounts differ" };
+  const contradiction = pairContradiction(out, inn, fromAccount, toAccount);
+  if (contradiction) return { ok: false, reason: contradiction };
   const hint = narrationHints(out, inn, fromAccount, toAccount);
   const score = W_DATE * dScore + W_AMOUNT * amount.score + W_HINT * hint.score;
   return {
-    from: out,
-    to: inn,
-    fromAccount,
-    toAccount,
-    score,
-    confidence: confidenceFor(score),
-    dayGap: gap,
-    amountMatch: amount.match,
-    fxDeviationPct: amount.fxDeviationPct,
-    hints: hint.hints,
+    ok: true,
+    suggestion: {
+      from: out,
+      to: inn,
+      fromAccount,
+      toAccount,
+      score,
+      confidence: confidenceFor(score),
+      dayGap: gap,
+      amountMatch: amount.match,
+      fxDeviationPct: amount.fxDeviationPct,
+      hints: hint.hints,
+    },
   };
 }
 
-/** Scale down every suggestion whose outflow or inflow appears in more than one pair, then sort best-first. */
+export function scorePair(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account, fx: FxIndex, opts: MatchOptions): TransferSuggestion | null {
+  const j = judgePair(out, inn, fromAccount, toAccount, fx, opts);
+  return j.ok ? j.suggestion : null;
+}
+
+/**
+ * How far a leg's best partner must lead the next before the narration has settled which it is: a naming hint is worth 0.12
+ * of the score, a day's distance 0.10, so only narration evidence, never the date alone, makes a clear winner.
+ */
+export const CLEAR_WIN_MARGIN = 0.11;
+
+/**
+ * Scale down every suggestion whose outflow or inflow has a rival partner within CLEAR_WIN_MARGIN of it (a loser always has
+ * one), then sort best-first: the counterpart whose date and narration fit best comes first, and a clear winner keeps its score.
+ */
 export function penaliseAmbiguity(suggestions: TransferSuggestion[]): TransferSuggestion[] {
-  const outCount = new Map<string, number>();
-  const inCount = new Map<string, number>();
-  for (const s of suggestions) {
-    outCount.set(s.from.id, (outCount.get(s.from.id) ?? 0) + 1);
-    inCount.set(s.to.id, (inCount.get(s.to.id) ?? 0) + 1);
-  }
+  const byLeg = new Map<string, number[]>();
+  for (const s of suggestions) for (const id of [s.from.id, s.to.id]) byLeg.set(id, [...(byLeg.get(id) ?? []), s.score]);
+  for (const list of byLeg.values()) list.sort((a, b) => b - a);
+  const rivalled = (id: string, score: number): boolean => {
+    const list = byLeg.get(id) ?? [];
+    if (list.length < 2) return false;
+    // the strongest other partner of this leg: the runner-up when this pair alone is best, else the best
+    const rival = list[0] === score && list[1]! < score ? list[1]! : list[0]!;
+    return rival > score - CLEAR_WIN_MARGIN;
+  };
   const out = suggestions.map((s) => {
-    const ambiguous = (outCount.get(s.from.id) ?? 0) > 1 || (inCount.get(s.to.id) ?? 0) > 1;
-    if (!ambiguous) return s;
+    if (!rivalled(s.from.id, s.score) && !rivalled(s.to.id, s.score)) return s;
     const score = s.score * AMBIGUITY_FACTOR;
     return { ...s, score, confidence: confidenceFor(score), hints: [...s.hints, "other candidates share a leg"] };
   });
-  out.sort((a, b) => b.score - a.score || a.from.tradeDate.localeCompare(b.from.tradeDate) || a.from.id.localeCompare(b.from.id));
+  out.sort((a, b) => b.score - a.score || Math.abs(a.dayGap) - Math.abs(b.dayGap) || b.hints.length - a.hints.length || a.from.tradeDate.localeCompare(b.from.tradeDate) || a.from.id.localeCompare(b.from.id));
   return out;
 }
 
@@ -254,4 +647,23 @@ export function pickDisjoint(sorted: readonly TransferSuggestion[], minScore: nu
     picked.push(s);
   }
   return picked;
+}
+
+// -- Existing links under today's rules ------------------------------------------------------------------------------------
+
+export interface LinkAssessment {
+  /** The pair's score under today's rules; 0 when a rule says it is not a transfer. */
+  score: number;
+  /** Why it falls short; empty when it would confirm itself. */
+  reasons: string[];
+}
+
+/** Re-judge a linked pair as if it were a fresh suggestion: below AUTO_CONFIRM_SCORE it may not be a transfer between own accounts. */
+export function assessLink(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account, fx: FxIndex, opts: MatchOptions = { maxDays: DEFAULT_MAX_DAYS, fxTolerancePct: DEFAULT_FX_TOLERANCE_PCT }): LinkAssessment {
+  const j = judgePair(out, inn, fromAccount, toAccount, fx, opts);
+  if (!j.ok) return { score: 0, reasons: [j.reason] };
+  const s = j.suggestion;
+  if (s.score >= AUTO_CONFIRM_SCORE) return { score: s.score, reasons: [] };
+  const named = s.hints.filter((h) => !h.startsWith("transfer keyword"));
+  return { score: s.score, reasons: [named.length === 0 ? "neither narration names the other account or carries a shared reference" : `only ${named.join("; ")}`] };
 }

@@ -8,7 +8,7 @@ import { useAccounts } from "@/app/queries";
 import { D, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
-import { addMonths, adoptClosure, adoptDeposit, adoptInstalments, ignoredDeposits, impliedFdRate, impliedRdRate, scanDepositsDetailed, scanUnassignedInterest, setDepositIgnored, yearFraction, type DepositCandidate, type OrphanClosure } from "@/core/fixedincome";
+import { addMonths, adoptClosure, adoptDeposit, adoptInstalments, depositChecks, depositTerm, ignoredDeposits, impliedRate, scanDepositsDetailed, scanUnassignedInterest, setDepositIgnored, type AssumableKey, type DepositCandidate, type OrphanClosure } from "@/core/fixedincome";
 import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
 
@@ -24,7 +24,10 @@ function useCandidates() {
       const unassigned = scanUnassignedInterest(txns);
       const instruments = await repo.listInstruments(db);
       const scan = scanDepositsDetailed(txns, instruments);
-      return { candidates: scan.candidates, orphans: scan.orphans, ignored, unassigned: { count: unassigned.length, total: unassigned.reduce((s, t) => s.plus(t.amount), D(0)) } };
+      // added RDs whose ledger misses instalments their schedule says were paid
+      const asOf = today();
+      const checks = instruments.filter((i) => i.kind === "fd").flatMap((i) => depositChecks(i, txns.filter((t) => t.instrumentId === i.id), asOf)).filter((c) => c.kind === "rd_instalments_missing");
+      return { candidates: scan.candidates, orphans: scan.orphans, ignored, checks, unassigned: { count: unassigned.length, total: unassigned.reduce((s, t) => s.plus(t.amount), D(0)) } };
     },
   });
 }
@@ -51,8 +54,13 @@ export function DepositsFound() {
     onSuccess: () => void qc.invalidateQueries(),
   });
   const adopt = useMutation({
-    mutationFn: (a: { c: DepositCandidate; partner?: DepositCandidate; name: string; issuer: string; ratePct?: Dec; maturityDate: string }) =>
-      adoptDeposit(db, a.c, { name: a.name, issuer: a.issuer, ...(a.ratePct ? { ratePct: a.ratePct } : {}), maturityDate: a.maturityDate }, a.partner),
+    mutationFn: (a: { c: DepositCandidate } & AdoptValues) =>
+      adoptDeposit(
+        db,
+        a.c,
+        { name: a.name, issuer: a.issuer, ...(a.ratePct ? { ratePct: a.ratePct } : {}), maturityDate: a.maturityDate, ...(a.autoRenew ? { autoRenew: true } : {}), ...(a.termMonths ? { termMonths: a.termMonths } : {}), ...(a.assumed.length ? { assumed: a.assumed } : {}) },
+        a.partner,
+      ),
     onSuccess: () => {
       setAdopting(null);
       void qc.invalidateQueries();
@@ -70,7 +78,7 @@ export function DepositsFound() {
     return all.filter((c) => (showIgnored || !ignored.has(c.reference)) && (showAdopted || !c.adopted || (c.lateBookings?.length ?? 0) > 0));
   }, [data.data, showIgnored, showAdopted]);
   const total = data.data?.candidates.length ?? 0;
-  if (total === 0) return null;
+  if (total === 0 && (data.data?.checks.length ?? 0) === 0) return null;
 
   return (
     <Card className="mb-4 p-4">
@@ -118,6 +126,11 @@ export function DepositsFound() {
                     {c.closedDate ? fmtDate(c.closedDate) : <Badge tone="green">open</Badge>}
                     {c.renewedInto && <div className="text-[11px] text-neutral-500">renewed into …{c.renewedInto.slice(-4)}; date estimated</div>}
                     {c.renewedFrom && <div className="text-[11px] text-neutral-500">from …{c.renewedFrom.slice(-4)}; start estimated</div>}
+                    {c.renewals?.map((r) => (
+                      <div key={r.date} className="text-[11px] text-neutral-500">
+                        term ended {fmtDate(r.date)}: {fmtMoney(r.interest)} paid out, principal renewed
+                      </div>
+                    ))}
                   </Td>
                   <Td right>{fmtMoney(c.principal)}</Td>
                   <Td right>{c.maturityAmount ? fmtMoney(c.maturityAmount.plus(c.interestCredits.reduce((s, t) => s.plus(t.amount), D(0)))) : "—"}</Td>
@@ -149,6 +162,15 @@ export function DepositsFound() {
             })}
           </tbody>
         </Table>
+      )}
+      {(data.data?.checks.length ?? 0) > 0 && (
+        <ul className="mt-2 space-y-1 text-xs text-amber-700 dark:text-amber-400">
+          {data.data!.checks.map((c) => (
+            <li key={c.instrumentId}>
+              {c.name}: {c.message}
+            </li>
+          ))}
+        </ul>
       )}
       {(data.data?.orphans.length ?? 0) > 0 && (
         <div className="mt-2 text-xs text-neutral-500">
@@ -191,6 +213,18 @@ export function DepositsFound() {
   );
 }
 
+interface AdoptValues {
+  partner?: DepositCandidate;
+  name: string;
+  issuer: string;
+  ratePct?: Dec;
+  maturityDate: string;
+  autoRenew?: boolean;
+  termMonths?: number;
+  /** Defaults the user left as they were: marked "(assumed)" on the holding. */
+  assumed: AssumableKey[];
+}
+
 function AdoptDialog({
   c,
   partner,
@@ -204,28 +238,45 @@ function AdoptDialog({
   issuer: string;
   pending: boolean;
   onCancel: () => void;
-  onSubmit: (v: { partner?: DepositCandidate; name: string; issuer: string; ratePct?: Dec; maturityDate: string }) => void;
+  onSubmit: (v: AdoptValues) => void;
 }) {
   // A renewal is always shown first-leg-first, whichever row was clicked.
   const first = c.renewedFrom && partner ? partner : c;
   const second = c.renewedFrom && partner ? c : c.renewedInto ? partner : undefined;
   const label = (x: DepositCandidate) => (x.kind === "rd" ? "RD" : "FD");
+  const renewals = first.renewals ?? [];
+  // renewed under its own number and closed since: every term's rate comes from what the bank paid
+  const settled = renewals.length > 0 && first.closedDate !== null;
+  const lastStart = renewals[renewals.length - 1]?.date;
   const [name, setName] = useState(`${issuer || "Bank"} ${label(first)} …${first.reference.slice(-6)}`);
-  const [rate, setRate] = useState((first.closedDate ? first.impliedRatePct : null)?.toFixed() ?? first.known?.ratePct.toFixed() ?? first.impliedRatePct?.toFixed() ?? "7");
-  const [maturity, setMaturity] = useState(first.closedDate ?? first.known?.maturityDate ?? addMonths(first.startDate, 12));
+  // a closed deposit's rate is solved from what the bank paid; the field only overrides it
+  const [rate, setRate] = useState((first.closedDate ? first.impliedRatePct?.toDecimalPlaces(2) : null)?.toFixed() ?? first.known?.ratePct.toFixed() ?? first.impliedRatePct?.toDecimalPlaces(2).toFixed() ?? "7");
+  const [rateTouched, setRateTouched] = useState(false);
+  const defaultMaturity = first.closedDate ?? first.known?.maturityDate ?? (lastStart ? addMonths(lastStart, renewals[renewals.length - 1]!.termMonths) : addMonths(first.startDate, 12));
+  const [maturity, setMaturity] = useState(defaultMaturity);
+  const [maturityTouched, setMaturityTouched] = useState(false);
+  // an open deposit whose one-year default is long past was rolled over by the bank: renewing is the likely truth
+  const [autoRenew, setAutoRenew] = useState(!first.closedDate && !first.known && renewals.length === 0 && addMonths(first.startDate, 12) < today());
+  const [termMonths, setTermMonths] = useState("");
   const rateNum = Number(rate);
-  const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(maturity) && maturity > first.startDate && (!second?.closedDate || maturity < second.closedDate);
-  const valid = name.trim() !== "" && Number.isFinite(rateNum) && rateNum >= 0 && rateNum <= 30 && dateOk;
+  const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(maturity) && maturity > (lastStart ?? first.startDate) && (!second?.closedDate || maturity < second.closedDate);
+  const termOk = termMonths.trim() === "" || (/^\d+$/.test(termMonths.trim()) && Number(termMonths) > 0 && Number(termMonths) <= 120);
+  const valid = name.trim() !== "" && Number.isFinite(rateNum) && rateNum >= 0 && rateNum <= 30 && dateOk && termOk;
+  const term = depositTerm({ startDate: lastStart ?? first.startDate, maturityDate: dateOk ? maturity : addMonths(first.startDate, 12) });
+  // what the user left at the dialog's defaults (no bank figure behind them)
+  const assumed: AssumableKey[] = [];
+  if (!first.closedDate && !first.known && !rateTouched) assumed.push("rate");
+  if (!first.closedDate && !first.known && !maturityTouched) assumed.push("maturityDate");
 
-  // Renewal: both legs' rates follow the handover date the user settles on.
+  // Renewal: both legs' rates follow the handover date the user settles on, solved on the deposits' own model.
   const renewalRates = (() => {
     if (!second || !first.maturityAmount || !dateOk) return null;
     const firstRate =
       first.kind === "rd"
-        ? impliedRdRate({ kind: "rd", principal: first.principal, startDate: first.startDate, maturityDate: maturity, compounding: "quarterly", payout: "cumulative", instalment: first.instalment ?? D(1), months: first.months ?? 1 }, first.maturityAmount)
-        : impliedFdRate(first.principal, first.maturityAmount, yearFraction(first.startDate, maturity));
+        ? impliedRate({ kind: "rd", principal: first.principal, startDate: first.startDate, maturityDate: maturity, compounding: "quarterly", payout: "cumulative", instalment: first.instalment ?? D(1), months: first.months ?? 1, issuer, unit: "rupee" }, first.maturityAmount)
+        : impliedRate({ kind: "fd", principal: first.principal, startDate: first.startDate, maturityDate: maturity, compounding: "quarterly", payout: "cumulative", issuer, unit: "deposit" }, first.maturityAmount);
     const secondTotal = second.principal.plus(second.interestCredits.reduce((s, t) => s.plus(t.amount), D(0)));
-    const secondRate = second.closedDate ? impliedFdRate(second.principal, secondTotal, yearFraction(maturity, second.closedDate)) : null;
+    const secondRate = second.closedDate ? impliedRate({ kind: "fd", principal: second.principal, startDate: maturity, maturityDate: second.closedDate, compounding: "quarterly", payout: "cumulative", issuer, unit: "deposit" }, secondTotal) : null;
     return { firstRate, secondRate };
   })();
 
@@ -236,18 +287,30 @@ function AdoptDialog({
         onSubmit={(e) => {
           e.preventDefault();
           if (!valid) return;
-          onSubmit({ ...(second ? { partner: second } : {}), name: name.trim(), issuer, ...(second ? {} : { ratePct: D(rate) }), maturityDate: maturity });
+          const open = !second && !first.closedDate;
+          onSubmit({
+            ...(second ? { partner: second } : {}),
+            name: name.trim(),
+            issuer,
+            // an open deposit needs a rate; a closed one only when the user overrides the one the bank's payment implies
+            ...(second || settled ? {} : open || rateTouched ? { ratePct: D(rate) } : {}),
+            maturityDate: maturity,
+            ...(open && autoRenew ? { autoRenew: true, ...(termMonths.trim() ? { termMonths: Number(termMonths) } : {}) } : {}),
+            assumed,
+          });
         }}
       >
         <div className="text-xs text-neutral-500">
           {first.bookings.length} booking{first.bookings.length === 1 ? "" : "s"} totalling {fmtMoney(first.principal)} from {fmtDate(first.startDate)}
           {second
             ? `. No closure credit exists for this number: the bank rolled its ${fmtMoney(first.maturityAmount ?? D(0))} maturity value into FD …${second.reference.slice(-6)}, closed ${fmtDate(second.closedDate)} with ${fmtMoney(second.interestTotal)} interest. The statement does not print the handover date; it is estimated from the amounts below and you can change it.`
-            : first.closedDate
-              ? `, closed ${fmtDate(first.closedDate)} with ${fmtMoney(first.interestTotal)} interest. The rate below is what the deposit actually earned; the maturity date is its closing date.`
-              : first.known
-                ? `, still open. The rate and maturity below are the ones printed in the bank's deposit summary (${first.known.name}); the holding is booked on that instrument.`
-                : ", still open. The statement cannot tell the rate or maturity of an open deposit; take them from the bank's deposit advice."}
+            : renewals.length > 0
+              ? `. ${renewals.map((r) => `On ${fmtDate(r.date)} a ${r.termMonths}-month term ended: its ${fmtMoney(r.interest)} interest was paid out and the ${fmtMoney(first.principal)} renewed under the same number.`).join(" ")} It is added as ${renewals.length + 1} holdings, one per term, each at the rate that pays what the bank paid${first.closedDate ? `; the last closed ${fmtDate(first.closedDate)}` : "; the last is still open, so give its rate and maturity below"}.`
+              : first.closedDate
+                ? `, closed ${fmtDate(first.closedDate)} with ${fmtMoney(first.interestTotal)} interest. The holding is booked at the rate that pays exactly that on its closing date (shown to 2 decimals); type a rate only to override it.`
+                : first.known
+                  ? `, still open. The rate and maturity below are the ones printed in the bank's deposit summary (${first.known.name}); the holding is booked on that instrument.`
+                  : ", still open. The statement cannot tell the rate or maturity of an open deposit; take them from the bank's deposit advice. Left as they are, they are marked assumed."}
         </div>
         <Field label="Name">
           <Input value={name} onChange={(e) => setName(e.target.value)} />
@@ -267,23 +330,52 @@ function AdoptDialog({
               </div>
             </div>
           </div>
-        ) : (
+        ) : settled ? null : (
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Rate % p.a." hint={first.closedDate ? "Implied; quarterly compounding" : "From the deposit advice"}>
-              <Input type="number" step="0.01" min={0} max={30} className="num" value={rate} onChange={(e) => setRate(e.target.value)} />
+            <Field label="Rate % p.a." hint={first.closedDate ? "Implied from what the bank paid" : first.known ? "Printed by the bank" : rateTouched ? "From the deposit advice" : "Assumed until you enter the advice's rate"}>
+              <Input
+                type="number"
+                step="0.01"
+                min={0}
+                max={30}
+                className="num"
+                value={rate}
+                onChange={(e) => {
+                  setRate(e.target.value);
+                  setRateTouched(true);
+                }}
+              />
             </Field>
-            <Field label="Maturity date" hint={first.closedDate ? "Closing date from the statement" : "From the deposit advice"}>
-              <Input type="date" value={maturity} min={first.startDate} max={first.closedDate ?? undefined} disabled={first.closedDate !== null} onChange={(e) => setMaturity(e.target.value)} />
+            <Field label="Maturity date" hint={first.closedDate ? "Closing date from the statement" : first.known ? "Printed by the bank" : maturityTouched ? "From the deposit advice" : "Assumed until you enter the advice's date"}>
+              <Input
+                type="date"
+                value={maturity}
+                min={lastStart ?? first.startDate}
+                max={first.closedDate ?? undefined}
+                disabled={first.closedDate !== null}
+                onChange={(e) => {
+                  setMaturity(e.target.value);
+                  setMaturityTouched(true);
+                }}
+              />
             </Field>
           </div>
         )}
-        {!second && !first.closedDate && maturity < today() && <div className="text-xs text-amber-700 dark:text-amber-400">Maturity is in the past but no closing credit was found; check the statement range.</div>}
+        {!second && !first.closedDate && (
+          <Checkbox label="Renews automatically at maturity (the maturity date rolls to the next term as it passes; untick if the bank pays it out)" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
+        )}
+        {!second && !first.closedDate && autoRenew && (
+          <Field label="Renews every (months)" hint={termMonths.trim() ? "From the deposit advice" : `${term.months > 0 ? `${term.months} months` : `${term.days} days`}, start to the maturity above${term.assumed || !maturityTouched ? " (assumed)" : ""}`}>
+            <Input inputMode="numeric" className="num" value={termMonths} placeholder={String(term.months || 12)} onChange={(e) => setTermMonths(e.target.value)} />
+          </Field>
+        )}
+        {!second && !first.closedDate && maturity < today() && !autoRenew && <div className="text-xs text-amber-700 dark:text-amber-400">Maturity is in the past and no closing credit was found: the bank has probably renewed it. Tick "renews automatically", or set the maturity from the deposit advice.</div>}
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" onClick={onCancel}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={!valid || pending}>
-            {pending ? "Adding…" : second ? "Add both holdings" : "Add holding"}
+            {pending ? "Adding…" : second ? "Add both holdings" : renewals.length > 0 ? `Add ${renewals.length + 1} holdings` : "Add holding"}
           </Button>
         </div>
       </form>

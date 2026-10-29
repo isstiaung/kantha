@@ -3,14 +3,15 @@
 // with testDb() and reusable by importers.
 
 import type { Db } from "@/core/db/drizzle";
-import type { Instrument, Price, Transaction } from "@/core/db/schema";
+import type { Checkpoint, Instrument, Price, Transaction } from "@/core/db/schema";
 import { ONE, ZERO, type Dec } from "@/core/model/decimal";
-import type { IsoDate } from "@/core/model/dates";
+import { addDays, daysBetween, minDate, today as todayIso, type IsoDate } from "@/core/model/dates";
 import type { InstrumentKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
-import { depositValueOn, unitValueOn, accrualPriceSeries, priceDecimals } from "./accrual";
+import { depositValueOn, unitValueOn, accrualPriceSeriesFor, priceDecimals, fitConvention, maturityGap, maturityValue, monthsPerPeriod, periodEnds, rdInstalmentDates, settleRate, yearFractionBy } from "./accrual";
 import { buildPositionBook } from "@/core/engine/positions";
-import { serialiseTerms, termsOf, withTerms, type FixedIncomeTerms, parseTerms, referenceMatches } from "./terms";
+import { couponCreditsPerUnit, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, observedCouponSeries } from "./bondEvidence";
+import { conventionOf, depositTerm, markAssumed, rolledMaturity, serialiseTerms, termsOf, withTerms, type FixedIncomeTerms, parseTerms, referenceMatches } from "./terms";
 
 export type Booking = "opening_balance" | "buy";
 
@@ -52,21 +53,47 @@ export function fixedIncomeSymbol(t: FixedIncomeTerms, isin?: string | null): st
 
 /**
  * A bank's printed terms (its deposit summary) replace what an open deposit was booked with
- * (defaults, an implied rate) when they differ, and the accrual series is rebuilt. A deposit
- * that already closed in the ledger keeps its own figures. Returns true when something changed.
+ * (defaults, an implied rate) when they differ, and the accrual series is rebuilt. The printed
+ * maturity amount and term come along, and the convention that reproduces the amount. A
+ * deposit already closed in the ledger keeps what the bank paid: it takes the printed terms only when
+ * they reproduce that payment on that date (it ran its printed term at the printed rate); otherwise it
+ * keeps an implied rate, solved again on the printed convention. Returns true when something changed.
  */
 export async function applyPrintedTerms(db: Db, instrument: Instrument, printed: Record<string, string>): Promise<boolean> {
   const current = termsOf(instrument);
-  const next = parseTerms(printed, current?.kind ?? "fd");
-  if (!current || !next) return false;
-  const closed = (await repo.listTransactions(db, { instrumentId: instrument.id, type: "MATURITY" }, { limit: 1, offset: 0 })).total > 0;
-  if (closed) return false;
-  const sameSchedule = (current.instalment?.toFixed() ?? null) === (next.instalment?.toFixed() ?? null) && (current.months ?? null) === (next.months ?? null) && (current.unit ?? "deposit") === (next.unit ?? "deposit");
-  const same = current.rate.eq(next.rate) && current.maturityDate === next.maturityDate && current.startDate === next.startDate && current.principal.eq(next.principal) && sameSchedule;
-  if (same) return false;
+  const parsed = parseTerms(printed, current?.kind ?? "fd");
+  if (!current || !parsed) return false;
+  const next = parsed.convention ? parsed : fitConvention({ ...parsed, issuer: parsed.issuer ?? current.issuer });
+  const own = await ownTransactions(db, instrument.id);
+  const closure = closureOf(own);
   // keep the ledger's full deposit number when the printed one only masks it
   const reference = current.reference && next.reference && referenceMatches(current.reference, next.reference) && !current.reference.includes("X") ? current.reference : (next.reference ?? current.reference);
-  const merged: FixedIncomeTerms = {
+  let merged: FixedIncomeTerms;
+  if (closure) {
+    const ranToTerm = next.maturityDate === closure.date && maturityValue({ ...next, unit: current.unit }).toDecimalPlaces(2).eq(closure.paid);
+    if (ranToTerm) merged = printedOnto(current, next, reference);
+    else {
+      if (!next.convention) return false;
+      merged = { ...current, convention: next.convention, ...(next.rounding ? { rounding: next.rounding } : {}) };
+      const settled = settleRate({ ...merged, maturityDate: closure.date }, closure.paid);
+      if (settled) merged = markAssumed({ ...settled, maturityAmount: closure.paid }, "rate", false);
+    }
+  } else merged = printedOnto(current, next, reference);
+  if (sameTerms(current, merged)) return false;
+  const updated = await repo.updateInstrument(db, instrument.id, {
+    identifiers: withTerms(instrument.identifiers, merged),
+    notes: `${instrument.notes ? `${instrument.notes} ` : ""}${
+      closure && merged.rate !== next.rate
+        ? `Closed ${closure.date} with ${closure.proceeds.toFixed()}; the bank's printed terms (rate ${next.rate.toFixed()}%, matures ${next.maturityDate}) give its convention, the rate is the one that pays that amount.`
+        : `Terms replaced by the bank's printed deposit summary (rate ${next.rate.toFixed()}%, matures ${next.maturityDate}${next.maturityAmount ? `, ${next.maturityAmount.toFixed()} at maturity` : ""}).`
+    }`,
+  });
+  await rebuildAccrualPrices(db, updated);
+  return true;
+}
+
+function printedOnto(current: FixedIncomeTerms, next: FixedIncomeTerms, reference: string | undefined): FixedIncomeTerms {
+  let merged: FixedIncomeTerms = {
     ...current,
     kind: next.kind,
     principal: next.principal,
@@ -79,13 +106,72 @@ export async function applyPrintedTerms(db: Db, instrument: Instrument, printed:
     ...(next.months !== undefined ? { months: next.months } : {}),
     ...(next.unit !== undefined ? { unit: next.unit } : {}),
     ...(reference ? { reference } : {}),
+    ...(next.convention ? { convention: next.convention } : {}),
+    ...(next.rounding ? { rounding: next.rounding } : {}),
+    ...(next.termMonths !== undefined ? { termMonths: next.termMonths } : {}),
+    ...(next.termDays !== undefined ? { termDays: next.termDays } : {}),
   };
-  const updated = await repo.updateInstrument(db, instrument.id, {
-    identifiers: { ...instrument.identifiers, ...serialiseTerms(merged) },
-    notes: `${instrument.notes ? `${instrument.notes} ` : ""}Terms replaced by the bank's printed deposit summary (rate ${next.rate.toFixed()}%, matures ${next.maturityDate}).`,
-  });
-  await rebuildAccrualPrices(db, updated);
+  if (next.maturityAmount) merged.maturityAmount = next.maturityAmount;
+  else delete merged.maturityAmount;
+  // the bank printed when this deposit matures: it is believed over an assumed renewal
+  delete merged.autoRenew;
+  // what the bank printed is no longer an assumption
+  merged = markAssumed(markAssumed(merged, "rate", false), "maturityDate", false);
+  if (next.termMonths !== undefined || next.termDays !== undefined) merged = markAssumed(merged, "termMonths", false);
+  return merged;
+}
+
+function sameTerms(a: FixedIncomeTerms, b: FixedIncomeTerms): boolean {
+  const x = serialiseTerms(a);
+  const y = serialiseTerms(b);
+  const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+  for (const k of keys) if (x[k] !== y[k]) return false;
   return true;
+}
+
+async function ownTransactions(db: Db, instrumentId: string): Promise<Transaction[]> {
+  return (await repo.listTransactions(db, { instrumentId }, { limit: 100_000, offset: 0 })).rows;
+}
+
+/** A closed deposit's closing date and what the bank paid out of it. */
+export interface Closure {
+  date: IsoDate;
+  /** Everything paid out: principal and interest credits. */
+  proceeds: Dec;
+  /**
+   * What the whole deposit (its terms' principal) was paid on the closing date: the proceeds, unless a part was
+   * withdrawn earlier, when the closing payment for the units left is scaled to the whole principal, the
+   * rate those units earned. The evidence a closed deposit's rate is settled on and its series ends at.
+   */
+  paid: Dec;
+}
+
+/** The deposit's closure from its own ledger rows (a MATURITY row closes it); null while it is open. */
+export function closureOf(own: readonly Transaction[]): Closure | null {
+  const maturities = own.filter((t) => t.type === "MATURITY");
+  if (maturities.length === 0) return null;
+  const date = maturities.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), maturities[0]!.tradeDate);
+  const credits = own.filter((t) => t.type === "MATURITY" || t.type === "SELL" || t.type === "INTEREST");
+  const proceeds = credits.reduce((s, t) => s.plus(t.amount), ZERO);
+  // parts withdrawn before the closing day: SELLs of rupee units
+  const parts = own.filter((t) => t.type === "SELL" && t.tradeDate < date && t.quantity && t.quantity.gt(0));
+  if (parts.length === 0) return { date, proceeds, paid: proceeds };
+  const bought = own.filter((t) => t.type === "BUY" && t.quantity).reduce((s, t) => s.plus(t.quantity!), ZERO);
+  const left = bought.minus(parts.reduce((s, t) => s.plus(t.quantity!), ZERO));
+  if (left.lte(0)) return { date, proceeds, paid: proceeds };
+  const lastPart = parts.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), parts[0]!.tradeDate);
+  const closing = credits.filter((t) => t.tradeDate > lastPart).reduce((s, t) => s.plus(t.amount), ZERO);
+  return { date, proceeds, paid: closing.times(bought).div(left) };
+}
+
+/**
+ * The terms reproduce the bank's own figures: the printed maturity amount, or, once closed, what the
+ * bank paid on the closing date (to the rupee). A series built from such terms needs no anchoring.
+ */
+export function reproducesEvidence(t: FixedIncomeTerms, closure: Closure | null): boolean {
+  if (closure) return t.maturityDate === closure.date && depositValueOn(t, closure.date).minus(closure.paid).abs().lt("0.5");
+  const gap = maturityGap(t);
+  return gap !== null && gap.isZero();
 }
 
 export async function createFixedIncomeHolding(db: Db, input: NewFixedIncomeHolding): Promise<BookedHolding> {
@@ -138,34 +224,246 @@ export async function updateFixedIncomeHolding(
 ): Promise<{ instrument: Instrument; priceRows: number }> {
   const existing = await repo.getInstrument(db, instrumentId);
   if (!existing) throw new Error("Instrument not found");
+  let terms = patch.terms;
+  const before = termsOf(existing);
+  // a closed deposit's rate is the one that pays what the bank paid: a new convention (and the same
+  // rate) means solving it again on that convention, so the series still ends at the proceeds
+  if (before && terms.rate.eq(before.rate) && (conventionOf(terms) !== conventionOf(before) || terms.rounding !== before.rounding)) {
+    const closure = closureOf(await ownTransactions(db, instrumentId));
+    if (closure && terms.kind !== "bond") {
+      const settled = settleRate({ ...terms, maturityDate: closure.date }, closure.paid);
+      if (settled) terms = { ...settled, maturityAmount: closure.paid };
+    }
+  }
+  // terms the user saved are theirs: no longer re-read from the evidence
+  const { [EVIDENCE_KEY]: _derived, [EVIDENCE_SEEN_KEY]: _seen, ...kept } = existing.identifiers;
   const instrument = await repo.updateInstrument(db, instrumentId, {
     ...(patch.name !== undefined ? { name: patch.name } : {}),
     ...(patch.isin !== undefined ? { isin: patch.isin?.trim() ? patch.isin.trim().toUpperCase() : null } : {}),
     ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-    identifiers: withTerms(existing.identifiers, patch.terms),
+    identifiers: withTerms(kept, terms),
   });
   const priceRows = await rebuildAccrualPrices(db, instrument);
   return { instrument, priceRows };
 }
 
-/** Write the daily accrual series from start to maturity. Returns the number of rows written (0 when terms are incomplete). */
-export async function rebuildAccrualPrices(db: Db, instrument: Instrument): Promise<number> {
-  const t = termsOf(instrument);
+/**
+ * Write the daily accrual series from start to maturity. Returns the number of rows written (0 when
+ * terms are incomplete). The series is the terms' model, except:
+ *  - an auto-renewing deposit whose term has run out rolls into its next term by its kept term length;
+ *  - a payout deposit with interest credits in the ledger accrues toward each actual credit, at the rate
+ *    that credit implies, and is back at its principal on the day it lands;
+ *  - a cumulative deposit whose terms do not reproduce the bank's own figure (printed maturity amount, or
+ *    what it paid at closure) is steered through the printed balances that state an accrued value.
+ */
+export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf: IsoDate = todayIso()): Promise<number> {
+  let t = termsOf(instrument);
   if (!t) return 0;
-  // a payout deposit's printed balance is its principal (interest leaves the deposit): not a value to steer by
-  const anchorable = t.payout === "cumulative" || t.payout === "at_maturity";
-  const printed = anchorable ? (await repo.allCheckpoints(db)).filter((c) => c.kind === "holding" && c.instrumentId === instrument.id && c.value !== null && c.value.gt(0) && c.date >= t.startDate && c.date <= t.maturityDate) : [];
-  // the units the ledger actually holds on each printed date (an RD: the instalments really paid), so the printed value lands on the right per-unit price
-  const own = printed.length > 0 ? (await repo.listTransactions(db, { instrumentId: instrument.id }, { limit: 100_000, offset: 0 })).rows : [];
-  const anchors = printed.map((c) => {
-    const pos = buildPositionBook(own, c.date).positions().find((p) => p.instrumentId === instrument.id);
-    return { date: c.date, value: c.value!, ...(pos && pos.quantity.gt(0) ? { units: pos.quantity } : {}) };
-  });
-  const rows = anchorAccrualSeries(t, accrualPriceSeries(instrument, t.startDate, t.maturityDate), anchors);
+  // an auto-renewing deposit whose term has run out is in its next term; the rolled maturity and the
+  // term it rolled by are written back, so the next roll uses the same term (not the rolled span)
+  if (t.autoRenew && t.maturityDate <= asOf) {
+    const term = depositTerm(t);
+    t = markAssumed({ ...t, maturityDate: rolledMaturity(t, asOf), termMonths: term.months, ...(term.days > 0 ? { termDays: term.days } : {}) }, "termMonths", term.assumed);
+    if (term.days === 0) delete t.termDays;
+    // the bank's figure was for the term that ended: it is not the new term's maturity amount (nor evidence to steer by)
+    delete t.maturityAmount;
+    instrument = await repo.updateInstrument(db, instrument.id, { identifiers: withTerms(instrument.identifiers, t) });
+  }
+  const terms = t;
+  const own = await ownTransactions(db, instrument.id);
+  let rows = accrualPriceSeriesFor(terms, instrument.id, instrument.currency, terms.startDate, terms.maturityDate);
+  const payout = !(terms.payout === "cumulative" || terms.payout === "at_maturity");
+  const coupons = terms.kind === "bond" ? couponCreditsPerUnit(instrument.id, own).filter((c) => c.date > terms.startDate && c.date <= terms.maturityDate) : [];
+  if (coupons.length > 0) {
+    // a bond valued from the coupons it actually paid, like a payout deposit
+    rows = observedCouponSeries(terms, rows, coupons);
+  } else if (terms.kind === "fd" && payout) {
+    const credits = own.filter((x) => x.type === "INTEREST" && x.tradeDate > terms.startDate && x.tradeDate <= terms.maturityDate).map((x) => ({ date: x.tradeDate, amount: x.amount }));
+    // a closing credit of principal and the last period's interest together: what it pays over the principal booked is that day's interest
+    const closure = closureOf(own);
+    if (closure) {
+      const principalBack = own.filter((x) => x.type === "MATURITY" || x.type === "SELL").reduce((s, x) => s.plus(x.amount), ZERO);
+      const booked = own.filter((x) => x.type === "BUY" || x.type === "OPENING_BALANCE").reduce((s, x) => s.plus(x.amount), ZERO);
+      if (principalBack.gt(booked) && closure.date > terms.startDate && closure.date <= terms.maturityDate) credits.push({ date: closure.date, amount: principalBack.minus(booked) });
+    }
+    rows = observedPayoutSeries(terms, rows, credits);
+  } else if (!payout && !reproducesEvidence(terms, closureOf(own))) {
+    const printed = (await repo.allCheckpoints(db)).filter((c) => c.kind === "holding" && c.instrumentId === instrument.id && c.value !== null && c.value.gt(0) && c.date >= terms.startDate && c.date <= terms.maturityDate);
+    // the units the ledger actually holds on each printed date (an RD: the instalments really paid), so the printed value lands on the right per-unit price
+    const anchors = printed.map((c) => {
+      const pos = buildPositionBook(own, c.date).positions().find((p) => p.instrumentId === instrument.id);
+      return { date: c.date, value: c.value!, ...(pos && pos.quantity.gt(0) ? { units: pos.quantity } : {}) };
+    });
+    // a bond's printed value is a market figure, taken as is; a deposit's may be a balance that only steps at its credit dates
+    rows = anchorAccrualSeries(terms, rows, terms.kind === "bond" ? anchors : accruedAnchors(terms, anchors));
+  }
   // the old series goes first: terms that shortened the maturity must not leave stale prices past it
   await repo.deletePricesBySource(db, instrument.id, "accrual");
   if (rows.length > 0) await repo.upsertPrices(db, rows);
   return rows.length;
+}
+
+/**
+ * A payout deposit valued from the interest it was actually paid: between two credits (or the
+ * start and the first) its value climbs from the principal to principal + the next credit, linearly in
+ * days, i.e. at the rate that credit implies; on a credit's own day it is back at the principal (the
+ * interest is cash in the bank that day), except on the closing day, when it is what the bank paid
+ * (principal + that day's interest). After the last credit the modelled rate runs from that credit on.
+ */
+export function observedPayoutSeries(t: FixedIncomeTerms, rows: Price[], credits: readonly { date: IsoDate; amount: Dec }[]): Price[] {
+  if (credits.length === 0) return rows;
+  const byDate = new Map<IsoDate, Dec>();
+  for (const c of credits) byDate.set(c.date, (byDate.get(c.date) ?? ZERO).plus(c.amount));
+  const dates = [...byDate.keys()].sort();
+  const p = t.principal;
+  const places = priceDecimals(t);
+  const toUnit = (v: Dec) => (t.unit === "rupee" ? v.div(p) : v).toDecimalPlaces(places);
+  const lastCredit = dates[dates.length - 1]!;
+  const r = t.rate.div(100);
+  const months = monthsPerPeriod(t.payout as Exclude<FixedIncomeTerms["payout"], "cumulative" | "at_maturity">);
+  // rows are in date order: walk the credits alongside them
+  let i = 0;
+  return rows.map((row) => {
+    const d = row.date;
+    while (i < dates.length && dates[i]! < d) i++;
+    const onDay = byDate.get(d);
+    if (onDay) return { ...row, price: toUnit(d >= t.maturityDate ? p.plus(onDay) : p) };
+    const next = dates[i];
+    if (next) {
+      const prev = i > 0 ? dates[i - 1]! : t.startDate;
+      const accrued = byDate.get(next)!.times(daysBetween(prev, d)).div(daysBetween(prev, next));
+      return { ...row, price: toUnit(p.plus(accrued)) };
+    }
+    // past the last credit: the contract rate from that credit on, reset every payout period
+    const resets = periodEnds(lastCredit, d, months);
+    const from = resets[resets.length - 1] ?? lastCredit;
+    return { ...row, price: toUnit(from === d && d < t.maturityDate ? p : p.times(ONE.plus(r.times(yearFractionBy(conventionOf(t), from, d))))) };
+  });
+}
+
+/**
+ * Which printed balances state the deposit's accrued value. A bank that credits interest only on
+ * certain dates (Axis: calendar quarter-ends) prints the same interest every month-end in between: that
+ * figure is the accrued value on the date it changed, and stale after. When the printed interest (the
+ * balance less the principal paid in) repeats across consecutive prints, only the prints where it changes
+ * are anchors, each compared with the model on its own date (the credit date); the first print counts
+ * only when it follows the start within a month. A single print, or one that changes every time, is
+ * taken as accrued as printed.
+ */
+export function accruedAnchors<A extends { date: IsoDate; value: Dec; units?: Dec }>(t: FixedIncomeTerms, printed: readonly A[]): A[] {
+  const sorted = [...printed].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  if (sorted.length < 2) return sorted;
+  const interest = sorted.map((a) => a.value.minus(paidIn(t, a)));
+  const steps = interest.some((x, i) => i > 0 && x.eq(interest[i - 1]!));
+  if (!steps) return sorted;
+  return sorted.filter((a, i) => {
+    const before = i > 0 ? interest[i - 1]! : daysBetween(t.startDate, a.date) <= 31 ? ZERO : null;
+    return before !== null && !interest[i]!.eq(before);
+  });
+}
+
+/** Principal in the deposit on a printed date: the ledger's rupee units, else the schedule's instalments, else the principal. */
+function paidIn(t: FixedIncomeTerms, a: { date: IsoDate; units?: Dec }): Dec {
+  if (t.unit === "rupee" || t.kind === "rd") {
+    if (a.units) return a.units;
+    if (t.kind === "rd") return (t.instalment ?? ZERO).times(rdInstalmentDates(t).filter((d) => d <= a.date).length);
+  }
+  return t.principal;
+}
+
+/**
+ * The date whose accrued value a printed balance states: its last credit date when the deposit's prints
+ * only step at credits, else the print's own date. Reconcile compares the engine on this date.
+ */
+export function accruedAsOf<A extends { date: IsoDate; value: Dec; units?: Dec }>(t: FixedIncomeTerms, printed: readonly A[], date: IsoDate): IsoDate {
+  const upTo = printed.filter((a) => a.date <= date);
+  const anchors = accruedAnchors(t, upTo);
+  if (anchors.length === upTo.length) return date;
+  return anchors.filter((a) => a.date <= date).map((a) => a.date).sort().pop() ?? t.startDate;
+}
+
+/**
+ * How Reconcile should read a deposit's printed holding value. `date`: the day whose accrued value the
+ * print states (its last credit date when the bank's prints only step at credits, else its own date); compare
+ * the engine on that day plus `paidIn`, the principal paid into the deposit after it up to the print (an RD's
+ * later instalments, which the print includes). `verified`: the terms already reproduce the bank's contractual
+ * figure (printed maturity amount, or what it paid at closure), so a month-end book balance, which the bank
+ * credits on its own calendar (Axis: calendar quarter-ends), is information rather than a check.
+ */
+export function printedValueBasis(instrument: Pick<Instrument, "id" | "kind" | "identifiers">, checkpoints: readonly Checkpoint[], own: readonly Transaction[], date: IsoDate): { date: IsoDate; paidIn: Dec; verified: boolean } {
+  const t = termsOf(instrument);
+  if (!t || t.kind === "bond" || !(t.payout === "cumulative" || t.payout === "at_maturity")) return { date, paidIn: ZERO, verified: false };
+  const printed = checkpoints
+    .filter((c) => c.kind === "holding" && c.instrumentId === instrument.id && c.value !== null && c.value.gt(0) && c.date >= t.startDate && c.date <= date)
+    .map((c) => {
+      const pos = buildPositionBook(own, c.date).positions().find((p) => p.instrumentId === instrument.id);
+      return { date: c.date, value: c.value!, ...(pos && pos.quantity.gt(0) ? { units: pos.quantity } : {}) };
+    });
+  const basis = accruedAsOf(t, printed, date);
+  const paidIn = t.unit === "rupee" || t.kind === "rd" ? own.filter((x) => x.type === "BUY" && x.tradeDate > basis && x.tradeDate <= date).reduce((s, x) => s.plus(x.quantity ?? x.amount), ZERO) : ZERO;
+  return { date: basis, paidIn, verified: reproducesEvidence(t, closureOf(own)) };
+}
+
+/** A check of a deposit against the bank's own figures, for the Deposits panel and Reconcile. */
+export interface DepositCheck {
+  instrumentId: string;
+  name: string;
+  kind: "rd_instalments_missing" | "maturity_amount_differs";
+  message: string;
+  expected: Dec;
+  actual: Dec;
+}
+
+/**
+ * An RD's ledger must hold every instalment its terms schedule (instalment × instalments due by its
+ * closing date, or by ten days ago while it runs), and a printed maturity amount must be what the
+ * terms give. Each miss is a check line saying what to do.
+ */
+export function depositChecks(instrument: Pick<Instrument, "id" | "name" | "kind" | "identifiers">, own: readonly Transaction[], asOf: IsoDate): DepositCheck[] {
+  const t = termsOf(instrument);
+  if (!t || t.kind === "bond") return [];
+  const out: DepositCheck[] = [];
+  const gap = maturityGap(t);
+  if (gap && !gap.isZero()) {
+    out.push({
+      instrumentId: instrument.id,
+      name: instrument.name,
+      kind: "maturity_amount_differs",
+      message: `The bank prints ${t.maturityAmount!.toFixed()} at maturity; these terms give ${t.maturityAmount!.plus(gap).toFixed()} (${gap.gt(0) ? "+" : ""}${gap.toFixed()}). Check the rate, dates and convention against the deposit advice.`,
+      expected: t.maturityAmount!,
+      actual: t.maturityAmount!.plus(gap),
+    });
+  }
+  if (t.kind === "rd" && t.instalment) {
+    const closure = closureOf(own);
+    const by = closure ? closure.date : minDate(addDays(asOf, -10), t.maturityDate);
+    const due = rdInstalmentDates(t).filter((d) => d <= by).length;
+    const expected = t.instalment.times(due);
+    const ledger = own.filter((x) => x.type === "BUY" && x.tradeDate <= by).reduce((s, x) => s.plus(x.quantity ?? x.amount), ZERO);
+    if (!ledger.eq(expected) && due > 0) {
+      const missing = expected.minus(ledger).div(t.instalment);
+      out.push({
+        instrumentId: instrument.id,
+        name: instrument.name,
+        kind: "rd_instalments_missing",
+        message: `The ledger holds ${ledger.toFixed()} of the ${expected.toFixed()} that ${due} instalment${due === 1 ? "" : "s"} of ${t.instalment.toFixed()} make${missing.gt(0) ? ` (${missing.toDecimalPlaces(2).toFixed()} missing): link the missing instalment from the bank statement (Deposits found) or import the month it was paid in` : ": more was paid in than the schedule says; check the instalment and months"}.`,
+        expected,
+        actual: ledger,
+      });
+    }
+  }
+  return out;
+}
+
+/** Every deposit's checks, for Reconcile / data health and the Deposits panel. */
+export async function allDepositChecks(db: Db, asOf: IsoDate = todayIso()): Promise<DepositCheck[]> {
+  const txns = await repo.allTransactions(db);
+  const out: DepositCheck[] = [];
+  for (const i of await repo.listInstruments(db)) {
+    if (i.kind !== "fd") continue;
+    out.push(...depositChecks(i, txns.filter((x) => x.instrumentId === i.id), asOf));
+  }
+  return out;
 }
 
 /**
@@ -192,4 +490,18 @@ export function anchorAccrualSeries(t: FixedIncomeTerms, rows: Price[], anchors:
     for (const s of scales) if (s.from <= r.date) factor = s.factor;
     return factor === null ? r : { ...r, price: r.price.times(factor).toDecimalPlaces(priceDecimals(t)) };
   });
+}
+
+/**
+ * What the engine values a fixed-income holding at on a date: the latest stored price (the anchored
+ * accrual series) times the units, else the latest valuation, else the bare model. The Fixed
+ * income page shows this, so it agrees with net worth and the Accounts page.
+ */
+export async function holdingValueOn(db: Db, instrument: Instrument, quantity: Dec, asOf: IsoDate): Promise<Dec | null> {
+  const prices = (await repo.pricesFor(db, instrument.id)).filter((p) => p.date <= asOf).sort((a, b) => b.date.localeCompare(a.date));
+  if (prices[0]) return prices[0].price.times(quantity);
+  const v = (await repo.allValuations(db)).filter((x) => x.instrumentId === instrument.id && x.date <= asOf).sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (v) return v.value;
+  const t = termsOf(instrument);
+  return t ? unitValueOn(t, asOf).times(quantity) : null;
 }

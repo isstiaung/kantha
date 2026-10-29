@@ -4,16 +4,21 @@
 import type { Db } from "@/core/db/drizzle";
 import { sourceIdsFor } from "@/core/market";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
-import { buildPositionBook, cashKey, instrumentKey, type PositionBook } from "@/core/engine/positions";
+import { buildPositionBook, instrumentKey, type PositionBook } from "@/core/engine/positions";
 import { buildValuationContext, valuePositions, type ValuationContext } from "@/core/engine/valuation";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
-import { isInflowLeg, isOutflowLeg, institutionTokens } from "@/core/transfers/match";
+import { isInflowLeg, isOutflowLeg, narrationNamesAccount } from "@/core/transfers/match";
+import { doubtfulTransferLinks, suggestMirrors } from "@/core/transfers";
+import { INCOME_WINDOW_DAYS, overdueReportedIncome } from "@/core/income";
+import { fundRailFloat, ledgerBalance } from "./balance";
+import { allDepositChecks, printedValueBasis, termsOf } from "@/core/fixedincome";
 import { loadEngineInput } from "./load";
 
 export { loadEngineInput } from "./load";
+export { ledgerBalance, plugToReach } from "./balance";
 
 const INR = "INR";
 
@@ -82,6 +87,8 @@ interface Engine {
   ctx: ValuationContext;
   txns: Transaction[];
   books: Map<IsoDate, PositionBook>;
+  /** Every checkpoint: a deposit's printed balances say which date a print speaks for. */
+  checkpoints?: Checkpoint[];
 }
 
 function bookAt(e: Engine, date: IsoDate): PositionBook {
@@ -120,12 +127,17 @@ function reconcileBalance(e: Engine, account: Account, cp: Checkpoint): Reconcil
   let note: string | undefined;
   if (CASH_BASIS_TYPES.has(account.type)) {
     basis = "cash";
-    const book = bookAt(e, cp.date);
-    engine = book.get(cashKey(account.id, cp.currency))?.quantity ?? ZERO;
-    // Card statements report the amount owed as a positive figure (a credit balance is negative); the ledger carries it the other way round.
-    if (liability) {
-      engine = engine.neg();
-      note = "shown as amount owed";
+    // cash, read as amount owed on a card
+    engine = ledgerBalance(bookAt(e, cp.date), account, cp.currency);
+    if (liability) note = "shown as amount owed";
+    // a broker's statement balance is its trading ledger: money in the fund rails on that day is not in it
+    if (account.type === "broker" && engine !== null) {
+      const byId = new Map(e.txns.map((t) => [t.id, t]));
+      const float = fundRailFloat(e.txns.filter((t) => t.accountId === account.id && t.currency === cp.currency), cp.date, (id) => byId.get(id)?.narration, (id) => e.ctx.instruments.get(id)?.kind === "mf");
+      if (!float.isZero()) {
+        engine = engine.minus(float);
+        note = `${float.toFixed(2)} paid for funds not yet allotted (or redeemed, not yet paid out) is in the fund rails, not the trading ledger`;
+      }
     }
   } else {
     basis = "account_value";
@@ -180,10 +192,35 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
   if (!pos && instrument && (instrument.kind === "fd" || instrument.kind === "bond" || instrument.kind === "sdi")) {
     return { ...base, measure: "value", statement, engine: ZERO, diff: statement.neg(), tolerance: CASH_TOLERANCE, status: "warn", note: "not booked yet: add it from Fixed income → Deposits found in bank statements" };
   }
+  // a deposit whose bank prints a balance that steps only when interest is credited (Axis, quarterly) speaks for the last
+  // crediting date, plus the instalments paid since; terms that reproduce what the bank paid need no print to check
+  const basis = instrument && pos && !pos.quantity.isZero() && (instrument.kind === "fd") ? printedValueBasis(instrument, e.checkpoints ?? [], e.txns.filter((t) => t.accountId === account.id && t.instrumentId === instrument.id), cp.date) : null;
+  if (basis?.verified) {
+    // the terms reproduce what the bank paid, and the print lags at most one crediting period's interest: within that it
+    // agrees; a deposit booked twice, or a print the ledger cannot reach (a part withdrawn it never saw), still fails
+    const terms = termsOf(instrument!);
+    const [v] = valuePositions([pos!], cp.date, e.ctx);
+    const valued = v && !v.atCost ? (cp.currency === INR ? v.valueInr : v.currency === cp.currency ? v.valueNative : null) : null;
+    const slack = terms ? statement.times(terms.rate).div(400).plus(1) : D(1);
+    const oneDeposit = !terms || terms.unit === "rupee" || terms.kind === "rd" || pos!.quantity.eq(1);
+    if (valued !== null && oneDeposit && valued.minus(statement).abs().lte(slack)) {
+      return { ...base, measure: "value", statement, engine: valued, diff: valued.minus(statement), tolerance: slack, status: "ok", note: "the deposit's terms reproduce what the bank paid at maturity or closure; its printed month-end balance credits interest only on the bank's crediting dates, so it may trail the accrued value by up to a quarter's interest" };
+    }
+  }
+  if (basis && basis.date !== cp.date) {
+    const [v] = valuePositions([bookAt(e, basis.date).get(instrumentKey(account.id, instrument!.id)) ?? pos!], basis.date, e.ctx);
+    const at = v && !v.atCost ? (cp.currency === INR ? v.valueInr : v.currency === cp.currency ? v.valueNative : null) : null;
+    if (at !== null) {
+      const engineValue = at.plus(basis.paidIn);
+      const diff = engineValue.minus(statement);
+      return { ...base, measure: "value", statement, engine: engineValue, diff, tolerance: CASH_TOLERANCE, status: statusFor(diff, statement, CASH_TOLERANCE), note: `the print speaks for ${basis.date}, the bank's last crediting date${basis.paidIn.isZero() ? "" : `, plus ${basis.paidIn.toFixed(2)} paid in since`}` };
+    }
+  }
   if (!pos || pos.quantity.isZero()) engine = ZERO;
   else {
     const [v] = valuePositions([pos], cp.date, e.ctx);
-    if (!v) engine = ZERO;
+    // a value carried at cost (no price yet) is not a figure to check a statement against
+    if (!v || v.atCost) engine = null;
     else if (cp.currency === INR) engine = v.valueInr;
     else if (v.currency === cp.currency) engine = v.valueNative;
     if (engine === null) note = `no ${cp.currency} value for ${instrument?.name ?? cp.instrumentId} on ${cp.date}`;
@@ -217,7 +254,7 @@ function latest<T extends { date: IsoDate; createdAt: string }>(rows: readonly T
  */
 export async function reconcileAccounts(db: Db, asOf?: IsoDate): Promise<AccountReconciliation[]> {
   const [input, checkpoints] = await Promise.all([loadEngineInput(db), repo.allCheckpoints(db)]);
-  const e: Engine = { ctx: buildValuationContext(input), txns: input.transactions, books: new Map() };
+  const e: Engine = { ctx: buildValuationContext(input), txns: input.transactions, books: new Map(), checkpoints };
   const instruments = new Map(input.instruments.map((i) => [i.id, i]));
   const byAccount = new Map<string, Checkpoint[]>();
   for (const cp of checkpoints) {
@@ -288,7 +325,23 @@ export type HealthKind =
   | "no_price_source"
   | "unmatched_transfer"
   | "missing_fx"
-  | "ledger_warning";
+  | "ledger_warning"
+  | "unmatched_income"
+  | "reconstructed_holdings"
+  | "missing_counterparts"
+  | "doubtful_transfers"
+  | "deposit_check";
+
+/** A listed price older than this is not a quiet market but a feed that ended: the instrument was wound up, merged or delisted. */
+export const FEED_ENDED_DAYS = 90;
+
+/** Words a fund house's bank credits carry, from the scheme's name: its first word and the house's usual abbreviations. */
+const FUND_HOUSE_ALIASES: Record<string, string[]> = { FRANKLIN: ["FTMF", "TEMPLETON"], NIPPON: ["NIMF"], ADITYA: ["ABSLMF", "BIRLA"], ICICI: ["IPRU", "ICICIPRU"], KOTAK: ["KMAMC", "KOTAKMF"], AXIS: ["AXISMF"], HDFC: ["HDFCMF"], SBI: ["SBIMF"], UTI: ["UTIMF"], MIRAE: ["MIRAEMF"], DSP: ["DSPMF"], TATA: ["TATAMF"] };
+export function fundHouseWords(name: string): string[] {
+  const first = name.trim().split(/\s+/)[0]?.toUpperCase().replace(/[^A-Z]/g, "") ?? "";
+  return first.length >= 3 ? [first, ...(FUND_HOUSE_ALIASES[first] ?? [])] : [];
+}
+const addDaysIso = (iso: IsoDate, days: number): IsoDate => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 export type HealthSeverity = "info" | "warn" | "error";
 export type HealthRoute = "/accounts" | "/instruments" | "/market" | "/transfers" | "/transactions" | "/reconcile";
@@ -318,6 +371,34 @@ export interface HealthOptions {
 const DEFAULT_LARGE_TRANSFER_INR = D(50_000);
 const DEFAULT_CHECKPOINT_STALE_DAYS = 90;
 
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g;
+
+/** A position-book warning ("<date> SELL <txn> [<account>]: removes 3 more of <instrument> than held…") in names, with what to do. */
+export function describeLedgerWarning(w: string, instruments: ReadonlyMap<string, Instrument>, accounts: ReadonlyMap<string, Account>): { title: string; detail: string; instrumentId?: string } {
+  let instrumentId: string | undefined;
+  const named = w.replace(UUID_RE, (id) => {
+    const inst = instruments.get(id);
+    if (inst) {
+      instrumentId ??= id;
+      return inst.name;
+    }
+    const a = accounts.get(id);
+    return a ? `${a.institution} · ${a.name}` : "";
+  }).replace(/\s+\[\s*\]/g, "").replace(/\s{2,}/g, " ").trim();
+  const inst = instrumentId ? instruments.get(instrumentId) : undefined;
+  if (/more of .* than held/i.test(w)) {
+    return {
+      title: `${inst?.name ?? "A holding"}: sold more than the ledger holds`,
+      detail: `${named}. Import the tradebook covering the purchase, or record the bonus, split or rights that gave the units.`,
+      ...(instrumentId ? { instrumentId } : {}),
+    };
+  }
+  if (/covers .* sold short earlier/i.test(w)) {
+    return { title: `${inst?.name ?? "A holding"}: a purchase covered an earlier oversell`, detail: `${named}. Its cost is booked as realised; if the sale really came first, the buy before it is still missing.`, ...(instrumentId ? { instrumentId } : {}) };
+  }
+  return { title: "Ledger anomaly", detail: named, ...(instrumentId ? { instrumentId } : {}) };
+}
+
 export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {}): Promise<HealthIssue[]> {
   const date = asOf ?? today();
   const [input, checkpoints, links] = await Promise.all([
@@ -326,6 +407,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
   ]);
   const staleDays = opts.staleDays ?? input.staleDays ?? 7;
+  // the last refresh of every instrument: only a refresh long after a price can say its feed ended
+  const lastFullRefresh = ((await repo.getSetting<{ lastFullRefreshAt?: string | null }>(db, "market"))?.lastFullRefreshAt ?? null)?.slice(0, 10) ?? null;
   const checkpointStaleDays = opts.checkpointStaleDays ?? DEFAULT_CHECKPOINT_STALE_DAYS;
   const largeInr = opts.largeTransferInr ?? DEFAULT_LARGE_TRANSFER_INR;
   const ctx = buildValuationContext(input);
@@ -376,12 +459,28 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     if (held) {
       const p = ctx.prices.latest(inst.id, date, staleDays);
       if (p === null) {
-        issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "error", title: `${inst.name} has no price at all`, detail: "It is held but cannot be valued.", route: "/market", instrumentId: inst.id });
+        // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
+        const cost = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => (x.costInr ? sum.plus(x.costInr) : sum), ZERO);
+        issues.push(cost.gt(0)
+          ? { id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: `${inst.name} has no price: valued at what it cost (${cost.toFixed(2)})`, detail: "No feed or accrual prices it, so net worth carries it at cost. Add a price source, terms (a bond or deposit), or a manual valuation to value it.", route: "/market", instrumentId: inst.id }
+          : { id: `no_price:${inst.id}`, kind: "no_price", severity: "error", title: `${inst.name} has no price at all`, detail: "It is held but cannot be valued.", route: "/market", instrumentId: inst.id });
       } else if (p.stale && inst.priceSource === "accrual") {
-        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: still held, but its accrual stopped on ${p.date}`, detail: "Past the maturity date it was booked with and no closure in the statement: renewed, or the terms are wrong? Edit the terms, or import the bank's deposit summary.", route: "/instruments", instrumentId: inst.id });
+        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: still held, but its accrual stopped on ${p.date}`, detail: "Past the maturity date it was booked with and no closure in the statement: renewed, or the terms are wrong? Edit its rate and maturity from the deposit advice (or tick 'renews automatically'), or import the bank's deposit summary where it issues one.", route: "/instruments", instrumentId: inst.id });
       } else if (p.stale) {
         const age = daysBetween(p.date, date);
-        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: last price is ${age} days old`, detail: `Latest price ${p.date} (${p.price.toFixed()} ${p.currency}).`, route: "/market", instrumentId: inst.id });
+        // a feed ended only when a refresh of everything ran long after the last price and still found nothing newer; an app left
+        // unrefreshed for months is merely stale
+        const refreshedAfter = lastFullRefresh !== null && daysBetween(p.date, lastFullRefresh) > FEED_ENDED_DAYS;
+        if (age > FEED_ENDED_DAYS && refreshedAfter && (inst.kind === "mf" || inst.kind === "equity" || inst.kind === "etf")) {
+          const settles = inst.kind === "mf" ? "A CAMS / KFintech consolidated statement shows what became of the units; until then the value shown is at that last NAV and may be gone." : "A CDSL / NSDL consolidated statement shows what became of the shares; until then the value shown is at that last price and may be gone.";
+          // what the fund house has paid into the bank since it stopped being priced: a wind-up pays out in tranches
+          const house = inst.kind === "mf" ? fundHouseWords(inst.name) : [];
+          const paid = house.length === 0 ? [] : input.transactions.filter((t) => input.accounts.find((a) => a.id === t.accountId)?.type === "bank" && (t.type === "DEPOSIT" || t.type === "MATURITY") && t.tradeDate >= addDaysIso(p.date, -730) && /REDEMPTION|REDEEM|LIQUIDAT|FUNDS? MANAGEMENT|MUTUAL/i.test(t.narration ?? "") && house.some((w) => new RegExp(`\\b${w}\\b`, "i").test(t.narration ?? "")));
+          const paidLine = paid.length === 0 ? "" : ` The bank shows ${paid.length} credit${paid.length === 1 ? "" : "s"} from the fund house since then (${paid.reduce((s, t) => s.plus(t.amount), ZERO).toFixed(2)}, ${paid[0]!.tradeDate} to ${paid[paid.length - 1]!.tradeDate}): the payouts.`;
+          issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: its price feed ended on ${p.date} (${age} days ago)`, detail: `${inst.kind === "mf" ? "A fund that was wound up or merged into another scheme" : "A share that was delisted, merged or renamed"} stops being priced, and its units may have been paid out or converted.${paidLine} ${settles}`, route: "/market", instrumentId: inst.id });
+        } else {
+          issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: last price is ${age} days old`, detail: `Latest price ${p.date} (${p.price.toFixed()} ${p.currency}).`, route: "/market", instrumentId: inst.id });
+        }
       }
     }
     if (!inst.manualValued && sourceIdsFor(inst).length === 0) {
@@ -408,17 +507,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     if (inr === null || inr.lt(largeInr)) continue;
     // Only a leg that names one of the user's other accounts looks like a transfer between them;
     // salary, vendor and family payments are large too, and are not the transfer page's business.
-    // Bank names inside the counterparty's details are theirs, not ours: a UPI handle ("cred.club@axisb"),
-    // an IFSC code ("HDFC0000001"), an IMPS bank code with a masked account ("/HDFC/XXXXXX0001").
-    // A UPI merchant payment (P2M) is never a transfer between own accounts. Tokens match whole words.
-    const text = (t.narration ?? "")
-      .toLowerCase()
-      .replace(/\S+@\S+/g, " ")
-      .replace(/\b[a-z]{4}0[a-z0-9]{6}\b/g, " ")
-      .replace(/\/[a-z]{2,6}\/x{4,}\d*/g, " ");
-    if (/\bupi\/p2m\b|\bp2m\b/.test(text)) continue;
-    const wordRe = (tok: string) => new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
-    const namesOwnAccount = input.accounts.some((o) => o.id !== t.accountId && institutionTokens(o.institution).some((tok) => wordRe(tok).test(text)));
+    // only a leg that names one of the user's other institutions looks like a transfer between own accounts
+    const namesOwnAccount = input.accounts.some((o) => o.id !== t.accountId && narrationNamesAccount(t.narration, o));
     if (!namesOwnAccount) continue;
     const a = accountById.get(t.accountId);
     issues.push({
@@ -430,6 +520,50 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       route: "/transfers",
       accountId: t.accountId,
       transactionId: t.id,
+    });
+  }
+
+  // A deposit whose ledger misses an RD instalment, or whose terms miss the maturity amount the bank printed
+  for (const c of await allDepositChecks(db, date)) {
+    issues.push({ id: `deposit_check:${c.instrumentId}:${c.kind}`, kind: "deposit_check", severity: "warn", title: `${c.name}: ${c.message}`, detail: `Expected ${c.expected.toFixed(2)}, the ledger or the terms give ${c.actual.toFixed(2)}.`, route: "/instruments", instrumentId: c.instrumentId });
+  }
+
+  // Transfers to or from an account of ours whose other side no statement can show: every one, whatever its size, so
+  // money that moved between our accounts never reads as money spent
+  const pendingMirrors = await suggestMirrors(db);
+  // a large leg the line below lists is not listed again as an unmatched transfer
+  const pendingLegs = new Set(pendingMirrors.map((m) => m.leg.id));
+  for (let i = issues.length - 1; i >= 0; i--) if (issues[i]!.kind === "unmatched_transfer" && issues[i]!.transactionId && pendingLegs.has(issues[i]!.transactionId!)) issues.splice(i, 1);
+  if (pendingMirrors.length > 0) {
+    // one total per currency: amounts in different currencies are not added
+    const byCurrency = new Map<string, Dec>();
+    for (const m of pendingMirrors) byCurrency.set(m.leg.currency, (byCurrency.get(m.leg.currency) ?? ZERO).plus(m.leg.amount));
+    const total = [...byCurrency].map(([c, v]) => (byCurrency.size === 1 && c === INR ? v.toFixed(2) : `${v.toFixed(2)} ${c}`)).join(" + ");
+    const byPair = new Map<string, number>();
+    for (const m of pendingMirrors) byPair.set(`${m.fromAccount.institution} → ${m.toAccount.institution} · ${m.toAccount.name}`, (byPair.get(`${m.fromAccount.institution} → ${m.toAccount.institution} · ${m.toAccount.name}`) ?? 0) + 1);
+    issues.push({
+      id: "missing_counterparts",
+      kind: "missing_counterparts",
+      severity: "warn",
+      title: `${pendingMirrors.length} transfer${pendingMirrors.length === 1 ? "" : "s"} between your accounts (${total}) ${pendingMirrors.length === 1 ? "has" : "have"} no other side yet`,
+      detail: `${[...byPair].map(([k, n]) => `${k}: ${n}`).join("; ")}. Until the other side exists they count as money leaving and the receiving account is short. Transfers → Create all adds them; importing the other account's statement replaces them.`,
+      route: "/transfers",
+    });
+  }
+
+  // Linked transfers today's rules would not confirm on their own: a refund, a merchant payment, money to somebody
+  // else's account at another bank, two different parties. Each is undone from the Transfers page, or kept there.
+  const doubtful = await doubtfulTransferLinks(db);
+  if (doubtful.length > 0) {
+    const total = doubtful.reduce((s, d) => s.plus(d.out.amount), ZERO);
+    const each = doubtful.map((d) => `${d.fromAccount.institution} → ${d.toAccount.institution} ${d.out.tradeDate} ${d.out.amount.toFixed(2)} ${d.out.currency}: ${d.reasons.join("; ")}${d.better ? ` (${d.better.account.institution} ${d.better.leg.tradeDate} fits better)` : ""}`);
+    issues.push({
+      id: "doubtful_transfers",
+      kind: "doubtful_transfers",
+      severity: "warn",
+      title: `${doubtful.length} linked transfer${doubtful.length === 1 ? "" : "s"} (${total.toFixed(2)}) may not be between your accounts`,
+      detail: `${each.join("; ")}. Until unlinked they count as money moved, not spent or earned. Transfers → "May not be between your accounts": Unlink each one that is not yours, Keep one that is.`,
+      route: "/transfers",
     });
   }
 
@@ -449,10 +583,47 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     issues.push({ id: `missing_fx:${ccy}`, kind: "missing_fx", severity: "error", title: `${m.count} ${ccy} transaction(s) have no INR rate`, detail: `No ${ccy}/INR rate on or before ${m.earliest}. Fetch or enter FX rates.`, route: "/market" });
   }
 
-  // Ledger anomalies the position engine noticed (oversells, buys without instrument, ...).
+  // Dividends / interest a broker reported whose bank credit never turned up.
+  const overdue = (await overdueReportedIncome(db, date)).filter((r) => r.date <= date);
+  const overdueByAccount = new Map<string, typeof overdue>();
+  for (const r of overdue) overdueByAccount.set(r.accountId, [...(overdueByAccount.get(r.accountId) ?? []), r]);
+  for (const [accountId, rows] of overdueByAccount) {
+    const a = accountById.get(accountId);
+    const label = a ? `${a.institution} · ${a.name}` : accountId;
+    const sample = rows.slice(0, 4).map((r) => `${r.symbol ?? r.isin ?? "?"} ${r.date} ${r.amount.toFixed(2)} ${r.currency}`).join("; ");
+    issues.push({
+      id: `unmatched_income:${accountId}`,
+      kind: "unmatched_income",
+      severity: "warn",
+      title: `${rows.length} dividend / interest payment${rows.length === 1 ? "" : "s"} reported by ${label} ${rows.length === 1 ? "has" : "have"} no matching bank credit`,
+      detail: `${sample}${rows.length > 4 ? "; …" : ""}. A bank credit within ${INCOME_WINDOW_DAYS} days of the ex-date is matched automatically after every import and on every open when it is the same amount, 90% of it after TDS (to the larger of ₹1 or 0.25%), the registrar's whole-rupee rounding of it, or several lines of one company paid together; UPI / IMPS / card credits never are. Import the bank statement that covers these dates.`,
+      route: "/transactions",
+      accountId,
+    });
+  }
+
+  // Holdings the app reconstructed from the broker's own reports: assumptions, listed so they are seen.
+  const reconstructed = new Map<string, number>();
+  for (const t of input.transactions) if ((t.raw as Record<string, unknown> | null)?.reconstructed) reconstructed.set(t.accountId, (reconstructed.get(t.accountId) ?? 0) + 1);
+  for (const [accountId, n] of reconstructed) {
+    const a = accountById.get(accountId);
+    issues.push({
+      id: `reconstructed_holdings:${accountId}`,
+      kind: "reconstructed_holdings",
+      severity: "info",
+      title: `${n} row${n === 1 ? "" : "s"} in ${a ? `${a.institution} · ${a.name}` : accountId} reconstructed from the broker's reports and the price feed's splits`,
+      detail: "Bonus issues, splits, demergers, unit dividends, bonds and SGBs the tradebook never listed, booked from the Tax P&L's sold lots and dividend / interest quantities at the cost the evidence implies, and the splits and bonuses the price feed reported applied to what was held the day before. Each row says so in its narration; edit one and the edit is kept when the reconstruction is rebuilt (after an import, a market refresh that finds a split, a hand edit to the ledger, or Rebuild here).",
+      route: "/transactions",
+      accountId,
+    });
+  }
+
+  // Ledger anomalies the position engine noticed (oversells, buys without instrument, ...), said in the user's terms.
   const LEDGER_CAP = 20;
+  const instrumentById = new Map(input.instruments.map((i) => [i.id, i]));
   book.warnings.slice(0, LEDGER_CAP).forEach((w, i) => {
-    issues.push({ id: `ledger_warning:${i}`, kind: "ledger_warning", severity: "warn", title: "Ledger anomaly", detail: w, route: "/transactions" });
+    const d = describeLedgerWarning(w, instrumentById, accountById);
+    issues.push({ id: `ledger_warning:${i}`, kind: "ledger_warning", severity: "warn", title: d.title, detail: d.detail, route: "/transactions", ...(d.instrumentId ? { instrumentId: d.instrumentId } : {}) });
   });
   if (book.warnings.length > LEDGER_CAP) {
     issues.push({ id: "ledger_warning:more", kind: "ledger_warning", severity: "info", title: `${book.warnings.length - LEDGER_CAP} more ledger anomalies`, route: "/transactions" });

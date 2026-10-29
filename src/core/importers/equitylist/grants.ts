@@ -124,6 +124,7 @@ function intCell(s: string): number | null {
 
 export const equitylistGrants: BespokeParser = {
   id: "equitylist_grants",
+  cashMovements: false,
   label: "EquityList ESOP grants",
   accountTypes: ["esop_plan"],
 

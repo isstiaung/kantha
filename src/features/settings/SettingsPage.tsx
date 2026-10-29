@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppSettings, useDbMutation, useImportBatches } from "@/app/queries";
 import * as repo from "@/core/repo";
+import { reconstructHoldings, RECONSTRUCTION_SOURCE } from "@/core/holdings/reconstruct";
 import { deleteImport } from "@/core/importers/commit";
 import { createBackup, restoreBackup } from "@/platform/backup";
 import { isTauri } from "@/platform/env";
@@ -16,7 +17,13 @@ export function SettingsPage() {
   const batches = useImportBatches();
   // Removing an import undoes everything commitImport wrote for that batch (links first, then checkpoints,
   // rows, batch; opening balances re-derived), so the file can be imported again after a parser fix.
-  const deleteBatch = useDbMutation(async (db, id: string) => deleteImport(db, id));
+  const deleteBatch = useDbMutation(async (db, id: string) => {
+    const batch = (await repo.listImportBatches(db)).find((b) => b.id === id);
+    const result = await deleteImport(db, id);
+    // the account's reconstructed holdings were dropped with the import; what the remaining evidence supports comes back
+    if (batch?.accountId && batch.source !== RECONSTRUCTION_SOURCE) await reconstructHoldings(db, batch.accountId);
+    return result;
+  });
   const [deleting, setDeleting] = useState<{ id: string; filename: string; rowCount: number } | null>(null);
   const { db } = useDb();
   const showDev = import.meta.env.DEV || !isTauri();

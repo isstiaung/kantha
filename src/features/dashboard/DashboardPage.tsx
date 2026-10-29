@@ -162,20 +162,21 @@ function Attention({
   accountName: Map<string, string>;
   instrumentName: (id: string) => string;
 }) {
-  const items: { label: string; detail: string; tone: "red" | "amber" }[] = [];
+  const items: { label: string; detail: string; tone: "red" | "amber"; badge: string }[] = [];
   for (const v of valued) {
     const name = v.position.instrumentId ? instrumentName(v.position.instrumentId) : `Cash ${v.position.currency}`;
     const where = accountName.get(v.position.accountId) ?? v.position.accountId;
-    if (v.unpriced) items.push({ label: name, detail: `${where} — no price, valuation or FX rate`, tone: "red" });
-    else if (v.stale) items.push({ label: name, detail: `${where} — last price ${fmtDate(v.priceDate)}`, tone: "amber" });
+    if (v.atCost) items.push({ label: name, detail: `${where} — no price yet; counted at cost`, tone: "amber", badge: "at cost" });
+    else if (v.unpriced) items.push({ label: name, detail: `${where} — no price, valuation or FX rate`, tone: "red", badge: "unpriced" });
+    else if (v.stale) items.push({ label: name, detail: `${where} — last price ${fmtDate(v.priceDate)}`, tone: "amber", badge: "stale" });
   }
-  for (const w of warnings) items.push({ label: "Ledger", detail: w, tone: "amber" });
+  for (const w of warnings) items.push({ label: "Ledger", detail: w, tone: "amber", badge: "ledger" });
   if (items.length === 0) return <div className="text-sm text-neutral-500">Everything is priced and the ledger has no warnings.</div>;
   return (
     <ul className="max-h-56 overflow-auto text-sm">
       {items.slice(0, 20).map((it, i) => (
         <li key={i} className="flex items-start gap-2 border-b border-neutral-100 py-1.5 last:border-0 dark:border-neutral-800/60">
-          <Badge tone={it.tone}>{it.tone === "red" ? "unpriced" : "stale"}</Badge>
+          <Badge tone={it.tone}>{it.badge}</Badge>
           <div className="min-w-0">
             <div className="truncate font-medium">{it.label}</div>
             <div className="truncate text-xs text-neutral-500">{it.detail}</div>

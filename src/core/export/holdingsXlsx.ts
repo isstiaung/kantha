@@ -35,7 +35,7 @@ export function holdingsSheetRows(s: Snapshot): Cell[][] {
       num(h.unrealisedInr),
       num(h.weightPct),
       h.valued.priceDate ?? "",
-      h.valued.stale ? "yes" : "",
+      h.valued.atCost ? "at cost" : h.valued.stale ? "yes" : "",
     ]);
   }
   rows.push([]);
@@ -54,7 +54,7 @@ export function assetClassSheetRows(s: Snapshot): Cell[][] {
   rows.push(["Net worth INR", num(total), 100]);
   rows.push(["Portfolio INR", num(s.point.portfolioInr), null]);
   rows.push(["Liabilities INR", num(s.point.liabilitiesInr), null]);
-  if (s.point.unpricedCount > 0) rows.push([`${s.point.unpricedCount} position(s) unpriced and excluded`]);
+  if (s.point.unpricedCount > 0) rows.push([`${s.point.unpricedCount} position(s) unpriced: carried at cost where a cost is known, else excluded`]);
   return rows;
 }
 

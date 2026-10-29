@@ -1,7 +1,7 @@
 // Read-side queries the refresh and the Market page need beyond what src/core/repo offers.
 // MAX/MIN over date strings and DISTINCT over currency codes are fine in SQL; money never is.
 
-import { and, asc, eq, gte, lte, max, min, sql } from "drizzle-orm";
+import { and, asc, eq, gte, lte, max, min, ne, sql } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { fxRates, instruments, prices, transactions, type FxRate, type Price } from "@/core/db/schema";
 import type { IsoDate } from "@/core/model/dates";
@@ -13,6 +13,12 @@ export async function latestPriceDate(db: Db, instrumentId: string): Promise<Iso
 }
 
 /** Latest date written by a feed (manual rows excluded): the refresh resume point, so a hand-entered later price cannot hide a feed gap. */
+/** Earliest stored feed (non-manual) price date, or null. */
+export async function earliestFeedPriceDate(db: Db, instrumentId: string): Promise<IsoDate | null> {
+  const rows = await db.select({ date: prices.date }).from(prices).where(and(eq(prices.instrumentId, instrumentId), ne(prices.source, MANUAL_SOURCE))).orderBy(asc(prices.date)).limit(1);
+  return rows[0]?.date ?? null;
+}
+
 export async function latestFeedPriceDate(db: Db, instrumentId: string): Promise<IsoDate | null> {
   const [row] = await db
     .select({ d: max(prices.date) })

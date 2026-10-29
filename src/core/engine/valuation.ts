@@ -28,8 +28,10 @@ export interface ValuedPosition {
   /** Currency `valueNative` is in: price/valuation currency, or the cash currency. */
   currency: string;
   stale: boolean;
-  /** No INR value could be produced (no price/valuation, or no FX). */
+  /** No price, valuation or FX rate was found for the date: the value shown is at cost (`atCost`) or null. */
   unpriced: boolean;
+  /** Valued at its open-lot cost because no price or valuation exists on or before the date yet. */
+  atCost: boolean;
   assetClass: AssetClass;
   subClass: string | null;
   geography: Geography;
@@ -335,6 +337,15 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
     else fromPrice() || fromValuation();
   }
 
+  // Before the first price or valuation, a holding is worth what was paid for it, not nothing: money paid into a
+  // fund a week before its first NAV has not vanished. Flagged unpriced so the health list still says so.
+  let atCost = false;
+  if (valueNative === null && pos.instrumentId !== null && pos.quantity.gt(0) && pos.costNative.gt(0)) {
+    valueNative = pos.costNative;
+    currency = pos.currency;
+    atCost = true;
+  }
+
   const valueInr = valueNative === null ? null : toBase(valueNative, currency, date, ctx, m);
   return {
     position: pos,
@@ -344,7 +355,8 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
     priceDate,
     currency,
     stale,
-    unpriced: valueInr === null,
+    unpriced: valueInr === null || atCost,
+    atCost,
     assetClass: cls.assetClass,
     subClass: cls.subClass,
     geography: cls.geography,
@@ -419,6 +431,7 @@ function valueAccountLevel(
     accountType,
     isPortfolio: PORTFOLIO_ACCOUNT_TYPES.has(accountType),
     accountLevel: true,
+    atCost: false,
   };
 }
 

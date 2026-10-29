@@ -7,6 +7,13 @@ import { KIND_LABELS } from "@/ui/labels";
 import { FixedIncomeForm, type FixedIncomeFormOutput } from "./FixedIncomeForm";
 import { useCreateFixedIncome, useFixedIncomeHoldings, useUpdateFixedIncome, type FixedIncomeHolding } from "./hooks";
 import { DepositsFound } from "./DepositsFound";
+import { conventionSummary, rateAssumed, renewalSummary } from "./labels";
+import { isAssumed } from "@/core/fixedincome";
+
+/** "(assumed)" after a value no bank figure gave: shown so it can be checked and edited. */
+function Assumed({ show }: { show: boolean }) {
+  return show ? <span className="text-amber-700 dark:text-amber-400"> (assumed)</span> : null;
+}
 
 const STATUS_TONE: Record<FixedIncomeHolding["status"], "green" | "amber" | "neutral" | "blue"> = { active: "green", matured: "amber", upcoming: "blue", closed: "neutral" };
 const STATUS_LABEL: Record<FixedIncomeHolding["status"], string> = { active: "Active", matured: "Matured", upcoming: "Starts later", closed: "Closed" };
@@ -142,14 +149,35 @@ export function FixedIncomePage() {
                 <Td right>{fmtMoney(h.terms?.principal ?? h.cost, h.instrument.currency, 0)}</Td>
                 <Td right>
                   {h.terms ? fmtPct(h.terms.rate.toNumber(), 2) : "—"}
+                  {h.terms && <Assumed show={rateAssumed(h.terms)} />}
                   {h.terms?.kind === "fd" && h.terms.payout !== "cumulative" && h.terms.payout !== "at_maturity" && <div className="text-[11px] text-neutral-500">{h.terms.payout.replace("_", "-")} payout</div>}
                   {h.terms?.kind === "bond" && h.terms.couponRate && <div className="text-[11px] text-neutral-500">{fmtPct(h.terms.couponRate.toNumber(), 2)} coupon</div>}
+                  {h.terms && h.terms.kind !== "bond" && (
+                    <div className="text-[11px] text-neutral-500" title={conventionSummary(h.terms).basis}>
+                      {conventionSummary(h.terms).text}
+                      <Assumed show={conventionSummary(h.terms).assumed} />
+                    </div>
+                  )}
                 </Td>
                 <Td className="num whitespace-nowrap">{fmtDate(h.terms?.startDate)}</Td>
-                <Td className="num whitespace-nowrap">{fmtDate(h.terms?.maturityDate)}</Td>
+                <Td className="num whitespace-nowrap">
+                  {fmtDate(h.terms?.maturityDate)}
+                  {h.terms && <Assumed show={isAssumed(h.terms, "maturityDate")} />}
+                  {h.terms && renewalSummary(h.terms) && (
+                    <div className="text-[11px] text-neutral-500">
+                      {renewalSummary(h.terms)!.text}
+                      <Assumed show={renewalSummary(h.terms)!.assumed} />
+                    </div>
+                  )}
+                </Td>
                 <Td right>
                   {h.valueToday ? fmtMoney(h.valueToday, h.instrument.currency) : <Badge tone="amber">terms incomplete</Badge>}
                   {h.atMaturity && h.status === "active" && <div className="text-[11px] text-neutral-500">{fmtMoney(h.atMaturity, h.instrument.currency, 0)} at maturity</div>}
+                  {h.checks.map((c) => (
+                    <div key={c.kind} className="max-w-xs text-left text-[11px] text-amber-700 dark:text-amber-400">
+                      {c.message}
+                    </div>
+                  ))}
                 </Td>
                 <Td>
                   <NextEventCell h={h} />

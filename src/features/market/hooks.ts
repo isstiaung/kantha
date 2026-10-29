@@ -12,6 +12,7 @@ import {
   type RefreshOptions,
   type RefreshReport,
 } from "@/core/market";
+import { reconstructAfterSplits } from "@/core/holdings/reconstruct";
 import { httpGet } from "@/platform/http";
 
 export const marketKeys = {
@@ -52,7 +53,12 @@ export function useRefreshMarket() {
       const opts: RefreshOptions = { onProgress: setProgress };
       if (args.instrumentIds) opts.instrumentIds = args.instrumentIds;
       if (args.force) opts.force = true;
-      return refreshMarketData(db, httpGet, opts);
+      return refreshMarketData(db, httpGet, opts).then(async (report) => {
+        // a split the feed just reported (or withdrew) changes what every account holding the share holds
+        const withdrawn = report.instruments.filter((r) => (r.splitsRemoved ?? 0) > 0).map((r) => r.instrumentId);
+        if (withdrawn.length > 0 || report.instruments.some((r) => (r.splitsStored ?? 0) > 0)) await reconstructAfterSplits(db, undefined, withdrawn);
+        return report;
+      });
     },
     onSuccess: (r) => setReport(r),
     onSettled: () => {

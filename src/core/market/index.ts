@@ -22,8 +22,9 @@ export {
 } from "./refresh";
 export { addManualPrice, removeManualPrice, type ManualPriceInput } from "./manual";
 export { latestPrices, latestFxRates, latestPriceDate, latestFxDate, manualPriceDates, earliestTransactionDate, currenciesInUse, fxRatesBetween } from "./store";
-export { yahooSource, yahooSymbolFor, yahooChartUrl, parseYahooChart, fetchYahooDaily, YAHOO_SOURCE_ID } from "./sources/yahoo";
-export { mfapiSource, mfapiUrl, parseMfapi, MFAPI_SOURCE_ID } from "./sources/mfapi";
+export { yahooSource, yahooSearchUrl, yahooSymbolForIsin, yahooSymbolFor, yahooChartUrl, parseYahooChart, fetchYahooDaily, YAHOO_SOURCE_ID } from "./sources/yahoo";
+export { mfapiSource, mfapiUrl, mfapiLatestUrl, parseMfapi, MFAPI_SOURCE_ID } from "./sources/mfapi";
 export { createAmfiSource, amfiHistoryUrl, parseAmfiNavHistory, AMFI_SOURCE_ID, AMFI_MAX_RANGE_DAYS } from "./sources/amfi";
+export { parseNavAll, resolveAmfiCodes, fundsWithoutCode, AMFI_NAVALL_URL, type AmfiScheme, type AmfiCodeResolution } from "./sources/amfiCodes";
 export { frankfurterSource, frankfurterUrl, parseFrankfurter, FRANKFURTER_CURRENCIES, FRANKFURTER_SOURCE_ID, FRANKFURTER_MAX_RANGE_DAYS } from "./sources/frankfurter";
 export { createGoldSource, derivedGoldInrPerGram, goldPurityFor, GOLD_PURITY, GOLD_SOURCE_ID, GCF_SYMBOL, TROY_OUNCE_GRAMS, type GoldSourceDeps } from "./sources/gold";

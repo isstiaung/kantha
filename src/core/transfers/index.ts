@@ -6,23 +6,21 @@ import type { Db } from "@/core/db/drizzle";
 import { transactions, transferLinks, type Account, type Transaction, type TransferLink } from "@/core/db/schema";
 import { FxIndex } from "@/core/engine/market";
 import { addDays, nowIso, type IsoDate } from "@/core/model/dates";
+import { ZERO, type Dec } from "@/core/model/decimal";
+import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
-import {
-  AUTO_CONFIRM_SCORE,
-  DEFAULT_FX_TOLERANCE_PCT,
-  DEFAULT_MAX_DAYS,
-  isInflowLeg,
-  isOutflowLeg,
-  penaliseAmbiguity,
-  pickDisjoint,
-  scorePair,
-  type TransferSuggestion,
-} from "./match";
+import { isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
+import { buildPositionBook } from "@/core/engine/positions";
+import { ledgerBalance } from "@/core/reconcile/balance";
+import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, isInflowLeg, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
 
 export * from "./match";
+export * from "./coverage";
 
 /** Settings key holding user-rejected pairs as `[fromTxnId, toTxnId][]`. */
 export const REJECTED_SETTINGS_KEY = "transfers.rejected";
+/** Settings key holding linked pairs the user looked at and kept as `[fromTxnId, toTxnId][]`: never listed as doubtful again. */
+export const KEPT_SETTINGS_KEY = "transfers.kept";
 
 export interface SuggestOptions {
   /** Maximum calendar-day gap between the legs, either direction. Default 3. */
@@ -137,6 +135,205 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
   return penaliseAmbiguity(suggestions);
 }
 
+export interface MirrorSuggestion {
+  /** The leg we have (a bank row naming the other account's institution). */
+  leg: Transaction;
+  fromAccount: Account;
+  /** The account the money went to or came from, which has no row for it. */
+  toAccount: Account;
+}
+
+/**
+ * One-sided transfers: a cash leg that names exactly one of the user's other institutions
+ * and has no counterpart anywhere (not linked, not suggested) is the money's only trace, usually
+ * because the other side's statement is not imported (a broker ledger that would take fifty
+ * downloads). The counterpart can be created from it.
+ */
+/** Days either side of a leg's date within which the other account's statement, if imported, would show its side. */
+export const MIRROR_COVERAGE_DAYS = 10;
+/** A same-amount, opposite-direction row in the other account this far away is that side, however the matcher scored it. */
+export const MIRROR_COUNTERPART_DAYS = 14;
+
+function dayNumber(iso: IsoDate): number {
+  return Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
+}
+
+export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
+  const [accounts, txns, checkpoints, links, paired] = await Promise.all([
+    repo.listAccounts(db),
+    repo.allTransactions(db),
+    repo.allCheckpoints(db),
+    db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
+    suggestTransfers(db, opts),
+  ]);
+  const taken = new Set<string>();
+  for (const l of links) {
+    taken.add(l.outTxnId);
+    taken.add(l.inTxnId);
+  }
+  for (const s of paired) {
+    taken.add(s.from.id);
+    taken.add(s.to.id);
+  }
+  // what each account's imported statements cover: their whole periods, joined where they chain exactly
+  const coverage = await loadStatementCoverage(db, txns);
+  // rows and checkpoints entered by hand (no batch) still show the account on their own day
+  const handDays = new Map<string, Set<IsoDate>>();
+  for (const t of txns) if (t.importBatchId === null && !writtenByApp(t)) handDays.set(t.accountId, (handDays.get(t.accountId) ?? new Set()).add(t.tradeDate));
+  for (const c of checkpoints) if (c.kind === "balance" && c.importBatchId === null) handDays.set(c.accountId, (handDays.get(c.accountId) ?? new Set()).add(c.date));
+  const covered = (accountId: string, date: IsoDate) => isCovered(coverage, accountId, date) || [...(handDays.get(accountId) ?? [])].some((x) => Math.abs(dayNumber(x) - dayNumber(date)) <= MIRROR_COVERAGE_DAYS);
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const out: MirrorSuggestion[] = [];
+  for (const t of txns) {
+    if (taken.has(t.id) || t.flowClass !== null || !(isOutflowLeg(t) || isInflowLeg(t))) continue;
+    if (opts.since !== undefined && t.tradeDate < opts.since) continue;
+    const from = accountById.get(t.accountId);
+    if (!from || from.status === "closed") continue;
+    const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
+    if (named.length !== 1) continue; // two of our institutions in one narration: not ours to guess
+    const to = named[0]!;
+    // the money's other side can only be created where no statement shows it: a different currency
+    // would be a figure the account never held, and an account whose statement covers that date already
+    // shows its own side (or genuinely does not: then it is an unmatched transfer to look at, not a gap)
+    if (to.currency !== t.currency) continue;
+    if (covered(to.id, t.tradeDate)) continue;
+    const outgoing = isOutflowLeg(t);
+    const d = dayNumber(t.tradeDate);
+    const counterpart = txns.some((o) => o.accountId === to.id && !taken.has(o.id) && (outgoing ? isInflowLeg(o) : isOutflowLeg(o)) && o.amount.eq(t.amount) && o.currency === t.currency && Math.abs(dayNumber(o.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS);
+    if (counterpart) continue;
+    out.push({ leg: t, fromAccount: from, toAccount: to });
+  }
+  return out;
+}
+
+/**
+ * Statement coverage with the balance join: the ledger without created counterparts must reach an account's printed
+ * closing balances on both sides of a gap for the statements to cover it.
+ */
+export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[]): Promise<Map<string, CoveredSpan[]>> {
+  const [batches, checkpoints, accounts] = await Promise.all([repo.listImportBatches(db), repo.allCheckpoints(db), repo.listAccounts(db)]);
+  const all = txns ?? (await repo.allTransactions(db));
+  const own = new Map<string, Transaction[]>();
+  for (const t of all) if (!(t.raw as Record<string, unknown> | null)?.mirrorOf) own.set(t.accountId, [...(own.get(t.accountId) ?? []), t]);
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const printed = new Map<string, Dec>();
+  for (const c of checkpoints) if (c.kind === "balance" && c.value !== null) printed.set(`${c.accountId}|${c.date}`, c.value);
+  const memo = new Map<string, boolean>();
+  const reconciledAt = (accountId: string, date: IsoDate): boolean => {
+    const key = `${accountId}|${date}`;
+    const cached = memo.get(key);
+    if (cached !== undefined) return cached;
+    const account = accountById.get(accountId);
+    const value = printed.get(key);
+    const ok = !!account && value !== undefined && ledgerBalance(buildPositionBook(own.get(accountId) ?? [], date), account, account.currency).minus(value).abs().lt("0.01");
+    memo.set(key, ok);
+    return ok;
+  };
+  return statementCoverage(batches, all, checkpoints, reconciledAt);
+}
+
+/**
+ * A created counterpart that an account's own statement then fails to show is not a movement of that account's money
+ * (a third party paying from their Canara account reads "…/CANARA BANK/"): once a statement of the account covers the date
+ * (its whole period) and no row replaced the mirror, the mirror and its link go, and the other side is an unmatched leg
+ * again. Run after `replaceMirrorsWithRows` when a cash statement is imported, and on every open for the whole book (a
+ * mirror created after the statement that disproves it). Returns how many were dropped.
+ */
+export async function dropMirrorsDisprovedByStatements(db: Db, accountId?: string): Promise<number> {
+  const all = await repo.allTransactions(db);
+  const coverage = await loadStatementCoverage(db, all);
+  const txns = accountId ? all.filter((t) => t.accountId === accountId) : all;
+  let dropped = 0;
+  for (const m of txns) {
+    if (!(m.raw as Record<string, unknown> | null)?.mirrorOf || !isCovered(coverage, m.accountId, m.tradeDate)) continue;
+    const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, m.id), eq(transferLinks.inTxnId, m.id)));
+    if (link) await unlinkTransfer(db, link.id);
+    await repo.deleteTransaction(db, m.id);
+    dropped++;
+  }
+  return dropped;
+}
+
+/** @deprecated kept for callers that pass the new rows; coverage now comes from the account's statements. */
+export async function dropMirrorsDisprovedByRows(db: Db, accountId: string, _rows?: readonly Transaction[]): Promise<number> {
+  return dropMirrorsDisprovedByStatements(db, accountId);
+}
+
+/**
+ * When an account's own statement finally arrives, its rows replace the counterparts that were
+ * created for it: a mirror row with the same amount and direction within the match window
+ * hands its transfer link to the real row and is deleted. Returns how many were replaced.
+ */
+export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: readonly Transaction[], maxDays: number = MIRROR_COUNTERPART_DAYS): Promise<number> {
+  const mirrors = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => !!(t.raw as Record<string, unknown> | null)?.mirrorOf);
+  if (mirrors.length === 0) return 0;
+  let replaced = 0;
+  const used = new Set<string>();
+  // a card's own spend row is money out of the card, like a withdrawal is out of a bank
+  const isDebitLeg = (t: Transaction) => isOutflowLeg(t) || t.type === "CARD_SPEND";
+  for (const real of rows) {
+    if ((real.raw as Record<string, unknown> | null)?.mirrorOf) continue;
+    if (!(isInflowLeg(real) || isDebitLeg(real))) continue;
+    const d = dayNumber(real.tradeDate);
+    // same direction (a card's own row is CARD_PAYMENT where the mirror said DEPOSIT), same money, within the
+    // window a mirror would have been refused for; the nearest-dated mirror when several qualify
+    const inflow = isInflowLeg(real);
+    const mirror = mirrors
+      .filter((m) => !used.has(m.id) && isInflowLeg(m) === inflow && isDebitLeg(m) === !inflow && m.currency === real.currency && m.amount.eq(real.amount) && Math.abs(dayNumber(m.tradeDate) - d) <= maxDays)
+      .sort((a, b) => Math.abs(dayNumber(a.tradeDate) - d) - Math.abs(dayNumber(b.tradeDate) - d))[0];
+    if (!mirror) continue;
+    const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, mirror.id), eq(transferLinks.inTxnId, mirror.id)));
+    if (link) {
+      const other = link.outTxnId === mirror.id ? link.inTxnId : link.outTxnId;
+      await unlinkTransfer(db, link.id);
+      await confirmTransfer(db, link.outTxnId === mirror.id ? { fromTxnId: real.id, toTxnId: other } : { fromTxnId: other, toTxnId: real.id });
+    }
+    await repo.deleteTransaction(db, mirror.id);
+    used.add(mirror.id);
+    replaced++;
+  }
+  return replaced;
+}
+
+/** Write the counterpart leg in `toAccountId` and link the pair; the new row says what it mirrors. */
+export async function mirrorTransfer(db: Db, legId: string, toAccountId: string): Promise<TransferLink> {
+  const leg = await repo.getTransaction(db, legId);
+  if (!leg) throw new Error("Transaction not found");
+  const to = (await repo.listAccounts(db)).find((a) => a.id === toAccountId);
+  if (!to) throw new Error("Account not found");
+  if (to.currency !== leg.currency) throw new Error(`${to.institution} · ${to.name} is kept in ${to.currency}; a ${leg.currency} row cannot be its side of the transfer`);
+  const outgoing = isOutflowLeg(leg);
+  // a card's inflow is a payment and its outflow a spend; a bank's or broker's are deposits and withdrawals
+  const liability = LIABILITY_ACCOUNT_TYPES.has(to.type);
+  const counterpart = await repo.createTransaction(db, {
+    accountId: to.id,
+    instrumentId: null,
+    type: outgoing ? (liability ? "CARD_PAYMENT" : "DEPOSIT") : liability ? "CARD_SPEND" : "WITHDRAWAL",
+    tradeDate: leg.tradeDate,
+    quantity: null,
+    price: null,
+    amount: leg.amount,
+    fees: ZERO,
+    taxes: ZERO,
+    currency: leg.currency,
+    narration: `Other side of: ${leg.narration ?? leg.type}`,
+    notes: "Created from the other account's statement; the counterpart statement was not imported.",
+    raw: { mirrorOf: leg.id },
+  });
+  return confirmTransfer(db, outgoing ? { fromTxnId: leg.id, toTxnId: counterpart.id } : { fromTxnId: counterpart.id, toTxnId: leg.id });
+}
+
+/**
+ * "Create all" on the Transfers page: the other side of every one-sided transfer. It confirms no suggestion: a leg that
+ * has a candidate partner anywhere, at any score, is not a mirror candidate, so pairs below the auto-confirm score stay in
+ * the review queue.
+ */
+export async function mirrorAll(db: Db, opts: SuggestOptions = {}): Promise<number> {
+  const ms = await suggestMirrors(db, opts);
+  for (const m of ms) await mirrorTransfer(db, m.leg.id, m.toAccount.id);
+  return ms.length;
+}
+
 export interface ConfirmTransferInput {
   fromTxnId: string;
   toTxnId: string;
@@ -144,6 +341,8 @@ export interface ConfirmTransferInput {
   note?: string;
   /** Defaults to "manual". Auto-confirm passes "high". */
   confidence?: "high" | "medium" | "low" | "manual";
+  /** The user looked at this pair and linked it (one-by-one Confirm, Link manually): it is never listed as doubtful. */
+  reviewed?: boolean;
 }
 
 /** Write a transfer_links row and mark both legs `flowClass = "internal"` so they drop out of income/outflow. */
@@ -179,8 +378,91 @@ export async function confirmTransfer(db: Db, input: ConfirmTransferInput): Prom
   await db.update(transactions).set({ flowClass: "internal" }).where(inArray(transactions.id, [from.id, to.id]));
   // A confirmed link supersedes any earlier rejection of the same pair.
   await unrejectSuggestion(db, from.id, to.id);
+  if (input.reviewed) await rememberKept(db, from.id, to.id);
   return (await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, id) }))!;
 }
+
+export async function listKeptPairs(db: Db): Promise<RejectedPair[]> {
+  const raw = await repo.getSetting<unknown>(db, KEPT_SETTINGS_KEY);
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((p): p is RejectedPair => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && typeof p[1] === "string");
+}
+
+async function rememberKept(db: Db, fromTxnId: string, toTxnId: string): Promise<void> {
+  const current = await listKeptPairs(db);
+  if (current.some(([f, t]) => f === fromTxnId && t === toTxnId)) return;
+  await repo.setSetting(db, KEPT_SETTINGS_KEY, [...current, [fromTxnId, toTxnId]]);
+}
+
+/** The user has looked at a doubtful link and says it is a transfer between their accounts: it stays and is not listed again. */
+export async function keepTransferLink(db: Db, linkId: string): Promise<void> {
+  const link = await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, linkId) });
+  if (link) await rememberKept(db, link.outTxnId, link.inTxnId);
+}
+
+export interface DoubtfulLink {
+  link: TransferLink;
+  out: Transaction;
+  in: Transaction;
+  fromAccount: Account;
+  toAccount: Account;
+  /** Today's score of the pair (0 when a rule says it is not a transfer). */
+  score: number;
+  reasons: string[];
+  /** An unlinked leg that fits one side of the link better, when there is one. */
+  better: { leg: Transaction; account: Account; score: number } | null;
+}
+
+/**
+ * Linked transfers between two statement rows that today's rules would not confirm on their own (score below
+ * AUTO_CONFIRM_SCORE): a refund, a merchant payment, a payment to somebody else's account at another bank, two different
+ * parties — or simply nothing in the narrations that ties them. Created counterparts, rows written by the app or by
+ * hand, and pairs the user linked or kept after looking at them are not second-guessed. Each comes with an unlinked leg that
+ * fits better, if any (an IMPS to one bank linked to a credit in another while the credit in the first sat unlinked).
+ */
+export async function doubtfulTransferLinks(db: Db): Promise<DoubtfulLink[]> {
+  const [accounts, txns, fxRates, links, kept] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), repo.allFxRates(db), db.select().from(transferLinks), listKeptPairs(db)]);
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const txnById = new Map(txns.map((t) => [t.id, t]));
+  const fx = new FxIndex(fxRates);
+  const keptKeys = new Set(kept.map(([f, t]) => pairKey(f, t)));
+  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const fromStatement = (t: Transaction) => t.importBatchId !== null && !(t.raw as Record<string, unknown> | null)?.mirrorOf && !(t.raw as Record<string, unknown> | null)?.redeems;
+  const free = txns.filter((t) => !linked.has(t.id) && t.flowClass !== "internal" && accountById.has(t.accountId));
+  const byDate = (legs: Transaction[]) => {
+    const m = new Map<IsoDate, Transaction[]>();
+    for (const t of legs) m.set(t.tradeDate, [...(m.get(t.tradeDate) ?? []), t]);
+    return m;
+  };
+  const freeIns = byDate(free.filter(isInflowLeg));
+  const freeOuts = byDate(free.filter(isOutflowLeg));
+  const opts = { maxDays: DEFAULT_MAX_DAYS, fxTolerancePct: DEFAULT_FX_TOLERANCE_PCT };
+  const near = (index: Map<IsoDate, Transaction[]>, date: IsoDate) => {
+    const legs: Transaction[] = [];
+    for (let d = -opts.maxDays; d <= opts.maxDays; d++) legs.push(...(index.get(d === 0 ? date : addDays(date, d)) ?? []));
+    return legs;
+  };
+  const out: DoubtfulLink[] = [];
+  for (const link of links) {
+    const o = txnById.get(link.outTxnId);
+    const i = txnById.get(link.inTxnId);
+    if (!o || !i || !fromStatement(o) || !fromStatement(i) || keptKeys.has(pairKey(o.id, i.id))) continue;
+    const fromAccount = accountById.get(o.accountId);
+    const toAccount = accountById.get(i.accountId);
+    if (!fromAccount || !toAccount) continue;
+    const a = assessLink(o, i, fromAccount, toAccount, fx, opts);
+    if (a.score >= AUTO_CONFIRM_SCORE) continue;
+    let better: DoubtfulLink["better"] = null;
+    const consider = (leg: Transaction, account: Account, score: number | undefined) => {
+      if (score !== undefined && score > a.score + CLEAR_WIN_MARGIN && (!better || score > better.score)) better = { leg, account, score };
+    };
+    for (const c of near(freeIns, o.tradeDate)) if (c.accountId !== o.accountId) consider(c, accountById.get(c.accountId)!, scorePair(o, c, fromAccount, accountById.get(c.accountId)!, fx, opts)?.score);
+    for (const c of near(freeOuts, i.tradeDate)) if (c.accountId !== i.accountId) consider(c, accountById.get(c.accountId)!, scorePair(c, i, accountById.get(c.accountId)!, toAccount, fx, opts)?.score);
+    out.push({ link, out: o, in: i, fromAccount, toAccount, score: a.score, reasons: a.reasons, better });
+  }
+  return out.sort((x, y) => y.out.amount.cmp(x.out.amount) || y.out.tradeDate.localeCompare(x.out.tradeDate));
+}
+
 
 /**
  * Remove a link. Both legs lose `flowClass = "internal"` (set to null, since the pre-link class is
@@ -207,9 +489,13 @@ export interface AutoConfirmResult {
   skippedAmbiguous: number;
 }
 
-/** Link every high-confidence pair, best first, never reusing a leg. */
+/**
+ * Link every high-confidence pair, best first, never reusing a leg. This is the only bulk confirmation ("Confirm all" on the
+ * Transfers page): it never takes a pair below AUTO_CONFIRM_SCORE, whatever `minScore` asks for; the rest stay for one-by-one
+ * review (a one-by-one Confirm is `confirmTransfer` with `reviewed`).
+ */
 export async function autoConfirm(db: Db, opts: AutoConfirmOptions = {}): Promise<AutoConfirmResult> {
-  const minScore = opts.minScore ?? AUTO_CONFIRM_SCORE;
+  const minScore = Math.max(opts.minScore ?? AUTO_CONFIRM_SCORE, AUTO_CONFIRM_SCORE);
   const suggestions = await suggestTransfers(db, opts);
   const picked = pickDisjoint(suggestions, minScore);
   const aboveBar = suggestions.filter((s) => s.score >= minScore).length;

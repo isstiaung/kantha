@@ -5,6 +5,10 @@ import { goalLinks, goals, type Goal, type GoalLink } from "@/core/db/schema";
 // schema.ts exports no insert types for goals; derive them here.
 type NewGoal = typeof goals.$inferInsert;
 type NewGoalLink = typeof goalLinks.$inferInsert;
+
+export async function deleteGoalLinksByAccount(db: Db, accountId: string): Promise<void> {
+  await db.delete(goalLinks).where(eq(goalLinks.accountId, accountId));
+}
 import { nowIso } from "@/core/model/dates";
 import { newId } from "./ids";
 

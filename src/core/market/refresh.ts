@@ -6,13 +6,16 @@ import type { Db } from "@/core/db/drizzle";
 import type { FxRate, Instrument, Price } from "@/core/db/schema";
 import { FxIndex } from "@/core/engine/market";
 import { addDays, nowIso, type IsoDate, type IsoTimestamp } from "@/core/model/dates";
+import { D, type Dec } from "@/core/model/decimal";
+import { parseSplitRatio } from "@/core/model/splits";
 import * as repo from "@/core/repo";
 import { realSleep, withRetry, type HttpGet, type RetryOptions, type Sleep } from "./http";
 import { createDefaultSources, resolveSources } from "./resolve";
+import { fundsWithoutCode, resolveAmfiCodes } from "./sources/amfiCodes";
 import { frankfurterSource } from "./sources/frankfurter";
-import { currenciesInUse, earliestTransactionDate, latestFxDate, latestFeedPriceDate, manualPriceDates } from "./store";
+import { currenciesInUse, earliestTransactionDate, latestFxDate, latestFeedPriceDate, manualPriceDates, earliestFeedPriceDate } from "./store";
 import type { CorporateAction, FetchResult, FxSource, PriceSource } from "./types";
-import { errorMessage } from "./util";
+import { errorMessage, glitchDates } from "./util";
 
 /** Where backfill starts when an instrument has no transactions yet. */
 export const DEFAULT_BACKFILL_START: IsoDate = "2014-01-01";
@@ -37,6 +40,10 @@ export interface InstrumentRefreshResult {
   error?: string;
   skipped?: SkipReason;
   corporateActions?: CorporateAction[];
+  /** Splits the feed reported that were not stored before. */
+  splitsStored?: number;
+  /** Stored splits the feed no longer lists in the window it served (a corrected date), removed. */
+  splitsRemoved?: number;
 }
 
 export interface FxRefreshResult {
@@ -58,6 +65,8 @@ export interface RefreshReport {
   fx: FxRefreshResult[];
   /** Human-readable "<what>: <error>" lines, for the UI. */
   errors: string[];
+  /** What the refresh settled on its own (scheme codes found from ISINs), for the UI. */
+  notes: string[];
 }
 
 export interface RefreshOptions {
@@ -84,6 +93,10 @@ export interface RefreshOptions {
 export const MARKET_SETTINGS_KEY = "market";
 
 export interface MarketSettings {
+  /** Per instrument, "<start date>|<source>" its history was last fetched in full from. */
+  backfilled?: Record<string, string>;
+  /** Per instrument, the date from which a split-reporting source has served its events without a gap. */
+  eventsFrom?: Record<string, IsoDate>;
   lastRefreshAt: IsoTimestamp | null;
   lastFullRefreshAt: IsoTimestamp | null;
   lastErrors: string[];
@@ -110,7 +123,8 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   const pace = async (): Promise<void> => {
     if (calls++ > 0 && delayMs > 0) await sleep(delayMs);
   };
-  const ctx: RunContext = { db, http, asOf, force, pace, progress };
+  const notes: string[] = [];
+  const ctx: RunContext = { db, http, asOf, force, pace, progress, note: (m) => notes.push(m) };
 
   const wantFx = opts.fx ?? opts.instrumentIds === undefined;
   const fx = wantFx ? await refreshFx(ctx, opts.fxSource ?? frankfurterSource) : [];
@@ -120,23 +134,47 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   const sources = opts.sources ?? createDefaultSources({ usdInr: (date) => fxIndex.rate("USD", BASE_CURRENCY, date) });
 
   const ids = opts.instrumentIds ? new Set(opts.instrumentIds) : null;
+  const codeErrors: string[] = [];
+  // A fund that arrived with only an ISIN gets its AMFI scheme code first, so mfapi can price it.
+  {
+    const listed = await repo.listInstruments(db);
+    const pending = ids ? listed.filter((i) => ids.has(i.id)) : listed;
+    if (fundsWithoutCode(pending).length > 0) {
+      try {
+        await pace();
+        const r = await resolveAmfiCodes(db, http, pending);
+        if (r.resolved.length > 0) notes.push(`Found the AMFI scheme code of ${r.resolved.length} fund${r.resolved.length === 1 ? "" : "s"} from its ISIN: ${r.resolved.map((x) => `${x.instrument.name} → ${x.schemeCode}`).join("; ")}`);
+        if (r.unlisted.length > 0) notes.push(`${r.unlisted.length} fund${r.unlisted.length === 1 ? "" : "s"} not in AMFI's NAV list (closed or merged?): ${r.unlisted.map((x) => x.name).join("; ")}`);
+      } catch (e) {
+        codeErrors.push(`AMFI scheme codes: ${errorMessage(e)}`);
+      }
+    }
+  }
   const all = await repo.listInstruments(db);
   const wanted = ids ? all.filter((i) => ids.has(i.id)) : all;
+  const settings = await getMarketSettings(db);
+  const memo: RefreshMemo = { backfilled: { ...(settings.backfilled ?? {}) }, eventsFrom: { ...(settings.eventsFrom ?? {}) } };
   const instruments: InstrumentRefreshResult[] = [];
-  for (const instr of wanted) instruments.push(await refreshInstrument(ctx, instr, sources));
+  for (const instr of wanted) instruments.push(await refreshInstrument(ctx, instr, sources, memo));
 
   const finishedAt = now();
+  // a failed code lookup only matters when a fund that needed it went unpriced; otherwise the history portal served
+  const uncodedFailed = instruments.some((r) => r.error && fundsWithoutCode(all.filter((i) => i.id === r.instrumentId)).length > 0);
+  if (codeErrors.length > 0 && !uncodedFailed) notes.push(...codeErrors.map((e) => `${e} (the funds were priced through the AMFI history portal instead)`));
   const errors = [
+    ...(uncodedFailed ? codeErrors : []),
     ...fx.filter((r) => r.error).map((r) => `FX ${r.base}/${r.quote}: ${r.error}`),
     ...instruments.filter((r) => r.error).map((r) => `${r.name}: ${r.error}`),
   ];
-  const report: RefreshReport = { asOf, startedAt, finishedAt, instruments, fx, errors };
+  const report: RefreshReport = { asOf, startedAt, finishedAt, instruments, fx, errors, notes };
 
   const prev = await getMarketSettings(db);
   const next: MarketSettings = {
     lastRefreshAt: finishedAt,
     lastFullRefreshAt: ids === null ? finishedAt : prev.lastFullRefreshAt,
     lastErrors: errors,
+    backfilled: memo.backfilled,
+    eventsFrom: memo.eventsFrom,
   };
   await repo.setSetting(db, MARKET_SETTINGS_KEY, next);
   return report;
@@ -149,42 +187,67 @@ interface RunContext {
   force: boolean;
   pace: () => Promise<void>;
   progress: (msg: string) => void;
+  /** A line for the report's notes. */
+  note: (msg: string) => void;
+}
+
+interface RefreshMemo {
+  backfilled: Record<string, string>;
+  eventsFrom: Record<string, IsoDate>;
 }
 
 /**
  * Where to start fetching: the latest stored date (re-fetched on purpose, because a close captured
  * during market hours is only provisional), else a week before the first transaction, else 2014.
+ * When the ledger now reaches back before the stored series (an earlier tradebook arrived, a fund
+ * got its scheme code after a few portal weeks), the whole history is fetched from that earlier
+ * start once; `backfilled` remembers the start each instrument was last fetched from, so a
+ * feed that simply has no older data is not asked again every day. A source that reports splits is
+ * asked from the start once more when its events have not been served from there: a split
+ * sits in the feed's events for the window fetched, and a window of recent days would never show
+ * one from last year.
  */
-async function instrumentStart(db: Db, instrumentId: string, force: boolean): Promise<IsoDate> {
-  if (!force) {
-    const latest = await latestFeedPriceDate(db, instrumentId);
-    if (latest) return latest;
-  }
+async function instrumentStart(db: Db, instrumentId: string, source: PriceSource, force: boolean, memo: RefreshMemo): Promise<{ from: IsoDate; backfill: boolean; eventsOnly: boolean; latest: IsoDate | null }> {
   const first = await earliestTransactionDate(db, instrumentId);
-  return first ? addDays(first, -BACKFILL_LEAD_DAYS) : DEFAULT_BACKFILL_START;
+  const wanted = first ? addDays(first, -BACKFILL_LEAD_DAYS) : DEFAULT_BACKFILL_START;
+  if (force) return { from: wanted, backfill: true, eventsOnly: false, latest: null };
+  const latest = await latestFeedPriceDate(db, instrumentId);
+  if (!latest) return { from: wanted, backfill: true, eventsOnly: false, latest: null };
+  const earliest = await earliestFeedPriceDate(db, instrumentId);
+  // a new leading source (mfapi once the scheme code is known) gets to fill the history the old one could not
+  if (earliest !== null && wanted < earliest && memo.backfilled[instrumentId] !== `${wanted}|${source.id}`) return { from: wanted, backfill: true, eventsOnly: false, latest };
+  // the prices are there; only the events are not known from the start: a source that reports none resumes from the latest price
+  const eventsFrom = memo.eventsFrom[instrumentId];
+  if (source.reportsCorporateActions && (eventsFrom === undefined || eventsFrom > wanted)) return { from: wanted, backfill: true, eventsOnly: true, latest };
+  return { from: latest, backfill: false, eventsOnly: false, latest };
 }
 
-async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: readonly PriceSource[]): Promise<InstrumentRefreshResult> {
+async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: readonly PriceSource[], memo: RefreshMemo): Promise<InstrumentRefreshResult> {
   const base = { instrumentId: instr.id, name: instr.name, to: ctx.asOf };
   if (instr.manualValued) return { ...base, source: null, fetched: 0, from: ctx.asOf, skipped: "manual" };
 
   const candidates = resolveSources(instr, sources);
   if (candidates.length === 0) return { ...base, source: null, fetched: 0, from: ctx.asOf, skipped: "no-source" };
 
-  const from = await instrumentStart(ctx.db, instr.id, ctx.force);
+  const start = await instrumentStart(ctx.db, instr.id, candidates[0]!, ctx.force, memo);
+  const { from } = start;
+  const fromFor = (src: PriceSource): IsoDate => (start.eventsOnly && !src.reportsCorporateActions && start.latest ? start.latest : from);
   if (from > ctx.asOf) return { ...base, source: candidates[0]?.id ?? null, fetched: 0, from, skipped: "up-to-date" };
 
   ctx.progress(`${instr.name}: fetching ${from} to ${ctx.asOf}`);
   let used: PriceSource | null = null;
   let result: FetchResult | null = null;
+  let usedFrom = from;
   const failures: string[] = [];
   for (const src of candidates) {
     await ctx.pace();
     try {
-      const r = await src.fetchDaily(instr, from, ctx.asOf, ctx.http);
+      const srcFrom = fromFor(src);
+      const r = await src.fetchDaily(instr, srcFrom, ctx.asOf, ctx.http);
       if (r.points.length > 0) {
         used = src;
         result = r;
+        usedFrom = srcFrom;
         break;
       }
       failures.push(`${src.id}: no data`);
@@ -196,12 +259,57 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
 
   const manual = await manualPriceDates(ctx.db, instr.id);
   const sourceId = used.id;
-  const rows: Price[] = result.points
+  // the feed's split events are kept, so holdings that span a split can be adjusted. Within the window it served, the
+  // feed's list is the truth: a split it no longer lists there (a corrected date) goes, so no split is ever applied twice
+  let splitsStored = 0;
+  let splitsRemoved = 0;
+  if (used.reportsCorporateActions) {
+    const splits = (result.corporateActions ?? []).filter((a) => a.kind === "split" && a.ratio && parseSplitRatio(a.ratio)).map((a) => ({ date: a.date, ratio: a.ratio! }));
+    // a response without any event (no dividend, no split) may be one whose events block was left out: it removes nothing
+    const synced = await repo.syncCorporateActions(ctx.db, instr.id, sourceId, usedFrom, ctx.asOf, splits, (result.corporateActions ?? []).length > 0);
+    splitsStored = synced.added;
+    splitsRemoved = synced.removed.length;
+    if (splitsStored > 0) ctx.note(`${instr.name}: ${splitsStored} split${splitsStored === 1 ? "" : "s"} or bonus${splitsStored === 1 ? "" : "es"} reported by ${sourceId} (${splits.map((s) => `${s.ratio} on ${s.date}`).join("; ")}); holdings that span it are adjusted`);
+    if (splitsRemoved > 0) ctx.note(`${instr.name}: ${sourceId} no longer lists ${synced.removed.map((s) => `${s.ratio} on ${s.date}`).join("; ")}; removed, and the holdings follow`);
+    if (!result.partial) {
+      const known = memo.eventsFrom[instr.id];
+      memo.eventsFrom[instr.id] = known === undefined || usedFrom < known ? usedFrom : known;
+    }
+  }
+  // such a feed's close is the traded price divided by every split since: put them back, so the stored price is what the units
+  // held that day traded at. The splits are the stored ones: this response's, and any after its window
+  // only the source's own splits: one inferred from a broker's lots is not something this feed adjusted for
+  const splitsKnown: { date: IsoDate; ratio: Dec }[] = [];
+  if (used.reportsCorporateActions) for (const c of await repo.corporateActionsFor(ctx.db, instr.id)) if (c.source === sourceId) splitsKnown.push({ date: c.date, ratio: parseSplitRatio(c.ratio) ?? D(1) });
+  const traded = (date: IsoDate, price: Dec): Dec => {
+    let p = price;
+    for (const s of splitsKnown) if (s.date > date) p = p.times(s.ratio);
+    return p.eq(price) ? price : p.gte(1) ? p.toDecimalPlaces(4) : p.toSignificantDigits(8);
+  };
+  let rows: Price[] = result.points
     .filter((p) => !manual.has(p.date))
-    .map((p) => ({ instrumentId: instr.id, date: p.date, price: p.price, currency: p.currency, source: sourceId }));
+    .map((p) => ({ instrumentId: instr.id, date: p.date, price: traded(p.date, p.price), currency: p.currency, source: sourceId }));
+  // a short run of closes far from both neighbours is the feed's error, not a market: it is not stored, and a copy stored
+  // earlier goes
+  const merged = new Map<IsoDate, Dec>();
+  for (const p of await repo.pricesFor(ctx.db, instr.id)) if (p.source === sourceId) merged.set(p.date, p.price);
+  for (const r of rows) merged.set(r.date, r.price);
+  const glitches = new Set(glitchDates([...merged].map(([date, price]) => ({ date, price }))));
+  if (glitches.size > 0) {
+    rows = rows.filter((r) => !glitches.has(r.date));
+    await repo.deleteFeedPrices(ctx.db, instr.id, sourceId, [...glitches]);
+    ctx.note(`${instr.name}: ${glitches.size} price${glitches.size === 1 ? "" : "s"} from ${sourceId} left out as a feed error (${[...glitches].sort().join(", ")}: far from the closes on either side)`);
+  }
   await repo.upsertPrices(ctx.db, rows);
+  // a backfill counts as done only once a source served the whole range; a failed or partial attempt is tried again next time
+  if (start.backfill && !start.eventsOnly && !result.partial) memo.backfilled[instr.id] = `${from}|${candidates[0]!.id}`;
+  // what the source settled on the way (a Yahoo symbol found from the ISIN) is kept, and said
+  if (result.resolved) {
+    await repo.updateInstrument(ctx.db, instr.id, { identifiers: { ...instr.identifiers, ...result.resolved } });
+    ctx.note(`${instr.name}: now priced as ${Object.values(result.resolved).join(", ")} (found from its ISIN; the old symbol is no longer listed)`);
+  }
   ctx.progress(`${instr.name}: ${rows.length} prices from ${sourceId}`);
-  return { ...base, source: sourceId, fetched: rows.length, from, corporateActions: result.corporateActions ?? [] };
+  return { ...base, source: sourceId, fetched: rows.length, from: usedFrom, corporateActions: result.corporateActions ?? [], splitsStored, splitsRemoved };
 }
 
 /** Pairs to keep: every non-INR currency in use against INR, plus the always-on pairs. */

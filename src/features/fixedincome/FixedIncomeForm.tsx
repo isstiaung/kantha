@@ -4,21 +4,34 @@ import { D, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import {
   COMPOUNDINGS,
+  CONVENTIONS,
   COUPON_FREQUENCIES,
   PAYOUTS,
-  fdValueOn,
+  ROUNDINGS,
+  conventionOf,
+  depositTerm,
+  fitConvention,
+  institutionConvention,
+  maturityGap,
   maturityValue,
   parseTerms,
+  roundingOf,
+  serialiseTerms,
+  fdValueOn,
+  type AssumableKey,
   type Booking,
   type Compounding,
+  type Convention,
   type CouponFrequency,
   type FixedIncomeKind,
   type FixedIncomeTerms,
+  type MaturityRounding,
   type Payout,
 } from "@/core/fixedincome";
-import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
+import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
 import { fmtMoney } from "@/ui/format";
 import type { FixedIncomeHolding } from "./hooks";
+import { CONVENTION_LABELS, ROUNDING_LABELS } from "./labels";
 
 export interface FixedIncomeFormOutput {
   kind: FixedIncomeKind;
@@ -50,6 +63,19 @@ interface Draft {
   couponFrequency: CouponFrequency;
   booking: Booking;
   notes: string;
+  autoRenew: boolean;
+  /** "" = the institution's default convention / rounding (an assumption). */
+  convention: Convention | "";
+  rounding: MaturityRounding | "";
+  /** The bank's printed maturity amount (deposit advice / summary), what the convention is checked against. */
+  maturityAmount: string;
+  /** Term an auto-renewing deposit renews by. */
+  termMonths: string;
+  /** RD schedule. */
+  instalment: string;
+  months: string;
+  /** Values that are assumptions; editing one makes it the user's. */
+  assumed: AssumableKey[];
 }
 
 const COMPOUNDING_LABELS: Record<Compounding, string> = { monthly: "Monthly", quarterly: "Quarterly", half_yearly: "Half-yearly", yearly: "Yearly", simple: "Simple interest" };
@@ -58,6 +84,7 @@ const COUPON_LABELS: Record<CouponFrequency, string> = { monthly: "Monthly", qua
 
 function draftFrom(initial: FixedIncomeHolding | undefined, accounts: Account[]): Draft {
   const t = initial?.terms;
+  const term = t?.autoRenew ? depositTerm(t) : null;
   return {
     kind: t?.kind ?? (initial?.instrument.kind === "bond" || initial?.instrument.kind === "sdi" ? "bond" : "fd"),
     name: initial?.instrument.name ?? "",
@@ -77,12 +104,25 @@ function draftFrom(initial: FixedIncomeHolding | undefined, accounts: Account[])
     couponFrequency: t?.couponFrequency ?? "half_yearly",
     booking: "opening_balance",
     notes: initial?.instrument.notes ?? "",
+    autoRenew: t?.autoRenew ?? false,
+    convention: t?.convention ?? "",
+    rounding: t?.rounding ?? "",
+    maturityAmount: t?.maturityAmount?.toFixed() ?? "",
+    termMonths: term ? String(term.months || "") : "",
+    instalment: t?.instalment?.toFixed() ?? "",
+    months: t?.months !== undefined ? String(t.months) : "",
+    assumed: t?.assumed ?? (term?.assumed ? ["termMonths"] : []),
   };
 }
 
-/** Draft → terms, or null while the essentials are incomplete. Goes through parseTerms so the form and the importer agree on validity. */
-function termsFromDraft(f: Draft): FixedIncomeTerms | null {
+/**
+ * Draft → terms, or null while the essentials are incomplete. Goes through parseTerms so the form and the importer
+ * agree on validity; what the form does not edit (the deposit number, the unit model, a day-count term) is kept.
+ */
+function termsFromDraft(f: Draft, initial: FixedIncomeTerms | null): FixedIncomeTerms | null {
+  const carried = initial ? serialiseTerms(initial) : {};
   const ids: Record<string, string> = {
+    ...Object.fromEntries(["reference", "unit", "termMonths", "termDays"].filter((k) => carried[k] !== undefined).map((k) => [k, carried[k]!])),
     kind: f.kind,
     principal: f.principal.replace(/[,\s]/g, ""),
     rate: f.rate.trim(),
@@ -93,13 +133,34 @@ function termsFromDraft(f: Draft): FixedIncomeTerms | null {
   };
   if (f.issuer.trim()) ids.issuer = f.issuer.trim();
   if (f.platform.trim()) ids.platform = f.platform.trim();
+  if (f.kind !== "bond") {
+    if (f.autoRenew) {
+      ids.autoRenew = "true";
+      if (/^\d+$/.test(f.termMonths.trim()) && Number(f.termMonths) > 0 && f.termMonths.trim() !== carried.termMonths) {
+        ids.termMonths = f.termMonths.trim();
+        delete ids.termDays;
+      }
+    }
+    if (f.convention) ids.convention = f.convention;
+    if (f.rounding) ids.rounding = f.rounding;
+    if (f.maturityAmount.trim()) ids.maturityAmount = f.maturityAmount.replace(/[,\s]/g, "");
+    if (f.assumed.length > 0) ids.assumed = f.assumed.join(",");
+  }
+  if (f.kind === "rd") {
+    ids.instalment = f.instalment.replace(/[,\s]/g, "");
+    ids.months = f.months.trim();
+    if (ids.instalment && /^\d+$/.test(ids.months)) ids.principal = D(ids.instalment).times(Number(ids.months)).toFixed();
+    ids.unit = "rupee";
+  }
   if (f.kind === "bond") {
     if (f.faceValue.trim()) ids.faceValue = f.faceValue.replace(/[,\s]/g, "");
     if (f.couponRate.trim()) ids.couponRate = f.couponRate.trim();
     ids.couponFrequency = f.couponFrequency;
   }
   try {
-    return parseTerms(ids, f.kind);
+    const t = parseTerms(ids, f.kind);
+    // a printed maturity amount with no convention chosen picks the one that reproduces it
+    return t && !f.convention && t.maturityAmount ? fitConvention(t) : t;
   } catch {
     return null;
   }
@@ -123,10 +184,14 @@ export function FixedIncomeForm({
   const [f, setF] = useState<Draft>(() => draftFrom(initial, accounts));
   const [localError, setLocalError] = useState<string | null>(null);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setF((p) => ({ ...p, [k]: v }));
+  // editing an assumed value makes it the user's own
+  const setOwn = <K extends keyof Draft>(k: K, v: Draft[K], key: AssumableKey) => setF((p) => ({ ...p, [k]: v, assumed: p.assumed.filter((x) => x !== key) }));
   const isBond = f.kind === "bond";
+  const isRd = f.kind === "rd";
   const editing = initial !== undefined;
+  const assumed = (k: AssumableKey) => f.assumed.includes(k);
 
-  const terms = useMemo(() => termsFromDraft(f), [f]);
+  const terms = useMemo(() => termsFromDraft(f, initial?.terms ?? null), [f, initial?.terms]);
   const units = useMemo(() => {
     try {
       const u = D(f.units || 1);
@@ -138,9 +203,12 @@ export function FixedIncomeForm({
   const preview = useMemo(() => {
     if (!terms) return null;
     const asOf = today();
-    if (terms.kind === "fd") return { today: fdValueOn(terms, asOf), maturity: maturityValue(terms) };
-    return { today: null, maturity: maturityValue(terms).times(units) };
+    if (terms.kind === "bond") return { today: null, maturity: maturityValue(terms).times(units), gap: null };
+    // the whole deposit (an RD's value needs the instalments actually paid, which the form does not know)
+    const today_ = terms.kind === "rd" ? null : fdValueOn(terms, asOf);
+    return { today: today_, maturity: maturityValue(terms), gap: maturityGap(terms) };
   }, [terms, units]);
+  const defaults = institutionConvention(f.issuer.trim() || undefined);
 
   function submit() {
     setLocalError(null);
@@ -149,7 +217,8 @@ export function FixedIncomeForm({
     if (f.rate.trim() !== "" && Number(f.rate) < 0) return setLocalError("Rate cannot be negative");
     if (isBond && !/^\d+$/.test(f.units.trim() || "1")) return setLocalError("Units must be a whole number above zero");
     if (isBond && Number(f.units.trim() || "1") <= 0) return setLocalError("Units must be a whole number above zero");
-    if (!terms) return setLocalError("Check principal, rate and dates: maturity must be after the start date");
+    if (f.autoRenew && f.termMonths.trim() !== "" && !/^\d+$/.test(f.termMonths.trim())) return setLocalError("The renewal term is a whole number of months");
+    if (!terms) return setLocalError(isRd ? "Check instalment, months, rate and dates: maturity must be after the start date" : "Check principal, rate and dates: maturity must be after the start date");
     onSubmit({
       kind: f.kind,
       name: f.name.trim(),
@@ -161,6 +230,8 @@ export function FixedIncomeForm({
       notes: f.notes.trim() ? f.notes.trim() : null,
     });
   }
+
+  const assumedHint = (k: AssumableKey, what: string) => (assumed(k) ? `${what} is assumed: no bank figure gave it. Edit it from the deposit advice.` : undefined);
 
   return (
     <form
@@ -174,6 +245,7 @@ export function FixedIncomeForm({
         <Field label="Kind">
           <Select value={f.kind} disabled={editing} onChange={(e) => set("kind", e.target.value as FixedIncomeKind)}>
             <option value="fd">Fixed deposit</option>
+            {isRd && <option value="rd">Recurring deposit</option>}
             <option value="bond">Bond / NCD / SDI</option>
           </Select>
         </Field>
@@ -197,37 +269,84 @@ export function FixedIncomeForm({
           </Select>
         </Field>
 
-        <Field label={isBond ? "Amount invested" : "Principal"} hint="INR">
-          <Input required inputMode="decimal" value={f.principal} onChange={(e) => set("principal", e.target.value)} placeholder="100000" />
+        {isRd ? (
+          <>
+            <Field label="Monthly instalment" hint="INR">
+              <Input required inputMode="decimal" value={f.instalment} onChange={(e) => set("instalment", e.target.value)} />
+            </Field>
+            <Field label="Instalments" hint="Number of months">
+              <Input required inputMode="numeric" value={f.months} onChange={(e) => set("months", e.target.value)} />
+            </Field>
+          </>
+        ) : (
+          <Field label={isBond ? "Amount invested" : "Principal"} hint="INR">
+            <Input required inputMode="decimal" value={f.principal} onChange={(e) => set("principal", e.target.value)} placeholder="100000" />
+          </Field>
+        )}
+        <Field label={isBond ? "Yield % p.a." : "Interest rate % p.a."} hint={assumedHint("rate", "This rate")}>
+          <Input required inputMode="decimal" value={f.rate} onChange={(e) => setOwn("rate", e.target.value, "rate")} placeholder="8.25" />
         </Field>
-        <Field label={isBond ? "Yield % p.a." : "Interest rate % p.a."}>
-          <Input required inputMode="decimal" value={f.rate} onChange={(e) => set("rate", e.target.value)} placeholder="8.25" />
-        </Field>
-        <div />
+        {!isRd && <div />}
         <Field label={isBond ? "Purchase date" : "Start date"}>
           <Input required type="date" value={f.startDate} onChange={(e) => set("startDate", e.target.value)} />
         </Field>
-        <Field label="Maturity date">
-          <Input required type="date" value={f.maturityDate} onChange={(e) => set("maturityDate", e.target.value)} />
+        <Field label="Maturity date" hint={assumedHint("maturityDate", "This date")}>
+          <Input required type="date" value={f.maturityDate} onChange={(e) => setOwn("maturityDate", e.target.value, "maturityDate")} />
         </Field>
-        <div />
+        <div className="flex flex-col gap-2">
+          {!isBond && (
+            <Checkbox label="Renews automatically at maturity (the date rolls to the next term as it passes)" checked={f.autoRenew} onChange={(e) => set("autoRenew", e.target.checked)} />
+          )}
+          {!isBond && f.autoRenew && (
+            <Field label="Renews every (months)" hint={assumed("termMonths") ? "Assumed: the bank's term is not on record. Set it from the deposit advice." : "The term each renewal runs for"}>
+              <Input inputMode="numeric" value={f.termMonths} placeholder="12" onChange={(e) => setOwn("termMonths", e.target.value, "termMonths")} />
+            </Field>
+          )}
+        </div>
 
         {!isBond && (
           <>
-            <Field label="Payout">
-              <Select value={f.payout} onChange={(e) => set("payout", e.target.value as Payout)}>
-                {PAYOUTS.map((p) => (
-                  <option key={p} value={p}>
-                    {PAYOUT_LABELS[p]}
+            {!isRd && (
+              <Field label="Payout">
+                <Select value={f.payout} onChange={(e) => set("payout", e.target.value as Payout)}>
+                  {PAYOUTS.map((p) => (
+                    <option key={p} value={p}>
+                      {PAYOUT_LABELS[p]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            {!isRd && (
+              <Field label="Compounding" hint="Used for cumulative deposits">
+                <Select value={f.compounding} onChange={(e) => set("compounding", e.target.value as Compounding)}>
+                  {COMPOUNDINGS.map((c) => (
+                    <option key={c} value={c}>
+                      {COMPOUNDING_LABELS[c]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            <Field label="Maturity amount (bank's figure)" hint="From the deposit advice or summary; the convention is checked against it">
+              <Input inputMode="decimal" value={f.maturityAmount} onChange={(e) => set("maturityAmount", e.target.value)} placeholder="optional" />
+            </Field>
+            <Field label="Interest convention" hint={f.convention ? undefined : `Assumed: ${defaults.known ? `${f.issuer.trim()}'s usual` : "no bank figure"}${terms?.convention ? ", matched to the maturity amount" : ""}`}>
+              <Select value={f.convention} onChange={(e) => set("convention", e.target.value as Convention | "")}>
+                <option value="">Default · {CONVENTION_LABELS[terms ? conventionOf(terms) : defaults.convention]}</option>
+                {CONVENTIONS.map((c) => (
+                  <option key={c} value={c}>
+                    {CONVENTION_LABELS[c]}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label="Compounding" hint="Used for cumulative deposits">
-              <Select value={f.compounding} onChange={(e) => set("compounding", e.target.value as Compounding)}>
-                {COMPOUNDINGS.map((c) => (
-                  <option key={c} value={c}>
-                    {COMPOUNDING_LABELS[c]}
+            <Field label="Maturity amount rounding">
+              <Select value={f.rounding} onChange={(e) => set("rounding", e.target.value as MaturityRounding | "")}>
+                <option value="">Default · {ROUNDING_LABELS[terms ? roundingOf(terms) : defaults.rounding]}</option>
+                {ROUNDINGS.map((r) => (
+                  <option key={r} value={r}>
+                    {ROUNDING_LABELS[r]}
                   </option>
                 ))}
               </Select>
@@ -283,9 +402,15 @@ export function FixedIncomeForm({
               At maturity <span className="num font-medium">{fmtMoney(preview.maturity)}</span>
               {isBond && " (face value; coupons are paid out)"}
             </span>
+            {preview.gap && !preview.gap.isZero() && (
+              <div className="mt-1 text-amber-700 dark:text-amber-400">
+                The bank's figure is {fmtMoney(preview.maturity.minus(preview.gap))}: these terms are {fmtMoney(preview.gap.abs())} {preview.gap.gt(0) ? "over" : "under"} it. Check the rate, the dates and the convention.
+              </div>
+            )}
+            {preview.gap && preview.gap.isZero() && <div className="mt-1 text-green-700 dark:text-green-400">Matches the bank's maturity amount to the rupee.</div>}
           </>
         ) : (
-          <span>Enter principal, rate, start and maturity to preview the accrual.</span>
+          <span>Enter {isRd ? "instalment, months" : "principal"}, rate, start and maturity to preview the accrual.</span>
         )}
       </div>
 

@@ -186,6 +186,85 @@ export const checkpoints = sqliteTable(
   (t) => [index("checkpoints_acct_date_idx").on(t.accountId, t.date)],
 );
 
+/**
+ * Income a broker's report says an instrument paid (Zerodha Tax P&L dividends & interest). The
+ * money went to the bank, so it is matched to a bank credit rather than booked as cash in the
+ * broker account; the match re-types that bank row and links it to the instrument.
+ */
+export const reportedIncome = sqliteTable(
+  "reported_income",
+  {
+    id: text().primaryKey(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    instrumentId: text("instrument_id").references(() => instruments.id),
+    importBatchId: text("import_batch_id").references(() => importBatches.id),
+    kind: text().$type<"DIVIDEND" | "INTEREST">().notNull(),
+    date: text().notNull(), // ex-date (dividend) or record date (interest)
+    quantity: decimal(),
+    perUnit: decimal("per_unit"),
+    amount: decimal().notNull(), // gross, as reported
+    currency: text().notNull(),
+    symbol: text(),
+    isin: text(),
+    source: text().notNull(),
+    /** The bank credit this was matched to; cleared when that row is deleted. */
+    matchedTxnId: text("matched_txn_id").references(() => transactions.id, { onDelete: "set null" }),
+    /** What the bank row was typed before the match, so unmatching restores it. */
+    matchedPriorType: text("matched_prior_type").$type<TransactionType>(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("reported_income_acct_date_idx").on(t.accountId, t.date), index("reported_income_txn_idx").on(t.matchedTxnId)],
+);
+
+/**
+ * A lot a broker's report says was sold: entry and exit dates, quantity, cost and proceeds (Zerodha
+ * Tax P&L "Tradewise Exits"). The ledger may never have seen the entry (a bonus, a demerger, a unit
+ * dividend, a transfer in): reconstruction books it from here.
+ */
+export const reportedLots = sqliteTable(
+  "reported_lots",
+  {
+    id: text().primaryKey(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    instrumentId: text("instrument_id").references(() => instruments.id),
+    importBatchId: text("import_batch_id").references(() => importBatches.id),
+    symbol: text(),
+    isin: text(),
+    /** The report's section ("Equity - Long Term", "Debt Etf", "Mutual Funds"). */
+    section: text().notNull(),
+    entryDate: text("entry_date").notNull(),
+    exitDate: text("exit_date").notNull(),
+    quantity: decimal().notNull(),
+    buyValue: decimal("buy_value").notNull(),
+    sellValue: decimal("sell_value").notNull(),
+    source: text().notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("reported_lots_acct_idx").on(t.accountId, t.instrumentId, t.entryDate)],
+);
+
+/** A split or bonus a price feed reports for an instrument (Yahoo's split events; a 1:1 bonus arrives as "2:1"). Holdings that span it are adjusted by reconstruction. */
+export const corporateActions = sqliteTable(
+  "corporate_actions",
+  {
+    id: text().primaryKey(),
+    instrumentId: text("instrument_id")
+      .notNull()
+      .references(() => instruments.id),
+    date: text().notNull(),
+    kind: text().$type<"split">().notNull(),
+    /** New units per old, as published: "5:1" is five new for one old. */
+    ratio: text().notNull(),
+    source: text().notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("corporate_actions_uidx").on(t.instrumentId, t.date, t.kind)],
+);
+
 export const importBatches = sqliteTable("import_batches", {
   id: text().primaryKey(),
   source: text().notNull(), // importer id, e.g. "generic", "zerodha_tradebook"
@@ -269,6 +348,11 @@ export type FxRate = typeof fxRates.$inferSelect;
 export type Valuation = typeof valuations.$inferSelect;
 export type Checkpoint = typeof checkpoints.$inferSelect;
 export type ImportBatch = typeof importBatches.$inferSelect;
+export type ReportedIncomeRow = typeof reportedIncome.$inferSelect;
+export type ReportedLotRow = typeof reportedLots.$inferSelect;
+export type CorporateActionRow = typeof corporateActions.$inferSelect;
+export type NewReportedLotRow = typeof reportedLots.$inferInsert;
+export type NewReportedIncomeRow = typeof reportedIncome.$inferInsert;
 export type ImportPreset = typeof importPresets.$inferSelect;
 export type Target = typeof targets.$inferSelect;
 export type Goal = typeof goals.$inferSelect;

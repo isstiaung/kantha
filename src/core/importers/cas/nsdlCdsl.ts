@@ -32,6 +32,7 @@ function detectScore(text: string): number {
 
 export const nsdlCdslCas: BespokeParser = {
   id: "nsdl_cdsl_cas",
+  cashMovements: false,
   label: "NSDL / CDSL consolidated holdings statement (PDF)",
   accountTypes: ["broker"],
 

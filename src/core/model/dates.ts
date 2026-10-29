@@ -10,8 +10,17 @@ export function isIsoDate(s: string): s is IsoDate {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
+/**
+ * The user's calendar date where the app runs (local time zone), not UTC: in India a UTC date is a
+ * day behind until 05:30, which made deposits read as not yet matured and values a day stale.
+ */
 export function today(): IsoDate {
-  return new Date().toISOString().slice(0, 10);
+  return localDate(new Date());
+}
+
+/** The local calendar date of an instant. */
+export function localDate(d: Date): IsoDate {
+  return `${String(d.getFullYear()).padStart(4, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export function nowIso(): IsoTimestamp {

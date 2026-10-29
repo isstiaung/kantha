@@ -67,8 +67,10 @@ export function ReturnsPage() {
 
   const p = report.portfolio;
   const twrP = twrPct(p.twr);
+  // The TWR also has points on flow days between report dates; the chart shows the report dates.
+  const growthOn = new Map(p.twr.growth.map((g) => [g.date, g.index.toNumber()]));
   const chartLines: GrowthLine[] = [
-    { name: "Portfolio", color: { light: INK.light.primary, dark: INK.dark.primary }, values: p.twr.growth.map((g) => g.index.toNumber()) },
+    { name: "Portfolio", color: { light: INK.light.primary, dark: INK.dark.primary }, values: report.dates.map((d) => growthOn.get(d) ?? null) },
     ...report.benchmarks.map((b) => ({ name: BENCHMARKS[b.id].label, color: BENCHMARK_COLORS[b.id], values: b.growth.map((g) => (g === null ? null : g.toNumber())), dashed: true })),
   ];
   const hasFlowsOrValue = p.flows.flows.length > 0 || !p.endValueInr.isZero() || !p.startValueInr.isZero();
@@ -97,7 +99,7 @@ export function ReturnsPage() {
             <Tile label="Portfolio XIRR" hint="money-weighted, annualised">
               <Pct value={xirrPct(p.xirr)} reason={p.xirr.rate === null ? p.xirr.reason : undefined} />
             </Tile>
-            <Tile label={twrP.annualised ? "Portfolio TWR (annualised)" : "Portfolio TWR (cumulative)"} hint={`${p.twr.subPeriods} sub-periods${p.twr.skipped ? `, ${p.twr.skipped} skipped` : ""}`}>
+            <Tile label={twrP.annualised ? "Portfolio TWR (annualised)" : "Portfolio TWR (cumulative)"} hint={`chain-linked at every flow day · ${p.twr.subPeriods} sub-periods${p.twr.skipped ? `, ${p.twr.skipped} not measurable` : ""}`}>
               <Pct value={twrP.value} reason={p.twr.reason ?? undefined} />
             </Tile>
             <Tile label="Gain" hint={`${fmtInrCompact(p.startValueInr)} → ${fmtInrCompact(p.endValueInr)}`}>

@@ -4,7 +4,7 @@
 import type { Instrument } from "@/core/db/schema";
 import { D } from "@/core/model/decimal";
 import { addDays, type IsoDate } from "@/core/model/dates";
-import { getJson, type HttpGet } from "../http";
+import { HttpError, getJson, type HttpGet } from "../http";
 import type { CorporateAction, DailyPoint, FetchResult, PriceSource } from "../types";
 import { dedupeByDate, isoFromUnix, normalizePrice, unixSeconds } from "../util";
 
@@ -106,12 +106,45 @@ export async function fetchYahooDaily(symbol: string, from: IsoDate, to: IsoDate
   return parseYahooChart(raw, from, to);
 }
 
+/** Yahoo's symbol search, which also answers to an ISIN. */
+export function yahooSearchUrl(query: string): string {
+  return `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=8&newsCount=0&listsCount=0`;
+}
+
+interface YahooSearch {
+  quotes?: { symbol?: string; exchange?: string; quoteType?: string }[];
+}
+
+/**
+ * The symbol Yahoo lists an ISIN under, NSE first, then BSE, then whatever it has: a ticker that was
+ * renamed (TATAMOTORS → TMPV) or that trades elsewhere than the tradebook said.
+ */
+export async function yahooSymbolForIsin(isin: string, http: HttpGet): Promise<string | null> {
+  const raw = (await getJson(http, yahooSearchUrl(isin), YAHOO_HEADERS)) as YahooSearch | null;
+  const quotes = (raw?.quotes ?? []).filter((q) => typeof q.symbol === "string" && q.symbol !== "");
+  const by = (ex: string) => quotes.find((q) => q.exchange === ex)?.symbol ?? null;
+  // an Indian ISIN is its NSE or BSE listing, never the depositary receipt abroad that trades at a ratio to it
+  if (/^IN/i.test(isin)) return by("NSI") ?? by("BSE");
+  return by("NSI") ?? by("BSE") ?? quotes[0]?.symbol ?? null;
+}
+
 export const yahooSource: PriceSource = {
   id: YAHOO_SOURCE_ID,
+  reportsCorporateActions: true,
   supports: (instr) => yahooSymbolFor(instr) !== null,
   async fetchDaily(instr, from, to, http) {
     const symbol = yahooSymbolFor(instr);
     if (!symbol) throw new Error(`No Yahoo symbol for ${instr.name}`);
-    return fetchYahooDaily(symbol, from, to, http);
+    try {
+      return await fetchYahooDaily(symbol, from, to, http);
+    } catch (e) {
+      // "symbol may be delisted": a renamed ticker. The ISIN does not change; ask Yahoo which symbol it lists it under now.
+      const isin = instr.isin?.trim();
+      if (!(e instanceof HttpError && e.status === 404) || !isin || instr.identifiers["yahoo"]?.trim()) throw e;
+      const found = await yahooSymbolForIsin(isin, http);
+      if (!found || found === symbol) throw e;
+      const r = await fetchYahooDaily(found, from, to, http);
+      return { ...r, resolved: { yahoo: found } };
+    }
   },
 };

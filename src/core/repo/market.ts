@@ -122,8 +122,27 @@ export async function addCheckpoint(
 }
 
 /** Removes the checkpoints an import batch wrote (compensation path of commitImport). */
+/** Whether this closing balance is already recorded for the account (an overlapping or re-imported statement). */
+export async function hasBalanceCheckpoint(db: Db, accountId: string, date: IsoDate, value: Dec): Promise<boolean> {
+  const rows = await db.select({ value: checkpoints.value }).from(checkpoints).where(and(eq(checkpoints.accountId, accountId), eq(checkpoints.kind, "balance"), eq(checkpoints.date, date)));
+  return rows.some((r) => r.value !== null && r.value.toFixed() === value.toFixed());
+}
+
+export async function deleteCheckpointsByAccount(db: Db, accountId: string): Promise<void> {
+  await db.delete(checkpoints).where(eq(checkpoints.accountId, accountId));
+}
+
+export async function deleteValuationsByAccount(db: Db, accountId: string): Promise<void> {
+  await db.delete(valuations).where(eq(valuations.accountId, accountId));
+}
+
 export async function deleteCheckpointsByBatch(db: Db, importBatchId: string): Promise<number> {
   const rows = await db.select({ id: checkpoints.id }).from(checkpoints).where(eq(checkpoints.importBatchId, importBatchId));
   for (const r of rows) await db.delete(checkpoints).where(eq(checkpoints.id, r.id));
   return rows.length;
+}
+
+/** Remove one source's prices of an instrument on the given dates (points a feed served in error). */
+export async function deleteFeedPrices(db: Db, instrumentId: string, source: string, dates: readonly string[]): Promise<void> {
+  for (const date of dates) await db.delete(prices).where(and(eq(prices.instrumentId, instrumentId), eq(prices.date, date), eq(prices.source, source)));
 }

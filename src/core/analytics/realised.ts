@@ -14,10 +14,11 @@
 // (debt, gold, cash-like) after 36 months, measured in calendar months from lot date to sale.
 
 import type { Transaction } from "@/core/db/schema";
-import { ONE, ZERO, type Dec } from "@/core/model/decimal";
+import { ONE, ZERO, type Dec, Decimal } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
 import type { AssetClass } from "@/core/model/enums";
 import { defaultAssetClassForAccount, type ValuationContext } from "@/core/engine/valuation";
+import { acquiredOn, costMovedOut, insertByDate } from "@/core/engine/positions";
 import type { AnalyticsContext } from "./context";
 import { addMonths, fyLabel, indianFy } from "./periods";
 
@@ -155,7 +156,12 @@ function scaleDown(pos: Pos, remove: Dec): void {
     pos.quantity = newHeld;
     return;
   }
-  const factor = newHeld.div(held);
+  rescale(pos, newHeld);
+}
+
+/** Every lot's units scaled so they sum to `newHeld`; cost and acquisition dates unchanged (a split). */
+function rescale(pos: Pos, newHeld: Dec): void {
+  const factor = newHeld.div(pos.quantity);
   let acc = ZERO;
   for (const lot of pos.lots) {
     lot.quantity = lot.quantity.times(factor);
@@ -183,14 +189,27 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     }
     return p;
   };
+  const sales: RealisedSale[] = [];
   const addLot = (t: Transaction, instrumentId: string, quantity: Dec, costNative: Dec) => {
     const pos = posOf(t, instrumentId);
     const rate = fxAt(ctx, t);
-    pos.lots.push({ txnId: t.id, date: t.tradeDate, quantity, costNative, costInr: rate === null ? null : costNative.times(rate) });
-    pos.quantity = pos.quantity.plus(quantity);
+    let lotQty = quantity;
+    let lotCost = costNative;
+    if (pos.quantity.isNegative() && quantity.gt(0)) {
+      // an earlier oversell (missing history) left a short; this buy covers it first, as the position book does,
+      // and the cover's cost is a realised line against the proceeds that were booked with no cost
+      const cover = Decimal.min(quantity, pos.quantity.abs());
+      const coverCost = costNative.times(cover).div(quantity);
+      const coverLot: Lot = { txnId: t.id, date: t.tradeDate, quantity: cover, costNative: coverCost, costInr: rate === null ? null : coverCost.times(rate) };
+      sales.push(buildSale(ctx, { ...t, amount: ZERO, fees: ZERO, taxes: ZERO, quantity: cover }, instrumentId, cover, [coverLot], false));
+      pos.quantity = pos.quantity.plus(cover);
+      lotQty = quantity.minus(cover);
+      lotCost = costNative.minus(coverCost);
+      if (lotQty.isZero()) return;
+    }
+    insertByDate(pos.lots, { txnId: t.id, date: acquiredOn(t), quantity: lotQty, costNative: lotCost, costInr: rate === null ? null : lotCost.times(rate) });
+    pos.quantity = pos.quantity.plus(lotQty);
   };
-
-  const sales: RealisedSale[] = [];
   const warnings: string[] = [];
 
   for (const t of a.txns) {
@@ -217,9 +236,21 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
       case "SPLIT":
       case "BONUS":
       case "CORP_ACTION": {
+        const moved = t.instrumentId === null ? null : costMovedOut(t);
+        if (moved !== null) {
+          // a demerger moves part of every open lot's cost to the new company
+          const pos = posOf(t, t.instrumentId!);
+          for (const lot of pos.lots) {
+            lot.costNative = lot.costNative.times(ONE.minus(moved));
+            if (lot.costInr !== null) lot.costInr = lot.costInr.times(ONE.minus(moved));
+          }
+          break;
+        }
         if (t.instrumentId === null || t.quantity === null || t.quantity.isZero()) break;
         const pos = posOf(t, t.instrumentId);
-        if (t.quantity.gt(0)) addLot(t, t.instrumentId, t.quantity, ZERO);
+        // a split keeps every lot's cost and acquisition date (long-term stays long-term); a bonus is a new lot at no cost
+        if (t.type === "SPLIT" && t.quantity.gt(0) && pos.quantity.gt(0) && pos.lots.length > 0) rescale(pos, pos.quantity.plus(t.quantity));
+        else if (t.quantity.gt(0)) addLot(t, t.instrumentId, t.quantity, ZERO);
         else scaleDown(pos, t.quantity.abs());
         break;
       }

@@ -79,3 +79,34 @@ export function dedupeByDate<T extends { date: IsoDate }>(points: readonly T[], 
 export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+/** A move this large in a day is a split, a feed error or a crash; only one that reverts within a few points is an error. */
+const GLITCH_FACTOR = 3;
+const GLITCH_MAX_RUN = 5;
+
+/**
+ * Dates of points a feed served in error: a run of at most five consecutive closes that sits a factor of three or more
+ * away from the close before it and is followed by a close back within 20% of that level (GOLDBEES read 0.3355 for two days in
+ * December 2019 between 33.60 and 33.65). A real split or crash does not revert, so it is never flagged.
+ */
+export function glitchDates(points: readonly { date: string; price: Dec }[]): string[] {
+  const out: string[] = [];
+  const sorted = [...points].sort((a, b) => a.date.localeCompare(b.date));
+  for (let i = 1; i < sorted.length; i++) {
+    const before = sorted[i - 1]!.price;
+    const r = sorted[i]!.price.div(before);
+    if (r.lt(GLITCH_FACTOR) && r.gt(new Decimal(1).div(GLITCH_FACTOR))) continue;
+    // every close of the run sits a factor of three away; the first one that does not either returns to the level before (an
+    // error) or is an ordinary close after a real move (no error)
+    for (let j = i + 1; j < Math.min(sorted.length, i + GLITCH_MAX_RUN + 1); j++) {
+      const back = sorted[j]!.price.div(before);
+      if (back.gte("0.8") && back.lte("1.25")) {
+        for (let k = i; k < j; k++) out.push(sorted[k]!.date);
+        i = j;
+        break;
+      }
+      if (back.lt(GLITCH_FACTOR) && back.gt(new Decimal(1).div(GLITCH_FACTOR))) break;
+    }
+  }
+  return out;
+}

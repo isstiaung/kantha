@@ -37,12 +37,24 @@ export function parseMfapi(raw: unknown, from: IsoDate, to: IsoDate): FetchResul
   return { points: dedupeByDate(points, from, to) };
 }
 
+/** The scheme's latest NAV only: a few hundred bytes, for when the full history stalls. */
+export function mfapiLatestUrl(schemeCode: string): string {
+  return `https://api.mfapi.in/mf/${encodeURIComponent(schemeCode)}/latest`;
+}
+
 export const mfapiSource: PriceSource = {
   id: MFAPI_SOURCE_ID,
   supports: (instr) => !!instr.identifiers["amfi"]?.trim(),
   async fetchDaily(instr: Instrument, from, to, http: HttpGet) {
     const code = instr.identifiers["amfi"]?.trim();
     if (!code) throw new Error(`No AMFI scheme code for ${instr.name}`);
-    return parseMfapi(await getJson(http, mfapiUrl(code)), from, to);
+    try {
+      return parseMfapi(await getJson(http, mfapiUrl(code)), from, to);
+    } catch (e) {
+      // the mirror is slow on long histories at times: today's NAV keeps the fund priced, the history is tried again next refresh
+      const latest = parseMfapi(await getJson(http, mfapiLatestUrl(code)), from, to);
+      if (latest.points.length === 0) throw e;
+      return { ...latest, partial: true };
+    }
   },
 };

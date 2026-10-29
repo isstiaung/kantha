@@ -35,11 +35,11 @@ export interface StatementChain {
   breaks: ChainBreak[];
 }
 
-export function statementChain(files: readonly { name: string; rows: readonly CanonicalRow[] }[]): StatementChain {
+export function statementChain(files: readonly { name: string; rows: readonly CanonicalRow[] }[], opts: { liability?: boolean } = {}): StatementChain {
   const links: ChainLink[] = [];
   for (const f of files) {
     if (f.rows.length === 0) continue;
-    const opening = openingBalanceFromRows(f.rows);
+    const opening = openingBalanceFromRows(f.rows, opts);
     const closing = checkpointFromRows(f.rows);
     if (!opening || !closing) continue;
     let to = f.rows[0]!.tradeDate;

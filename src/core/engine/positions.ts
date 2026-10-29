@@ -111,12 +111,41 @@ function hasInKindLeg(txn: Transaction): txn is Transaction & { instrumentId: st
  * Incremental position book. Feed transactions in ledger order via `apply`; read `positions()` at any time.
  * Anomalies (oversells, missing instrument on a BUY, …) never throw — they are recorded in `warnings`.
  */
+/** A lot's acquisition date: a demerged company's units keep the parent's purchase date for the holding period. */
+export function acquiredOn(t: Transaction): string {
+  const d = (t.raw as Record<string, unknown> | null)?.acquiredDate;
+  return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : t.tradeDate;
+}
+
+/** Insert a lot after every lot acquired on or before its date (rows arrive in date order, so this is usually a push). */
+export function insertByDate<L extends { date: string }>(lots: L[], lot: L): void {
+  const i = lots.findIndex((l) => l.date > lot.date);
+  if (i < 0) lots.push(lot);
+  else lots.splice(i, 0, lot);
+}
+
+/** The share of every open lot's cost a CORP_ACTION row moves out (a demerger's apportionment), or null. */
+export function costMovedOut(t: Transaction): Dec | null {
+  if (t.type !== "CORP_ACTION" || (t.quantity !== null && !t.quantity.isZero())) return null;
+  const f = (t.raw as Record<string, unknown> | null)?.costFraction;
+  if (typeof f !== "string") return null;
+  const d = new Decimal(f);
+  return d.gt(0) && d.lt(1) ? d : null;
+}
+
 export class PositionBook {
   private readonly book = new Map<string, Position>();
   readonly warnings: string[] = [];
 
   get size(): number {
     return this.book.size;
+  }
+
+  /** An independent copy: positions and their lots copied, so applying rows to it leaves this book as it was. */
+  clone(): PositionBook {
+    const copy = new PositionBook();
+    for (const [key, pos] of this.book) copy.book.set(key, { ...pos, lots: pos.lots.map((l) => ({ ...l })) });
+    return copy;
   }
 
   get(key: string): Position | undefined {
@@ -229,9 +258,22 @@ export class PositionBook {
       this.warn(txn, `${txn.type} without instrument ignored`);
       return;
     }
+    const fraction = costMovedOut(txn);
+    if (fraction !== null) {
+      // part of the cost of every open lot moves to a demerged company: units and dates stay
+      const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
+      for (const lot of pos.lots) {
+        lot.costNative = lot.costNative.times(ONE.minus(fraction));
+        if (lot.costInr !== null) lot.costInr = lot.costInr.times(ONE.minus(fraction));
+      }
+      this.recomputeCost(pos);
+      return;
+    }
     if (txn.quantity === null || txn.quantity.isZero()) return;
     const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
-    if (txn.quantity.gt(0)) this.addLot(txn, txn.instrumentId, txn.quantity, ZERO);
+    // a split cuts the same shares finer: every lot keeps its cost and date; a bonus is a new lot at no cost
+    if (txn.type === "SPLIT" && txn.quantity.gt(0) && pos.quantity.gt(0) && pos.lots.length > 0) this.rescale(pos, pos.quantity.plus(txn.quantity));
+    else if (txn.quantity.gt(0)) this.addLot(txn, txn.instrumentId, txn.quantity, ZERO);
     else this.scaleDown(txn, pos, txn.quantity.abs());
   }
 
@@ -307,9 +349,10 @@ export class PositionBook {
         return;
       }
     }
-    pos.lots.push({
+    // first in, first out by acquisition date: a demerged company's units keep the parent's older date
+    insertByDate(pos.lots, {
       txnId: txn.id,
-      date: txn.tradeDate,
+      date: acquiredOn(txn),
       quantity: lotQty,
       costNative: lotCost,
       costInr: costToInr(lotCost, txn),
@@ -369,7 +412,12 @@ export class PositionBook {
       this.recomputeCost(pos);
       return;
     }
-    const factor = newHeld.div(held);
+    this.rescale(pos, newHeld);
+  }
+
+  /** Every lot's units scaled so they sum to `newHeld`; cost and dates unchanged (a split, either way). */
+  private rescale(pos: Position, newHeld: Dec): void {
+    const factor = newHeld.div(pos.quantity);
     let acc = ZERO;
     for (const lot of pos.lots) {
       lot.quantity = lot.quantity.times(factor);

@@ -12,6 +12,7 @@ import type { BespokeParser, ParseInput } from "./types";
 import { zerodhaTradebook } from "../zerodha/tradebook";
 import { zerodhaLedger } from "../zerodha/ledger";
 import { zerodhaCoin } from "../zerodha/coin";
+import { zerodhaTaxPnl } from "../zerodha/taxpnl";
 import { camsKfintechCas } from "../cas/camsKfintech";
 import { nsdlCdslCas } from "../cas/nsdlCdsl";
 import { indmoneyUsStocks } from "../indmoney/usStocks";
@@ -27,6 +28,7 @@ export const PARSERS: readonly BespokeParser[] = [
   zerodhaTradebook,
   zerodhaLedger,
   zerodhaCoin,
+  zerodhaTaxPnl,
   camsKfintechCas,
   nsdlCdslCas,
   indmoneyUsStocks,
@@ -39,6 +41,12 @@ export const PARSERS: readonly BespokeParser[] = [
 
 export function parserById(id: string): BespokeParser | undefined {
   return PARSERS.find((p) => p.id === id);
+}
+
+/** Whether rows and balances from this import source show the account's own cash movements; the generic column mapper always does. */
+export function sourceListsCashMovements(source: string): boolean {
+  if (source === "holdings_reconstruction") return false; // rows the app itself derived, not a statement
+  return parserById(source)?.cashMovements ?? true;
 }
 
 export interface Detection {
