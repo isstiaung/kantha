@@ -182,7 +182,7 @@ export function asTransaction(eventId: string, w: WantedRow, stored?: Transactio
     importBatchId: null,
     sourceRowHash: null,
     raw: w.raw,
-    // a row created now sorts after every row already stored on its day
+    // its place in the day comes from its type and what it says, never from when it was stored
     createdAt: stored?.createdAt ?? "9999-12-31T00:00:00.000Z",
   };
 }

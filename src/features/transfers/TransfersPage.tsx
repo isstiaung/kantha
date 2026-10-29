@@ -6,27 +6,19 @@ import { useAccounts, useDbMutation } from "@/app/queries";
 import * as repo from "@/core/repo";
 import {
   AUTO_CONFIRM_SCORE,
-  autoConfirm,
-  confirmTransfer,
   doubtfulTransferLinks,
   isInflowLeg,
-  keepTransferLink,
   isOutflowLeg,
   listTransferLinks,
-  rejectSuggestion,
   suggestTransfers,
   suggestMirrors,
-  mirrorTransfer,
-  mirrorAll,
-  unlinkTransfer,
   type SuggestOptions,
   type TransferSuggestion,
 } from "@/core/transfers";
 import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { useConfirm } from "@/ui/confirm";
-import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
-import type { Db } from "@/core/db/drizzle";
+import { perform } from "@/core/decisions";
 
 const SUGGESTIONS_KEY = (o: SuggestOptions) => ["transfers", "suggestions", o] as const;
 const LINKS_KEY = ["transfers", "links"] as const;
@@ -68,27 +60,17 @@ export function TransfersPage() {
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
   // a pair confirmed here was looked at: it is never listed as doubtful (bulk confirmation is "Confirm all", ≥ AUTO_CONFIRM_SCORE only)
-  const confirm = useDbMutation((db, s: { fromTxnId: string; toTxnId: string; note?: string }) => confirmTransfer(db, { ...s, reviewed: true }));
-  const reject = useDbMutation((db, s: { fromTxnId: string; toTxnId: string }) => rejectSuggestion(db, s.fromTxnId, s.toTxnId));
-  const unlink = useDbMutation((db, linkId: string) => unlinkTransfer(db, linkId));
-  const auto = useDbMutation((db, o: SuggestOptions) => autoConfirm(db, { ...o, minScore: AUTO_CONFIRM_SCORE }));
+  // each is a decision: a pair by its two rows; Create all and Confirm all replay as the action
+  const confirm = useDbMutation((db, s: { fromTxnId: string; toTxnId: string; note?: string }) => perform(db, "transfer.confirm", s));
+  const reject = useDbMutation((db, s: { fromTxnId: string; toTxnId: string }) => perform(db, "transfer.reject", s));
+  const unlink = useDbMutation((db, linkId: string) => perform(db, "transfer.unlink", { linkId }));
+  const auto = useDbMutation((db, o: SuggestOptions) => perform(db, "transfers.autoConfirm", { ...o, minScore: AUTO_CONFIRM_SCORE }));
   const mirrors = useQuery({ queryKey: ["transfers", "mirrors", opts] as const, queryFn: () => suggestMirrors(db, opts) });
-  // a broker's holdings are reconstructed against its cash: the other sides created here change it, so they are rebuilt
-  const rebuildBrokers = async (db: Db) => {
-    for (const a of await repo.listAccounts(db)) if (a.type === "broker") await reconstructAfterLedgerChange(db, a.id);
-  };
-  const mirror = useDbMutation(async (db, m: { legId: string; toAccountId: string }) => {
-    const link = await mirrorTransfer(db, m.legId, m.toAccountId);
-    await rebuildBrokers(db);
-    return link;
-  });
-  const mirrorEvery = useDbMutation(async (db, o: SuggestOptions) => {
-    const n = await mirrorAll(db, o);
-    if (n > 0) await rebuildBrokers(db);
-    return n;
-  });
+  // the other sides created here are followed by the broker reconstructions that stand on their cash, inside the action
+  const mirror = useDbMutation((db, m: { legId: string; toAccountId: string }) => perform(db, "transfer.mirror", m));
+  const mirrorEvery = useDbMutation((db, o: SuggestOptions) => perform(db, "transfers.mirrorAll", o));
   const doubtful = useQuery({ queryKey: ["transfers", "doubtful"] as const, queryFn: () => doubtfulTransferLinks(db) });
-  const keep = useDbMutation((db, linkId: string) => keepTransferLink(db, linkId));
+  const keep = useDbMutation((db, linkId: string) => perform(db, "transfer.keep", { linkId }));
 
   const rows = suggestions.data ?? [];
   const highCount = rows.filter((s) => s.score >= AUTO_CONFIRM_SCORE).length;

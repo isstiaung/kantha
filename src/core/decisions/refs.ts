@@ -1,0 +1,389 @@
+// Stable references: a decision names its targets by what they are, never by an id, which is new on every import and
+// every creation. Accounts and instruments are keyed as the results snapshot keys them (`accountBaseKey`,
+// `instrumentBaseKey`); a ledger row by its account, date, type, amount, narration and instrument and its place among the rows
+// that share them in ledger order (`compareTransactions`, which content decides); an import by its file's SHA-256; a goal
+// by its name; a fund event by its account, instrument, date and kind; a To settle item by its id with the ids in it rewritten
+// as the results snapshot rewrites them.
+//
+// Things still alike after every field (two accounts with one name, type, currency and tail; one security entered twice) are
+// told apart by creation order, which a replay reproduces: the decisions that create them run in their original order. Two
+// created in the same millisecond keep the order they were inserted in (SQLite's rowid), never their ids.
+
+import { asc, eq, sql } from "drizzle-orm";
+import type { Db } from "@/core/db/drizzle";
+import {
+  accounts,
+  fundEvents,
+  goalLinks,
+  goals,
+  importPresets,
+  instruments,
+  transactions,
+  type Account,
+  type FundEventRow,
+  type Goal,
+  type GoalLink,
+  type ImportBatch,
+  type ImportPreset,
+  type Instrument,
+  type Transaction,
+} from "@/core/db/schema";
+import { compareTransactions } from "@/core/engine/positions";
+import { D } from "@/core/model/decimal";
+import type { IsoDate } from "@/core/model/dates";
+import type { AccountType, FundEventKind, InstrumentKind, TransactionType } from "@/core/model/enums";
+import * as repo from "@/core/repo";
+import { accountBaseKey, accountTail, dec, instrumentBaseKey, stableKeys } from "@/core/snapshot/build";
+
+/** An account: institution and name; type, currency and number tail tell apart accounts that share them. */
+export type AccountRef = {
+  institution: string;
+  name: string;
+  type: AccountType;
+  currency: string;
+  last4?: string;
+  /** Among accounts still alike, the nth created (0 first). Only when there were several. */
+  n?: number;
+};
+
+/** An instrument: ISIN, else kind and symbol, else kind and name. */
+export type InstrumentRef = {
+  isin: string | null;
+  kind: InstrumentKind;
+  symbol: string | null;
+  name: string;
+  n?: number;
+};
+
+/**
+ * A ledger row: its account, date, type, amount, narration and instrument, and its place among the account's rows that share
+ * them all. The instrument tells apart rows the ledger order cannot (it does not read the instrument).
+ */
+export type LedgerRowRef = {
+  account: AccountRef;
+  tradeDate: IsoDate;
+  type: TransactionType;
+  amount: string;
+  narration: string | null;
+  instrument: InstrumentRef | null;
+  /** 0 for the first such row in ledger order. */
+  n: number;
+};
+
+/** A goal: its name (as the results snapshot keys goals). */
+export type GoalRef = { name: string; n?: number };
+
+/** A goal's link: the goal and what it links (an account, an instrument, or both). */
+export type GoalLinkRef = { goal: GoalRef; account: AccountRef | null; instrument: InstrumentRef | null; n?: number };
+
+/** A fund event: the holding's account and instrument, the date and the kind. */
+export type FundEventRef = { account: AccountRef; instrument: InstrumentRef; date: IsoDate; kind: FundEventKind; n?: number };
+
+/** A saved column mapping: its name. */
+export type PresetRef = { name: string; n?: number };
+
+/** A To settle item: its id, the ids in it written as the results snapshot keys them. */
+export type SettleItemRef = { key: string; title: string };
+
+/**
+ * An import: the statement file's SHA-256, with the account and parser it went through for the same file imported into two
+ * accounts (a depository statement). A batch the app derives itself has no file: it is its source and account.
+ */
+export type ImportRef = {
+  sha256: string | null;
+  source: string;
+  account: AccountRef | null;
+  filename: string;
+};
+
+export type Resolved<T> = { found: T } | { missing: string };
+
+/** A target a decision names is not in the database: the replay marks it could not apply, with this message. */
+export class TargetNotFound extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TargetNotFound";
+  }
+}
+
+export function need<T>(r: Resolved<T>): T {
+  if ("missing" in r) throw new TargetNotFound(r.missing);
+  return r.found;
+}
+
+/** Accounts in creation order: created time, then insertion (rowid). */
+async function accountsInOrder(db: Db): Promise<Account[]> {
+  return db.select().from(accounts).orderBy(asc(accounts.createdAt), sql`rowid`);
+}
+
+async function instrumentsInOrder(db: Db): Promise<Instrument[]> {
+  return db.select().from(instruments).orderBy(asc(instruments.createdAt), sql`rowid`);
+}
+
+const ordinal = (n: number): string => {
+  const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
+  return `${n}${s}`;
+};
+
+// -- Accounts -----------------------------------------------------------------------------------------------------------------
+
+export function describeAccount(ref: Pick<AccountRef, "institution" | "name">): string {
+  return accountBaseKey(ref);
+}
+
+/** Accounts the ref could name, in creation order (`all` is): by institution and name, narrowed by type and currency, then tail, while several. */
+function accountsAlike(all: readonly Account[], ref: AccountRef): Account[] {
+  let same = all.filter((a) => accountBaseKey(a) === accountBaseKey(ref));
+  if (same.length > 1) same = same.filter((a) => a.type === ref.type && a.currency === ref.currency);
+  if (same.length > 1 && ref.last4 !== undefined) same = same.filter((a) => accountTail(a) === ref.last4);
+  return same;
+}
+
+function accountRefFor(a: Account, all: readonly Account[]): AccountRef {
+  const ref: AccountRef = { institution: a.institution.trim(), name: a.name.trim(), type: a.type, currency: a.currency };
+  const tail = accountTail(a);
+  if (tail !== null) ref.last4 = tail;
+  const alike = accountsAlike(all, ref);
+  if (alike.length > 1) ref.n = alike.findIndex((x) => x.id === a.id);
+  return ref;
+}
+
+export async function accountRefOf(db: Db, id: string): Promise<AccountRef> {
+  const all = await accountsInOrder(db);
+  const a = all.find((x) => x.id === id);
+  if (!a) throw new Error("Account not found");
+  return accountRefFor(a, all);
+}
+
+function resolveAccountIn(all: readonly Account[], ref: AccountRef): Resolved<Account> {
+  const alike = accountsAlike(all, ref);
+  if (alike.length === 0) return { missing: `No account ${describeAccount(ref)}` };
+  const n = ref.n ?? 0;
+  const a = alike[n];
+  return a ? { found: a } : { missing: `Only ${alike.length} accounts ${describeAccount(ref)}, not a ${ordinal(n + 1)}` };
+}
+
+export async function resolveAccount(db: Db, ref: AccountRef): Promise<Resolved<Account>> {
+  return resolveAccountIn(await accountsInOrder(db), ref);
+}
+
+// -- Instruments --------------------------------------------------------------------------------------------------------------
+
+export function describeInstrument(ref: Pick<InstrumentRef, "isin" | "kind" | "symbol" | "name">): string {
+  const key = instrumentBaseKey(ref);
+  return ref.isin ? `${ref.name.trim()} (${key})` : key;
+}
+
+function instrumentsAlike(all: readonly Instrument[], ref: InstrumentRef): Instrument[] {
+  let same = all.filter((i) => instrumentBaseKey(i) === instrumentBaseKey(ref));
+  if (same.length > 1) same = same.filter((i) => i.kind === ref.kind && (i.symbol?.trim() || null) === ref.symbol && i.name.trim() === ref.name);
+  return same;
+}
+
+function instrumentRefFor(i: Instrument, all: readonly Instrument[]): InstrumentRef {
+  const ref: InstrumentRef = { isin: i.isin?.trim() || null, kind: i.kind, symbol: i.symbol?.trim() || null, name: i.name.trim() };
+  const alike = instrumentsAlike(all, ref);
+  if (alike.length > 1) ref.n = alike.findIndex((x) => x.id === i.id);
+  return ref;
+}
+
+export async function instrumentRefOf(db: Db, id: string): Promise<InstrumentRef> {
+  const all = await instrumentsInOrder(db);
+  const i = all.find((x) => x.id === id);
+  if (!i) throw new Error("Instrument not found");
+  return instrumentRefFor(i, all);
+}
+
+function resolveInstrumentIn(all: readonly Instrument[], ref: InstrumentRef): Resolved<Instrument> {
+  const alike = instrumentsAlike(all, ref);
+  if (alike.length === 0) return { missing: `No instrument ${describeInstrument(ref)}` };
+  const n = ref.n ?? 0;
+  const i = alike[n];
+  return i ? { found: i } : { missing: `Only ${alike.length} instruments ${describeInstrument(ref)}, not a ${ordinal(n + 1)}` };
+}
+
+export async function resolveInstrument(db: Db, ref: InstrumentRef): Promise<Resolved<Instrument>> {
+  return resolveInstrumentIn(await instrumentsInOrder(db), ref);
+}
+
+// -- Ledger rows --------------------------------------------------------------------------------------------------------------
+
+export function describeRow(ref: LedgerRowRef): string {
+  const of = ref.instrument ? ` of ${describeInstrument(ref.instrument)}` : "";
+  const what = ref.narration ? ` "${ref.narration}"` : "";
+  return `${describeAccount(ref.account)} ${ref.tradeDate} ${ref.type} ${ref.amount}${of}${what}`;
+}
+
+/**
+ * The account's rows that share date, type, amount and narration with the ref, in ledger order: `compareTransactions`, which
+ * the rows' content decides. Only rows that say exactly the same thing fall to their ids.
+ */
+function rowsAlike(rows: readonly Transaction[], ref: Omit<LedgerRowRef, "account" | "instrument" | "n">, instrumentId: string | null): Transaction[] {
+  const amount = D(ref.amount);
+  return rows
+    .filter((t) => t.tradeDate === ref.tradeDate && t.type === ref.type && t.amount.eq(amount) && (t.narration ?? null) === ref.narration && t.instrumentId === instrumentId)
+    .sort(compareTransactions);
+}
+
+async function accountRows(db: Db, accountId: string): Promise<Transaction[]> {
+  return db.select().from(transactions).where(eq(transactions.accountId, accountId));
+}
+
+export async function ledgerRowRefOf(db: Db, id: string): Promise<LedgerRowRef> {
+  const t = await repo.getTransaction(db, id);
+  if (!t) throw new Error("Transaction not found");
+  const account = await accountRefOf(db, t.accountId);
+  const instrument = t.instrumentId ? await instrumentRefOf(db, t.instrumentId) : null;
+  const ref = { tradeDate: t.tradeDate, type: t.type, amount: dec(t.amount), narration: t.narration ?? null };
+  const n = rowsAlike(await accountRows(db, t.accountId), ref, t.instrumentId).findIndex((x) => x.id === t.id);
+  return { account, ...ref, instrument, n };
+}
+
+export async function resolveLedgerRow(db: Db, ref: LedgerRowRef): Promise<Resolved<Transaction>> {
+  const account = await resolveAccount(db, ref.account);
+  if ("missing" in account) return account;
+  let instrumentId: string | null = null;
+  if (ref.instrument) {
+    const inst = await resolveInstrument(db, ref.instrument);
+    if ("missing" in inst) return { missing: `No row ${describeRow(ref)}: ${inst.missing.charAt(0).toLowerCase()}${inst.missing.slice(1)}` };
+    instrumentId = inst.found.id;
+  }
+  const alike = rowsAlike(await accountRows(db, account.found.id), ref, instrumentId);
+  const t = alike[ref.n];
+  if (t) return { found: t };
+  return { missing: alike.length === 0 ? `No row ${describeRow(ref)}` : `Only ${alike.length} rows ${describeRow(ref)}, not a ${ordinal(ref.n + 1)}` };
+}
+
+// -- Imports ------------------------------------------------------------------------------------------------------------------
+
+export function describeImport(ref: ImportRef): string {
+  return ref.account ? `${ref.filename} (${describeAccount(ref.account)})` : ref.filename;
+}
+
+/** `derived`: the batch's sha256 names no file (DERIVED_BATCH_SOURCES). */
+export async function importRefFor(db: Db, b: ImportBatch, derived: boolean): Promise<ImportRef> {
+  return { sha256: derived ? null : b.sha256, source: b.source, account: b.accountId ? await accountRefOf(db, b.accountId) : null, filename: b.filename };
+}
+
+export async function resolveImport(db: Db, ref: ImportRef): Promise<Resolved<ImportBatch>> {
+  let same = (await repo.listImportBatches(db)).filter((b) => (ref.sha256 !== null ? b.sha256 === ref.sha256 : b.source === ref.source));
+  // a derived batch is its account's; a file is told apart by account only when it went into several
+  if (ref.account && (ref.sha256 === null || same.length > 1)) {
+    const account = await resolveAccount(db, ref.account);
+    if ("found" in account) same = same.filter((b) => b.accountId === account.found.id);
+    else if (ref.sha256 === null) return account;
+  }
+  if (same.length > 1) same = same.filter((b) => b.source === ref.source);
+  if (same.length === 0) return { missing: `No import of ${describeImport(ref)}` };
+  // the same file imported twice over: the first
+  return { found: [...same].sort((x, y) => (x.importedAt < y.importedAt ? -1 : x.importedAt > y.importedAt ? 1 : 0))[0]! };
+}
+
+// -- Goals, fund events, presets: by what they are, then creation order --------------------------------------------------------
+
+/** The nth (from `n`, 0 when absent) of the alike things, or what is missing. */
+function nth<T>(alike: readonly T[], n: number | undefined, what: string): Resolved<T> {
+  const k = n ?? 0;
+  const found = alike[k];
+  if (found) return { found };
+  return { missing: alike.length === 0 ? `No ${what}` : `Only ${alike.length} ${what}, not a ${ordinal(k + 1)}` };
+}
+
+/** `n` when the thing is one of several alike (`alike` in creation order). */
+const nOf = <T extends { id: string }>(alike: readonly T[], id: string): { n?: number } => (alike.length > 1 ? { n: alike.findIndex((x) => x.id === id) } : {});
+
+async function goalsInOrder(db: Db): Promise<Goal[]> {
+  return db.select().from(goals).orderBy(asc(goals.createdAt), sql`rowid`);
+}
+
+export function describeGoal(ref: GoalRef): string {
+  return `goal "${ref.name}"`;
+}
+
+export async function goalRefOf(db: Db, id: string): Promise<GoalRef> {
+  const all = await goalsInOrder(db);
+  const g = all.find((x) => x.id === id);
+  if (!g) throw new Error("Goal not found");
+  const name = g.name.trim();
+  return { name, ...nOf(all.filter((x) => x.name.trim() === name), id) };
+}
+
+export async function resolveGoal(db: Db, ref: GoalRef): Promise<Resolved<Goal>> {
+  return nth((await goalsInOrder(db)).filter((x) => x.name.trim() === ref.name), ref.n, describeGoal(ref));
+}
+
+/** A goal's links in creation order (insertion: links carry no time). */
+async function linksOf(db: Db, goalId: string): Promise<GoalLink[]> {
+  return db.select().from(goalLinks).where(eq(goalLinks.goalId, goalId)).orderBy(sql`rowid`);
+}
+
+export async function goalLinkRefOf(db: Db, id: string): Promise<GoalLinkRef> {
+  const link = await db.query.goalLinks.findFirst({ where: eq(goalLinks.id, id) });
+  if (!link) throw new Error("Goal link not found");
+  const ref: GoalLinkRef = {
+    goal: await goalRefOf(db, link.goalId),
+    account: link.accountId ? await accountRefOf(db, link.accountId) : null,
+    instrument: link.instrumentId ? await instrumentRefOf(db, link.instrumentId) : null,
+  };
+  return { ...ref, ...nOf((await linksOf(db, link.goalId)).filter((l) => l.accountId === link.accountId && l.instrumentId === link.instrumentId), id) };
+}
+
+export async function resolveGoalLink(db: Db, ref: GoalLinkRef): Promise<Resolved<GoalLink>> {
+  const goal = await resolveGoal(db, ref.goal);
+  if ("missing" in goal) return goal;
+  const account = ref.account ? await resolveAccount(db, ref.account) : null;
+  if (account && "missing" in account) return account;
+  const inst = ref.instrument ? await resolveInstrument(db, ref.instrument) : null;
+  if (inst && "missing" in inst) return inst;
+  const accountId = account?.found.id ?? null;
+  const instrumentId = inst?.found.id ?? null;
+  return nth((await linksOf(db, goal.found.id)).filter((l) => l.accountId === accountId && l.instrumentId === instrumentId), ref.n, `link of ${describeGoal(ref.goal)}`);
+}
+
+async function fundEventsInOrder(db: Db): Promise<FundEventRow[]> {
+  return db.select().from(fundEvents).orderBy(asc(fundEvents.createdAt), sql`rowid`);
+}
+
+export function describeFundEvent(ref: FundEventRef): string {
+  return `${ref.kind.replace(/_/g, " ")} of ${describeInstrument(ref.instrument)} in ${describeAccount(ref.account)} on ${ref.date}`;
+}
+
+export async function fundEventRefOf(db: Db, id: string): Promise<FundEventRef> {
+  const all = await fundEventsInOrder(db);
+  const e = all.find((x) => x.id === id);
+  if (!e) throw new Error("That event is gone.");
+  const ref: FundEventRef = { account: await accountRefOf(db, e.accountId), instrument: await instrumentRefOf(db, e.instrumentId), date: e.date, kind: e.kind };
+  return { ...ref, ...nOf(all.filter((x) => x.accountId === e.accountId && x.instrumentId === e.instrumentId && x.date === e.date && x.kind === e.kind), id) };
+}
+
+export async function resolveFundEvent(db: Db, ref: FundEventRef): Promise<Resolved<FundEventRow>> {
+  const account = await resolveAccount(db, ref.account);
+  if ("missing" in account) return account;
+  const inst = await resolveInstrument(db, ref.instrument);
+  if ("missing" in inst) return inst;
+  const alike = (await fundEventsInOrder(db)).filter((x) => x.accountId === account.found.id && x.instrumentId === inst.found.id && x.date === ref.date && x.kind === ref.kind);
+  return nth(alike, ref.n, `event ${describeFundEvent(ref)}`);
+}
+
+async function presetsInOrder(db: Db): Promise<ImportPreset[]> {
+  return db.select().from(importPresets).orderBy(asc(importPresets.createdAt), sql`rowid`);
+}
+
+export async function presetRefOf(db: Db, id: string): Promise<PresetRef> {
+  const all = await presetsInOrder(db);
+  const p = all.find((x) => x.id === id);
+  if (!p) throw new Error("Preset not found");
+  return { name: p.name, ...nOf(all.filter((x) => x.name === p.name), id) };
+}
+
+export async function resolvePreset(db: Db, ref: PresetRef): Promise<Resolved<ImportPreset>> {
+  return nth((await presetsInOrder(db)).filter((x) => x.name === ref.name), ref.n, `saved mapping "${ref.name}"`);
+}
+
+// -- To settle items ----------------------------------------------------------------------------------------------------------
+
+/** Rewrites the ids inside a To settle item's id as the results snapshot does: the same question gets the same key after a rebuild. */
+export async function settleKeys(db: Db): Promise<(itemId: string) => string> {
+  const [as, is, txns, events] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), repo.listFundEvents(db)]);
+  return stableKeys(as, is, txns, undefined, events).rewrite;
+}

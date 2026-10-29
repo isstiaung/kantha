@@ -5,8 +5,7 @@ import { useDb } from "@/app/DbProvider";
 import { useInstruments } from "@/app/queries";
 import type { Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
-import { adjustToStatementCheckpoints } from "@/core/importers/opening";
-import { reconstructHoldings } from "@/core/holdings/reconstruct";
+import { perform } from "@/core/decisions";
 import { dataHealth, reconcileAccounts, type AccountReconciliation, type HealthIssue, type ReconciliationLine } from "@/core/reconcile";
 import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
@@ -52,7 +51,7 @@ export function ReconcilePage() {
   const qc = useQueryClient();
   const [adjusted, setAdjusted] = useState<{ accountId: string; text: string } | null>(null);
   const adjust = useMutation({
-    mutationFn: (accountId: string) => adjustToStatementCheckpoints(db, accountId),
+    mutationFn: (accountId: string) => perform(db, "reconcile.adjustToStatement", { accountId }),
     onSuccess: (r, accountId) => {
       setAdjusted({ accountId, text: r.length === 0 ? "Nothing to adjust: every statement balance is already reached." : `Recorded ${r.length} balance adjustment${r.length === 1 ? "" : "s"}: ${r.map((x) => `${fmtMoney(x.amount, x.currency)} on ${fmtDate(x.date)}`).join(", ")}.` });
       void qc.invalidateQueries();
@@ -60,7 +59,7 @@ export function ReconcilePage() {
   });
   const [rebuilt, setRebuilt] = useState<{ accountId: string; text: string } | null>(null);
   const rebuild = useMutation({
-    mutationFn: (accountId: string) => reconstructHoldings(db, accountId),
+    mutationFn: (accountId: string) => perform(db, "reconcile.reconstruct", { accountId }),
     onSuccess: (r, accountId) => {
       setRebuilt({ accountId, text: `Rebuilt from the current ledger, reports and splits: ${r.created} row${r.created === 1 ? "" : "s"} (${r.fromSplits} from splits, ${r.fromLots} from sold lots, ${r.fromIncome} from income quantities).` });
       void qc.invalidateQueries();

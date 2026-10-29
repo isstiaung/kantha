@@ -5,8 +5,12 @@
 // in the tradebook (they sit inside the ledger's settlement lines), so fees/taxes
 // are zero here. The same layout is used for the MF segment (quantity = units,
 // price = NAV); `raw.segment` lets instrument resolution pick the right kind.
+// order_execution_time (IST wall clock) becomes tradeAt, so a day's fills keep the
+// order they happened in; the MF segment prints midnight, which is no time.
 
 import { ZERO } from "@/core/model/decimal";
+import type { IsoDate, IsoTimestamp } from "@/core/model/dates";
+import { IST_OFFSET_MINUTES, parseTimestamp } from "../readerKit";
 import { parseDate } from "../generic/parse";
 import type { CanonicalRow } from "../types";
 import { cellAt, dec, emptyResult, finishResult, findColumn, gridFor, isBlankRow, isPdfInput, rawOf } from "../bespoke/helpers";
@@ -47,6 +51,26 @@ function columns(headers: readonly string[]): Cols {
 }
 
 const HEADERS = { required: ["symbol", "trade date", "trade type", "quantity", "price"] };
+
+/**
+ * A fill's execution time as a UTC instant, or null when the tradebook gives none: an empty cell, a date
+ * alone, midnight (every MF row) or a time on another day than the trade date.
+ */
+export function tradebookTradeAt(execTime: string, tradeDate: IsoDate): IsoTimestamp | null {
+  const t = execTime.trim();
+  if (!/[T ]\d{1,2}:\d{2}/.test(t) || /[T ]0{1,2}:00(?::00(?:\.0+)?)?$/.test(t)) return null;
+  const ts = parseTimestamp(t, IST_OFFSET_MINUTES);
+  return ts && ts.tradeDate === tradeDate ? ts.tradeAt : null;
+}
+
+/** The same, from a stored row's raw cells (headers as the file wrote them), for rows imported before tradeAt was kept. */
+export function tradebookTradeAtFromRaw(raw: Record<string, unknown> | null, tradeDate: IsoDate): IsoTimestamp | null {
+  for (const [k, v] of Object.entries(raw ?? {})) {
+    const name = k.toLowerCase().replace(/[_\s]+/g, " ").trim();
+    if ((name === "order execution time" || name === "execution time") && typeof v === "string") return tradebookTradeAt(v, tradeDate);
+  }
+  return null;
+}
 
 function detectScore(input: ParseInput): number {
   if (isPdfInput(input)) return 0;
@@ -110,6 +134,7 @@ export const zerodhaTradebook: BespokeParser = {
       const tradeId = cellAt(row, c.tradeId);
       const isin = cellAt(row, c.isin);
       const segment = cellAt(row, c.segment);
+      const tradeAt = c.execTime >= 0 ? tradebookTradeAt(cellAt(row, c.execTime), tradeDate) : null;
       const raw = rawOf(grid, row);
       if (segment) raw.segment = segment;
       const narrationBits = [type, qty.toFixed(), symbol, "@", price.toFixed()];
@@ -117,6 +142,7 @@ export const zerodhaTradebook: BespokeParser = {
       if (tradeId) narrationBits.push(`#${tradeId}`); // keeps the dedupe hash unique per fill
       result.rows.push({
         tradeDate,
+        ...(tradeAt ? { tradeAt } : {}),
         type,
         amount: qty.times(price),
         quantity: qty,

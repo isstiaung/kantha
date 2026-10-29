@@ -1,0 +1,166 @@
+// Ledger rows by hand: enter one, edit one (imported or not), delete one. A row's account and instrument are named by
+// ref; amounts are kept as exact strings. Each step is followed as the Transactions page always followed it: a reported income
+// line the row paid is freed, a cashless account rebalanced, a broker's reconstruction rebuilt.
+
+import type { Db } from "@/core/db/drizzle";
+import type { Transaction } from "@/core/db/schema";
+import { balanceCashlessAccounts } from "@/core/holdings/cashless";
+import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { releaseIncomeMatchesOf } from "@/core/income";
+import { D, type Dec } from "@/core/model/decimal";
+import type { IsoDate } from "@/core/model/dates";
+import type { FlowClass, TransactionType } from "@/core/model/enums";
+import * as repo from "@/core/repo";
+import { dec } from "@/core/snapshot/build";
+import {
+  accountRefOf,
+  describeAccount,
+  describeRow,
+  instrumentRefOf,
+  ledgerRowRefOf,
+  need,
+  resolveAccount,
+  resolveInstrument,
+  resolveLedgerRow,
+  type AccountRef,
+  type InstrumentRef,
+  type LedgerRowRef,
+} from "../refs";
+import { defineAction, type Json } from "../registry";
+import { stableJson } from "./fields";
+
+/** A row's fields as the journal keeps them. */
+export type RowFields = {
+  account: AccountRef;
+  instrument: InstrumentRef | null;
+  type: TransactionType;
+  tradeDate: IsoDate;
+  tradeAt?: string | null;
+  quantity: string | null;
+  price: string | null;
+  amount: string;
+  fees: string;
+  taxes: string;
+  currency: string;
+  fxRateToInr?: string | null;
+  narration: string | null;
+  notes: string | null;
+  flowClass?: FlowClass | null;
+  raw?: { [k: string]: Json } | null;
+};
+
+/** What a hand-entered row may carry: everything but the import's own fields. */
+export type HandRowInput = Omit<repo.TransactionInput, "importBatchId" | "sourceRowHash" | "groupId">;
+
+const DECIMALS = ["quantity", "price", "amount", "fees", "taxes", "fxRateToInr"] as const;
+const PLAIN = ["type", "tradeDate", "tradeAt", "currency", "narration", "notes", "flowClass"] as const;
+/** Ids of an import or of a group of rows: never set by hand. */
+const NOT_BY_HAND = ["importBatchId", "sourceRowHash", "groupId"] as const;
+
+const decOrNull = (d: Dec | null | undefined): string | null => (d === null || d === undefined ? null : dec(d));
+
+/** Input fields (ids, Decimals) as the journal keeps them; only those present. */
+async function toFields(db: Db, input: Partial<repo.TransactionInput>): Promise<Partial<RowFields>> {
+  const out: Record<string, unknown> = {};
+  for (const k of NOT_BY_HAND) if (input[k] !== undefined && input[k] !== null) throw new Error(`A row entered or edited by hand cannot set ${k}`);
+  if (input.accountId !== undefined) out.account = await accountRefOf(db, input.accountId);
+  if (input.instrumentId !== undefined) out.instrument = input.instrumentId === null ? null : await instrumentRefOf(db, input.instrumentId);
+  for (const k of DECIMALS) if (input[k] !== undefined) out[k] = decOrNull(input[k]);
+  for (const k of PLAIN) if (input[k] !== undefined) out[k] = input[k];
+  if (input.raw !== undefined) out.raw = input.raw === null ? null : (JSON.parse(JSON.stringify(input.raw)) as Json);
+  return out as Partial<RowFields>;
+}
+
+/** Journal fields back to repo input, refs resolved now. */
+async function toInput(db: Db, f: Partial<RowFields>): Promise<Partial<repo.TransactionInput>> {
+  const out: Partial<repo.TransactionInput> = {};
+  if (f.account !== undefined) out.accountId = need(await resolveAccount(db, f.account)).id;
+  if (f.instrument !== undefined) out.instrumentId = f.instrument === null ? null : need(await resolveInstrument(db, f.instrument)).id;
+  for (const k of DECIMALS) {
+    const v = f[k];
+    if (v === undefined) continue;
+    if (k === "amount" || k === "fees" || k === "taxes") {
+      if (v === null) throw new Error(`A row's ${k} cannot be empty`);
+      out[k] = D(v);
+    } else out[k] = v === null ? null : D(v);
+  }
+  if (f.type !== undefined) out.type = f.type;
+  if (f.tradeDate !== undefined) out.tradeDate = f.tradeDate;
+  if (f.tradeAt !== undefined) out.tradeAt = f.tradeAt;
+  if (f.currency !== undefined) out.currency = f.currency;
+  if (f.narration !== undefined) out.narration = f.narration;
+  if (f.notes !== undefined) out.notes = f.notes;
+  if (f.flowClass !== undefined) out.flowClass = f.flowClass;
+  if (f.raw !== undefined) out.raw = f.raw;
+  return out;
+}
+
+const isReconstructed = (t: Transaction | undefined): boolean => !!(t?.raw as Record<string, unknown> | null | undefined)?.reconstructed;
+
+/**
+ * A reconstruction stands on the ledger: a hand change to an ordinary row rebuilds it, so splits multiply what is held now.
+ * The txn.* actions are ledger actions: a click runs them inside the ledger lock.
+ */
+async function followLedger(db: Db, before: Transaction | undefined, after: Transaction | undefined): Promise<void> {
+  const accounts = new Set([before?.accountId, after?.accountId].filter((x): x is string => !!x));
+  // an account that holds things, not money, keeps no cash: its purchases and sales get their money's other side
+  for (const id of accounts) await balanceCashlessAccounts(db, id);
+  if (isReconstructed(before) || isReconstructed(after)) return;
+  for (const id of accounts) await reconstructAfterLedgerChange(db, id);
+}
+
+export const txnCreate = defineAction({
+  kind: "txn.create",
+  ledger: true,
+  async prepare(db, input: HandRowInput): Promise<RowFields> {
+    const f = await toFields(db, { ...input, instrumentId: input.instrumentId ?? null });
+    if (!f.account) throw new Error("A row needs an account");
+    return f as RowFields;
+  },
+  async apply(db, p: RowFields) {
+    const input = (await toInput(db, p)) as repo.TransactionInput;
+    const t = await repo.createTransaction(db, { ...input, importBatchId: null });
+    await followLedger(db, undefined, t);
+    return t;
+  },
+  describe: (p) => `Enter a row: ${describeAccount(p.account)} ${p.tradeDate} ${p.type} ${p.amount}${p.narration ? ` "${p.narration}"` : ""}`,
+});
+
+type RowUpdate = { row: LedgerRowRef; patch: Partial<RowFields> };
+
+export const txnUpdate = defineAction({
+  kind: "txn.update",
+  ledger: true,
+  /** The row as it was before the edit, and only what the edit changed. */
+  async prepare(db, input: { id: string; patch: Partial<HandRowInput> }): Promise<RowUpdate> {
+    const current = await repo.getTransaction(db, input.id);
+    if (!current) throw new Error("Transaction not found");
+    const before = await toFields(db, { ...current, importBatchId: null, sourceRowHash: null, groupId: null });
+    const after = await toFields(db, input.patch);
+    const patch: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(after)) if (stableJson(v ?? null) !== stableJson((before as Record<string, unknown>)[k] ?? null)) patch[k] = v;
+    return { row: await ledgerRowRefOf(db, input.id), patch: patch as Partial<RowFields> };
+  },
+  async apply(db, p: RowUpdate) {
+    const before = need(await resolveLedgerRow(db, p.row));
+    const t = await repo.updateTransaction(db, before.id, await toInput(db, p.patch));
+    // a row taken off a dividend or interest (re-typed, or its instrument removed) frees the reported line it paid
+    if (before.type !== t.type || before.instrumentId !== t.instrumentId) await releaseIncomeMatchesOf(db, t.id);
+    await followLedger(db, before, t);
+    return t;
+  },
+  describe: (p) => `Edit row ${describeRow(p.row)}${Object.keys(p.patch).length ? `: ${Object.keys(p.patch).join(", ")}` : ""}`,
+});
+
+export const txnDelete = defineAction({
+  kind: "txn.delete",
+  ledger: true,
+  prepare: async (db, input: { id: string }): Promise<{ row: LedgerRowRef }> => ({ row: await ledgerRowRefOf(db, input.id) }),
+  async apply(db, p: { row: LedgerRowRef }) {
+    const before = need(await resolveLedgerRow(db, p.row));
+    await releaseIncomeMatchesOf(db, before.id);
+    await repo.deleteTransaction(db, before.id);
+    await followLedger(db, before, undefined);
+  },
+  describe: (p) => `Delete row ${describeRow(p.row)}`,
+});

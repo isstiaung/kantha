@@ -50,7 +50,7 @@ export function cashKey(accountId: string, currency: string): string {
   return `${accountId}|cash:${currency}`;
 }
 
-/** Same-day tiebreak (used only when `tradeAt` is absent or equal): inflows before outflows so FIFO sees lots before they are sold. */
+/** Same-day order by type: inflows before outflows so FIFO sees lots before they are sold, whatever time each source gives. */
 const TYPE_RANK: Record<TransactionType, number> = {
   OPENING_BALANCE: 0,
   DEPOSIT: 1,
@@ -89,16 +89,35 @@ function rankOf(t: Transaction): number {
   return TYPE_RANK[t.type];
 }
 
-/** Canonical ledger order: tradeDate, tradeAt, type rank (inflows first; see rankOf), createdAt, id. */
+const contentKeys = new WeakMap<Transaction, string>();
+
+/** What a row says, for ordering rows nothing else tells apart: never its id, which is new on every import. */
+function contentKey(t: Transaction): string {
+  let k = contentKeys.get(t);
+  if (k === undefined) {
+    k = JSON.stringify([t.quantity?.toFixed() ?? "", t.price?.toFixed() ?? "", t.amount.toFixed(), t.fees.toFixed(), t.taxes.toFixed(), t.currency, t.narration ?? "", t.notes ?? "", t.flowClass ?? "", t.raw ?? null]);
+    contentKeys.set(t, k);
+  }
+  return k;
+}
+
+/**
+ * Canonical ledger order: tradeDate, type rank (inflows first; see rankOf), tradeAt (untimed first), then the row's own content,
+ * and the id last. Rank comes before time so a source that gives times and one that does not still meet the day's rules;
+ * within a rank, the time orders a day's fills as they happened. Neither the order files were imported in nor anything new
+ * on every import decides it unless two rows say exactly the same thing, so a rebuild matches lots the same way.
+ */
 export function compareTransactions(a: Transaction, b: Transaction): number {
   if (a.tradeDate !== b.tradeDate) return a.tradeDate < b.tradeDate ? -1 : 1;
-  const ta = a.tradeAt ?? "";
-  const tb = b.tradeAt ?? "";
-  if (ta !== tb) return ta < tb ? -1 : 1;
   const ra = rankOf(a);
   const rb = rankOf(b);
   if (ra !== rb) return ra - rb;
-  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  const ta = a.tradeAt ?? "";
+  const tb = b.tradeAt ?? "";
+  if (ta !== tb) return ta < tb ? -1 : 1;
+  const ka = contentKey(a);
+  const kb = contentKey(b);
+  if (ka !== kb) return ka < kb ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 

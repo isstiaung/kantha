@@ -5,6 +5,8 @@
 // As of: every figure is computed from the rows dated on or before `asOf`, so statements imported later do not show as
 // differences. Reconcile is the app's own list for that As-of date; To settle is built from what there was on it (rows,
 // balances, statements, links and their coverage cut to it), so a statement imported later settles nothing of the past.
+// Prices, NAVs, FX rates and valuations are read as the latest on or before the date valued, never after `asOf`. A snapshot
+// is saved as of the last complete day (`lastCompleteDay`, the latest day every feed has closed): what is dated after it is provisional.
 //
 // Pure TS over the drizzle `Db`: no Tauri, no DOM.
 
@@ -16,6 +18,7 @@ import { PositionBook, sortTransactions } from "@/core/engine/positions";
 import { ValuationMemo, buildValuationContext, valuePositions, type EngineInput, type ValuationContext, type ValuedPosition } from "@/core/engine/valuation";
 import { TERM_KEYS } from "@/core/fixedincome/terms";
 import { MANUAL_SOURCE } from "@/core/market/types";
+import { lastCompleteDay } from "@/core/market/closes";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { eachMonthEnd, isIsoDate, nowIso, type IsoDate } from "@/core/model/dates";
 import type { AccountType } from "@/core/model/enums";
@@ -64,7 +67,7 @@ export interface StableKeys {
 }
 
 /** An account number's tail the account carries (`identifiers.last4`), or null. */
-function accountTail(a: Account): string | null {
+export function accountTail(a: Pick<Account, "identifiers">): string | null {
   const v = a.identifiers?.["last4"];
   return typeof v === "string" && /^\d{4}$/.test(v) ? v : null;
 }
@@ -232,6 +235,9 @@ interface Ctx {
   /** Every position valued at asOf. */
   valuedAsOf: ValuedPosition[];
 }
+
+/** The date a snapshot is saved as of: the last day every feed has closed (00:30 UTC the day after, `market/closes`). */
+export { lastCompleteDay };
 
 /** The results snapshot as of `asOf`. Reads only. */
 export async function buildSnapshot(db: Db, asOf: IsoDate): Promise<ResultsSnapshot> {

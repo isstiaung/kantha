@@ -1,13 +1,16 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { Instrument } from "@/core/db/schema";
-import * as repo from "@/core/repo";
+import type * as repo from "@/core/repo";
+import { perform } from "@/core/decisions";
 import { useDbMutation, useInstruments } from "@/app/queries";
 import { Badge, Button, Dialog, EmptyState, Input, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
 import { InstrumentForm } from "./InstrumentForm";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { FundEventsDialog } from "./FundEventsDialog";
+import { useAutoPrices } from "@/features/market/hooks";
+import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 
 export function InstrumentsPage() {
   const instruments = useInstruments();
@@ -29,9 +32,12 @@ export function InstrumentsPage() {
       { replace: id === null },
     );
 
-  const create = useDbMutation((db, input: repo.InstrumentInput) => repo.createInstrument(db, input));
-  const update = useDbMutation((db, a: { id: string; patch: Partial<repo.InstrumentInput> }) => repo.updateInstrument(db, a.id, a.patch));
-  const remove = useDbMutation((db, id: string) => repo.deleteInstrument(db, id));
+  // each is a decision, kept in the journal for a replay
+  const create = useDbMutation((db, input: repo.InstrumentInput) => perform(db, "instrument.create", input));
+  const update = useDbMutation((db, a: { id: string; patch: Partial<repo.InstrumentInput> }) => perform(db, "instrument.update", a));
+  const remove = useDbMutation((db, id: string) => perform(db, "instrument.delete", { id }));
+  // a saved instrument with a feed gets its prices in the background
+  const autoPrices = useAutoPrices();
 
   type Col = "name" | "kind" | "symbol" | "isin" | "assetClass" | "geography" | "currency" | "pricing";
   const [sort, setSort] = useState<SortState<Col>>({ by: "name", dir: "asc" });
@@ -57,6 +63,7 @@ export function InstrumentsPage() {
         }
       />
       {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
+      <AutoPricesLine status={autoPrices.status} className="mb-3" />
       {rows.length === 0 ? (
         <EmptyState title={q ? "No matches" : "No instruments yet"} hint="Imports create instruments as they meet new ISINs and symbols; you can also add them by hand." />
       ) : (
@@ -143,8 +150,25 @@ export function InstrumentsPage() {
             error={create.error ?? update.error}
             onCancel={() => setEditing(null)}
             onSubmit={(input) => {
-              if (editing === "new") create.mutate(input, { onSuccess: () => setEditing(null) });
-              else update.mutate({ id: editing.id, patch: input }, { onSuccess: () => setEditing(null) });
+              if (editing === "new")
+                create.mutate(input, {
+                  onSuccess: (created) => {
+                    setEditing(null);
+                    autoPrices.fetchNew([created.id]);
+                  },
+                });
+              else {
+                const before = editing;
+                update.mutate(
+                  { id: editing.id, patch: input },
+                  {
+                    onSuccess: (after) => {
+                      setEditing(null);
+                      autoPrices.refetchEdited(before, after);
+                    },
+                  },
+                );
+              }
             }}
           />
         )}

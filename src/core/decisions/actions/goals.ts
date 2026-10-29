@@ -1,0 +1,154 @@
+// Goals, goal links, allocation targets, manual prices, app settings and saved column mappings: plain choices, kept exactly.
+
+import type { Goal } from "@/core/db/schema";
+import { addManualPrice, type ManualPriceInput } from "@/core/market/manual";
+import { D, type Dec } from "@/core/model/decimal";
+import type { IsoDate } from "@/core/model/dates";
+import type { TargetDimension } from "@/core/model/enums";
+import * as repo from "@/core/repo";
+import { addGoalLink, createGoal, deleteGoal, deleteGoalLink, updateGoal, updateGoalLink, type GoalInput, type GoalLinkInput } from "@/core/repo/goals";
+import { replaceTargets } from "@/core/repo/targets";
+import { dec } from "@/core/snapshot/build";
+import {
+  accountRefOf,
+  describeAccount,
+  describeGoal,
+  describeInstrument,
+  goalLinkRefOf,
+  goalRefOf,
+  instrumentRefOf,
+  need,
+  presetRefOf,
+  resolveAccount,
+  resolveGoal,
+  resolveGoalLink,
+  resolveInstrument,
+  resolvePreset,
+  type AccountRef,
+  type GoalLinkRef,
+  type GoalRef,
+  type InstrumentRef,
+  type PresetRef,
+} from "../refs";
+import { defineAction, type Json } from "../registry";
+import { changedFields } from "./fields";
+
+type GoalFields = { name: string; targetAmount: string; targetDate: IsoDate; expectedReturnPct: string };
+
+const goalFields = (g: Partial<GoalInput>): Partial<GoalFields> => ({
+  ...(g.name !== undefined ? { name: g.name } : {}),
+  ...(g.targetAmount !== undefined ? { targetAmount: dec(g.targetAmount) } : {}),
+  ...(g.targetDate !== undefined ? { targetDate: g.targetDate } : {}),
+  ...(g.expectedReturnPct !== undefined ? { expectedReturnPct: dec(g.expectedReturnPct) } : {}),
+});
+
+const goalInput = (f: Partial<GoalFields>): Partial<GoalInput> => ({
+  ...(f.name !== undefined ? { name: f.name } : {}),
+  ...(f.targetAmount !== undefined ? { targetAmount: D(f.targetAmount) } : {}),
+  ...(f.targetDate !== undefined ? { targetDate: f.targetDate } : {}),
+  ...(f.expectedReturnPct !== undefined ? { expectedReturnPct: D(f.expectedReturnPct) } : {}),
+});
+
+export const goalCreate = defineAction({
+  kind: "goal.create",
+  prepare: async (_db, input: GoalInput): Promise<GoalFields> => goalFields(input) as GoalFields,
+  apply: (db, p: GoalFields): Promise<Goal> => createGoal(db, goalInput(p) as GoalInput),
+  describe: (p) => `Goals: create "${p.name}"`,
+});
+
+export const goalUpdate = defineAction({
+  kind: "goal.update",
+  async prepare(db, input: { id: string; patch: Partial<GoalInput> }): Promise<{ goal: GoalRef; patch: Partial<GoalFields> }> {
+    const current = await repo.getGoal(db, input.id);
+    if (!current) throw new Error("Goal not found");
+    return { goal: await goalRefOf(db, input.id), patch: changedFields(goalFields(current), goalFields(input.patch)) };
+  },
+  apply: async (db, p: { goal: GoalRef; patch: Partial<GoalFields> }) => updateGoal(db, need(await resolveGoal(db, p.goal)).id, goalInput(p.patch)),
+  describe: (p) => `Goals: edit ${describeGoal(p.goal)}`,
+});
+
+export const goalDelete = defineAction({
+  kind: "goal.delete",
+  prepare: async (db, input: { id: string }): Promise<{ goal: GoalRef }> => ({ goal: await goalRefOf(db, input.id) }),
+  apply: async (db, p: { goal: GoalRef }) => deleteGoal(db, need(await resolveGoal(db, p.goal)).id),
+  describe: (p) => `Goals: delete ${describeGoal(p.goal)}`,
+});
+
+type LinkAdd = { goal: GoalRef; account: AccountRef | null; instrument: InstrumentRef | null; allocationPct: string };
+
+export const goalLinkAdd = defineAction({
+  kind: "goalLink.add",
+  prepare: async (db, input: GoalLinkInput): Promise<LinkAdd> => ({
+    goal: await goalRefOf(db, input.goalId),
+    account: input.accountId ? await accountRefOf(db, input.accountId) : null,
+    instrument: input.instrumentId ? await instrumentRefOf(db, input.instrumentId) : null,
+    allocationPct: dec(input.allocationPct),
+  }),
+  apply: async (db, p: LinkAdd) =>
+    addGoalLink(db, {
+      goalId: need(await resolveGoal(db, p.goal)).id,
+      accountId: p.account ? need(await resolveAccount(db, p.account)).id : null,
+      instrumentId: p.instrument ? need(await resolveInstrument(db, p.instrument)).id : null,
+      allocationPct: D(p.allocationPct),
+    }),
+  describe: (p) => `Goals: link ${p.account ? describeAccount(p.account) : ""}${p.instrument ? ` ${describeInstrument(p.instrument)}` : ""} to ${describeGoal(p.goal)} at ${p.allocationPct}%`,
+});
+
+export const goalLinkUpdate = defineAction({
+  kind: "goalLink.update",
+  prepare: async (db, input: { id: string; allocationPct: string }): Promise<{ link: GoalLinkRef; allocationPct: string }> => ({ link: await goalLinkRefOf(db, input.id), allocationPct: dec(D(input.allocationPct)) }),
+  apply: async (db, p: { link: GoalLinkRef; allocationPct: string }) => updateGoalLink(db, need(await resolveGoalLink(db, p.link)).id, { allocationPct: D(p.allocationPct) }),
+  describe: (p) => `Goals: set a link of ${describeGoal(p.link.goal)} to ${p.allocationPct}%`,
+});
+
+export const goalLinkDelete = defineAction({
+  kind: "goalLink.delete",
+  prepare: async (db, input: { id: string }): Promise<{ link: GoalLinkRef }> => ({ link: await goalLinkRefOf(db, input.id) }),
+  apply: async (db, p: { link: GoalLinkRef }) => deleteGoalLink(db, need(await resolveGoalLink(db, p.link)).id),
+  describe: (p) => `Goals: remove a link of ${describeGoal(p.link.goal)}`,
+});
+
+type Targets = { dimension: TargetDimension; rows: { key: string; targetPct: string }[] };
+
+export const targetsReplace = defineAction({
+  kind: "targets.replace",
+  prepare: async (_db, input: { dimension: TargetDimension; rows: { key: string; targetPct: Dec }[] }): Promise<Targets> => ({ dimension: input.dimension, rows: input.rows.map((r) => ({ key: r.key, targetPct: dec(r.targetPct) })) }),
+  apply: (db, p: Targets) => replaceTargets(db, p.dimension, p.rows.map((r) => ({ key: r.key, targetPct: D(r.targetPct) }))),
+  describe: (p) => `Allocation: set the ${p.dimension} targets`,
+});
+
+type ManualPrice = { instrument: InstrumentRef; date: IsoDate; price: string; currency: string };
+
+export const priceManualAdd = defineAction({
+  kind: "price.manual.add",
+  prepare: async (db, input: ManualPriceInput): Promise<ManualPrice> => ({ instrument: await instrumentRefOf(db, input.instrumentId), date: input.date, price: D(input.price).toFixed(), currency: input.currency }),
+  apply: async (db, p: ManualPrice) => addManualPrice(db, { instrumentId: need(await resolveInstrument(db, p.instrument)).id, date: p.date, price: p.price, currency: p.currency }),
+  describe: (p) => `Market data: ${describeInstrument(p.instrument)} at ${p.price} ${p.currency} on ${p.date}`,
+});
+
+export const settingsSave = defineAction({
+  kind: "settings.save",
+  prepare: async (_db, patch: Partial<repo.AppSettings>): Promise<{ patch: { [k: string]: Json } }> => ({ patch: JSON.parse(JSON.stringify(patch)) as { [k: string]: Json } }),
+  apply: (db, p: { patch: { [k: string]: Json } }) => repo.saveAppSettings(db, p.patch as Partial<repo.AppSettings>),
+  describe: (p) => `Settings: ${Object.keys(p.patch).join(", ")}`,
+});
+
+type Preset = { preset: PresetRef | null; name: string; account: AccountRef | null; mapping: { [k: string]: Json } };
+
+export const presetSave = defineAction({
+  kind: "preset.save",
+  prepare: async (db, input: { id?: string; name: string; accountId: string | null; mapping: Record<string, unknown> }): Promise<Preset> => ({
+    preset: input.id ? await presetRefOf(db, input.id) : null,
+    name: input.name,
+    account: input.accountId ? await accountRefOf(db, input.accountId) : null,
+    mapping: JSON.parse(JSON.stringify(input.mapping)) as { [k: string]: Json },
+  }),
+  apply: async (db, p: Preset) =>
+    repo.saveImportPreset(db, {
+      ...(p.preset ? { id: need(await resolvePreset(db, p.preset)).id } : {}),
+      name: p.name,
+      accountId: p.account ? need(await resolveAccount(db, p.account)).id : null,
+      mapping: p.mapping,
+    }),
+  describe: (p) => `Import: save the column mapping "${p.name}"`,
+});

@@ -1,12 +1,15 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
+import { getMarketSettings, refreshNeededForFinalPrices, type RefreshReport } from "@/core/market";
+import { marketRunner } from "@/features/market/runner";
 import { Decimal } from "@/core/model/decimal";
-import { today } from "@/core/model/dates";
 import {
   SECTION_LABELS,
   buildSnapshot,
   diffSnapshots,
   groupDifferences,
+  lastCompleteDay,
   lineCount,
   parseSnapshot,
   sectionsNotCompared,
@@ -33,12 +36,16 @@ interface Comparison {
 
 /**
  * Rebuild check. Save a results snapshot before Start over; after the rebuild, compare with it. The snapshot is a JSON
- * file outside the database, so Start over leaves it alone.
+ * file outside the database, so Start over leaves it alone. It is saved as of the last complete day, the latest every price
+ * feed has closed: a price dated after it can still change, and a rebuild later would read the new one.
  */
 export function RebuildCheck() {
   const { db } = useDb();
+  const qc = useQueryClient();
   const [busy, setBusy] = useState<"save" | "compare" | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  /** What in a saved snapshot is not final: prices the refresh before it could not settle. */
+  const [notFinal, setNotFinal] = useState<string[]>([]);
   const [error, setError] = useState<unknown>(null);
   const [comparison, setComparison] = useState<Comparison | null>(null);
 
@@ -46,18 +53,32 @@ export function RebuildCheck() {
     setBusy("save");
     setError(null);
     setMsg(null);
+    setNotFinal([]);
     try {
-      const asOf = today();
+      // the last day every feed has closed: prices and rates dated after it are provisional
+      const asOf = lastCompleteDay();
       // ask for the file first, so a cancel costs nothing
       const path = await pickSavePath({ defaultName: `results-snapshot-${asOf}.json`, extensions: ["json"], title: "Save a results snapshot", defaultDir: await statementsDir() });
       if (path === null) {
         setMsg("Not saved.");
         return;
       }
+      // its prices are final once a full refresh has run after the close: run the normal one first when none has
+      let unsettled: string[] = [];
+      if (refreshNeededForFinalPrices(await getMarketSettings(db), asOf)) {
+        setMsg(`Refreshing prices first, so those of ${fmtDate(asOf)} are final…`);
+        try {
+          unsettled = notFinalAfter(await marketRunner(db).refresh({}), asOf);
+        } catch (e) {
+          unsettled = [`Prices could not be refreshed first (${e instanceof Error ? e.message : String(e)}), so those of ${fmtDate(asOf)} may not be final.`];
+        }
+        await qc.invalidateQueries();
+      }
       setMsg("Building the snapshot…");
       const snapshot = await buildSnapshot(db, asOf);
       await writeBytes(path, new TextEncoder().encode(serializeSnapshot(snapshot)));
       setMsg(`Saved ${lineCount(snapshot)} lines as of ${fmtDate(asOf)} to ${path}.`);
+      setNotFinal(unsettled);
     } catch (e) {
       setError(e);
       setMsg(null);
@@ -70,6 +91,7 @@ export function RebuildCheck() {
     setBusy("compare");
     setError(null);
     setMsg(null);
+    setNotFinal([]);
     try {
       const [path] = await pickFiles({ multiple: false, extensions: ["json"], title: "Choose a results snapshot", defaultPath: await statementsDir() });
       if (!path) {
@@ -92,8 +114,12 @@ export function RebuildCheck() {
   return (
     <Card className="mt-4 p-4">
       <h2 className="mb-1 text-sm font-semibold">Rebuild check</h2>
-      <p className="mb-3 text-xs text-neutral-500">
+      <p className="mb-2 text-xs text-neutral-500">
         Save a results snapshot before you start over. It is a file outside the database, so Start over keeps it. After you rebuild, compare with it. Each difference is a decision you have not redone yet, or a rule that does not replay.
+      </p>
+      <p className="mb-3 text-xs text-neutral-500">
+        Snapshots are taken as of {fmtDate(lastCompleteDay())}, the last day every price feed has closed (US shares close after midnight in India, so until 6:00 this is
+        the day before yesterday). Prices dated after it can still change, so they are left out.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" disabled={busy !== null} onClick={() => void save()}>
@@ -104,6 +130,13 @@ export function RebuildCheck() {
         </Button>
       </div>
       {msg && <div className="mt-3 break-all text-xs text-emerald-700 dark:text-emerald-400">{msg}</div>}
+      {notFinal.length > 0 && (
+        <ul className="mt-1 space-y-0.5 text-xs text-amber-700 dark:text-amber-400">
+          {notFinal.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      )}
       <div className="mt-2">
         <ErrorText error={error} />
       </div>
@@ -112,6 +145,14 @@ export function RebuildCheck() {
       </Dialog>
     </Card>
   );
+}
+
+/** What the refresh before a snapshot left not final, one line each. */
+function notFinalAfter(r: RefreshReport, asOf: string): string[] {
+  const out: string[] = [];
+  if (r.errors.length > 0) out.push(`Not refreshed, so their prices of ${fmtDate(asOf)} may not be final: ${r.errors.join("; ")}.`);
+  if (r.incompleteHistory.length > 0) out.push(`Price history incomplete, so earlier dates are valued at cost: ${r.incompleteHistory.map((h) => h.name).join("; ")}.`);
+  return out;
 }
 
 function ComparisonView({ c }: { c: Comparison }) {

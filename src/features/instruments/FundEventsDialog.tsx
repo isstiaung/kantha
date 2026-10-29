@@ -8,10 +8,13 @@ import type { Db } from "@/core/db/drizzle";
 import type { Instrument } from "@/core/db/schema";
 import { D } from "@/core/model/decimal";
 import { FUND_EVENT_KINDS, type FundEventKind } from "@/core/model/enums";
-import { FUND_EVENT_LABELS, fundEventViews, removeFundEvent, type FundEventView } from "@/core/fundevents";
+import { FUND_EVENT_LABELS, fundEventViews, instrumentsReachedByEvents, type FundEventView } from "@/core/fundevents";
+import { perform } from "@/core/decisions";
 import { Badge, Button, Dialog, ErrorText, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { EventForm, WindUpForm } from "./FundEventForms";
+import { useAutoPrices } from "@/features/market/hooks";
+import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 
 type Mode = { type: "list" } | { type: "pick" } | { type: "add"; kind: FundEventKind } | { type: "edit"; view: FundEventView } | { type: "windup" };
 
@@ -63,7 +66,7 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
   const [deleting, setDeleting] = useState<string | null>(null);
   const id = instrument?.id ?? "";
   const views = useQuery({ queryKey: ["fundEvents", id], queryFn: () => fundEventViews(db, id), enabled: id !== "" });
-  const remove = useDbMutation((dbx: Db, eventId: string) => removeFundEvent(dbx, eventId));
+  const remove = useDbMutation((dbx: Db, eventId: string) => perform(dbx, "fundEvent.remove", { id: eventId }));
   const nameOf = (iid: string) => instruments.find((i) => i.id === iid)?.name ?? "an instrument that is gone";
   const holdingOf = (v: FundEventView) => instruments.find((i) => i.id === v.row.instrumentId) ?? instrument;
 
@@ -73,6 +76,12 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
     onClose();
   };
   const back = () => setMode({ type: "list" });
+  // a side pocket's new instrument, or a merger's scheme now held from an earlier date, gets its prices in the background
+  const autoPrices = useAutoPrices();
+  const saved = () => {
+    if (instrument) autoPrices.fetchNew(instrumentsReachedByEvents(db, instrument.id));
+    back();
+  };
 
   const title = !instrument
     ? "Events"
@@ -90,6 +99,7 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
         <div className="space-y-3 text-sm">
           <p className="text-xs text-neutral-500">What the fund did to this holding that no trade shows. The app writes the ledger rows from each event and rewrites them when you edit it.</p>
           <ErrorText error={views.error ?? remove.error} />
+          <AutoPricesLine status={autoPrices.status} />
           {views.isLoading && <div className="text-neutral-500">Loading…</div>}
           {views.data && views.data.length === 0 && <div className="text-neutral-500">No events yet.</div>}
           {views.data && views.data.length > 0 && (
@@ -177,13 +187,13 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
         </div>
       )}
 
-      {instrument && mode.type === "add" && <EventForm key={`add-${mode.kind}`} instrument={instrument} instruments={instruments} kind={mode.kind} onDone={back} onCancel={back} />}
+      {instrument && mode.type === "add" && <EventForm key={`add-${mode.kind}`} instrument={instrument} instruments={instruments} kind={mode.kind} onDone={saved} onCancel={back} />}
 
       {instrument && mode.type === "edit" && mode.view.event && (
-        <EventForm key={`edit-${mode.view.row.id}`} instrument={holdingOf(mode.view)!} instruments={instruments} kind={mode.view.event.kind} initial={mode.view.event} onDone={back} onCancel={back} />
+        <EventForm key={`edit-${mode.view.row.id}`} instrument={holdingOf(mode.view)!} instruments={instruments} kind={mode.view.event.kind} initial={mode.view.event} onDone={saved} onCancel={back} />
       )}
 
-      {instrument && mode.type === "windup" && <WindUpForm instrument={instrument} onDone={back} onCancel={back} />}
+      {instrument && mode.type === "windup" && <WindUpForm instrument={instrument} onDone={saved} onCancel={back} />}
     </Dialog>
   );
 }

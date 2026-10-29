@@ -2,11 +2,95 @@
 // Pure TS; no DB, no DOM.
 
 import { Decimal, ZERO, type Dec } from "@/core/model/decimal";
+import type { IsoDate, IsoTimestamp } from "@/core/model/dates";
 import type { Grid } from "@/core/importers/types";
-import { parseAmount } from "@/core/importers/generic/parse";
+import { parseAmount, parseDate } from "@/core/importers/generic/parse";
 import { parseFile } from "@/core/importers/generic/parseFile";
 import { loadGrid, isPdf } from "@/core/importers/loadGrid";
 import type { ParseInput } from "./bespoke/types";
+
+// ---------------------------------------------------------------------------
+// Timestamps
+
+export interface ParsedTimestamp {
+  /** UTC instant. */
+  tradeAt: IsoTimestamp;
+  /** Calendar date as the source wrote it (its local market day). */
+  tradeDate: IsoDate;
+}
+
+const ISO_TS = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$/i;
+const DMY_TS = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[ ,T]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?)?$/;
+const DMMMY_TS = /^(\d{1,2})[ -]([A-Za-z]{3,9})[ -,]+(\d{4})(?:[ ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?)?$/;
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function offsetMinutesOf(zone: string | undefined, fallback: number): number {
+  if (!zone) return fallback;
+  const z = zone.toUpperCase();
+  if (z === "Z" || z === "UTC" || z === "GMT") return 0;
+  const m = z.match(/^([+-])(\d{2}):?(\d{2})$/);
+  if (!m) return fallback;
+  const sign = m[1] === "-" ? -1 : 1;
+  return sign * (Number(m[2]) * 60 + Number(m[3]));
+}
+
+function hour12(h: number, ampm: string | undefined): number {
+  if (!ampm) return h;
+  const pm = ampm.toLowerCase() === "pm";
+  if (h === 12) return pm ? 12 : 0;
+  return pm ? h + 12 : h;
+}
+
+/**
+ * Parse a source timestamp. `offsetMinutes` is the source's clock offset from UTC
+ * (IST = 330) and is used only when the string carries no zone of its own.
+ * Date-only strings are taken as midnight in that zone.
+ */
+export function parseTimestamp(s: string, offsetMinutes = 0): ParsedTimestamp | null {
+  const t = s.trim();
+  if (!t) return null;
+  let y: number, mo: number, d: number, h = 0, mi = 0, sec = 0;
+  let zone: string | undefined;
+  let m = t.match(ISO_TS);
+  if (m) {
+    [y, mo, d] = [+m[1]!, +m[2]!, +m[3]!];
+    h = m[4] ? +m[4] : 0;
+    mi = m[5] ? +m[5] : 0;
+    sec = m[6] ? +m[6] : 0;
+    zone = m[7];
+  } else if ((m = t.match(DMY_TS))) {
+    [d, mo, y] = [+m[1]!, +m[2]!, +m[3]!];
+    h = m[4] ? hour12(+m[4], m[7]) : 0;
+    mi = m[5] ? +m[5] : 0;
+    sec = m[6] ? +m[6] : 0;
+  } else if ((m = t.match(DMMMY_TS))) {
+    const mon = MONTHS[m[2]!.slice(0, 3).toLowerCase()];
+    if (!mon) return null;
+    [d, mo, y] = [+m[1]!, mon, +m[3]!];
+    h = m[4] ? hour12(+m[4], m[7]) : 0;
+    mi = m[5] ? +m[5] : 0;
+    sec = m[6] ? +m[6] : 0;
+  } else {
+    // Anything the generic date parser understands, at local midnight.
+    const iso = parseDate(t, "auto");
+    if (!iso) return null;
+    [y, mo, d] = [+iso.slice(0, 4), +iso.slice(5, 7), +iso.slice(8, 10)];
+  }
+  const local = Date.UTC(y, mo - 1, d, h, mi, sec);
+  if (Number.isNaN(local)) return null;
+  const check = new Date(local);
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null;
+  const off = offsetMinutesOf(zone, offsetMinutes);
+  const utc = new Date(local - off * 60_000);
+  return { tradeAt: utc.toISOString().replace(/\.000Z$/, "Z"), tradeDate: `${y}-${pad(mo)}-${pad(d)}` };
+}
+
+/** Source clock offsets. Indian sources write wall-clock IST. */
+export const IST_OFFSET_MINUTES = 330;
 
 /** The number in a cell, with a unit written after it left out ("12.5GMS", "1,000.50 INR"). Signed; null when there is none. */
 function numberIn(s: string): Dec | null {

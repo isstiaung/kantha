@@ -51,7 +51,8 @@ export const mfapiSource: PriceSource = {
     try {
       return parseMfapi(await getJson(http, mfapiUrl(code)), from, to);
     } catch (e) {
-      // the mirror is slow on long histories at times: today's NAV keeps the fund priced, the history is tried again next refresh
+      // the mirror is slow on long histories at times: today's NAV keeps the fund priced, the history is asked again at the end of
+      // the run, then on every refresh until it comes
       const latest = parseMfapi(await getJson(http, mfapiLatestUrl(code)), from, to);
       if (latest.points.length === 0) throw e;
       return { ...latest, partial: true };

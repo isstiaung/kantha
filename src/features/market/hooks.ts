@@ -1,21 +1,21 @@
 // TanStack Query hooks for the Market page. Prices feed the engine, so every write here invalidates everything.
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { perform } from "@/core/decisions";
 import { useDb } from "@/app/DbProvider";
+import type { Instrument } from "@/core/db/schema";
 import {
-  addManualPrice,
   getMarketSettings,
+  instrumentsNeedingPrices,
   latestFxRates,
   latestPrices,
-  refreshMarketData,
+  refetchAfterEdit,
   type ManualPriceInput,
+  type PricesNeeded,
   type RefreshOptions,
   type RefreshReport,
 } from "@/core/market";
-import { reconstructAfterSplits } from "@/core/holdings/reconstruct";
-import { httpGet } from "@/platform/http";
-import { earliestFeedPriceDate, earliestTransactionDate } from "@/core/market/store";
-import * as repo from "@/core/repo";
+import { marketRunner } from "./runner";
 
 export const marketKeys = {
   latestPrices: ["market", "latestPrices"] as const,
@@ -55,26 +55,10 @@ export function useRefreshMarket() {
       const opts: RefreshOptions = { onProgress: setProgress };
       if (args.instrumentIds) opts.instrumentIds = args.instrumentIds;
       if (args.force) opts.force = true;
-      return refreshMarketData(db, httpGet, opts).then(async (report) => {
-        // a split the feed just reported (or withdrew) changes what every account holding the share holds
-        const withdrawn = report.instruments.filter((r) => (r.splitsRemoved ?? 0) > 0).map((r) => r.instrumentId);
-        if (withdrawn.length > 0 || report.instruments.some((r) => (r.splitsStored ?? 0) > 0)) {
-          await reconstructAfterSplits(db, undefined, withdrawn);
-          // the rebuild may date a holding earlier than the prices this refresh fetched for it (a bond or SGB placed at an
-          // earlier year-end): fetch their missing history in the same run
-          const earlier: string[] = [];
-          for (const i of await repo.listInstruments(db)) {
-            const [firstTxn, firstPrice] = await Promise.all([earliestTransactionDate(db, i.id), earliestFeedPriceDate(db, i.id)]);
-            if (firstTxn && firstPrice && firstTxn < firstPrice) earlier.push(i.id);
-          }
-          if (earlier.length > 0) {
-            const again = await refreshMarketData(db, httpGet, { ...opts, instrumentIds: earlier, fx: false });
-            report.notes.push(...again.notes, `Fetched the earlier price history of ${earlier.length} holding${earlier.length === 1 ? "" : "s"} the rebuild dated earlier`);
-            report.instruments.push(...again.instruments.filter((r) => r.fetched > 0));
-          }
-        }
-        return report;
-      });
+      // one refresh at a time: a price fetch for new instruments may be running
+      const runner = marketRunner(db);
+      if (runner.busy) setProgress("Waiting for the price fetch in progress…");
+      return runner.refresh(opts);
     },
     onSuccess: (r) => setReport(r),
     onSettled: () => {
@@ -85,11 +69,81 @@ export function useRefreshMarket() {
   return { ...mutation, progress, report };
 }
 
+/** What a background price fetch says where it was asked from. */
+export type AutoPricesStatus =
+  | { state: "fetching"; label: string; waiting: boolean }
+  | { state: "done"; failed: string[]; incomplete: string[] }
+  | { state: "failed"; message: string };
+
+/**
+ * Prices for instruments that just came into being (an import, + Instrument) or whose feed changed, fetched in the background
+ * through the app's one refresh. The page shows `status`; nothing waits for it.
+ */
+export function useAutoPrices() {
+  const { db } = useDb();
+  const qc = useQueryClient();
+  const [status, setStatus] = useState<AutoPricesStatus | null>(null);
+
+  const track = useCallback(
+    async (wanted: Instrument[], label: string, run: () => Promise<RefreshReport | null>) => {
+      const asked = new Set(wanted.map((i) => i.id));
+      setStatus({ state: "fetching", label, waiting: marketRunner(db).busy });
+      try {
+        const report = await run();
+        setStatus({
+          state: "done",
+          failed: (report?.instruments ?? []).filter((r) => asked.has(r.instrumentId) && r.error).map((r) => `${r.name} (${r.error})`),
+          incomplete: (report?.incompleteHistory ?? []).filter((h) => asked.has(h.instrumentId)).map((h) => h.name),
+        });
+      } catch (e) {
+        setStatus({ state: "failed", message: e instanceof Error ? e.message : String(e) });
+      }
+      await qc.invalidateQueries();
+    },
+    [db, qc],
+  );
+
+  /** Fetches whichever of these instruments a feed can price and that have no price yet, or need earlier history than they have. */
+  const fetchNew = useCallback(
+    (ids: string[] | Promise<string[]>) =>
+      void (async () => {
+        setStatus(null);
+        let need: PricesNeeded[];
+        try {
+          need = await instrumentsNeedingPrices(db, await ids);
+        } catch (e) {
+          setStatus({ state: "failed", message: e instanceof Error ? e.message : String(e) });
+          return;
+        }
+        if (need.length === 0) return;
+        const label = `${need.length}${need.some((n) => n.earlier) ? "" : " new"} instrument${need.length === 1 ? "" : "s"}`;
+        await track(
+          need.map((n) => n.instrument),
+          label,
+          () => marketRunner(db).fetchMissing(need.map((n) => n.instrument.id)),
+        );
+      })(),
+    [db, track],
+  );
+
+  /** Fetches an edited instrument's whole history again when its feed changed. */
+  const refetchEdited = useCallback(
+    (before: Instrument, after: Instrument) => {
+      if (!refetchAfterEdit(before, after)) return;
+      // the old feed's prices go first, so no date keeps the old symbol's close
+      void track([after], after.name, () => marketRunner(db).refresh({ instrumentIds: [after.id], force: true, replaceFeedPrices: true, fx: false }));
+    },
+    [db, track],
+  );
+
+  return { status, fetchNew, refetchEdited };
+}
+
 export function useAddManualPrice() {
   const { db } = useDb();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: ManualPriceInput) => addManualPrice(db, input),
+    mutationFn: (input: ManualPriceInput) => perform(db, "price.manual.add", input),
     onSuccess: () => qc.invalidateQueries(),
   });
 }

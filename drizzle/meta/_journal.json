@@ -43,6 +43,13 @@
       "when": 1793286287115,
       "tag": "0005_fund_events",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1793299445556,
+      "tag": "0006_decisions",
+      "breakpoints": true
     }
   ]
 }

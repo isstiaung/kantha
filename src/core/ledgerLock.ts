@@ -1,0 +1,36 @@
+// One writer of the ledger at a time: an import and everything after its commit, the rebuilds a market refresh starts,
+// Start over and Restore. Two rebuilds of one account interleaved write its reconstruction twice (a unique-hash failure, or an
+// import's chain aborting after its rows are in).
+//
+// A FIFO mutex per database. NOT re-entrant: code that holds the lock must not ask for it again, or it waits for itself for
+// ever. Take it at the top of a user action or a background job, never inside a core function that a locked caller also uses.
+// A price fetch's network part does not hold it: only the ledger work after it does.
+
+import type { Db } from "@/core/db/drizzle";
+
+const tails = new WeakMap<Db, Promise<void>>();
+
+/** Waits for the ledger and returns its release; calling the release twice does nothing. */
+export async function acquireLedgerLock(db: Db): Promise<() => void> {
+  const before = tails.get(db) ?? Promise.resolve();
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  tails.set(db, before.then(() => held));
+  await before;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    release();
+  };
+}
+
+/** Runs `fn` holding the ledger lock; the lock is released however `fn` ends. */
+export async function withLedgerLock<T>(db: Db, fn: () => Promise<T>): Promise<T> {
+  const release = await acquireLedgerLock(db);
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}

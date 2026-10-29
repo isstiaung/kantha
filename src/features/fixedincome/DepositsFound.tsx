@@ -5,11 +5,31 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts } from "@/app/queries";
-import { D, type Dec } from "@/core/model/decimal";
+import { D } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
-import { addMonths, adoptClosure, adoptDeposit, adoptInstalments, depositChecks, depositTerm, ignoredDeposits, impliedRate, scanDepositsDetailed, scanUnassignedInterest, setDepositIgnored, type AssumableKey, type DepositCandidate, type OrphanClosure } from "@/core/fixedincome";
+import { perform } from "@/core/decisions";
+import {
+  addMonths,
+  adoptDefaults,
+  adoptRequest,
+  checkAdoptFields,
+  depositChecks,
+  depositsToAdd,
+  depositTerm,
+  ignoredDeposits,
+  impliedRate,
+  renewalPartner,
+  scanDepositsDetailed,
+  scanUnassignedInterest,
+  type AdoptAllResult,
+  type AdoptFields,
+  type AdoptRequest,
+  type DepositCandidate,
+  type OrphanClosure,
+} from "@/core/fixedincome";
 import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, Table, Td, Th } from "@/ui/primitives";
+import { useConfirm } from "@/ui/confirm";
 import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
 
 const KEY = ["deposits", "candidates"];
@@ -40,31 +60,34 @@ export function DepositsFound() {
   const [showIgnored, setShowIgnored] = useState(false);
   const [showAdopted, setShowAdopted] = useState(false);
   const [adopting, setAdopting] = useState<DepositCandidate | null>(null);
+  const [addedAll, setAddedAll] = useState<AdoptAllResult | null>(null);
+  const [ask, confirmDialog] = useConfirm();
 
   const ignore = useMutation({
-    mutationFn: (a: { reference: string; ignored: boolean }) => setDepositIgnored(db, a.reference, a.ignored),
+    mutationFn: (a: { reference: string; ignored: boolean }) => perform(db, a.ignored ? "deposit.ignore" : "deposit.unignore", { reference: a.reference }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
   });
   const linkLate = useMutation({
-    mutationFn: (c: DepositCandidate) => adoptInstalments(db, c),
+    mutationFn: (c: DepositCandidate) => perform(db, "deposit.instalments", c),
     onSuccess: () => void qc.invalidateQueries(),
   });
   const closeWith = useMutation({
-    mutationFn: (a: { o: OrphanClosure; instrumentId: string }) => adoptClosure(db, a.o, a.instrumentId),
+    mutationFn: (a: { o: OrphanClosure; instrumentId: string }) => perform(db, "deposit.closure", a),
     onSuccess: () => void qc.invalidateQueries(),
   });
   const adopt = useMutation({
-    mutationFn: (a: { c: DepositCandidate } & AdoptValues) =>
-      adoptDeposit(
-        db,
-        a.c,
-        { name: a.name, issuer: a.issuer, ...(a.ratePct ? { ratePct: a.ratePct } : {}), maturityDate: a.maturityDate, ...(a.autoRenew ? { autoRenew: true } : {}), ...(a.termMonths ? { termMonths: a.termMonths } : {}), ...(a.assumed.length ? { assumed: a.assumed } : {}) },
-        a.partner,
-      ),
+    mutationFn: (r: AdoptRequest) => perform(db, "deposit.add", r),
     onSuccess: () => {
       setAdopting(null);
       void qc.invalidateQueries();
     },
+  });
+  // every deposit still to add, each as its dialog would book it left as it opened (the same defaults and submit)
+  const addAll = useMutation({
+    mutationFn: () => perform(db, "deposits.addAll", {}),
+    onMutate: () => setAddedAll(null),
+    onSuccess: (r) => setAddedAll(r),
+    onSettled: () => void qc.invalidateQueries(),
   });
 
   const accountName = (id: string) => {
@@ -78,6 +101,8 @@ export function DepositsFound() {
     return all.filter((c) => (showIgnored || !ignored.has(c.reference)) && (showAdopted || !c.adopted || (c.lateBookings?.length ?? 0) > 0));
   }, [data.data, showIgnored, showAdopted]);
   const total = data.data?.candidates.length ?? 0;
+  const toAdd = data.data ? depositsToAdd(data.data.candidates, data.data.ignored).length : 0;
+  const busy = adopt.isPending || addAll.isPending;
   if (total === 0 && (data.data?.checks.length ?? 0) === 0) return null;
 
   return (
@@ -87,12 +112,37 @@ export function DepositsFound() {
         <span className="text-xs text-neutral-500">
           {total} deposit{total === 1 ? "" : "s"} recognised from booking, instalment and maturity rows. Adding one turns those rows into the holding's ledger; bank cash stays the same.
         </span>
-        <span className="ml-auto flex gap-3 text-xs">
+        <span className="ml-auto flex items-center gap-3 text-xs">
+          {toAdd > 0 && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy}
+              onClick={async () => {
+                if (await ask(`Add ${toAdd} deposit${toAdd === 1 ? "" : "s"} with the values the app filled in? You can edit any of them afterwards in Fixed income.`, "Add all")) addAll.mutate();
+              }}
+              title="Adds each deposit not added or ignored, in this order, as its Add dialog would with every field left as it opens"
+            >
+              {addAll.isPending ? "Adding…" : `Add all (${toAdd}) with the app's values`}
+            </Button>
+          )}
           <Checkbox label="Show added" checked={showAdopted} onChange={(e) => setShowAdopted(e.target.checked)} />
           <Checkbox label="Show ignored" checked={showIgnored} onChange={(e) => setShowIgnored(e.target.checked)} />
         </span>
       </div>
-      <ErrorText error={adopt.error ?? ignore.error} />
+      {addedAll && (
+        <div className="mb-2 text-xs">
+          <span className="text-emerald-700 dark:text-emerald-400">
+            Added {addedAll.holdings} holding{addedAll.holdings === 1 ? "" : "s"}.
+          </span>
+          {addedAll.stopped && (
+            <span className="ml-1 text-amber-700 dark:text-amber-400">
+              Stopped at {addedAll.stopped.name}: {addedAll.stopped.reason}. It and the deposits after it are left for you to add one by one.
+            </span>
+          )}
+        </div>
+      )}
+      <ErrorText error={adopt.error ?? addAll.error ?? ignore.error} />
       {rows.length === 0 ? (
         <div className="text-xs text-neutral-500">Nothing left to review.</div>
       ) : (
@@ -148,10 +198,10 @@ export function DepositsFound() {
                       </div>
                     ) : (
                       <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="primary" onClick={() => setAdopting(c)}>
+                        <Button size="sm" variant="primary" disabled={addAll.isPending} onClick={() => setAdopting(c)}>
                           Add
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => ignore.mutate({ reference: c.reference, ignored: !ignored })}>
+                        <Button size="sm" variant="ghost" disabled={addAll.isPending} onClick={() => ignore.mutate({ reference: c.reference, ignored: !ignored })}>
                           {ignored ? "Unignore" : "Ignore"}
                         </Button>
                       </div>
@@ -206,27 +256,16 @@ export function DepositsFound() {
       {adopting && (
         <AdoptDialog
           c={adopting}
-          partner={(data.data?.candidates ?? []).find((x) => x.reference === adopting.renewedInto || x.reference === adopting.renewedFrom)}
+          partner={renewalPartner(data.data?.candidates ?? [], adopting)}
           issuer={accounts.data?.find((a) => a.id === adopting.accountId)?.institution ?? ""}
           pending={adopt.isPending}
           onCancel={() => setAdopting(null)}
-          onSubmit={(v) => adopt.mutate({ c: adopting, ...v })}
+          onSubmit={(r) => adopt.mutate(r)}
         />
       )}
+      {confirmDialog}
     </Card>
   );
-}
-
-interface AdoptValues {
-  partner?: DepositCandidate;
-  name: string;
-  issuer: string;
-  ratePct?: Dec;
-  maturityDate: string;
-  autoRenew?: boolean;
-  termMonths?: number;
-  /** Defaults the user left as they were: marked "(assumed)" on the holding. */
-  assumed: AssumableKey[];
 }
 
 function AdoptDialog({
@@ -242,35 +281,24 @@ function AdoptDialog({
   issuer: string;
   pending: boolean;
   onCancel: () => void;
-  onSubmit: (v: AdoptValues) => void;
+  onSubmit: (r: AdoptRequest) => void;
 }) {
-  // A renewal is always shown first-leg-first, whichever row was clicked.
-  const first = c.renewedFrom && partner ? partner : c;
-  const second = c.renewedFrom && partner ? c : c.renewedInto ? partner : undefined;
+  // the values it opens with, its checks and its submit are shared with "Add all with the app's values" (core/fixedincome/adoptForm)
+  const form = adoptDefaults(c, partner, issuer, today());
+  const { first, second, settled, lastStart } = form;
   const label = (x: DepositCandidate) => (x.kind === "rd" ? "RD" : "FD");
   const renewals = first.renewals ?? [];
-  // renewed under its own number and closed since: every term's rate comes from what the bank paid
-  const settled = renewals.length > 0 && first.closedDate !== null;
-  const lastStart = renewals[renewals.length - 1]?.date;
-  const [name, setName] = useState(`${issuer || "Bank"} ${label(first)} …${first.reference.slice(-6)}`);
-  // a closed deposit's rate is solved from what the bank paid; the field only overrides it
-  const [rate, setRate] = useState((first.closedDate ? first.impliedRatePct?.toDecimalPlaces(2) : null)?.toFixed() ?? first.known?.ratePct.toFixed() ?? first.impliedRatePct?.toDecimalPlaces(2).toFixed() ?? "7");
-  const [rateTouched, setRateTouched] = useState(false);
-  const defaultMaturity = first.closedDate ?? first.known?.maturityDate ?? (lastStart ? addMonths(lastStart, renewals[renewals.length - 1]!.termMonths) : addMonths(first.startDate, 12));
-  const [maturity, setMaturity] = useState(defaultMaturity);
-  const [maturityTouched, setMaturityTouched] = useState(false);
-  // an open deposit whose one-year default is long past was rolled over by the bank: renewing is the likely truth
-  const [autoRenew, setAutoRenew] = useState(!first.closedDate && !first.known && renewals.length === 0 && addMonths(first.startDate, 12) < today());
-  const [termMonths, setTermMonths] = useState("");
-  const rateNum = Number(rate);
-  const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(maturity) && maturity > (lastStart ?? first.startDate) && (!second?.closedDate || maturity < second.closedDate);
-  const termOk = termMonths.trim() === "" || (/^\d+$/.test(termMonths.trim()) && Number(termMonths) > 0 && Number(termMonths) <= 120);
-  const valid = name.trim() !== "" && Number.isFinite(rateNum) && rateNum >= 0 && rateNum <= 30 && dateOk && termOk;
+  const [name, setName] = useState(form.name);
+  const [rate, setRate] = useState(form.rate);
+  const [rateTouched, setRateTouched] = useState(form.rateTouched);
+  const [maturity, setMaturity] = useState(form.maturityDate);
+  const [maturityTouched, setMaturityTouched] = useState(form.maturityTouched);
+  const [autoRenew, setAutoRenew] = useState(form.autoRenew);
+  const [termMonths, setTermMonths] = useState(form.termMonths);
+  const fields: AdoptFields = { name, rate, rateTouched, maturityDate: maturity, maturityTouched, autoRenew, termMonths };
+  const { dateOk, problem } = checkAdoptFields(form, fields);
+  const valid = problem === null;
   const term = depositTerm({ startDate: lastStart ?? first.startDate, maturityDate: dateOk ? maturity : addMonths(first.startDate, 12) });
-  // what the user left at the dialog's defaults (no bank figure behind them)
-  const assumed: AssumableKey[] = [];
-  if (!first.closedDate && !first.known && !rateTouched) assumed.push("rate");
-  if (!first.closedDate && !first.known && !maturityTouched) assumed.push("maturityDate");
 
   // Renewal: both legs' rates follow the handover date the user settles on, solved on the deposits' own model.
   const renewalRates = (() => {
@@ -291,17 +319,7 @@ function AdoptDialog({
         onSubmit={(e) => {
           e.preventDefault();
           if (!valid) return;
-          const open = !second && !first.closedDate;
-          onSubmit({
-            ...(second ? { partner: second } : {}),
-            name: name.trim(),
-            issuer,
-            // an open deposit needs a rate; a closed one only when the user overrides the one the bank's payment implies
-            ...(second || settled ? {} : open || rateTouched ? { ratePct: D(rate) } : {}),
-            maturityDate: maturity,
-            ...(open && autoRenew ? { autoRenew: true, ...(termMonths.trim() ? { termMonths: Number(termMonths) } : {}) } : {}),
-            assumed,
-          });
+          onSubmit(adoptRequest(form, fields));
         }}
       >
         <div className="text-xs text-neutral-500">

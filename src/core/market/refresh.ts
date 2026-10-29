@@ -10,10 +10,11 @@ import { D, type Dec } from "@/core/model/decimal";
 import { parseSplitRatio } from "@/core/model/splits";
 import * as repo from "@/core/repo";
 import { realSleep, withRetry, type HttpGet, type RetryOptions, type Sleep } from "./http";
+import { dayClosedAt } from "./closes";
 import { createDefaultSources, resolveSources } from "./resolve";
 import { fundsWithoutCode, resolveAmfiCodes } from "./sources/amfiCodes";
 import { frankfurterSource } from "./sources/frankfurter";
-import { currenciesInUse, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
+import { clearFeedPrices, currenciesInUse, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
 import type { CorporateAction, FetchResult, FxSource, PriceSource } from "./types";
 import { errorMessage, glitchDates } from "./util";
 
@@ -44,6 +45,16 @@ export interface InstrumentRefreshResult {
   splitsStored?: number;
   /** Stored splits the feed no longer lists in the window it served (a corrected date), removed. */
   splitsRemoved?: number;
+  /** Only the latest price came through: the history from this date is still to be fetched. */
+  incompleteFrom?: IsoDate;
+}
+
+/** An instrument whose price history is still to be fetched: its feed served only the latest price. */
+export interface IncompleteHistory {
+  instrumentId: string;
+  name: string;
+  /** The date the history should start from. */
+  from: IsoDate;
 }
 
 export interface FxRefreshResult {
@@ -67,6 +78,8 @@ export interface RefreshReport {
   errors: string[];
   /** What the refresh settled on its own (scheme codes found from ISINs), for the UI. */
   notes: string[];
+  /** Every instrument whose history is still incomplete after this run (this run's and earlier runs'), by name, for the UI. */
+  incompleteHistory: IncompleteHistory[];
 }
 
 export interface RefreshOptions {
@@ -76,6 +89,11 @@ export interface RefreshOptions {
   instrumentIds?: string[];
   /** Ignore what is stored and backfill from the beginning again. */
   force?: boolean;
+  /**
+   * Each instrument's feed prices go before it is fetched, so a date the feed does not serve keeps no other feed's close (a
+   * symbol or code edited). Prices entered by hand or accrued from terms stay. Meant with `force`.
+   */
+  replaceFeedPrices?: boolean;
   onProgress?: (msg: string) => void;
   /** Refresh FX pairs (default: true for a full run, false when `instrumentIds` is given). */
   fx?: boolean;
@@ -97,6 +115,8 @@ export interface MarketSettings {
   backfilled?: Record<string, string>;
   /** Per instrument, the date from which a split-reporting source has served its events without a gap. */
   eventsFrom?: Record<string, IsoDate>;
+  /** Per instrument, the date its price history is still to be fetched from: the feed served only the latest price. */
+  incompleteHistory?: Record<string, IsoDate>;
   lastRefreshAt: IsoTimestamp | null;
   lastFullRefreshAt: IsoTimestamp | null;
   lastErrors: string[];
@@ -105,6 +125,15 @@ export interface MarketSettings {
 export async function getMarketSettings(db: Db): Promise<MarketSettings> {
   const stored = (await repo.getSetting<Partial<MarketSettings>>(db, MARKET_SETTINGS_KEY)) ?? {};
   return { lastRefreshAt: null, lastFullRefreshAt: null, lastErrors: [], ...stored };
+}
+
+/**
+ * Whether the prices dated `asOf` may still be provisional: no full refresh has run since every feed closed that day
+ * (`dayClosedAt`). A refresh re-fetches from the latest stored day inclusive, so one after the close makes them final. A
+ * run for a few instruments (a row's Refresh, prices fetched for a new instrument) leaves the others as they were.
+ */
+export function refreshNeededForFinalPrices(settings: Pick<MarketSettings, "lastFullRefreshAt">, asOf: IsoDate): boolean {
+  return settings.lastFullRefreshAt === null || Date.parse(settings.lastFullRefreshAt) < dayClosedAt(asOf);
 }
 
 // -- Refresh -------------------------------------------------------------------
@@ -124,7 +153,7 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
     if (calls++ > 0 && delayMs > 0) await sleep(delayMs);
   };
   const notes: string[] = [];
-  const ctx: RunContext = { db, http, asOf, force, pace, progress, note: (m) => void (notes.includes(m) || notes.push(m)) };
+  const ctx: RunContext = { db, http, asOf, force, pace, progress, note: (m) => void (notes.includes(m) || notes.push(m)), replaceFeedPrices: opts.replaceFeedPrices ?? false, cleared: new Set() };
 
   const wantFx = opts.fx ?? opts.instrumentIds === undefined;
   const fx = wantFx ? await refreshFx(ctx, opts.fxSource ?? frankfurterSource) : [];
@@ -153,9 +182,28 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   const all = await repo.listInstruments(db);
   const wanted = ids ? all.filter((i) => ids.has(i.id)) : all;
   const settings = await getMarketSettings(db);
-  const memo: RefreshMemo = { backfilled: { ...(settings.backfilled ?? {}) }, eventsFrom: { ...(settings.eventsFrom ?? {}) } };
+  const memo: RefreshMemo = { backfilled: { ...(settings.backfilled ?? {}) }, eventsFrom: { ...(settings.eventsFrom ?? {}) }, incomplete: { ...(settings.incompleteHistory ?? {}) } };
   const instruments: InstrumentRefreshResult[] = [];
   for (const instr of wanted) instruments.push(await refreshInstrument(ctx, instr, sources, memo));
+  // a feed that served only its latest price (the mirror stalled on the history) is asked once more, after all the others: it
+  // is often fine minutes later. A plain error (a symbol the feed does not list) is not retried
+  for (const [i, instr] of wanted.entries()) {
+    if (instruments[i]!.incompleteFrom === undefined) continue;
+    progress(`${instr.name}: asking for the full price history again`);
+    const again = await refreshInstrument(ctx, (await repo.getInstrument(db, instr.id)) ?? instr, sources, memo);
+    // a retry that fails outright leaves the first attempt's latest price as the outcome
+    if (!again.error) instruments[i] = again;
+    if (instruments[i]!.incompleteFrom !== undefined) progress(`${instr.name}: price history still incomplete, only the latest price came through`);
+  }
+  // what a refresh can no longer fetch (deleted, valued by hand, no feed) leaves the list
+  const byId = new Map(all.map((i) => [i.id, i]));
+  for (const id of Object.keys(memo.incomplete)) {
+    const instr = byId.get(id);
+    if (!instr || instr.manualValued || resolveSources(instr, sources).length === 0) delete memo.incomplete[id];
+  }
+  const incompleteHistory = Object.entries(memo.incomplete)
+    .map(([instrumentId, from]) => ({ instrumentId, name: byId.get(instrumentId)!.name, from }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const finishedAt = now();
   // a failed code lookup only matters when a fund that needed it went unpriced; otherwise the history portal served
@@ -166,15 +214,18 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
     ...fx.filter((r) => r.error).map((r) => `FX ${r.base}/${r.quote}: ${r.error}`),
     ...instruments.filter((r) => r.error).map((r) => `${r.name}: ${r.error}`),
   ];
-  const report: RefreshReport = { asOf, startedAt, finishedAt, instruments, fx, errors, notes };
+  const report: RefreshReport = { asOf, startedAt, finishedAt, instruments, fx, errors, notes, incompleteHistory };
 
   const prev = await getMarketSettings(db);
+  // a run for a few instruments replaces only the error lines of what it covered
+  const covered = (line: string) => ids === null || wanted.some((i) => line.startsWith(`${i.name}: `)) || (wantFx && line.startsWith("FX ")) || line.startsWith("AMFI scheme codes: ");
   const next: MarketSettings = {
     lastRefreshAt: finishedAt,
     lastFullRefreshAt: ids === null ? finishedAt : prev.lastFullRefreshAt,
-    lastErrors: errors,
+    lastErrors: [...prev.lastErrors.filter((l) => !covered(l)), ...errors],
     backfilled: memo.backfilled,
     eventsFrom: memo.eventsFrom,
+    incompleteHistory: memo.incomplete,
   };
   await repo.setSetting(db, MARKET_SETTINGS_KEY, next);
   return report;
@@ -189,11 +240,15 @@ interface RunContext {
   progress: (msg: string) => void;
   /** A line for the report's notes. */
   note: (msg: string) => void;
+  replaceFeedPrices: boolean;
+  /** Instruments whose feed prices this run cleared already (a retry must not clear the first attempt's price). */
+  cleared: Set<string>;
 }
 
 interface RefreshMemo {
   backfilled: Record<string, string>;
   eventsFrom: Record<string, IsoDate>;
+  incomplete: Record<string, IsoDate>;
 }
 
 /**
@@ -205,17 +260,43 @@ interface RefreshMemo {
  * feed that simply has no older data is not asked again every day. A source that reports splits is
  * asked from the start once more when its events have not been served from there: a split
  * sits in the feed's events for the window fetched, and a window of recent days would never show
- * one from last year.
+ * one from last year. A history a feed served only in part is asked for again from where it should have started.
  */
-async function instrumentStart(db: Db, instrumentId: string, source: PriceSource, force: boolean, memo: RefreshMemo): Promise<{ from: IsoDate; backfill: boolean; eventsOnly: boolean; latest: IsoDate | null }> {
+async function instrumentStart(db: Db, instrumentId: string, source: PriceSource, force: boolean, memo: RefreshMemo): Promise<Start> {
+  const start = await storedStart(db, instrumentId, source, force, memo);
+  const missing = memo.incomplete[instrumentId];
+  return missing !== undefined && missing < start.from ? { ...start, from: missing, eventsOnly: false } : start;
+}
+
+interface Start {
+  from: IsoDate;
+  backfill: boolean;
+  eventsOnly: boolean;
+  latest: IsoDate | null;
+}
+
+/** Where an instrument's price history should start: a week before its first transaction, else 2014. */
+export async function wantedHistoryStart(db: Db, instrumentId: string): Promise<IsoDate> {
   const first = await earliestTransactionDate(db, instrumentId);
-  const wanted = first ? addDays(first, -BACKFILL_LEAD_DAYS) : DEFAULT_BACKFILL_START;
+  return first ? addDays(first, -BACKFILL_LEAD_DAYS) : DEFAULT_BACKFILL_START;
+}
+
+/**
+ * The stored feed series starts after the history the ledger now needs (an earlier tradebook arrived), and the leading source
+ * has not already been asked for it from there (`backfilled`). The refresh and the fetch after an import share it.
+ */
+export function needsEarlierHistory(wanted: IsoDate, earliestFeedPrice: IsoDate | null, backfilled: string | undefined, sourceId: string): boolean {
+  return earliestFeedPrice !== null && wanted < earliestFeedPrice && backfilled !== `${wanted}|${sourceId}`;
+}
+
+async function storedStart(db: Db, instrumentId: string, source: PriceSource, force: boolean, memo: RefreshMemo): Promise<Start> {
+  const wanted = await wantedHistoryStart(db, instrumentId);
   if (force) return { from: wanted, backfill: true, eventsOnly: false, latest: null };
   const latest = await latestFeedPriceDate(db, instrumentId);
   if (!latest) return { from: wanted, backfill: true, eventsOnly: false, latest: null };
   const earliest = await earliestFeedPriceDate(db, instrumentId);
   // a new leading source (mfapi once the scheme code is known) gets to fill the history the old one could not
-  if (earliest !== null && wanted < earliest && memo.backfilled[instrumentId] !== `${wanted}|${source.id}`) return { from: wanted, backfill: true, eventsOnly: false, latest };
+  if (needsEarlierHistory(wanted, earliest, memo.backfilled[instrumentId], source.id)) return { from: wanted, backfill: true, eventsOnly: false, latest };
   // a series another source stored (a source replaced: gold at the Indian rate) is fetched again in full, once
   const storedBy = await latestFeedPriceSource(db, instrumentId);
   if (storedBy !== null && storedBy !== source.id && memo.backfilled[instrumentId] !== `${wanted}|${source.id}`) return { from: wanted, backfill: true, eventsOnly: false, latest };
@@ -231,6 +312,10 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
 
   const candidates = resolveSources(instr, sources);
   if (candidates.length === 0) return { ...base, source: null, fetched: 0, from: ctx.asOf, skipped: "no-source" };
+  if (ctx.replaceFeedPrices && !ctx.cleared.has(instr.id)) {
+    ctx.cleared.add(instr.id);
+    await clearFeedPrices(ctx.db, instr.id);
+  }
 
   const start = await instrumentStart(ctx.db, instr.id, candidates[0]!, ctx.force, memo);
   const { from } = start;
@@ -307,13 +392,22 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   await repo.upsertPrices(ctx.db, rows);
   // a backfill counts as done only once a source served the whole range; a failed or partial attempt is tried again next time
   if (start.backfill && !start.eventsOnly && !result.partial) memo.backfilled[instr.id] = `${from}|${candidates[0]!.id}`;
+  // a feed that served only its latest price leaves a gap, fetched again from where this fetch began; a full fetch from there
+  // closes it. The stored prices reach the latest stored day, except on a backfill
+  const gap = memo.incomplete[instr.id];
+  if (result.partial) {
+    const storedTo = start.backfill && !start.eventsOnly ? null : start.latest;
+    const firstServed = result.points.reduce((m, p) => (p.date < m ? p.date : m), result.points[0]!.date);
+    if (firstServed > (storedTo ? addDays(storedTo, 1) : usedFrom)) memo.incomplete[instr.id] = gap !== undefined && gap < usedFrom ? gap : usedFrom;
+  } else if (gap !== undefined && usedFrom <= gap) delete memo.incomplete[instr.id];
   // what the source settled on the way (a Yahoo symbol found from the ISIN) is kept, and said
   if (result.resolved) {
     await repo.updateInstrument(ctx.db, instr.id, { identifiers: { ...instr.identifiers, ...result.resolved } });
     ctx.note(`${instr.name}: now priced as ${Object.values(result.resolved).join(", ")} (found from its ISIN; the old symbol is no longer listed)`);
   }
-  ctx.progress(`${instr.name}: ${rows.length} prices from ${sourceId}`);
-  return { ...base, source: sourceId, fetched: rows.length, from: usedFrom, corporateActions: result.corporateActions ?? [], splitsStored, splitsRemoved };
+  const incompleteFrom = result.partial ? memo.incomplete[instr.id] : undefined;
+  ctx.progress(result.partial ? `${instr.name}: only the latest price came through from ${sourceId}` : `${instr.name}: ${rows.length} prices from ${sourceId}`);
+  return { ...base, source: sourceId, fetched: rows.length, from: usedFrom, corporateActions: result.corporateActions ?? [], splitsStored, splitsRemoved, ...(incompleteFrom ? { incompleteFrom } : {}) };
 }
 
 /** Pairs to keep: every non-INR currency in use against INR, plus the always-on pairs. */

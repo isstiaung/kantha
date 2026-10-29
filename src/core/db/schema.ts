@@ -291,6 +291,27 @@ export const fundEvents = sqliteTable(
   (t) => [index("fund_events_instrument_idx").on(t.instrumentId, t.date), index("fund_events_account_idx").on(t.accountId)],
 );
 
+/**
+ * The journal of in-app decisions: each action's kind and payload (targets named by what they are, never by id) and the
+ * statement files imported when it was made (their SHA-256). Replayed in `seq` order as those files return (src/core/decisions).
+ */
+export const decisions = sqliteTable(
+  "decisions",
+  {
+    id: text().primaryKey(),
+    seq: integer().notNull(),
+    kind: text().notNull(),
+    payload: json<Record<string, unknown>>()().notNull(),
+    requires: json<string[]>()().notNull(),
+    recordedAt: text("recorded_at").notNull(),
+    status: text().$type<"applied" | "waiting" | "failed">().notNull(),
+    /** Why it could not apply. */
+    message: text(),
+    appliedAt: text("applied_at"),
+  },
+  (t) => [uniqueIndex("decisions_seq_uidx").on(t.seq)],
+);
+
 export const importBatches = sqliteTable("import_batches", {
   id: text().primaryKey(),
   source: text().notNull(), // importer id, e.g. "generic", "zerodha_tradebook"
@@ -386,3 +407,4 @@ export type Target = typeof targets.$inferSelect;
 export type Goal = typeof goals.$inferSelect;
 export type GoalLink = typeof goalLinks.$inferSelect;
 export type Setting = typeof settings.$inferSelect;
+export type DecisionRow = typeof decisions.$inferSelect;

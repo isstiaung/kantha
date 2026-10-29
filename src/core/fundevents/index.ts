@@ -265,6 +265,11 @@ export async function removeFundEvent(db: Db, id: string): Promise<void> {
   await applyFundEvents(db, prior?.instrumentId);
 }
 
+/** The instrument and every one its events reach (side pockets, mergers), whose prices a saved event may now need. */
+export async function instrumentsReachedByEvents(db: Db, instrumentId: string): Promise<string[]> {
+  return [...connected(await repo.listFundEvents(db), instrumentId)];
+}
+
 /** A side pocket's own instrument: a fund of the same class as the main one, known by its ISIN. */
 export async function createSidePocketInstrument(db: Db, main: Instrument, input: { name: string; isin: string | null }): Promise<Instrument> {
   const name = input.name.trim();

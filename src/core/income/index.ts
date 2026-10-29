@@ -191,6 +191,29 @@ export async function releaseIncomeMatchesOf(db: Db, txnId: string): Promise<num
   return lines.length;
 }
 
+/** Reported lines in date order; a day's lines by what they say, not by their id, which is new on every import. */
+export function compareReportedIncome(a: ReportedIncomeRow, b: ReportedIncomeRow, accountKey: (id: string) => string = () => ""): number {
+  const by = (x: ReportedIncomeRow) => JSON.stringify([x.kind, x.isin ?? "", x.symbol ?? "", x.amount.toFixed(), x.quantity?.toFixed() ?? "", x.perUnit?.toFixed() ?? "", x.currency, x.source, accountKey(x.accountId)]);
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  const ka = by(a);
+  const kb = by(b);
+  if (ka !== kb) return ka < kb ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function compareKeys(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Two sets of reported lines, line by line in content order. */
+function compareLines(a: readonly ReportedIncomeRow[], b: readonly ReportedIncomeRow[], accountKey: (id: string) => string): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const c = compareReportedIncome(a[i]!, b[i]!, accountKey);
+    if (c !== 0) return c;
+  }
+  return a.length - b.length;
+}
+
 export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}): Promise<IncomeMatch[]> {
   const windowDays = opts.windowDays ?? INCOME_WINDOW_DAYS;
   const all = await repo.allReportedIncome(db);
@@ -199,11 +222,15 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
   if (pending.length === 0) return [];
   const [credits, instruments, accounts] = await Promise.all([candidateCredits(db), repo.listInstruments(db), repo.listAccounts(db)]);
   const instById = new Map(instruments.map((i) => [i.id, i]));
+  // a credit by what it says, so equal pairs are ranked the same way in every rebuild
+  const accountKey = new Map(accounts.map((a) => [a.id, `${a.institution}|${a.name}`]));
+  const keyOfAccount = (id: string): string => accountKey.get(id) ?? "";
+  const creditKey = (t: Transaction): string => JSON.stringify([keyOfAccount(t.accountId), t.tradeDate, t.amount.toFixed(), t.narration ?? ""]);
   const distinctive = distinctiveNameWords(instruments);
   const bankWords = new Set([...BANK_WORDS, ...accounts.flatMap((a) => institutionTokens(a.institution).map((t) => t.replace(/[^a-z0-9]+/g, "")))]);
   // dividends reach the TDS threshold cumulatively per company per financial year, in date order
   const cumulative = new Map<string, Dec>();
-  for (const r of [...all].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
+  for (const r of [...all].sort((a, b) => compareReportedIncome(a, b, keyOfAccount))) {
     if (r.kind !== "DIVIDEND" || !r.instrumentId) continue;
     const key = `${r.instrumentId}|${financialYear(r.date)}`;
     const sum = (cumulative.get(key) ?? ZERO).plus(r.amount);
@@ -270,7 +297,7 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
   };
   // lines of one instrument, kind and currency, by date: a credit may pay any of them on its own or several together
   const groups = new Map<string, ReportedIncomeRow[]>();
-  for (const r of [...pending].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
+  for (const r of [...pending].sort((a, b) => compareReportedIncome(a, b, keyOfAccount))) {
     const key = `${r.instrumentId}|${r.kind}|${r.currency}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
@@ -299,8 +326,8 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
       FIT_RANK[a.fit] - FIT_RANK[b.fit] ||
       a.lines.length - b.lines.length ||
       a.days - b.days ||
-      a.lines[0]!.date.localeCompare(b.lines[0]!.date) ||
-      a.lines[0]!.id.localeCompare(b.lines[0]!.id),
+      compareLines(a.lines, b.lines, keyOfAccount) ||
+      compareKeys(creditKey(a.txn), creditKey(b.txn)),
   );
   const takenTxn = new Set<string>();
   const takenReported = new Set<string>();
@@ -311,7 +338,7 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
     for (const l of p.lines) takenReported.add(l.id);
     out.push({ reported: p.lines[0]!, lines: p.lines, txn: p.txn, gross: p.gross, taxes: p.taxes, payerNamed: p.payerNamed });
   }
-  return out.sort((a, b) => a.reported.date.localeCompare(b.reported.date) || a.reported.id.localeCompare(b.reported.id));
+  return out.sort((a, b) => compareLines(a.lines, b.lines, keyOfAccount) || compareKeys(creditKey(a.txn), creditKey(b.txn)));
 }
 
 /** Apply every suggested match: the bank row becomes the instrument's DIVIDEND / INTEREST, booked gross (the sum of the lines it pays) with TDS as taxes. */

@@ -3,7 +3,8 @@ import type { Goal, GoalLink } from "@/core/db/schema";
 import { goalProgress, type GoalProgress } from "@/core/analytics";
 import { D } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
-import { addGoalLink, createGoal, deleteGoal, deleteGoalLink, updateGoal, updateGoalLink, type GoalInput, type GoalLinkInput } from "@/core/repo/goals";
+import type { GoalInput, GoalLinkInput } from "@/core/repo/goals";
+import { perform } from "@/core/decisions";
 import { useAccounts, useDbMutation, useInstruments } from "@/app/queries";
 import { Badge, Button, Card, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
@@ -23,9 +24,9 @@ export function GoalsPage() {
   const [linking, setLinking] = useState<Goal | null>(null);
   const [growthOverride, setGrowthOverride] = useState("");
 
-  const create = useDbMutation((db, input: GoalInput) => createGoal(db, input));
-  const update = useDbMutation((db, a: { id: string; patch: Partial<GoalInput> }) => updateGoal(db, a.id, a.patch));
-  const remove = useDbMutation((db, id: string) => deleteGoal(db, id));
+  const create = useDbMutation((db, input: GoalInput) => perform(db, "goal.create", input));
+  const update = useDbMutation((db, a: { id: string; patch: Partial<GoalInput> }) => perform(db, "goal.update", a));
+  const remove = useDbMutation((db, id: string) => perform(db, "goal.delete", { id }));
 
   const asOf = today();
   const valued = useMemo(() => (analytics ? analytics.valuedAt(asOf) : []), [analytics, asOf]);
@@ -194,9 +195,9 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
   const [accountId, setAccountId] = useState("");
   const [instrumentId, setInstrumentId] = useState("");
   const [pct, setPct] = useState("100");
-  const add = useDbMutation((db, input: GoalLinkInput) => addGoalLink(db, input));
-  const update = useDbMutation((db, a: { id: string; allocationPct: string }) => updateGoalLink(db, a.id, { allocationPct: D(a.allocationPct) }));
-  const remove = useDbMutation((db, id: string) => deleteGoalLink(db, id));
+  const add = useDbMutation((db, input: GoalLinkInput) => perform(db, "goalLink.add", input));
+  const update = useDbMutation((db, a: { id: string; allocationPct: string }) => perform(db, "goalLink.update", a));
+  const remove = useDbMutation((db, id: string) => perform(db, "goalLink.delete", { id }));
 
   const valueOf = (id: string) => valued?.links.find((l) => l.link.id === id);
   const canAdd = (kind === "account" ? accountId !== "" : instrumentId !== "") && !Number.isNaN(parseFloat(pct));

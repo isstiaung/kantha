@@ -1,0 +1,133 @@
+// Fund events. An event is named by its holding, date and kind; its figures are kept as entered, with the credit
+// a payout reached named by its row and the side pocket or merger's scheme by its instrument. A side pocket's new instrument
+// is created by the action itself.
+
+import type { Db } from "@/core/db/drizzle";
+import type { FundEventRow } from "@/core/db/schema";
+import { createSidePocketInstrument, paidToCredit, removeFundEvent, saveFundEvent, saveFundEvents, type FundEventDraft, type PaidTo } from "@/core/fundevents";
+import type { IsoDate } from "@/core/model/dates";
+import type { FundEventKind } from "@/core/model/enums";
+import * as repo from "@/core/repo";
+import {
+  accountRefOf,
+  describeFundEvent,
+  describeInstrument,
+  fundEventRefOf,
+  instrumentRefOf,
+  ledgerRowRefOf,
+  need,
+  resolveAccount,
+  resolveFundEvent,
+  resolveInstrument,
+  resolveLedgerRow,
+  type AccountRef,
+  type FundEventRef,
+  type InstrumentRef,
+  type LedgerRowRef,
+} from "../refs";
+import { defineAction, type Json } from "../registry";
+
+/** Where a payout went: a credit by its row, a credit no longer in the ledger by what it was, or an account the app lacks. */
+type PaidToRef =
+  | { kind: "untracked" }
+  | { kind: "credit"; row: LedgerRowRef }
+  | { kind: "credit"; gone: { account: AccountRef; date: IsoDate; amount: string; narration: string | null } };
+
+/** An event as kept: refs for every id; `params` as entered otherwise. */
+type EventPayload = {
+  event: FundEventRef | null;
+  account: AccountRef;
+  instrument: InstrumentRef;
+  kind: FundEventKind;
+  date: IsoDate;
+  note: string | null;
+  params: { [k: string]: Json };
+};
+
+/** What the forms hand in: a draft, and a side pocket to create when its instrument is "new". */
+export type FundEventInput = { draft: FundEventDraft; newSide?: { name: string; isin: string | null } };
+
+async function paidToRef(db: Db, p: PaidTo | null | undefined): Promise<PaidToRef | null> {
+  if (!p) return null;
+  if (p.kind === "untracked") return p;
+  if (await repo.getTransaction(db, p.txnId)) return { kind: "credit", row: await ledgerRowRefOf(db, p.txnId) };
+  return { kind: "credit", gone: { account: await accountRefOf(db, p.accountId), date: p.date, amount: p.amount, narration: p.narration } };
+}
+
+async function paidToOf(db: Db, p: PaidToRef | null): Promise<PaidTo | null> {
+  if (!p || p.kind === "untracked") return p;
+  if ("row" in p) {
+    const t = need(await resolveLedgerRow(db, p.row));
+    return paidToCredit({ txnId: t.id, accountId: t.accountId, date: t.tradeDate, amount: t.amount, narration: t.narration });
+  }
+  // the fund event finds the credit again by account, day, amount and words
+  return { kind: "credit", txnId: "", accountId: need(await resolveAccount(db, p.gone.account)).id, date: p.gone.date, amount: p.gone.amount, narration: p.gone.narration };
+}
+
+async function toPayload(db: Db, { draft, newSide }: FundEventInput): Promise<EventPayload> {
+  const { paidTo, sideInstrumentId, toInstrumentId, ...rest } = draft.params as unknown as Record<string, unknown>;
+  const params: Record<string, unknown> = { ...rest };
+  if (paidTo !== undefined) params.paidTo = await paidToRef(db, paidTo as PaidTo | null);
+  if (typeof sideInstrumentId === "string") params.side = sideInstrumentId === "new" ? { create: newSide ?? null } : sideInstrumentId ? await instrumentRefOf(db, sideInstrumentId) : null;
+  if (typeof toInstrumentId === "string") params.to = toInstrumentId ? await instrumentRefOf(db, toInstrumentId) : null;
+  return {
+    event: draft.id ? await fundEventRefOf(db, draft.id) : null,
+    account: await accountRefOf(db, draft.accountId),
+    instrument: await instrumentRefOf(db, draft.instrumentId),
+    kind: draft.kind,
+    date: draft.date,
+    note: draft.note,
+    params: JSON.parse(JSON.stringify(params)) as { [k: string]: Json },
+  };
+}
+
+async function toDraft(db: Db, p: EventPayload): Promise<FundEventDraft> {
+  const instrument = need(await resolveInstrument(db, p.instrument));
+  const { paidTo, side, to, ...rest } = p.params as Record<string, unknown>;
+  const params: Record<string, unknown> = { ...rest };
+  if (paidTo !== undefined) params.paidTo = await paidToOf(db, paidTo as PaidToRef | null);
+  if (side !== undefined) {
+    const s = side as { create: { name: string; isin: string | null } | null } | InstrumentRef | null;
+    params.sideInstrumentId = !s ? "" : "create" in s ? (s.create ? (await createSidePocketInstrument(db, instrument, s.create)).id : "") : need(await resolveInstrument(db, s)).id;
+  }
+  if (to !== undefined) params.toInstrumentId = to ? need(await resolveInstrument(db, to as InstrumentRef)).id : "";
+  return {
+    ...(p.event ? { id: need(await resolveFundEvent(db, p.event)).id } : {}),
+    instrumentId: instrument.id,
+    accountId: need(await resolveAccount(db, p.account)).id,
+    kind: p.kind,
+    date: p.date,
+    note: p.note,
+    params,
+  } as unknown as FundEventDraft;
+}
+
+const describeDraft = (p: EventPayload) => `${p.kind.replace(/_/g, " ")} of ${describeInstrument(p.instrument)} on ${p.date}`;
+
+export const fundEventSave = defineAction({
+  kind: "fundEvent.save",
+  ledger: true,
+  prepare: (db, input: FundEventInput): Promise<EventPayload> => toPayload(db, input),
+  apply: async (db, p: EventPayload): Promise<FundEventRow> => saveFundEvent(db, await toDraft(db, p)),
+  describe: (p) => `Fund event: ${p.event ? "edit" : "add"} ${describeDraft(p)}`,
+});
+
+export const fundEventsSaveAll = defineAction({
+  kind: "fundEvents.saveAll",
+  ledger: true,
+  prepare: async (db, drafts: FundEventDraft[]): Promise<{ events: EventPayload[] }> => ({ events: await Promise.all(drafts.map((draft) => toPayload(db, { draft }))) }),
+  async apply(db, p: { events: EventPayload[] }) {
+    const drafts: FundEventDraft[] = [];
+    for (const e of p.events) drafts.push(await toDraft(db, e));
+    return saveFundEvents(db, drafts);
+  },
+  describe: (p) => `Fund events: save ${p.events.length} payouts${p.events[0] ? ` of ${describeInstrument(p.events[0].instrument)}` : ""}`,
+});
+
+export const fundEventRemove = defineAction({
+  kind: "fundEvent.remove",
+  ledger: true,
+  prepare: async (db, input: { id: string }): Promise<{ event: FundEventRef }> => ({ event: await fundEventRefOf(db, input.id) }),
+  apply: async (db, p: { event: FundEventRef }) => removeFundEvent(db, need(await resolveFundEvent(db, p.event)).id),
+  describe: (p) => `Fund event: remove the ${describeFundEvent(p.event)}`,
+});

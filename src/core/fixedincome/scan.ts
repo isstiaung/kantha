@@ -740,7 +740,7 @@ export async function adoptDeposit(db: Db, c: DepositCandidate, opts: AdoptOptio
   if (c.adopted) throw new Error(`Deposit ${c.reference} is already linked to a holding`);
   // A renewal is booked from its first leg so the handover rows are written once, in order.
   if (c.renewedFrom && partner && partner.reference === c.renewedFrom) {
-    const first = await adoptDeposit(db, partner, { ...(opts.maturityDate ? { maturityDate: opts.maturityDate } : {}), issuer: opts.issuer }, c);
+    const first = await adoptDeposit(db, partner, { ...(opts.maturityDate ? { maturityDate: opts.maturityDate } : {}), ...(opts.asOf ? { asOf: opts.asOf } : {}), issuer: opts.issuer }, c);
     return { ...first.partner!, partner: first };
   }
   const asOf = opts.asOf ?? todayIso();
@@ -881,7 +881,7 @@ export async function adoptDeposit(db: Db, c: DepositCandidate, opts: AdoptOptio
   if (renewal) partnerResult = await bookRenewedTerms(db, c, instrument, terms, opts);
   if (settleAfter) await settleClosedRate(db, instrument, { force: true });
   const settled = (await repo.getInstrument(db, instrument.id))!;
-  const priceRows = await rebuildAccrualPrices(db, settled);
+  const priceRows = await rebuildAccrualPrices(db, settled, asOf);
   return { instrument: settled, retyped, priceRows, ...(partnerResult ? { partner: partnerResult } : {}) };
 }
 
@@ -1300,7 +1300,7 @@ async function adoptRenewedLeg(db: Db, c: DepositCandidate, opts: AdoptOptions &
   // its rate from what the bank paid on its own ledger (the parts and the closure), when it closed
   if (c.closedDate && parts) await settleClosedRate(db, instrument, { force: true });
   const booked = (await repo.getInstrument(db, instrument.id))!;
-  const priceRows = await rebuildAccrualPrices(db, booked);
+  const priceRows = await rebuildAccrualPrices(db, booked, opts.asOf);
   return { instrument: booked, retyped, priceRows };
 }
 

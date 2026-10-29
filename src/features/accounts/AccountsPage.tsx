@@ -1,10 +1,7 @@
 import { useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useDb } from "@/app/DbProvider";
-import { deleteAccountWithData } from "@/core/importers/commit";
-import { writeOffOnClose } from "@/core/importers/opening";
 import type { Account } from "@/core/db/schema";
-import * as repo from "@/core/repo";
+import { perform } from "@/core/decisions";
+import type * as repo from "@/core/repo";
 import { useAccounts, useAppSettings, useDbMutation, useEngineInput } from "@/app/queries";
 import { netWorthAt } from "@/core/engine/networth";
 import { today } from "@/core/model/dates";
@@ -14,8 +11,6 @@ import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
 
 export function AccountsPage() {
-  const { db } = useDb();
-  const qc = useQueryClient();
   const [note, setNote] = useState<string | null>(null);
   const accounts = useAccounts();
   const input = useEngineInput();
@@ -40,9 +35,10 @@ export function AccountsPage() {
   }, [input.data, settings.data?.staleDays]);
   const [editing, setEditing] = useState<Account | "new" | null>(null);
 
-  const create = useDbMutation((db, input: repo.AccountInput) => repo.createAccount(db, input));
-  const update = useDbMutation((db, a: { id: string; patch: Partial<repo.AccountInput> }) => repo.updateAccount(db, a.id, a.patch));
-  const remove = useDbMutation((db, id: string) => deleteAccountWithData(db, id));
+  // each is a decision: performed as an action and kept in the journal for a replay
+  const create = useDbMutation((db, input: repo.AccountInput) => perform(db, "account.create", input));
+  const update = useDbMutation((db, a: { id: string; patch: Partial<repo.AccountInput> }) => perform(db, "account.update", a));
+  const remove = useDbMutation((db, id: string) => perform(db, "account.delete", { id }));
   const [removing, setRemoving] = useState<Account | null>(null);
 
   type Col = "institution" | "name" | "type" | "currency" | "country" | "status" | "openedAt";
@@ -170,17 +166,10 @@ export function AccountsPage() {
                 update.mutate(
                   { id: editing.id, patch: input },
                   {
-                    onSuccess: () => {
+                    // an account closed on a date ends at zero: the action closes it and writes off what the ledger still holds
+                    onSuccess: ({ account, writtenOff }) => {
                       setEditing(null);
-                      // an account closed on a date ends at zero: the balance still on the ledger that day is written off; a
-                      // closing date that has passed closes it whatever the status says
-                      if (input.closedAt && (input.status === "closed" || input.closedAt <= today())) {
-                        if (input.status !== "closed") update.mutate({ id: editing.id, patch: { status: "closed" } });
-                        void writeOffOnClose(db, editing.id, input.closedAt).then((w) => {
-                          setNote(w ? `${editing.name}: balance of ${fmtMoney(w.amount.neg(), w.currency)} on ${fmtDate(input.closedAt!)} written off on closing.` : null);
-                          void qc.invalidateQueries();
-                        });
-                      }
+                      if (account.status === "closed" && account.closedAt) setNote(writtenOff ? `${account.name}: balance of ${fmtMoney(writtenOff.amount.neg(), writtenOff.currency)} on ${fmtDate(account.closedAt)} written off on closing.` : null);
                     },
                   },
                 );

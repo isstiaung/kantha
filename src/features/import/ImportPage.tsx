@@ -54,6 +54,20 @@ import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, PageHea
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { GridPreview, MappingEditor } from "./MappingEditor";
 import { BespokeReview, type BespokeFile } from "./BespokeReview";
+import { instrumentsToCheckAfterImport } from "@/core/market";
+import { acquireLedgerLock } from "@/core/ledgerLock";
+import { afterImportCommitted, perform, type ReplayResult } from "@/core/decisions";
+
+/** What a replay after an import did, for the done card. */
+function replayLines(r: ReplayResult): string[] {
+  const out: string[] = [];
+  if (r.applied > 0) out.push(`${r.applied} saved decision${r.applied === 1 ? "" : "s"} applied.`);
+  for (const o of r.outcomes) if (o.status === "failed") out.push(`Could not apply: ${o.what}. ${o.message ?? ""}`.trim());
+  if (r.blocked) out.push(`${r.waiting} waiting for ${r.blocked.files.map((f) => f.filename).join(", ")}.`);
+  return out;
+}
+import { useAutoPrices } from "@/features/market/hooks";
+import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 
 const SOURCE = "generic";
 /** Below this, a bespoke parser's claim is ignored and the file goes to the column mapper. */
@@ -113,6 +127,7 @@ interface Partitioned {
 export function ImportPage() {
   const { db } = useDb();
   const qc = useQueryClient();
+  const autoPrices = useAutoPrices();
   const navigate = useNavigate();
   const accounts = useAccounts();
   const presets = useImportPresets();
@@ -140,7 +155,7 @@ export function ImportPage() {
   const [recordGaps, setRecordGaps] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[] } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[] } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);
   const [pwValue, setPwValue] = useState("");
   // Last password that opened a file in this pick: card statements share one password across months. Cleared after each pick.
@@ -530,6 +545,8 @@ export function ImportPage() {
     committing.current = true;
     setBusy(true);
     setError(null);
+    // the commit and everything after it hold the ledger: a price fetch's rebuilds wait for this import, and it for them
+    const unlock = await acquireLedgerLock(db);
     try {
       const dir = await ensureImportsDir();
       const day = today();
@@ -709,6 +726,8 @@ export function ImportPage() {
       if (results.length > 0) await balanceCashlessAccounts(db, account.id);
       // bonds the reconstruction or a redemption changed are priced from their evidence
       if (account.type === "broker" || account.type === "bank") await priceBondsFromEvidence(db);
+      // saved decisions this import lets through, in their order; this section already holds the ledger lock
+      const replay = await afterImportCommitted(db);
       const r = {
         inserted: results.reduce((n, x) => n + x.inserted, 0),
         batches: results.length,
@@ -728,9 +747,10 @@ export function ImportPage() {
         reconstructed: reconstructed?.lines ?? [],
         settled: settled?.lines ?? [],
         deposits: depositsLinked?.lines ?? [],
+        decisions: replayLines(replay),
       };
       if (!parser && mapping && savePreset && presetName.trim()) {
-        await repo.saveImportPreset(db, {
+        await perform(db, "preset.save", {
           id: preset?.id,
           name: presetName.trim(),
           accountId: account.id,
@@ -740,6 +760,8 @@ export function ImportPage() {
       await qc.invalidateQueries();
       setResult(r);
       setStep("done");
+      // the instruments this import brought, or whose holdings it dated earlier, get their prices in the background
+      autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
       // the done screen needs only the result: the file bytes, parsed grids and preview tables go now, so a
       // 5,000-row statement does not sit in the page's memory after it is committed
       setFiles([]);
@@ -749,6 +771,7 @@ export function ImportPage() {
     } catch (e) {
       setError(e);
     } finally {
+      unlock();
       committing.current = false;
       setBusy(false);
     }
@@ -1131,6 +1154,7 @@ export function ImportPage() {
             {result.incomeMatched ? `, matched ${result.incomeMatched} dividend / interest payment${result.incomeMatched === 1 ? "" : "s"} to bank credits` : ""}
             {result.openingRecorded ? ", recorded the opening balance the statement implies" : ""}.
           </div>
+          <AutoPricesLine status={autoPrices.status} className="mt-2" />
           {result.superseded.length > 0 && (
             <div className="mt-2 text-xs text-neutral-600">Replaced the earlier import{result.superseded.length === 1 ? "" : "s"} of the same period: {result.superseded.join(", ")}.</div>
           )}
@@ -1140,6 +1164,16 @@ export function ImportPage() {
                 <li key={s}>Skipped {s}.</li>
               ))}
             </ul>
+          )}
+          {result.decisions.length > 0 && (
+            <div className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
+              <div className="font-medium">Saved setup</div>
+              <ul className="mt-1 list-disc pl-5">
+                {result.decisions.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
           )}
           {result.deposits.length > 0 && (
             <div className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">

@@ -3,7 +3,7 @@ import { allocation, rebalanceMoves, type Allocation, type AllocationRow } from 
 import { D, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import { ASSET_CLASSES, GEOGRAPHIES, TARGET_DIMENSIONS, type AssetClass, type TargetDimension } from "@/core/model/enums";
-import { replaceTargets } from "@/core/repo/targets";
+import { perform } from "@/core/decisions";
 import { useDbMutation } from "@/app/queries";
 import { Badge, Button, Card, EmptyState, ErrorText, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
@@ -39,7 +39,7 @@ export function AllocationPage() {
   const [dimension, setDimension] = useState<TargetDimension>("asset_class");
   const [universe, setUniverse] = useState<"portfolio" | "networth">("portfolio");
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
-  const save = useDbMutation((db, rows: { key: string; targetPct: Dec }[]) => replaceTargets(db, dimension, rows));
+  const save = useDbMutation((db, rows: { key: string; targetPct: Dec }[]) => perform(db, "targets.replace", { dimension, rows }));
 
   const asOf = today();
   const valued = useMemo(() => (analytics ? analytics.valuedAt(asOf) : []), [analytics, asOf]);

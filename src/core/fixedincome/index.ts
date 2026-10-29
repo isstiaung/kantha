@@ -103,3 +103,16 @@ export {
 } from "./scan";
 export { rdValueOn, rdPaidPrincipal, rdInstalmentDates, depositValueOn } from "./accrual";
 export { deriveBondTerms, observedCouponSeries, couponCreditsPerUnit, couponRateFromSymbol, maturityYearOf, couponFrequencyOf, type BondEvidence } from "./bondEvidence";
+export {
+  adoptDefaults,
+  checkAdoptFields,
+  adoptRequest,
+  depositsToAdd,
+  renewalPartner,
+  holdingsBooked,
+  adoptAllWithDefaults,
+  type AdoptFields,
+  type AdoptForm,
+  type AdoptRequest,
+  type AdoptAllResult,
+} from "./adoptForm";

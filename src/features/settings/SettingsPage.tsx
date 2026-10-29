@@ -3,8 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppSettings, useDbMutation, useImportBatches } from "@/app/queries";
 import * as repo from "@/core/repo";
-import { reconstructHoldings, RECONSTRUCTION_SOURCE } from "@/core/holdings/reconstruct";
-import { deleteImport } from "@/core/importers/commit";
+import { perform } from "@/core/decisions";
 import { createBackup, restoreBackup } from "@/platform/backup";
 import { isTauri } from "@/platform/env";
 import { clearDir, importsDir } from "@/platform";
@@ -12,21 +11,18 @@ import { useDb } from "@/app/DbProvider";
 import { Button, Card, Dialog, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { ExportPanel } from "@/features/export/ExportPanel";
 import { RebuildCheck } from "./RebuildCheck";
+import { SetupCard } from "./SetupCard";
 import { useConfirm } from "@/ui/confirm";
+import { replacingData } from "@/features/market/runner";
 
 export function SettingsPage() {
   const [ask, confirmDialog] = useConfirm();
   const settings = useAppSettings();
   const batches = useImportBatches();
   // Removing an import undoes everything commitImport wrote for that batch (links first, then checkpoints,
-  // rows, batch; opening balances re-derived), so the file can be imported again after a parser fix.
-  const deleteBatch = useDbMutation(async (db, id: string) => {
-    const batch = (await repo.listImportBatches(db)).find((b) => b.id === id);
-    const result = await deleteImport(db, id);
-    // the account's reconstructed holdings were dropped with the import; what the remaining evidence supports comes back
-    if (batch?.accountId && batch.source !== RECONSTRUCTION_SOURCE) await reconstructHoldings(db, batch.accountId);
-    return result;
-  });
+  // rows, batch; opening balances re-derived) and rebuilds the account's reconstructed holdings, so the file can be
+  // imported again after a parser fix. A decision: the journal keeps it by the file's SHA-256.
+  const deleteBatch = useDbMutation((db, id: string) => perform(db, "import.delete", { batchId: id }));
   const [deleting, setDeleting] = useState<{ id: string; filename: string; rowCount: number } | null>(null);
   const { db } = useDb();
   const showDev = import.meta.env.DEV || !isTauri();
@@ -40,7 +36,7 @@ export function SettingsPage() {
     invoke<string>("db_path").then(setDbPath).catch(() => setDbPath("(unavailable)"));
   }, []);
 
-  const save = useDbMutation((db, patch: Partial<repo.AppSettings>) => repo.saveAppSettings(db, patch));
+  const save = useDbMutation((db, patch: Partial<repo.AppSettings>) => perform(db, "settings.save", patch));
 
   async function run(label: string, fn: () => Promise<string | null | boolean>) {
     setBusy(true);
@@ -90,7 +86,8 @@ export function SettingsPage() {
     setBusy(true);
     setErr(null);
     try {
-      await repo.resetAllData(db);
+      // alone: no refresh or rebuild in flight writes into the emptied database
+      await replacingData(db, () => repo.resetAllData(db));
       // the archived statement copies belong to the imports that no longer exist
       const archived = await clearDir(await importsDir());
       await qc.invalidateQueries();
@@ -124,7 +121,7 @@ export function SettingsPage() {
               variant="danger"
               disabled={busy}
               onClick={async () => {
-                if (await ask("Restoring replaces all current data with the backup.", "Restore")) await run("Restore", restoreBackup);
+                if (await ask("Restoring replaces all current data with the backup.", "Restore")) await run("Restore", () => replacingData(db, restoreBackup));
               }}
             >
               Restore from backup…
@@ -172,6 +169,8 @@ export function SettingsPage() {
         <ExportPanel />
       </div>
 
+      <SetupCard />
+
       <RebuildCheck />
 
       <Card className="mt-4 p-4">
@@ -214,6 +213,7 @@ export function SettingsPage() {
       <Dialog open={resetOpen} onClose={() => setResetOpen(false)} title="Start over" width="max-w-md">
         <div className="flex flex-col gap-3 text-sm">
           <p>Every account, transaction, holding, price, checkpoint, preset and setting will be deleted. The schema stays, so you can create accounts and import statements again straight away.</p>
+          <p className="font-medium">Save your setup first (Settings → Setup): Start over deletes the decisions too.</p>
           <div className="flex items-center gap-2">
             <Button disabled={busy || resetBackup !== null} onClick={() => void resetBackupNow()}>
               {resetBackup ? "Backup saved" : "1. Save a backup…"}

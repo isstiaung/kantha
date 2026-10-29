@@ -15,6 +15,7 @@ import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { applyFundEvents } from "@/core/fundevents";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { zerodhaTradebook, tradebookTradeAtFromRaw } from "@/core/importers/zerodha/tradebook";
 import * as repo from "@/core/repo";
 
 export const MAINTENANCE_DONE_KEY = "maintenance.done";
@@ -132,6 +133,18 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
         if (!i.isin || (i.kind !== "sgb" && i.kind !== "equity")) continue;
         const kind = kindFromIsin(i.isin, { traded: true, ...(i.symbol ? { symbol: i.symbol } : {}), name: i.name });
         if (kind === "bond") await repo.updateInstrument(db, i.id, { kind: "bond", assetClass: "debt", subClass: "Bonds" });
+      }
+    },
+  },
+  {
+    key: "trade-times",
+    what: "give tradebook fills imported by an earlier version the execution time their row carries, so a day's fills are matched to lots in the order they happened, as a fresh import does",
+    run: async (db) => {
+      const batches = new Set((await repo.listImportBatches(db)).filter((b) => b.source === zerodhaTradebook.id).map((b) => b.id));
+      for (const t of await repo.allTransactions(db)) {
+        if (t.tradeAt !== null || t.importBatchId === null || !batches.has(t.importBatchId)) continue;
+        const tradeAt = tradebookTradeAtFromRaw(t.raw, t.tradeDate);
+        if (tradeAt) await repo.updateTransaction(db, t.id, { tradeAt });
       }
     },
   },

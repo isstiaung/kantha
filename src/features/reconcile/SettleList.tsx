@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
-import { acceptItem, applySuggestion, guideById, reopenItem, settleList, type OpenItem, type OpenItemKind, type Settler } from "@/core/settle";
+import { guideById, settleList, type OpenItem, type OpenItemKind, type Settler } from "@/core/settle";
+import { perform } from "@/core/decisions";
 import { Badge, Button, Card, Dialog, ErrorText, Field, Textarea } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { D } from "@/core/model/decimal";
@@ -143,7 +144,7 @@ export function SettleList({ asOf }: { asOf: string }) {
   const [message, setMessage] = useState<string | null>(null);
 
   const accept = useMutation({
-    mutationFn: ({ item, why }: { item: OpenItem; why: string }) => acceptItem(db, item, why, asOf),
+    mutationFn: ({ item, why }: { item: OpenItem; why: string }) => perform(db, "settle.accept", { item, reason: why, asOf }),
     onSuccess: () => {
       setAccepting(null);
       setReason("");
@@ -151,11 +152,11 @@ export function SettleList({ asOf }: { asOf: string }) {
     },
   });
   const reopen = useMutation({
-    mutationFn: (id: string) => reopenItem(db, id),
+    mutationFn: (id: string) => perform(db, "settle.reopen", { id }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["settle"] }),
   });
   const apply = useMutation({
-    mutationFn: (item: OpenItem) => applySuggestion(db, item.suggestion!),
+    mutationFn: (item: OpenItem) => perform(db, "settle.apply", { item, asOf }),
     onSuccess: (text) => {
       setApplying(null);
       setMessage(text);

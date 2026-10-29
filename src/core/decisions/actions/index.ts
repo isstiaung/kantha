@@ -1,0 +1,65 @@
+// Every action, by kind.
+
+import { accountCreate, accountDelete, accountUpdate } from "./accounts";
+import { depositAdd, depositClosure, depositIgnore, depositInstalments, depositsAddAll, depositUnignore, fixedIncomeCreate, fixedIncomeUpdate } from "./deposits";
+import { fundEventRemove, fundEventSave, fundEventsSaveAll } from "./fundEvents";
+import { goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, settingsSave, targetsReplace } from "./goals";
+import { importDelete } from "./imports";
+import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instruments";
+import { reconcileAdjust, reconcileReconstruct, settleAccept, settleApply, settleReopen } from "./settle";
+import { txnCreate, txnDelete, txnUpdate } from "./transactions";
+import { transferConfirm, transferKeep, transferMirror, transferReject, transfersAutoConfirm, transfersMirrorAll, transferUnlink } from "./transfers";
+
+export const ACTIONS = {
+  "account.create": accountCreate,
+  "account.update": accountUpdate,
+  "account.delete": accountDelete,
+  "instrument.create": instrumentCreate,
+  "instrument.update": instrumentUpdate,
+  "instrument.delete": instrumentDelete,
+  "txn.create": txnCreate,
+  "txn.update": txnUpdate,
+  "txn.delete": txnDelete,
+  "import.delete": importDelete,
+  "transfers.mirrorAll": transfersMirrorAll,
+  "transfers.autoConfirm": transfersAutoConfirm,
+  "transfer.mirror": transferMirror,
+  "transfer.confirm": transferConfirm,
+  "transfer.keep": transferKeep,
+  "transfer.reject": transferReject,
+  "transfer.unlink": transferUnlink,
+  "deposits.addAll": depositsAddAll,
+  "deposit.add": depositAdd,
+  "deposit.instalments": depositInstalments,
+  "deposit.closure": depositClosure,
+  "deposit.ignore": depositIgnore,
+  "deposit.unignore": depositUnignore,
+  "fixedIncome.create": fixedIncomeCreate,
+  "fixedIncome.update": fixedIncomeUpdate,
+  "settle.apply": settleApply,
+  "settle.accept": settleAccept,
+  "settle.reopen": settleReopen,
+  "reconcile.adjustToStatement": reconcileAdjust,
+  "reconcile.reconstruct": reconcileReconstruct,
+  "fundEvent.save": fundEventSave,
+  "fundEvents.saveAll": fundEventsSaveAll,
+  "fundEvent.remove": fundEventRemove,
+  "goal.create": goalCreate,
+  "goal.update": goalUpdate,
+  "goal.delete": goalDelete,
+  "goalLink.add": goalLinkAdd,
+  "goalLink.update": goalLinkUpdate,
+  "goalLink.delete": goalLinkDelete,
+  "targets.replace": targetsReplace,
+  "price.manual.add": priceManualAdd,
+  "settings.save": settingsSave,
+  "preset.save": presetSave,
+} as const;
+
+export type Actions = typeof ACTIONS;
+export type ActionKind = keyof Actions;
+
+export const isActionKind = (k: string): k is ActionKind => Object.hasOwn(ACTIONS, k);
+
+export type { RowFields, HandRowInput } from "./transactions";
+export type { FundEventInput } from "./fundEvents";

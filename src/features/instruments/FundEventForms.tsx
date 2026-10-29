@@ -4,18 +4,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useDbMutation } from "@/app/queries";
+import { perform } from "@/core/decisions";
 import type { Db } from "@/core/db/drizzle";
 import type { Instrument } from "@/core/db/schema";
 import { D, type Dec } from "@/core/model/decimal";
 import { isIsoDate } from "@/core/model/dates";
 import type { FundEventKind } from "@/core/model/enums";
 import {
-  createSidePocketInstrument,
   paidToCredit,
   proposeEvent,
   proposeWindUp,
-  saveFundEvent,
-  saveFundEvents,
   type CandidateCredit,
   type FundEvent,
   type FundEventDraft,
@@ -197,16 +195,15 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
         draft = { ...base, kind, params: { amount: clean(amount), treatment, incomeType, paidBy, paidTo: paid() as PaidTo } };
         break;
       case "side_pocket": {
-        let sideId = side;
-        if (side === "new") sideId = (await createSidePocketInstrument(dbx, instrument, { name: newName, isin: newIsin || null })).id;
-        draft = { ...base, kind, params: { sideInstrumentId: sideId, units: clean(units) === "" ? null : clean(units), navSide: clean(navSide), navTotal: clean(navTotal) } };
+        draft = { ...base, kind, params: { sideInstrumentId: side, units: clean(units) === "" ? null : clean(units), navSide: clean(navSide), navTotal: clean(navTotal) } };
         break;
       }
       case "merger":
         draft = { ...base, kind, params: { toInstrumentId: target, ratio: clean(ratio) } };
         break;
     }
-    return saveFundEvent(dbx, draft);
+    // a new side pocket's instrument is created by the action
+    return perform(dbx, "fundEvent.save", { draft, ...(side === "new" ? { newSide: { name: newName, isin: newIsin || null } } : {}) });
   });
 
   const fSide = decOrNull(navSide);
@@ -420,7 +417,7 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
     if (paidByText === "" && pr.paidBy.length > 0) setPaidByText(pr.paidBy.join(", "));
   }, [pr]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const save = useDbMutation((dbx: Db, list: FundEventDraft[]) => saveFundEvents(dbx, list));
+  const save = useDbMutation((dbx: Db, list: FundEventDraft[]) => perform(dbx, "fundEvents.saveAll", list));
 
   const propose = async () => {
     setError(null);

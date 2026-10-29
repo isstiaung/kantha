@@ -44,6 +44,7 @@ import { acquiredOn, buildPositionBook } from "@/core/engine/positions";
 import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { commitImport, deleteImport } from "@/core/importers/commit";
 import { hashRows } from "@/core/importers/hash";
+import { RECONSTRUCTION_SOURCE } from "@/core/importers/derived";
 import type { CanonicalRow } from "@/core/importers/types";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, today, type IsoDate } from "@/core/model/dates";
@@ -52,7 +53,7 @@ import { parseSplitRatio, unitsAfterSplit } from "@/core/model/splits";
 
 export { parseSplitRatio, unitsAfterSplit, wholeUnitsOnly } from "@/core/model/splits";
 
-export const RECONSTRUCTION_SOURCE = "holdings_reconstruction";
+export { RECONSTRUCTION_SOURCE };
 /** `corporate_actions.source` of a split the broker's own lots prove and no feed listed. */
 export const INFERRED_SPLIT_SOURCE = "broker_lots";
 const QTY_TOLERANCE = D("0.000001");
@@ -198,6 +199,19 @@ export async function reconstructAfterLedgerChange(db: Db, accountId: string, as
   return reconstructHoldings(db, accountId, asOf);
 }
 
+/**
+ * Accounts whose reconstruction can read prices (a listed share's cost on a date, a demerger's arrival): those with a
+ * reconstruction, or with the broker's sold lots or income lines it is built from. Rebuilt after a refresh stores prices, so the
+ * ledger does not depend on whether the prices landed before or after an import's own rebuild.
+ */
+export async function accountsReconstructedFromPrices(db: Db): Promise<string[]> {
+  const out = new Set<string>();
+  for (const b of await repo.listImportBatches(db)) if (b.source === RECONSTRUCTION_SOURCE && b.accountId) out.add(b.accountId);
+  for (const l of await repo.listReportedLots(db)) out.add(l.accountId);
+  for (const r of await repo.listReportedIncome(db)) out.add(r.accountId);
+  return [...out].sort();
+}
+
 /** After a market refresh stored new splits (or withdrew some: their instrument ids in `withdrawnFrom`): rebuild every account they can touch. */
 export async function reconstructAfterSplits(db: Db, asOf: IsoDate = today(), withdrawnFrom: readonly string[] = []): Promise<ReconstructionResult[]> {
   const out: ReconstructionResult[] = [];
@@ -205,8 +219,26 @@ export async function reconstructAfterSplits(db: Db, asOf: IsoDate = today(), wi
   return out;
 }
 
-/** Rebuild the account's reconstruction batch from its reported lots, income and the feed's splits. Idempotent: the previous batch goes first. */
+const rebuilding = new WeakMap<Db, Map<string, Promise<unknown>>>();
+
+/**
+ * Rebuild the account's reconstruction batch from its reported lots, income and the feed's splits. Idempotent: the previous batch goes
+ * first. Two rebuilds of one account run one after the other, however they were started: interleaved, they would write the batch
+ * twice.
+ */
 export async function reconstructHoldings(db: Db, accountId: string, asOf: IsoDate = today()): Promise<ReconstructionResult> {
+  const queues = rebuilding.get(db) ?? new Map<string, Promise<unknown>>();
+  rebuilding.set(db, queues);
+  const run = (queues.get(accountId) ?? Promise.resolve()).catch(() => undefined).then(() => rebuild(db, accountId, asOf));
+  queues.set(accountId, run);
+  try {
+    return await run;
+  } finally {
+    if (queues.get(accountId) === run) queues.delete(accountId);
+  }
+}
+
+async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<ReconstructionResult> {
   const account = await repo.getAccount(db, accountId);
   if (!account) throw new Error("Unknown account");
   // what the user did to the previous run's rows is kept: same evidence gives the same hash, and an edited amount, type, quantity or note wins

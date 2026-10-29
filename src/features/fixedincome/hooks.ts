@@ -7,15 +7,14 @@ import { ZERO, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { buildPositions } from "@/core/engine/positions";
+import { perform } from "@/core/decisions";
 import {
-  createFixedIncomeHolding,
   depositChecks,
   isFixedIncomeKind,
   maturityValue,
   nextEventAfter,
   termsOf,
   unitValueOn,
-  updateFixedIncomeHolding,
   type FixedIncomeTerms,
   type NewFixedIncomeHolding,
   type DepositCheck,
@@ -93,7 +92,7 @@ export function useCreateFixedIncome() {
   const { db } = useDb();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: NewFixedIncomeHolding) => createFixedIncomeHolding(db, input),
+    mutationFn: (input: NewFixedIncomeHolding) => perform(db, "fixedIncome.create", input),
     onSuccess: () => qc.invalidateQueries(),
   });
 }
@@ -102,8 +101,7 @@ export function useUpdateFixedIncome() {
   const { db } = useDb();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (a: { instrumentId: string; name: string; isin: string | null; terms: FixedIncomeTerms; notes: string | null }) =>
-      updateFixedIncomeHolding(db, a.instrumentId, { name: a.name, isin: a.isin, terms: a.terms, notes: a.notes }),
+    mutationFn: (a: { instrumentId: string; name: string; isin: string | null; terms: FixedIncomeTerms; notes: string | null }) => perform(db, "fixedIncome.update", a),
     onSuccess: () => qc.invalidateQueries(),
   });
 }

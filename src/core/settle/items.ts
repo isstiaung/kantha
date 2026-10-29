@@ -31,6 +31,7 @@ import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 import { PLAN_GROUP_LABELS, PLAN_SOURCES, holdingsGuideFor, sourceForAccount, statementGuideFor } from "./catalogue";
 import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure } from "./types";
 import { writtenByApp } from "@/core/transfers/coverage";
+import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 
 /** Days between two statements that still count as joined (a weekend, a statement cut on a holiday). */
 export const HOLE_DAYS = 3;
@@ -582,8 +583,6 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
  * reconstruction, a locker companion. */
 const broughtIn = (t: Transaction): boolean => !writtenByApp(t) && (t.raw as Record<string, unknown> | null)?.cashless === undefined;
 
-/** App-written import sources: a batch of these is not a statement of the institution. */
-const APP_SOURCES = new Set(["holdings_reconstruction"]);
 
 type SourceState = "done" | "account_only" | "cash_only" | "none";
 
@@ -596,7 +595,7 @@ const HOLDING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond
  * created on the Transfers page), so what the money bought is still not in the ledger. None: no account.
  */
 function sourceState(ctx: Context, batches: readonly { source: string; filename: string }[], holdingCheckpoints: ReadonlySet<string>, s: PlanSource): SourceState {
-  if (batches.some((b) => !APP_SOURCES.has(b.source) && (s.institutionMatch.test(b.source) || s.institutionMatch.test(b.filename)))) return "done";
+  if (batches.some((b) => !DERIVED_BATCH_SOURCES.has(b.source) && (s.institutionMatch.test(b.source) || s.institutionMatch.test(b.filename)))) return "done";
   const accounts = ctx.accounts.filter((a) => sourceForAccount(a)?.id === s.id);
   const holds = HOLDING_ACCOUNT_TYPES.has(s.accountType);
   let cash = false;

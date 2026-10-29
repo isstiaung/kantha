@@ -9,6 +9,9 @@ export { createDefaultSources, resolveSources, sourceIdsFor, type SourceDeps } f
 export {
   refreshMarketData,
   getMarketSettings,
+  refreshNeededForFinalPrices,
+  needsEarlierHistory,
+  wantedHistoryStart,
   fxPairsFor,
   MARKET_SETTINGS_KEY,
   DEFAULT_BACKFILL_START,
@@ -18,9 +21,12 @@ export {
   type InstrumentRefreshResult,
   type FxRefreshResult,
   type MarketSettings,
+  type IncompleteHistory,
   type SkipReason,
 } from "./refresh";
 export { addManualPrice, removeManualPrice, type ManualPriceInput } from "./manual";
+export { dayClosedAt, lastCompleteDay, FEEDS_CLOSED_AFTER_UTC_MIDNIGHT_MS } from "./closes";
+export { createRefreshRunner, instrumentsNeedingPrices, instrumentsToCheckAfterImport, pricedByFeed, refetchAfterEdit, RefreshDropped, RefreshRunner, type PricesNeeded } from "./autofetch";
 export { latestPrices, latestFxRates, latestPriceDate, latestFxDate, manualPriceDates, earliestTransactionDate, currenciesInUse, fxRatesBetween } from "./store";
 export { yahooSource, yahooSearchUrl, yahooSymbolForIsin, yahooSymbolFor, yahooChartUrl, parseYahooChart, fetchYahooDaily, YAHOO_SOURCE_ID } from "./sources/yahoo";
 export { mfapiSource, mfapiUrl, mfapiLatestUrl, parseMfapi, MFAPI_SOURCE_ID } from "./sources/mfapi";

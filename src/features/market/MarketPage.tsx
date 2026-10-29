@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useAppSettings, useInstruments } from "@/app/queries";
 import type { Instrument, Price } from "@/core/db/schema";
-import { sourceIdsFor } from "@/core/market";
+import { sourceIdsFor, type IncompleteHistory } from "@/core/market";
 import { daysBetween, today } from "@/core/model/dates";
 import { Badge, Button, Card, EmptyState, ErrorText, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
@@ -20,12 +20,24 @@ function fmtPrice(p: Price): string {
   return fmtMoney(p.price, p.currency, digits);
 }
 
-function StatusBadge({ instr, price, staleDays, asOf }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string }) {
+function StatusBadge({ instr, price, staleDays, asOf, incomplete }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string; incomplete: boolean }) {
   if (instr.manualValued) return <Badge tone="neutral">valuation</Badge>;
   if (!price) return <Badge tone="red">no price</Badge>;
+  if (incomplete) return <Badge tone="amber">history incomplete</Badge>;
   const age = daysBetween(price.date, asOf);
   if (age > staleDays) return <Badge tone="amber">stale {age}d</Badge>;
   return <Badge tone="green">fresh</Badge>;
+}
+
+/** Feeds that served only the latest price: what came before it is valued at cost until the history comes. */
+function IncompleteHistoryNote({ items, className }: { items: IncompleteHistory[]; className: string }) {
+  if (items.length === 0) return null;
+  return (
+    <div className={`${className} text-amber-700 dark:text-amber-400`}>
+      Price history incomplete for <span className="num">{items.length}</span> fund{items.length === 1 ? "" : "s"}: {items.map((i) => `${i.name} (from ${fmtDate(i.from)})`).join("; ")}. Only the latest price came
+      through, so earlier dates are valued at cost or at an older price. Click Refresh all again.
+    </div>
+  );
 }
 
 export function MarketPage() {
@@ -61,6 +73,17 @@ export function MarketPage() {
   }, [instruments.data, priceById, sort]);
   const refreshable = rows.filter((r) => r.sources.length > 0).length;
   const report = refresh.report;
+  // what the last run left incomplete, for when this session has no report of its own
+  const incomplete = market.data?.incompleteHistory ?? {};
+  const incompleteSaved = useMemo(() => {
+    const byId = new Map((instruments.data ?? []).map((i) => [i.id, i]));
+    return Object.entries(market.data?.incompleteHistory ?? {})
+      .flatMap(([instrumentId, from]) => {
+        const i = byId.get(instrumentId);
+        return i && !i.manualValued ? [{ instrumentId, name: i.name, from }] : [];
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [instruments.data, market.data]);
 
   return (
     <>
@@ -119,6 +142,7 @@ export function MarketPage() {
                 ))}
               </ul>
             )}
+            <IncompleteHistoryNote items={report.incompleteHistory} className="mt-1" />
             {report.notes.length > 0 && (
               <ul className="mt-1 list-disc pl-5 text-neutral-600 dark:text-neutral-400">
                 {report.notes.map((n) => (
@@ -128,6 +152,7 @@ export function MarketPage() {
             )}
           </div>
         )}
+        {!report && <IncompleteHistoryNote items={incompleteSaved} className="mt-2" />}
         {!report && (market.data?.lastErrors.length ?? 0) > 0 && (
           <details className="mt-2">
             <summary className="cursor-pointer text-red-700 dark:text-red-300">{market.data!.lastErrors.length} errors in the last refresh</summary>
@@ -175,7 +200,7 @@ export function MarketPage() {
                 <Td right>{price ? fmtPrice(price) : fmtMoney(null)}</Td>
                 <Td className="num whitespace-nowrap">{fmtDate(price?.date)}</Td>
                 <Td>
-                  <StatusBadge instr={instr} price={price} staleDays={staleDays} asOf={asOf} />
+                  <StatusBadge instr={instr} price={price} staleDays={staleDays} asOf={asOf} incomplete={incomplete[instr.id] !== undefined} />
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
