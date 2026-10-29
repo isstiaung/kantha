@@ -10,6 +10,7 @@ import { reconstructHoldings } from "@/core/holdings/reconstruct";
 import { dataHealth, reconcileAccounts, type AccountReconciliation, type HealthIssue, type ReconciliationLine } from "@/core/reconcile";
 import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
+import { SettleList } from "./SettleList";
 
 type Tone = "green" | "amber" | "red" | "neutral" | "blue";
 
@@ -97,6 +98,8 @@ export function ReconcilePage() {
         }
       />
       <ErrorText error={recon.error ?? health.error} />
+
+      <SettleList asOf={asOf} />
 
       <div className="mb-3 flex flex-wrap gap-2 text-xs">
         <Badge tone="green">{counts.ok} ok</Badge>

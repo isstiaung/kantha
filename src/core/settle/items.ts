@@ -1,0 +1,564 @@
+// The open items: everything that keeps a figure from being exact, each with the document that settles it. Built
+// from the data on every call; nothing here writes. Four kinds:
+//   mismatch  a balance or holding that disagrees with a statement (the latest checkpoint's failing lines)
+//   doubt     a holding valued on something unconfirmed (an ended feed, no price, assumed terms or purity, broker
+//             holdings no depository statement confirmed, a stale manual value)
+//   gap       a period or account with no statement (holes between statements, an old last statement, transfers whose
+//             other side is missing, income a broker reported that no bank shows, money sent to an institution with
+//             no account)
+//   plan      a source still to import, in the suggested order, then the rest
+
+import type { Db } from "@/core/db/drizzle";
+import type { Account, Instrument, Transaction } from "@/core/db/schema";
+import { buildPositionBook } from "@/core/engine/positions";
+import { FxIndex } from "@/core/engine/market";
+import { netWorthAt } from "@/core/engine/networth";
+import type { ValuedPosition } from "@/core/engine/valuation";
+import { D, ZERO, type Dec } from "@/core/model/decimal";
+import { addDays, daysBetween, today, type IsoDate } from "@/core/model/dates";
+import { LIABILITY_ACCOUNT_TYPES, type AccountType } from "@/core/model/enums";
+import * as repo from "@/core/repo";
+import { dataHealth, reconcileAccounts, type ReconciliationLine } from "@/core/reconcile";
+import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
+import { loadEngineInput } from "@/core/reconcile/load";
+import { loadStatementCoverage, suggestMirrors } from "@/core/transfers";
+import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
+import { overdueReportedIncome } from "@/core/income";
+import { termsOf } from "@/core/fixedincome/terms";
+import { suggestBondTerms } from "@/core/fixedincome/bondEvidence";
+import { goldPurityAssumed } from "@/core/market/sources/gold";
+import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
+import { PLAN_GROUP_LABELS, PLAN_SOURCES, holdingsGuideFor, sourceForAccount, statementGuideFor } from "./catalogue";
+import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure } from "./types";
+import { writtenByApp } from "@/core/transfers/coverage";
+
+/** Days between two statements that still count as joined (a weekend, a statement cut on a holiday). */
+export const HOLE_DAYS = 3;
+/** An active account whose last statement or printed balance is older than this is behind. */
+export const BEHIND_DAYS = 45;
+/** Holdings confirmed by a depository statement older than this are unconfirmed again. */
+export const HOLDINGS_CONFIRMED_DAYS = 45;
+
+const INR = "INR";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "28 Oct 2026". */
+export function fmtDay(iso: IsoDate): string {
+  const [y, m, d] = iso.split("-");
+  return `${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`;
+}
+
+/** "₹1,830.40" for INR, "SGD 292.45" otherwise; Indian digit grouping. */
+export function fmtMoney(amount: Dec, currency: string): string {
+  const n = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(amount.toFixed(2)));
+  return currency === INR ? `₹${n}` : `${currency} ${n}`;
+}
+
+const label = (a: Pick<Account, "institution" | "name">) => `${a.institution} · ${a.name}`;
+
+interface Context {
+  asOf: IsoDate;
+  accounts: Account[];
+  accountById: Map<string, Account>;
+  instruments: Map<string, Instrument>;
+  txns: Transaction[];
+  fx: FxIndex;
+  valued: ValuedPosition[];
+}
+
+function stake(ctx: Context, amount: Dec, currency: string, measure: StakeMeasure): AtStake {
+  const a = amount.abs();
+  const rate = currency === INR ? D(1) : ctx.fx.rate(currency, INR, ctx.asOf);
+  return { amount: a, currency, inr: rate === null ? null : a.times(rate), measure };
+}
+
+function stakeInr(amount: Dec, measure: StakeMeasure): AtStake {
+  return { amount: amount.abs(), currency: INR, inr: amount.abs(), measure };
+}
+/** Every open item, unranked. */
+export async function openItems(db: Db, asOf: IsoDate = today()): Promise<OpenItem[]> {
+  const [accounts, instrumentList, txns, fxRates, input] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), repo.allFxRates(db), loadEngineInput(db)]);
+  const ctx: Context = {
+    asOf,
+    accounts,
+    accountById: new Map(accounts.map((a) => [a.id, a])),
+    instruments: new Map(instrumentList.map((i) => [i.id, i])),
+    txns,
+    fx: new FxIndex(fxRates),
+    valued: netWorthAt(input, asOf).valued,
+  };
+  const batches = await repo.listImportBatches(db);
+  const holdingCheckpoints = new Set((await repo.allCheckpoints(db)).filter((c) => c.kind === "holding").map((c) => c.accountId));
+  const known = (s: PlanSource) => sourceState(ctx, batches, holdingCheckpoints, s);
+  const untracked = untrackedMoney(ctx, known);
+  return [
+    ...(await mismatches(db, ctx)),
+    ...(await doubts(db, ctx)),
+    ...(await gaps(db, ctx, untracked)),
+    ...planItems(known, untracked),
+  ];
+}
+
+// -- Mismatches ---------------------------------------------------------------------------------------------------------
+
+async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
+  const out: OpenItem[] = [];
+  const checkpoints = await repo.allCheckpoints(db);
+  for (const r of await reconcileAccounts(db, ctx.asOf)) {
+    const a = r.account;
+    for (const line of r.lines) {
+      if (line.status === "ok" || line.diff === null) continue;
+      const subject = line.basis === "holding" ? (line.instrumentName ?? "a holding") : line.basis === "cash" ? "cash" : "value";
+      const more = line.diff.gt(0) ? "more than" : "less than";
+      const unit = line.measure === "quantity" ? `${line.diff.abs().toFixed()} units` : fmtMoney(line.diff.abs(), line.currency);
+      const settlers: Settler[] = [];
+      if (line.basis === "holding") {
+        settlers.push({ guideId: holdingsGuideFor(a), to: line.date, why: "it lists what the depository or fund house held for you on that date" });
+      } else {
+        const from = await lastAgreed(ctx, a, checkpoints, line);
+        settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? `it itemises every movement between the balance that agreed on ${fmtDay(from)} and this one` : "it itemises every movement up to this balance" });
+      }
+      out.push({
+        id: `mismatch:${a.id}:${line.basis}:${line.instrumentId ?? "cash"}`,
+        kind: "mismatch",
+        title: `${label(a)}: ${subject === "cash" ? "cash" : subject} is ${unit} ${more} the statement shows on ${fmtDay(line.date)}`,
+        detail: `The statement shows ${line.measure === "quantity" ? line.statement.toFixed() : fmtMoney(line.statement, line.currency)}; the ledger gives ${line.engine === null ? "nothing comparable" : line.measure === "quantity" ? line.engine.toFixed() : fmtMoney(line.engine, line.currency)}.${line.note ? ` ${line.note}` : ""} A row the statement has and the ledger lacks (a charge, an interest credit, a payment) is what such a difference usually is.`,
+        atStake: line.measure === "quantity" ? null : stake(ctx, line.diff, line.currency, "off"),
+        settlers,
+        accountId: a.id,
+        ...(line.instrumentId ? { instrumentId: line.instrumentId } : {}),
+        route: "/import",
+      });
+    }
+  }
+  return out;
+}
+
+/** The latest earlier printed balance of the account the ledger reaches to the paisa: where the unexplained money starts. */
+async function lastAgreed(ctx: Context, a: Account, checkpoints: readonly { accountId: string; kind: string; date: IsoDate; value: Dec | null }[], line: ReconciliationLine): Promise<IsoDate | null> {
+  const earlier = checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance" && c.value !== null && c.date < line.date).sort((x, y) => y.date.localeCompare(x.date));
+  if (earlier.length === 0) return null;
+  // only a cash ledger can be walked back like this; anything else is bounded by the previous printed balance
+  const cashBasis: AccountType[] = ["bank", "broker"];
+  if (line.basis !== "cash" || !cashBasis.includes(a.type) || LIABILITY_ACCOUNT_TYPES.has(a.type)) return earlier[0]!.date;
+  const own = ctx.txns.filter((t) => t.accountId === a.id);
+  for (const c of earlier) if (ledgerCashAt(ctx, a, own, c.date).minus(c.value!).abs().lt("0.01")) return c.date;
+  return null;
+}
+
+/** The account's cash on a date as a statement prints it: a broker's without the money in the fund rails. */
+function ledgerCashAt(ctx: Context, a: Account, own: readonly Transaction[], date: IsoDate): Dec {
+  const cash = ledgerBalance(buildPositionBook(own, date), a, a.currency);
+  if (a.type !== "broker") return cash;
+  const byId = new Map(own.map((t) => [t.id, t]));
+  return cash.minus(fundRailFloat(own, date, (id) => byId.get(id)?.narration, (id) => ctx.instruments.get(id)?.kind === "mf"));
+}
+
+// -- Doubts -------------------------------------------------------------------------------------------------------------
+
+async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
+  const out: OpenItem[] = [];
+  const health = await dataHealth(db, ctx.asOf);
+  const held = new Map<string, ValuedPosition[]>();
+  for (const v of ctx.valued) {
+    const id = v.position.instrumentId;
+    if (!id || v.position.quantity.lte(0)) continue;
+    held.set(id, [...(held.get(id) ?? []), v]);
+  }
+  // what a doubt rests on: the instrument and the units held, so an acceptance survives a price move but not a new purchase
+  const unitsOf = (positions: readonly ValuedPosition[]) => positions.reduce((q, p) => q.plus(p.position.quantity), ZERO).toFixed();
+  const valueOf = (positions: readonly ValuedPosition[]): AtStake | null => {
+    let inr = ZERO;
+    let any = false;
+    for (const v of positions) if (v.valueInr !== null) (inr = inr.plus(v.valueInr)), (any = true);
+    return any ? stakeInr(inr, "unverified") : null;
+  };
+  const seen = new Set<string>();
+
+  // a price feed that ended: the fund house's or the depository's statement shows what became of the units
+  for (const issue of health) {
+    if (issue.kind !== "stale_price" || issue.subtype !== "feed_ended" || !issue.instrumentId) continue;
+    const inst = ctx.instruments.get(issue.instrumentId);
+    const positions = held.get(issue.instrumentId);
+    if (!inst || !positions) continue;
+    const last = positions.map((p) => p.priceDate).filter((d): d is IsoDate => d !== null).sort().at(-1);
+    seen.add(inst.id);
+    // units held through a broker are in demat (Zerodha Coin's funds too): the depository's statement shows them first
+    const inDemat = positions.some((p) => ctx.accountById.get(p.position.accountId)?.type === "broker");
+    const span = { ...(last ? { from: last } : {}), to: ctx.asOf };
+    const settlers: Settler[] =
+      inst.kind === "mf"
+        ? [
+            ...(inDemat ? [{ guideId: "depository-cas", ...span, why: "it shows the units in demat: still held, extinguished, or moved to another scheme" }] : []),
+            { guideId: "cams-cas", ...span, why: "it shows the fund's wind-up or merger: units paid out, or moved to another scheme" },
+          ]
+        : [{ guideId: "depository-cas", ...span, why: "it shows what the shares became: delisted, merged or renamed" }];
+    out.push({
+      id: `doubt:ended:${inst.id}`,
+      basis: `${inst.id}|${unitsOf(positions)}`,
+      kind: "doubt",
+      title: `${inst.name}: valued at its last price${last ? ` of ${fmtDay(last)}` : ""}, but its price feed has ended`,
+      detail: issue.detail ?? issue.title,
+      atStake: valueOf(positions),
+      settlers,
+      instrumentId: inst.id,
+      route: "/import",
+    });
+  }
+
+  for (const [id, positions] of held) {
+    const inst = ctx.instruments.get(id);
+    if (!inst || seen.has(id)) continue;
+    const accountIds = [...new Set(positions.map((p) => p.position.accountId))];
+    // no price: carried at what it cost
+    if (positions.some((p) => p.atCost || p.unpriced)) {
+      const own = ctx.txns.filter((t) => t.instrumentId === id);
+      const suggestion = suggestBondTerms(inst, own);
+      const isDeposit = inst.kind === "fd";
+      const guideId = inst.kind === "bond" || inst.kind === "sdi" ? "bond-terms" : isDeposit ? fdAdviceFor(ctx, accountIds) : "manual-valuation";
+      out.push({
+        id: `doubt:noprice:${id}`,
+        basis: `${id}|${unitsOf(positions)}`,
+        kind: "doubt",
+        title: `${inst.name}: no price, so it is carried at what it cost`,
+        detail: suggestion
+          ? `Nothing prices it yet. The app can value it from terms it read from the evidence (${suggestion.basis}); apply them below, or enter its own terms.`
+          : `Nothing prices it: no market feed knows it and it has no terms to accrue from. Its terms, or a dated value, settle it.`,
+        atStake: valueOf(positions),
+        settlers: [{ guideId, why: guideId === "manual-valuation" ? "a dated value is what it is worth that day" : "its terms let the app value it every day" }],
+        ...(suggestion ? { suggestion: { label: "Value it from these terms", basis: suggestion.basis, action: { type: "bond_terms" as const, instrumentId: id, terms: suggestion.terms } } } : {}),
+        instrumentId: id,
+        route: "/instruments",
+      });
+      continue;
+    }
+    // deposit or bond terms the app had to assume
+    const terms = termsOf(inst);
+    if (terms?.assumed && terms.assumed.length > 0) {
+      const which = terms.assumed.map((k) => k.replace(/([A-Z])/g, " $1").toLowerCase()).join(", ");
+      out.push({
+        id: `doubt:terms:${id}`,
+        basis: `${id}|${[...terms.assumed].sort().join(",")}|${unitsOf(positions)}`,
+        kind: "doubt",
+        title: `${inst.name}: valued on assumed terms (${which})`,
+        detail: `The statements did not print its ${which}, so the app assumed ${terms.assumed.length === 1 ? "it" : "them"}; the value rests on that. The deposit advice or the bond's terms state them.`,
+        atStake: valueOf(positions),
+        settlers: [{ guideId: inst.kind === "bond" || inst.kind === "sdi" ? "bond-terms" : fdAdviceFor(ctx, accountIds), why: "it prints the terms the value is computed from" }],
+        instrumentId: id,
+        route: "/fixed-income",
+      });
+    }
+    // gold valued as 24 carat because no purity is set
+    if (goldPurityAssumed(inst)) {
+      out.push({
+        id: `doubt:purity:${id}`,
+        basis: `${id}|${unitsOf(positions)}`,
+        kind: "doubt",
+        title: `${inst.name}: valued as 24 carat gold, its purity is assumed`,
+        detail: "Coins and bars are usually 24 carat. Jewellery is usually 22 carat (916) or 18 carat (750), worth about 8% or 25% less a gram. Set its purity on the Instruments page.",
+        atStake: valueOf(positions),
+        settlers: [{ guideId: "gold-invoice", why: "the invoice or the hallmark states the purity" }],
+        instrumentId: id,
+        route: "/instruments",
+      });
+    }
+  }
+
+  // broker holdings no depository statement has confirmed lately: one item per account
+  const checkpoints = await repo.allCheckpoints(db);
+  for (const a of ctx.accounts.filter((x) => x.type === "broker")) {
+    const positions = ctx.valued.filter((v) => v.position.accountId === a.id && v.position.instrumentId && v.position.quantity.gt(0));
+    if (positions.length === 0) continue;
+    const confirmed = new Set(checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding" && c.instrumentId && daysBetween(c.date, ctx.asOf) <= HOLDINGS_CONFIRMED_DAYS).map((c) => c.instrumentId!));
+    const open = positions.filter((v) => !confirmed.has(v.position.instrumentId!));
+    if (open.length === 0) continue;
+    const reconstructed = ctx.txns.filter((t) => t.accountId === a.id && (t.raw as Record<string, unknown> | null)?.reconstructed !== undefined).length;
+    out.push({
+      id: `doubt:holdings:${a.id}`,
+      basis: open.map((v) => `${v.position.instrumentId}:${v.position.quantity.toFixed()}`).sort().join(";"),
+      kind: "doubt",
+      title: `${label(a)}: ${open.length} holding${open.length === 1 ? "" : "s"} no depository statement has confirmed`,
+      detail: `${reconstructed > 0 ? `${reconstructed} rows of this account were reconstructed from the broker's reports, so its holdings rest on that reading. ` : ""}The depository's consolidated statement lists the units actually held; importing it checks every holding against the ledger.`,
+      atStake: valueOf(open),
+      settlers: [{ guideId: "depository-cas", to: ctx.asOf, why: "it lists every unit held in the demat account at the month's end" }],
+      accountId: a.id,
+      route: "/import",
+    });
+  }
+
+  // a value entered by hand that has gone stale
+  for (const issue of health) {
+    if (issue.kind !== "no_valuation" || !issue.instrumentId) continue;
+    const inst = ctx.instruments.get(issue.instrumentId);
+    if (!inst) continue;
+    out.push({
+      id: `doubt:valuation:${inst.id}`,
+      basis: inst.id,
+      kind: "doubt",
+      title: `${inst.name}: valued by hand, with no recent value`,
+      detail: issue.detail ?? "Add a dated value so it counts in net worth.",
+      atStake: null,
+      settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: "a dated value is what it is worth that day" }],
+      instrumentId: inst.id,
+      route: "/instruments",
+    });
+  }
+  return out;
+}
+
+/** The deposit-advice guide for the bank holding a deposit: by the institution of the account it is in. */
+function fdAdviceFor(ctx: Context, accountIds: readonly string[]): string {
+  const inst = (ctx.accountById.get(accountIds[0] ?? "")?.institution ?? "").toLowerCase();
+  if (/hdfc/.test(inst)) return "fd-advice-hdfc";
+  if (/axis/.test(inst)) return "fd-advice-axis";
+  if (/canara/.test(inst)) return "fd-advice-canara";
+  if (/(?<!state |reserve |union |central )bank of india|\bboi\b/.test(inst)) return "fd-advice-boi";
+  return "fd-advice";
+}
+
+// -- Gaps ---------------------------------------------------------------------------------------------------------------
+
+interface Untracked {
+  source: PlanSource;
+  out: Dec;
+  back: Dec;
+  count: number;
+  first: IsoDate;
+  last: IsoDate;
+}
+
+/** Money between the user's banks or cards and an institution there is no account for, by the words its narrations carry. */
+function untrackedMoney(ctx: Context, known: (s: PlanSource) => SourceState): Map<string, Untracked> {
+  const result = new Map<string, Untracked>();
+  const covered = new Set<string>();
+  // an institution whose statement is in has its own rows; one whose account holds only created rows does not
+  for (const s of PLAN_SOURCES) if (known(s) === "done") covered.add(s.id);
+  const sources = PLAN_SOURCES.filter((s) => !covered.has(s.id) && s.narrationWords.length > 0);
+  if (sources.length === 0) return result;
+  for (const t of ctx.txns) {
+    const a = ctx.accountById.get(t.accountId);
+    if (!a || (a.type !== "bank" && a.type !== "credit_card") || t.instrumentId !== null || t.flowClass === "internal" || !t.narration) continue;
+    const outflow = isOutflowLeg(t);
+    if (!outflow && !isInflowLeg(t)) continue;
+    const source = sources.find((s) => s.narrationWords.some((w) => w.test(t.narration!)));
+    if (!source) continue;
+    // amounts are added in INR only: a foreign-currency card line is left out rather than mixed in
+    if (t.currency !== INR) continue;
+    const u = result.get(source.id) ?? { source, out: ZERO, back: ZERO, count: 0, first: t.tradeDate, last: t.tradeDate };
+    if (outflow) u.out = u.out.plus(t.amount);
+    else u.back = u.back.plus(t.amount);
+    u.count++;
+    if (t.tradeDate < u.first) u.first = t.tradeDate;
+    if (t.tradeDate > u.last) u.last = t.tradeDate;
+    result.set(source.id, u);
+  }
+  return result;
+}
+
+async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Promise<OpenItem[]> {
+  const out: OpenItem[] = [];
+  const coverage = await loadStatementCoverage(db, ctx.txns);
+  const checkpoints = await repo.allCheckpoints(db);
+  const appWritten = (t: Transaction) => {
+    const raw = (t.raw as Record<string, unknown> | null) ?? {};
+    return raw.impliedBalance !== undefined || raw.adjustment !== undefined;
+  };
+
+  for (const a of ctx.accounts) {
+    if (CASHLESS_ACCOUNT_TYPES.has(a.type) || a.type === "esop_plan") continue;
+    const own = ctx.txns.filter((t) => t.accountId === a.id);
+    if (own.length === 0) continue;
+    const spans = [...(coverage.get(a.id) ?? [])].sort((x, y) => x.from.localeCompare(y.from));
+    // holes between statements
+    // the furthest day covered so far: a long statement that overlaps shorter ones leaves no hole inside it
+    let reach = spans[0]?.to ?? null;
+    for (let k = 1; k < spans.length; k++) {
+      const next = spans[k]!;
+      const coveredTo = reach!;
+      if (next.to > coveredTo) reach = next.to;
+      if (daysBetween(coveredTo, next.from) <= HOLE_DAYS) continue;
+      const from = addDays(coveredTo, 1);
+      const to = addDays(next.from, -1);
+      // the printed balances either side: the previous statement's last one, and the next statement's first one
+      const printed = checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance" && c.value !== null);
+      const before = printed.filter((c) => c.date <= addDays(coveredTo, HOLE_DAYS)).sort((x, y) => y.date.localeCompare(x.date))[0] ?? null;
+      const after = printed.filter((c) => c.date >= next.from).sort((x, y) => x.date.localeCompare(y.date))[0] ?? null;
+      // what the app had to book to bridge it: the next statement's opening plug or a gap adjustment
+      const windowEnd = after?.date ?? next.to;
+      const unexplained = own.filter((t) => appWritten(t) && t.tradeDate > coveredTo && t.tradeDate <= windowEnd).reduce((s, t) => s.plus(t.amount.abs()), ZERO);
+      // nothing bridged, and the ledger reaches the printed balance on both sides: nothing is missing (the two statements join)
+      const reaches = (c: typeof before) => c !== null && ledgerCashAt(ctx, a, own, c.date).minus(c.value!).abs().lt("0.01");
+      if (unexplained.isZero() && reaches(before) && reaches(after)) continue;
+      out.push({
+        id: `gap:hole:${a.id}:${from}`,
+        kind: "gap",
+        title: `${label(a)}: no statement from ${fmtDay(from)} to ${fmtDay(to)}`,
+        detail: unexplained.gt(0)
+          ? `The balance changes across it, so money moved in these days; the app booked ${fmtMoney(unexplained, a.currency)} as an opening adjustment to bridge it until the statement for these days is imported.`
+          : "Whatever moved in these days is not in the ledger.",
+        atStake: unexplained.gt(0) ? stake(ctx, unexplained, a.currency, "unrecorded") : null,
+        settlers: [{ guideId: statementGuideFor(a), from, to, why: "it lists every movement in those days" }],
+        accountId: a.id,
+        route: "/import",
+      });
+    }
+    // an active account whose last statement is old, or that has none
+    const lastPrinted = checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance").map((c) => c.date).sort().at(-1) ?? null;
+    const lastSpan = spans.at(-1)?.to ?? null;
+    const end = [lastPrinted, lastSpan].filter((d): d is IsoDate => d !== null).sort().at(-1) ?? null;
+    if (a.status !== "active") continue;
+    if (end === null) {
+      out.push({
+        id: `gap:none:${a.id}`,
+        kind: "gap",
+        title: `${label(a)}: no statement imported, so nothing checks its ${own.length} rows`,
+        detail: "Its rows were entered or created without a statement behind them; a statement with balances lets the app check them.",
+        atStake: null,
+        settlers: [{ guideId: statementGuideFor(a), to: ctx.asOf, why: "its balances check every row" }],
+        accountId: a.id,
+        route: "/import",
+      });
+    } else if (daysBetween(end, ctx.asOf) > BEHIND_DAYS) {
+      const from = addDays(end, 1);
+      out.push({
+        id: `gap:behind:${a.id}`,
+        kind: "gap",
+        title: `${label(a)}: statements end on ${fmtDay(end)}, ${daysBetween(end, ctx.asOf)} days ago`,
+        detail: "Anything since then is missing from the ledger and from net worth.",
+        atStake: null,
+        settlers: [{ guideId: statementGuideFor(a), from, to: ctx.asOf, why: "it brings the account up to date" }],
+        accountId: a.id,
+        route: "/import",
+      });
+    }
+  }
+
+  // transfers between the user's accounts whose other side no statement shows yet
+  const pending = await suggestMirrors(db);
+  const byTo = new Map<string, typeof pending>();
+  for (const m of pending) byTo.set(m.toAccount.id, [...(byTo.get(m.toAccount.id) ?? []), m]);
+  for (const [toId, list] of byTo) {
+    const to = ctx.accountById.get(toId);
+    if (!to) continue;
+    const dates = list.map((m) => m.leg.tradeDate).sort();
+    const total = list.filter((m) => m.leg.currency === to.currency).reduce((s, m) => s.plus(m.leg.amount), ZERO);
+    out.push({
+      id: `gap:counterparts:${toId}`,
+      kind: "gap",
+      title: `${label(to)}: ${list.length} transfer${list.length === 1 ? "" : "s"} from your other accounts ${list.length === 1 ? "has" : "have"} no other side yet`,
+      detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}. Until the other side exists they count as money leaving, and this account is short by them. Transfers → Create all adds them for now; this account's statement replaces them.`,
+      atStake: total.gt(0) ? stake(ctx, total, to.currency, "unrecorded") : null,
+      settlers: [{ guideId: statementGuideFor(to), from: dates[0]!, to: dates.at(-1)!, why: "it shows each of these transfers arriving or leaving" }],
+      accountId: toId,
+      route: "/transfers",
+    });
+  }
+
+  // income a broker reported that no bank statement shows
+  const overdue = await overdueReportedIncome(db, ctx.asOf);
+  const byAccount = new Map<string, typeof overdue>();
+  for (const r of overdue) byAccount.set(r.accountId, [...(byAccount.get(r.accountId) ?? []), r]);
+  for (const [accountId, rows] of byAccount) {
+    const a = ctx.accountById.get(accountId);
+    if (!a) continue;
+    const dates = rows.map((r) => r.date).sort();
+    const total = rows.filter((r) => r.currency === INR).reduce((s, r) => s.plus(r.amount), ZERO);
+    out.push({
+      id: `gap:income:${accountId}`,
+      kind: "gap",
+      title: `${label(a)}: ${rows.length} dividend or interest payment${rows.length === 1 ? "" : "s"} it reported that no bank statement shows`,
+      detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}. They were paid into a bank account whose statement for those days is not imported (or into an account the app does not have).`,
+      atStake: total.gt(0) ? stakeInr(total, "unrecorded") : null,
+      settlers: [{ guideId: "account-statement", from: dates[0]!, to: dates.at(-1)!, why: `the statement of the bank account ${a.institution} pays into, for those days` }],
+      accountId,
+      route: "/import",
+    });
+  }
+
+  // money sent to an institution there is no account for
+  for (const u of untracked.values()) {
+    if (u.out.lte(0)) continue;
+    if (u.source.accountType === "credit_card") {
+      out.push({
+        id: `gap:untracked:${u.source.id}`,
+        kind: "gap",
+        title: `${u.source.institution}: ${u.count} payment${u.count === 1 ? "" : "s"} to it (${fmtMoney(u.out, INR)}), but the card has no account here`,
+        detail: `From ${fmtDay(u.first)} to ${fmtDay(u.last)}. Until the card's statements are imported, these payments stand in for what was spent on it, and whatever is owed on it now is missing from net worth. If the payments are not to your own card, accept this with that reason.`,
+        atStake: null,
+        settlers: u.source.guides.map((g) => ({ guideId: g, from: u.first, to: ctx.asOf })),
+        sourceId: u.source.id,
+        route: "/import",
+      });
+      continue;
+    }
+    out.push({
+      id: `gap:untracked:${u.source.id}`,
+      kind: "gap",
+      title: `${fmtMoney(u.out, INR)} sent to ${u.source.institution}, which has no account here`,
+      detail: `${u.count} payment${u.count === 1 ? "" : "s"} from ${fmtDay(u.first)} to ${fmtDay(u.last)} name it${u.back.gt(0) ? `, and ${fmtMoney(u.back, INR)} came back` : ""}. Until its account is imported, that money reads as spent. If these payments are not to it (a person or shop with a similar name), accept this with that reason.`,
+      atStake: stakeInr(u.out, "unrecorded"),
+      settlers: u.source.guides.map((g) => ({ guideId: g, from: u.first, to: ctx.asOf })),
+      sourceId: u.source.id,
+      route: "/import",
+    });
+  }
+  return out;
+}
+
+// -- The import plan ----------------------------------------------------------------------------------------------------
+
+/** A row the user brought in (from a statement, or entered by hand), not one the app wrote: a created counterpart, a plug, a
+ * reconstruction, a locker companion. */
+const broughtIn = (t: Transaction): boolean => !writtenByApp(t) && (t.raw as Record<string, unknown> | null)?.cashless === undefined;
+
+/** App-written import sources: a batch of these is not a statement of the institution. */
+const APP_SOURCES = new Set(["holdings_reconstruction"]);
+
+type SourceState = "done" | "account_only" | "cash_only" | "none";
+
+/** Sources whose account holds investments: a cash row alone (an opening balance typed in) does not bring them in. */
+const HOLDING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond_platform", "fd_platform", "mf_folio_set", "nps", "esop_plan", "physical"]);
+
+/**
+ * Where a source stands. Done: an account of it holds a row the user brought in, or an import of it (its parser id or file
+ * name names it) exists. Account only: an account exists, but holds only rows the app wrote (the other side of bank transfers
+ * created on the Transfers page), so what the money bought is still not in the ledger. None: no account.
+ */
+function sourceState(ctx: Context, batches: readonly { source: string; filename: string }[], holdingCheckpoints: ReadonlySet<string>, s: PlanSource): SourceState {
+  if (batches.some((b) => !APP_SOURCES.has(b.source) && (s.institutionMatch.test(b.source) || s.institutionMatch.test(b.filename)))) return "done";
+  const accounts = ctx.accounts.filter((a) => sourceForAccount(a)?.id === s.id);
+  const holds = HOLDING_ACCOUNT_TYPES.has(s.accountType);
+  let cash = false;
+  for (const a of accounts) {
+    const rows = ctx.txns.filter((t) => t.accountId === a.id && broughtIn(t));
+    // an account that holds investments is in once one of them is (a row with an instrument, or a printed holding)
+    if (!holds ? rows.length > 0 : rows.some((t) => t.instrumentId !== null) || holdingCheckpoints.has(a.id)) return "done";
+    if (rows.length > 0) cash = true;
+  }
+  return cash ? "cash_only" : accounts.length > 0 ? "account_only" : "none";
+}
+
+function planItems(known: (s: PlanSource) => SourceState, untracked: Map<string, Untracked>): OpenItem[] {
+  const ordered = PLAN_SOURCES.map((s, k) => ({ s, k }))
+    .filter(({ s }) => !s.hidden)
+    .sort((x, y) => (x.s.importOrder ?? Number.MAX_SAFE_INTEGER) - (y.s.importOrder ?? Number.MAX_SAFE_INTEGER) || x.k - y.k)
+    .map(({ s }) => s);
+  const out: OpenItem[] = [];
+  for (const s of ordered) {
+    const state = known(s);
+    if (state === "done") continue;
+    const u = untracked.get(s.id);
+    out.push({
+      id: `plan:${s.id}`,
+      kind: "plan",
+      title: `Import ${s.title}`,
+      detail: `${PLAN_GROUP_LABELS[s.group]}.${state === "account_only" ? " Its account is set up but holds only rows the app created (the other side of transfers), so what the money bought is not in the ledger until its statement is imported." : state === "cash_only" ? " Its account has cash recorded but no holdings yet, so what the money bought is not in the ledger until its statement is imported." : ""}${s.importOrder === null ? " Not in the suggested order; listed after it." : ""}${u && u.out.gt(0) ? ` ${fmtMoney(u.out, INR)} has been seen going to it (${u.count} payment${u.count === 1 ? "" : "s"}, ${fmtDay(u.first)} to ${fmtDay(u.last)}).` : ""} If you have no account here, accept this with that reason.`,
+      atStake: u && u.out.gt(0) ? stakeInr(u.out, "unrecorded") : null,
+      settlers: s.guides.map((g) => ({ guideId: g })),
+      planOrder: out.length + 1,
+      sourceId: s.id,
+      route: "/import",
+    });
+  }
+  return out;
+}

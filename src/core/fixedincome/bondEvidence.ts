@@ -133,6 +133,43 @@ export function deriveBondTerms(instrument: Pick<Instrument, "kind" | "symbol" |
 }
 
 /**
+ * Terms to suggest for a bond the automatic reading leaves without any because part of it was redeemed: an
+ * amortising bond that repaid some principal while units remain. Such a repayment is booked as units redeemed at face,
+ * so the face a remaining unit stands for is unchanged and the coupons per unit held keep their rate: the terms read
+ * from the evidence without those part-redemptions hold, with the maturity assumed from the symbol's year (the principal
+ * has not all come back). Null when the automatic reading settles the bond, when it has terms, after a sale, or when a
+ * part-redemption was not at face (the outstanding face per unit then really changed; that takes the bond's own schedule).
+ * The user applies it; nothing here writes.
+ */
+export function suggestBondTerms(instrument: Pick<Instrument, "kind" | "symbol" | "isin" | "identifiers">, own: readonly Transaction[]): BondEvidence | null {
+  if ((instrument.kind !== "bond" && instrument.kind !== "sdi") || termsOf(instrument)) return null;
+  if (deriveBondTerms(instrument, own)) return null;
+  if (own.some((t) => t.type === "SELL")) return null;
+  const acquisitions = own.filter((t) => (t.type === "BUY" || t.type === "DEPOSIT" || t.type === "OPENING_BALANCE") && t.quantity && t.quantity.gt(0));
+  const units = acquisitions.reduce((s, a) => s.plus(a.quantity!), ZERO);
+  const parts = own.filter((t) => t.type === "MATURITY" && t.quantity !== null && t.quantity.gt(0));
+  if (parts.length === 0 || units.lte(0)) return null;
+  const redeemed = parts.reduce((s, t) => s.plus(t.quantity!), ZERO);
+  if (redeemed.gte(units)) return null;
+  const unitPrice = (t: Transaction) => t.price ?? t.amount.div(t.quantity!);
+  const face = ISSUE_FACES.find((f) => acquisitions.every((a) => unitPrice(a).minus(f).abs().div(f).lte("0.02")));
+  if (!face || !parts.every((t) => unitPrice(t).minus(face).abs().div(face).lte("0.02"))) return null;
+  const partIds = new Set(parts.map((t) => t.id));
+  const read = deriveBondTerms(instrument, own.filter((t) => !partIds.has(t.id)));
+  if (!read) return null;
+  const left = units.minus(redeemed);
+  const repaid = parts
+    .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))
+    .map((t) => `${t.quantity!.toFixed()} unit${t.quantity!.eq(1) ? "" : "s"} at face on ${t.tradeDate}`)
+    .join(", ");
+  return {
+    terms: read.terms,
+    basis: `${read.basis}; part-redeemed (${repaid}), so ${left.toFixed()} of ${units.toFixed()} unit${units.eq(1) ? "" : "s"} remain at face ${face.toFixed()} each, and the maturity is the symbol's year until the last principal comes back`,
+    seen: read.seen,
+  };
+}
+
+/**
  * A bond's per-unit series from the coupons it actually paid: face plus the coupon accrued toward the
  * next payment, linearly in days (the rate that payment implies), back at face on the day a payment lands.
  * Before the first payment the accrual runs from one period before it; after the last, the coupon rate on

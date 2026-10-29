@@ -7,6 +7,7 @@ import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/a
 import { Badge, Button, Card, EmptyState, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty, titleCase } from "@/ui/format";
 import { NetWorthChart } from "./NetWorthChart";
+import { SettleTile } from "./SettleTile";
 import { ASSET_CLASS_COLORS } from "./palette";
 
 type Range = "1Y" | "3Y" | "5Y" | "ALL";
@@ -99,6 +100,7 @@ export function DashboardPage() {
             {now.valued.some((v) => v.stale) && <Badge tone="amber">{now.valued.filter((v) => v.stale).length} stale</Badge>}
             {now.warnings.length > 0 && <Badge tone="red">{now.warnings.length} ledger warnings</Badge>}
           </div>
+          <SettleTile />
         </Card>
       </div>
 

@@ -359,6 +359,8 @@ export interface HealthIssue {
   accountId?: string;
   instrumentId?: string;
   transactionId?: string;
+  /** A finer reason within the kind: a stale_price whose feed ended (the fund was wound up or the share delisted). */
+  subtype?: "feed_ended";
 }
 
 export interface HealthOptions {
@@ -479,7 +481,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
           const house = inst.kind === "mf" ? fundHouseWords(inst.name) : [];
           const paid = house.length === 0 ? [] : input.transactions.filter((t) => input.accounts.find((a) => a.id === t.accountId)?.type === "bank" && (t.type === "DEPOSIT" || t.type === "MATURITY") && t.tradeDate >= addDaysIso(p.date, -730) && /REDEMPTION|REDEEM|LIQUIDAT|FUNDS? MANAGEMENT|MUTUAL/i.test(t.narration ?? "") && house.some((w) => new RegExp(`\\b${w}\\b`, "i").test(t.narration ?? "")));
           const paidLine = paid.length === 0 ? "" : ` The bank shows ${paid.length} credit${paid.length === 1 ? "" : "s"} from the fund house since then (${paid.reduce((s, t) => s.plus(t.amount), ZERO).toFixed(2)}, ${paid[0]!.tradeDate} to ${paid[paid.length - 1]!.tradeDate}): the payouts.`;
-          issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: its price feed ended on ${p.date} (${age} days ago)`, detail: `${inst.kind === "mf" ? "A fund that was wound up or merged into another scheme" : "A share that was delisted, merged or renamed"} stops being priced, and its units may have been paid out or converted.${paidLine} ${settles}`, route: "/market", instrumentId: inst.id });
+          issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", subtype: "feed_ended", severity: "warn", title: `${inst.name}: its price feed ended on ${p.date} (${age} days ago)`, detail: `${inst.kind === "mf" ? "A fund that was wound up or merged into another scheme" : "A share that was delisted, merged or renamed"} stops being priced, and its units may have been paid out or converted.${paidLine} ${settles}`, route: "/market", instrumentId: inst.id });
         } else {
           issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: last price is ${age} days old`, detail: `Latest price ${p.date} (${p.price.toFixed()} ${p.currency}).`, route: "/market", instrumentId: inst.id });
         }

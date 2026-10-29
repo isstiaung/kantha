@@ -1,0 +1,95 @@
+// The To settle list: open items ranked by the money at stake, the import plan in its order, what the user
+// accepted, and what settled lately. Reading it records what was seen (so a settled item can be shown); applying a
+// suggestion is the only other write, and only when the user asks.
+
+import type { Db } from "@/core/db/drizzle";
+import { ZERO, type Dec } from "@/core/model/decimal";
+import { today, type IsoDate } from "@/core/model/dates";
+import * as repo from "@/core/repo";
+import { updateFixedIncomeHolding } from "@/core/fixedincome/book";
+import { openItems } from "./items";
+import { loadAccepted, movedSinceAccepted, readSettled, recordSeen, type Acceptance, type SettledItem } from "./state";
+import type { OpenItem, OpenItemKind, Suggestion } from "./types";
+
+export * from "./types";
+export { acceptItem, reopenItem, type Acceptance, type SettledItem } from "./state";
+export { fmtDay, fmtMoney, openItems } from "./items";
+export { guideById, PLAN_GROUP_LABELS } from "./catalogue";
+
+export interface SettleList {
+  /** Mismatches, doubts and gaps not accepted: largest INR at stake first, those without an amount after. */
+  open: OpenItem[];
+  /** Sources still to import, in plan order. */
+  plan: OpenItem[];
+  accepted: { item: OpenItem; acceptance: Acceptance }[];
+  settled: SettledItem[];
+  /**
+   * Over `open`: how many; the measured money in INR (differences from statements, money moved with no record); the value
+   * resting on unverified bases in INR; how many carry an amount in a currency with no INR rate; how many sources to import.
+   */
+  totals: { count: number; measuredInr: Dec; unverifiedInr: Dec; withoutInr: number; plan: number };
+}
+
+const KIND_RANK: Record<OpenItemKind, number> = { mismatch: 0, doubt: 1, gap: 2, plan: 3 };
+
+/**
+ * Measured money first (a difference from a statement, money moved with no record), largest first; then value resting on an
+ * unverified basis, largest first; then items without an amount. The two measures are not comparable: a definite ₹1,830
+ * difference is a known error, while ₹25L of unconfirmed holdings is a value of which some part may be wrong.
+ */
+export function rankOpen(items: readonly OpenItem[]): OpenItem[] {
+  const tier = (i: OpenItem) => (i.atStake === null ? 2 : i.atStake.measure === "unverified" ? 1 : 0);
+  return [...items].sort((a, b) => {
+    const t = tier(a) - tier(b);
+    if (t !== 0) return t;
+    const x = a.atStake?.inr ?? null;
+    const y = b.atStake?.inr ?? null;
+    if (x !== null && y !== null && !x.eq(y)) return y.cmp(x);
+    if ((x === null) !== (y === null)) return x === null ? 1 : -1;
+    return KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.title.localeCompare(b.title);
+  });
+}
+
+export async function settleList(db: Db, asOf: IsoDate = today()): Promise<SettleList> {
+  const produced = await openItems(db, asOf);
+  const accepted = await loadAccepted(db);
+  // only today's list is recorded: a past "as of" on Reconcile is a view, and must not settle today's items or drop what the
+  // user accepted
+  const settled = asOf >= today() ? await recordSeen(db, produced, asOf) : await readSettled(db, asOf);
+  const open: OpenItem[] = [];
+  const plan: OpenItem[] = [];
+  const kept: SettleList["accepted"] = [];
+  for (const item of produced) {
+    const a = accepted[item.id];
+    if (a && !movedSinceAccepted(a, item)) kept.push({ item, acceptance: a });
+    else if (item.kind === "plan") plan.push(item);
+    else open.push(item);
+  }
+  const ranked = rankOpen(open);
+  let measuredInr = ZERO;
+  let unverifiedInr = ZERO;
+  let withoutInr = 0;
+  for (const i of ranked) {
+    if (!i.atStake) continue;
+    if (i.atStake.inr === null) withoutInr++;
+    else if (i.atStake.measure === "unverified") unverifiedInr = unverifiedInr.plus(i.atStake.inr);
+    else measuredInr = measuredInr.plus(i.atStake.inr);
+  }
+  plan.sort((a, b) => (a.planOrder ?? 0) - (b.planOrder ?? 0));
+  kept.sort((a, b) => b.acceptance.acceptedAt.localeCompare(a.acceptance.acceptedAt));
+  return { open: ranked, plan, accepted: kept, settled, totals: { count: ranked.length, measuredInr, unverifiedInr, withoutInr, plan: plan.length } };
+}
+
+/** Apply a derived fix the user chose. What it applies stays marked assumed where it was. */
+export async function applySuggestion(db: Db, s: Suggestion): Promise<string> {
+  const a = s.action;
+  if (a.type === "bond_terms") {
+    const inst = await repo.getInstrument(db, a.instrumentId);
+    if (!inst) throw new Error("That instrument no longer exists.");
+    const note = `Terms applied from the suggestion on Reconcile: ${s.basis}.`;
+    if (!inst.priceSource) await repo.updateInstrument(db, inst.id, { priceSource: "accrual" });
+    const { priceRows } = await updateFixedIncomeHolding(db, inst.id, { terms: a.terms, notes: inst.notes ? `${inst.notes} ${note}` : note });
+    return `${inst.name}: terms applied; ${priceRows} daily values written`;
+  }
+  throw new Error("Unknown suggestion");
+}

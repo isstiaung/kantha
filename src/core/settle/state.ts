@@ -1,0 +1,151 @@
+// What the user decided about open items, and what the app has seen of them. Kept in settings as JSON: an accepted
+// item with its reason and the amount it had, and a registry of every item seen with the day it was first and last seen
+// and the day it settled (stopped being produced), so a settled item can be shown for a while.
+
+import type { Db } from "@/core/db/drizzle";
+import { D, type Dec } from "@/core/model/decimal";
+import { addDays, type IsoDate } from "@/core/model/dates";
+import * as repo from "@/core/repo";
+import type { OpenItem, OpenItemKind } from "./types";
+
+export const ACCEPTED_KEY = "settle.accepted";
+export const REGISTRY_KEY = "settle.registry";
+/** How long a settled item stays listed. */
+export const SETTLED_SHOWN_DAYS = 30;
+/** An accepted item reopens when its amount moves by more than this (in its own currency). */
+export const REOPEN_TOLERANCE = D(1);
+
+export interface Acceptance {
+  reason: string;
+  /** The item's amount at stake when it was accepted, or null when it had none. */
+  amount: string | null;
+  currency: string | null;
+  acceptedAt: IsoDate;
+  title: string;
+  kind: OpenItemKind;
+  /** What a doubt rested on when it was accepted (OpenItem.basis). */
+  basis?: string;
+}
+
+export interface RegistryEntry {
+  title: string;
+  kind: OpenItemKind;
+  amount: string | null;
+  currency: string | null;
+  firstSeen: IsoDate;
+  lastSeen: IsoDate;
+  /** The first day it was no longer produced; cleared if it comes back. */
+  settledAt?: IsoDate;
+}
+
+export async function loadAccepted(db: Db): Promise<Record<string, Acceptance>> {
+  const raw = await repo.getSetting<Record<string, Acceptance>>(db, ACCEPTED_KEY);
+  return raw && typeof raw === "object" ? raw : {};
+}
+
+export async function loadRegistry(db: Db): Promise<Record<string, RegistryEntry>> {
+  const raw = await repo.getSetting<Record<string, RegistryEntry>>(db, REGISTRY_KEY);
+  return raw && typeof raw === "object" ? raw : {};
+}
+
+/** Accept an item the user cannot settle, with their reason. Nothing is posted to the ledger. */
+export async function acceptItem(db: Db, item: OpenItem, reason: string, on: IsoDate): Promise<void> {
+  const why = reason.trim();
+  if (!why) throw new Error("Say why this item cannot be settled; the reason is kept with it.");
+  const accepted = await loadAccepted(db);
+  accepted[item.id] = {
+    reason: why,
+    amount: item.atStake ? item.atStake.amount.toFixed() : null,
+    currency: item.atStake?.currency ?? null,
+    acceptedAt: on,
+    title: item.title,
+    kind: item.kind,
+    ...(item.basis !== undefined ? { basis: item.basis } : {}),
+  };
+  await repo.setSetting(db, ACCEPTED_KEY, accepted);
+}
+
+/** Put an accepted item back among the open ones. */
+export async function reopenItem(db: Db, id: string): Promise<void> {
+  const accepted = await loadAccepted(db);
+  if (!(id in accepted)) return;
+  delete accepted[id];
+  await repo.setSetting(db, ACCEPTED_KEY, accepted);
+}
+
+/**
+ * Whether an item has moved since it was accepted. A doubt has moved when what it rests on changed (other units, other
+ * assumed terms), not when the market moved its value. Anything else has moved when its amount changed by more than ₹1, or
+ * it gained or lost one.
+ */
+export function movedSinceAccepted(a: Acceptance, item: OpenItem): boolean {
+  if (a.basis !== undefined || item.basis !== undefined) return a.basis !== item.basis;
+  const now = item.atStake;
+  if (a.amount === null || now === null) return (a.amount === null) !== (now === null);
+  if (a.currency !== now.currency) return true;
+  return now.amount.minus(D(a.amount)).abs().gt(REOPEN_TOLERANCE);
+}
+
+export interface SettledItem {
+  id: string;
+  title: string;
+  kind: OpenItemKind;
+  amount: Dec | null;
+  currency: string | null;
+  settledAt: IsoDate;
+  firstSeen: IsoDate;
+}
+
+/**
+ * Record what is produced today: new items are first seen, items still produced are seen again (and un-settled if they
+ * had gone), and items no longer produced are settled today. An accepted item that is no longer produced has settled
+ * too: its acceptance is dropped. Returns the items settled within SETTLED_SHOWN_DAYS, newest first. Writes only when
+ * something changed. Called for today's list only: a past date's list is a view (`readSettled`).
+ */
+export async function recordSeen(db: Db, produced: readonly OpenItem[], on: IsoDate): Promise<SettledItem[]> {
+  const registry = await loadRegistry(db);
+  const before = JSON.stringify(registry);
+  const ids = new Set(produced.map((i) => i.id));
+  for (const item of produced) {
+    const e = registry[item.id];
+    const amount = item.atStake ? item.atStake.amount.toFixed() : null;
+    const currency = item.atStake?.currency ?? null;
+    if (!e) registry[item.id] = { title: item.title, kind: item.kind, amount, currency, firstSeen: on, lastSeen: on };
+    else {
+      e.title = item.title;
+      e.kind = item.kind;
+      e.amount = amount;
+      e.currency = currency;
+      if (e.lastSeen < on) e.lastSeen = on;
+      delete e.settledAt;
+    }
+  }
+  const cutoff = addDays(on, -SETTLED_SHOWN_DAYS);
+  for (const [id, e] of Object.entries(registry)) {
+    if (ids.has(id)) continue;
+    if (!e.settledAt) e.settledAt = on;
+    // long settled: forgotten, so the registry does not grow without end
+    else if (e.settledAt < addDays(cutoff, -SETTLED_SHOWN_DAYS)) delete registry[id];
+  }
+  if (JSON.stringify(registry) !== before) await repo.setSetting(db, REGISTRY_KEY, registry);
+  const accepted = await loadAccepted(db);
+  const stale = Object.keys(accepted).filter((id) => !ids.has(id));
+  if (stale.length > 0) {
+    for (const id of stale) delete accepted[id];
+    await repo.setSetting(db, ACCEPTED_KEY, accepted);
+  }
+  return settledWithin(registry, on);
+}
+
+/** What had settled in the SETTLED_SHOWN_DAYS up to `on`, from the registry as it stands: a read, for a past date. */
+export async function readSettled(db: Db, on: IsoDate): Promise<SettledItem[]> {
+  return settledWithin(await loadRegistry(db), on);
+}
+
+function settledWithin(registry: Record<string, RegistryEntry>, on: IsoDate): SettledItem[] {
+  const cutoff = addDays(on, -SETTLED_SHOWN_DAYS);
+  return Object.entries(registry)
+    .filter(([, e]) => e.settledAt !== undefined && e.settledAt >= cutoff && e.settledAt <= on)
+    .map(([id, e]) => ({ id, title: e.title, kind: e.kind, amount: e.amount === null ? null : D(e.amount), currency: e.currency, settledAt: e.settledAt!, firstSeen: e.firstSeen }))
+    .sort((a, b) => b.settledAt.localeCompare(a.settledAt) || a.title.localeCompare(b.title));
+}

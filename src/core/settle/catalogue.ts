@@ -1,0 +1,1081 @@
+// The documents that settle open items, and the import plan's sources. Pure data and lookups: no DB, no DOM.
+//
+// Guide text is shown to the user step by step under an open item: short sentences, "→" between navigation steps, the
+// period to ask for, and passwords only to say the app asks at import and never stores them. There is
+// deliberately no broker holdings export anywhere:
+// holdings are rebuilt from the Tax P&L and checked against the depository CAS.
+
+import type { AccountType } from "@/core/model/enums";
+import type { DocumentGuide, PlanGroup, PlanSource } from "./types";
+
+// -- Document guides ----------------------------------------------------------------------------------------------------
+
+const PDF_PASSWORD = "If the PDF has a password, the app asks for it at import and never stores it.";
+const FULL_HISTORY = "The dates the item names. For a full history, every FY since the account opened.";
+
+export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
+  // Zerodha
+  {
+    id: "zerodha-funds-statement",
+    institution: "Zerodha",
+    title: "Funds statement (ledger)",
+    steps: "console.zerodha.com → Funds → Statement → segment Equity → set the dates to one financial year (1 Apr to 31 Mar) → View → Download XLSX. Repeat for each year the item names.",
+    format: "XLSX / CSV",
+    range: FULL_HISTORY,
+    saveAs: "zerodha/zerodha-funds-statement-FY2025-26.xlsx",
+    notes: [
+      "It itemises every pay-in, pay-out, charge, DP and AMC debit and interest credit, so it explains a cash difference between two year-end balances.",
+      "Money to and from the bank already comes from the bank statements, so this file is only needed where the cash does not agree.",
+    ],
+  },
+  {
+    id: "zerodha-tradebook-equity",
+    institution: "Zerodha",
+    title: "Tradebook (equity)",
+    steps: "console.zerodha.com → Reports → Tradebook → segment Equity → set the dates to one financial year → View → Download XLSX. Repeat for each year.",
+    format: "XLSX / CSV",
+    range: FULL_HISTORY,
+    saveAs: "zerodha/zerodha-tradebook-equity-FY2025-26.xlsx",
+    notes: [
+      "Every buy and sell on the exchange: shares, ETFs, SGBs and listed bonds.",
+      "Bonuses, splits, demergers and bonds bought elsewhere are not in it; the Tax P&L fills those in.",
+    ],
+  },
+  {
+    id: "zerodha-tradebook-mf",
+    institution: "Zerodha",
+    title: "Tradebook (mutual funds, Coin)",
+    steps: "console.zerodha.com → Reports → Tradebook → segment Mutual funds → set the dates to one financial year → View → Download XLSX. Repeat for each year.",
+    format: "XLSX / CSV",
+    range: FULL_HISTORY,
+    saveAs: "zerodha/zerodha-tradebook-mf-FY2025-26.xlsx",
+    notes: [
+      "The CAMS + KFintech statement is the record for funds. This tradebook is the cross-check and carries each order's date.",
+      "Coin keeps the units in demat, so the CDSL / NSDL statement confirms them.",
+    ],
+  },
+  {
+    id: "zerodha-taxpnl",
+    institution: "Zerodha",
+    title: "Tax P&L",
+    steps: "console.zerodha.com → Reports → Tax P&L → choose the financial year → Download XLSX. Repeat for each year.",
+    format: "XLSX",
+    range: "Every FY since the account opened. Download the current FY again once it ends.",
+    saveAs: "zerodha/zerodha-taxpnl-FY2025-26.xlsx",
+    notes: [
+      "It carries the year's charges, DP and AMC debits, dividends, interest and the opening and closing ledger balances.",
+      "The app works out what you own from its lots, so no other list from Zerodha is needed.",
+      "A part-year file is replaced when the full year's file is imported.",
+    ],
+  },
+
+  // Holdings and mutual funds
+  {
+    id: "depository-cas",
+    institution: "CDSL / NSDL",
+    title: "Consolidated account statement (demat CAS)",
+    steps:
+      "Latest month: search your email for the consolidated account statement from CDSL or NSDL and save the PDF. " +
+      "It comes every month in which anything moved, and at least every six months. " +
+      "A past month: cdslindia.com → Investors → CAS → log in with your PAN and the OTP → choose the month → it is emailed. " +
+      "Or nsdl.co.in → NSDL e-CAS → log in with your PAN and the OTP → choose the month → it is emailed.",
+    format: "PDF (password)",
+    range: "The month the item names (its month-end), and the latest month.",
+    saveAs: "checkpoints/cdsl-nsdl-cas-2026-09.pdf",
+    notes: [
+      "One of the two depositories sends a single statement for every demat account under your PAN, whichever broker it is with.",
+      "It is the holdings check for every demat account, including Zerodha Coin funds, which Coin keeps in demat.",
+      "It also lists mutual fund folios held outside demat.",
+      "The app asks for the PDF's password at import (your PAN in capitals) and never stores it.",
+    ],
+  },
+  {
+    id: "cams-cas",
+    institution: "CAMS / KFintech",
+    title: "Consolidated account statement (mutual funds, detailed)",
+    steps:
+      "camsonline.com → Investors → Statements → CAS (CAMS + KFintech) → Statement type: Detailed (includes transactions) → " +
+      "Period: Specific period, from the earliest date offered to today → Folio listing: with zero-balance folios → " +
+      "enter your PAN and email → choose a password → Submit. The PDF arrives by email. " +
+      "Or mfcentral.com → log in → Reports → CAS → Detailed.",
+    format: "PDF (password)",
+    range: "From inception to today, in one request.",
+    saveAs: "mf/cams-cas-detailed-2026-10-29.pdf",
+    notes: [
+      "It lists every folio at every fund house, closed ones included, from inception.",
+      "It shows a wound-up fund's payouts and any segregated portfolio, which is what settles a fund whose price feed ended.",
+      "Funds bought on Zerodha Coin are held in demat: the CDSL / NSDL statement is their holdings check.",
+      "You choose the PDF's password in the form; the app asks for it at import and never stores it.",
+    ],
+  },
+
+  // Bank statements
+  {
+    id: "bank-statement-hdfc",
+    institution: "HDFC Bank",
+    title: "Savings account statement",
+    steps: "HDFC NetBanking → Accounts → Account Statement → choose the account → set the period from the day the account opened (or the dates the item names) to today → Download as PDF.",
+    format: "PDF",
+    range: "The dates the item names. One PDF from the day the account opened to today covers the whole history.",
+    saveAs: "banks/hdfc-savings-<from>-to-<today>.pdf",
+    notes: [
+      "NetBanking gives older years only as PDF, and one PDF covers every year.",
+      "Do not also import an XLS for dates a PDF already covers: the two print narrations differently, so duplicates slip through.",
+      PDF_PASSWORD,
+    ],
+  },
+  {
+    id: "bank-statement-axis",
+    institution: "Axis Bank",
+    title: "Monthly relationship statement (PDF), or the NetBanking statement for the current period",
+    steps:
+      "Past months: search your email for the Axis Bank monthly relationship statement of each month the item names → save the PDF. " +
+      "Current period: Axis NetBanking → Accounts → Statement → choose the account → custom period → Download as Excel (XLS).",
+    format: "PDF (monthly) / XLS (current period)",
+    range: "Each month the item names. The monthly PDFs cover the whole life of the account; use XLS only for the current period.",
+    saveAs: "banks/axis-relationship-2026-09.pdf",
+    notes: [
+      "The monthly statement also carries the Deposit(s) summary: each FD's rate, principal, maturity and end date.",
+      "It also prints a Forex card's own table: import the same PDF into that card's account too.",
+      "If a month's email is missing, ask Axis for a duplicate statement through NetBanking service requests or the branch.",
+      PDF_PASSWORD,
+    ],
+  },
+  {
+    id: "bank-statement-canara",
+    institution: "Canara Bank",
+    title: "Savings account statement",
+    steps: "Canara NetBanking (or the Canara ai1 app) → Accounts → Account Statement → choose the account → set the period → Download as CSV.",
+    format: "CSV",
+    range: "The dates the item names. For a full history, since the account opened; one FY per file if the portal limits the range.",
+    saveAs: "banks/canara-savings-FY2025-26.csv",
+    notes: ["Import the CSV as downloaded; the app reads its =\"…\" cells.", "The PPF account has its own statement."],
+  },
+  {
+    id: "bank-statement-boi",
+    institution: "Bank of India",
+    title: "Savings account statement",
+    steps: "BOI Star Connect NetBanking (or the BOI Omni Neo app) → Accounts → Account Statement → choose the account → set the period → Download as Excel (or PDF).",
+    format: "XLS / CSV / PDF",
+    range: "The dates the item names. For a full history, since the account opened; one FY per file if the portal limits the range.",
+    saveAs: "banks/boi-savings-FY2025-26.xls",
+    notes: ["FD interest and TDS show on this statement; each FD's terms are on its deposit advice.", PDF_PASSWORD],
+  },
+  {
+    id: "bank-statement-jupiter",
+    institution: "Federal Bank (Jupiter)",
+    title: "Account statement",
+    steps:
+      "Jupiter app → Profile → Account statement → each period the app offers → Download. " +
+      "If the app does not offer it: ask Federal Bank, which holds the account, for a statement through customer care or any branch.",
+    format: "PDF / XLS",
+    range: "Since the account opened.",
+    saveAs: "banks/jupiter-federal-statement.pdf",
+    notes: [PDF_PASSWORD],
+  },
+  {
+    id: "bank-statement-dbs",
+    institution: "DBS Bank (Singapore)",
+    title: "SGD account statement",
+    steps: "DBS digibank (internet banking or the digibank app) → the SGD account → Transaction History → set the period → Download CSV. Older months: e-Statements → each month → PDF.",
+    format: "CSV / PDF",
+    range: "The dates the item names. For a full history, since the account opened.",
+    saveAs: "banks/dbs-sgd-2026.csv",
+    notes: ["Amounts are in SGD; the app converts them at each day's rate."],
+  },
+
+  // Card statements
+  {
+    id: "card-statement-hdfc",
+    institution: "HDFC Bank",
+    title: "Credit card statement",
+    steps: "HDFC NetBanking → Cards → Credit Cards → Enquire → View Statement → each month the item names → Download. Or mycards.hdfcbank.com → Statements. Months the site no longer lists: the monthly statement emails.",
+    format: "PDF / XLS",
+    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    saveAs: "cards/hdfc-card-2026-09.pdf",
+    notes: ["Prefer XLS where offered; older PDF layouts differ.", PDF_PASSWORD],
+  },
+  {
+    id: "card-statement-axis",
+    institution: "Axis Bank",
+    title: "Credit card statement",
+    steps: "Axis NetBanking or Axis Mobile → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
+    format: "PDF / XLS",
+    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    saveAs: "cards/axis-card-2026-09.pdf",
+    notes: ["Prefer XLS where offered; older PDF layouts differ.", PDF_PASSWORD],
+  },
+  {
+    id: "card-statement-amex",
+    institution: "American Express",
+    title: "Card statement",
+    steps: "americanexpress.com/in → Log in → Statements & Activity → choose the statement period → Download → CSV (or PDF). Repeat for each month.",
+    format: "CSV / XLS / PDF",
+    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    saveAs: "cards/amex-2026-09.csv",
+    notes: ["For months older than the site lists, ask Amex customer service for copies."],
+  },
+  {
+    id: "card-statement-icici",
+    institution: "ICICI Bank",
+    title: "Amazon Pay credit card statement",
+    steps: "ICICI NetBanking or iMobile Pay → Cards → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
+    format: "PDF / XLS",
+    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    saveAs: "cards/icici-amazonpay-card-2026-09.pdf",
+    notes: [PDF_PASSWORD],
+  },
+  {
+    id: "card-statement-sbi",
+    institution: "SBI Card",
+    title: "Credit card statement",
+    steps: "sbicard.com or the SBI Card app → Log in → Statements → each month the item names → Download. Months the site no longer lists: the monthly statement emails.",
+    format: "PDF / XLS",
+    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    saveAs: "cards/sbi-card-2026-09.pdf",
+    notes: [PDF_PASSWORD],
+  },
+
+  // Deposits and bonds
+  {
+    id: "fd-advice",
+    institution: "The bank or NBFC",
+    title: "Deposit advice (FD receipt)",
+    steps: "NetBanking or the app → Deposits (Fixed or Term deposits) → open the deposit → View details or Download advice. Or the advice emailed or handed over when the deposit was opened.",
+    format: "PDF / screenshot",
+    range: "One advice per deposit: the one the item names, closed ones too.",
+    notes: [
+      "Read off the principal, rate, start date, maturity date, payout (at maturity, or monthly or quarterly interest) and compounding (most banks compound quarterly).",
+      "Interest and TDS on the savings statement are matched to the deposit.",
+    ],
+  },
+  {
+    id: "fd-advice-hdfc",
+    institution: "HDFC Bank",
+    title: "Fixed Deposit Summary",
+    steps: "HDFC NetBanking → Accounts → Fixed Deposits → Fixed Deposit Summary → Download (PDF).",
+    format: "PDF",
+    range: "As of today: it lists every open deposit.",
+    saveAs: "fixed-income/hdfc-fd-summary-2026-10-29.pdf",
+    notes: [
+      "Import it into the HDFC savings account. It records each deposit's terms and holds no transactions.",
+      "A closed deposit's terms come from its own advice or from the savings statement.",
+      PDF_PASSWORD,
+    ],
+  },
+  {
+    id: "fd-advice-axis",
+    institution: "Axis Bank",
+    title: "Deposit(s) summary in the monthly relationship statement",
+    steps:
+      "Search your email for the Axis Bank monthly relationship statement of the month the item names → save the PDF. " +
+      "Its Deposit(s) summary prints each FD's rate, principal, maturity value, term and end date. " +
+      "One deposit's advice: Axis NetBanking → Deposits → the deposit → Download advice.",
+    format: "PDF",
+    range: "The month the item names; the latest month for open deposits.",
+    saveAs: "banks/axis-relationship-2026-09.pdf",
+    notes: ["Import it into the Axis savings account; it is the same file as the bank statement.", PDF_PASSWORD],
+  },
+  {
+    id: "fd-advice-canara",
+    institution: "Canara Bank",
+    title: "Deposit advice (FD receipt)",
+    steps: "Canara NetBanking (or the ai1 app) → Accounts → Deposit accounts → the deposit → Account details → Download the deposit receipt. Or ask the branch for the deposit advice.",
+    format: "PDF / screenshot",
+    range: "The deposit the item names, closed ones too.",
+    notes: ["It states the principal, rate, start date, maturity date, payout and compounding."],
+  },
+  {
+    id: "fd-advice-boi",
+    institution: "Bank of India",
+    title: "Deposit advice (FD receipt)",
+    steps: "BOI Star Connect NetBanking → Accounts → Term Deposits → the deposit → Account details → Download the deposit advice. Or ask the branch for it.",
+    format: "PDF / screenshot",
+    range: "The deposit the item names, closed ones too.",
+    notes: ["It states the principal, rate, start date, maturity date, payout and compounding.", "Interest and TDS show on the BOI savings statement."],
+  },
+  {
+    id: "bond-terms",
+    institution: "Issuer / platform / NSDL",
+    title: "Bond terms (coupon, face value, maturity, repayment schedule)",
+    steps:
+      "Find the bond's ISIN on the platform's page for it, or in the CDSL / NSDL statement. " +
+      "Look it up: indiabondinfo.nsdl.com → search by ISIN → coupon rate, frequency, face value, maturity and redemption schedule. " +
+      "Or nsdl.co.in → ISIN search. " +
+      "Or the issuer's information memorandum or key information document, linked from the platform's bond page or the NSE / BSE debt listing.",
+    format: "PDF / web page / screenshot",
+    range: "The bond the item names.",
+    notes: [
+      "Needed: coupon rate, coupon frequency, face value per unit, maturity date, and any amortisation or part-redemption schedule.",
+      "A bond that repays principal in parts needs its schedule: it decides both the cash coming back and the value left.",
+    ],
+  },
+
+  // Gold and manual values
+  {
+    id: "gold-invoice",
+    institution: "Jeweller / BIS",
+    title: "Purchase invoice or hallmark (HUID)",
+    steps:
+      "Find the jeweller's invoice: it states the net weight, purity and price. " +
+      "Or read the hallmark on the piece: the BIS mark, the purity number (999 or 995 is 24k, 916 is 22k, 750 is 18k, 585 is 14k) and a six-character HUID. " +
+      "BIS Care app → Verify HUID → enter the HUID → it shows the purity and the jeweller.",
+    format: "PDF / photo",
+    range: "The piece the item names.",
+    notes: [
+      "Enter the net gold weight from the invoice, not the gross weight with stones.",
+      "HUID marking is required on hallmarked jewellery sold from July 2021; older pieces may carry only the purity number.",
+    ],
+  },
+  {
+    id: "manual-valuation",
+    institution: "Wherever the value is shown",
+    title: "Dated value (screenshot or statement)",
+    steps: "Open the place that shows the holding's current value (the platform's app or site, or its latest statement) → screenshot it with the date visible, or download the statement → in this app, Market → Add manual price for that date.",
+    format: "Screenshot / PDF",
+    range: "Today, or the date the item names.",
+    notes: ["For things no price feed knows, such as an unlisted holding.", "A dated value goes stale; refresh it when the item comes back."],
+  },
+
+  // Plan guides
+  {
+    id: "stable-money-holdings",
+    institution: "Stable Money",
+    title: "Holdings and statement (FDs and bonds)",
+    steps:
+      "Stable Money app → Portfolio → each FD or bond → its details (issuer, amount, rate, start, maturity, payout) → " +
+      "download the statement or receipt where offered, else screenshot the details page. " +
+      "For an FD, the partner bank's deposit receipt, emailed at booking, carries the same terms.",
+    format: "PDF / XLS / screenshot",
+    range: "Every holding, matured and closed ones too.",
+    saveAs: "fixed-income/stablemoney-2026-10-29.pdf",
+    notes: [
+      "An FD booked through Stable Money is held with the partner bank or NBFC; its terms are on that institution's receipt.",
+      "A bond's coupon and repayment schedule are on its page in the app.",
+    ],
+  },
+  {
+    id: "wint-holdings",
+    institution: "Wint Wealth",
+    title: "Portfolio statement and repayment schedules",
+    steps: "Wint Wealth app or wintwealth.com → Portfolio → download the portfolio statement → then each bond → Repayment schedule → download or screenshot it.",
+    format: "PDF / XLS / screenshot",
+    range: "Every holding, repaid ones too.",
+    saveAs: "fixed-income/wint-2026-10-29.pdf",
+    notes: ["Most Wint bonds and SDIs repay principal with each coupon: the schedule drives both the cash coming back and the value left."],
+  },
+  {
+    id: "ppf-statement",
+    institution: "Canara Bank",
+    title: "PPF account statement",
+    steps: "Canara NetBanking (or the ai1 app) → Accounts → the PPF account → Account Statement → from the opening date to today → Download (CSV or PDF). Or have the PPF passbook updated at the branch and scan it.",
+    format: "CSV / PDF",
+    range: "Whole FYs, since the account opened (interest is credited once a year, on 31 March).",
+    saveAs: "retirement/ppf-canara-statement.csv",
+    notes: ["The latest statement balance values the account; no interest is assumed after it."],
+  },
+  {
+    id: "epf-passbook",
+    institution: "EPFO",
+    title: "EPF passbook",
+    steps:
+      "passbook.epfindia.gov.in → log in with your UAN → choose each Member ID (one per employer) → Download passbook (PDF). " +
+      "If that site is down: unifiedportal-mem.epfindia.gov.in → View → Passbook, or the UMANG app → EPFO → View Passbook.",
+    format: "PDF",
+    range: "Every Member ID, from the first contribution.",
+    saveAs: "retirement/epf-passbook-<member-id>.pdf",
+    notes: [
+      "Contributions are paid by the employer, so they never reach a bank statement; the passbook is their only record.",
+      "Interest is credited once a year.",
+      "An employer that runs its own PF trust keeps its own passbook; ask the trust for those years.",
+    ],
+  },
+  {
+    id: "nps-transactions",
+    institution: "Protean CRA (NPS)",
+    title: "NPS transaction statement",
+    steps: "Protean CRA site (cra-nsdl.com) → log in with your PRAN → Transaction Statement → Tier I, then Tier II → from the account's opening date to today → Download (PDF, or Excel where offered).",
+    format: "PDF / XLS",
+    range: "From the account's opening date to today, Tier I and Tier II.",
+    saveAs: "retirement/nps-transactions-2026-10-29.pdf",
+    notes: ["It lists contributions by scheme (E, C, G, A), the units bought and the charges.", "If your PRAN is with KFintech or CAMS as CRA, use that CRA's site; the statement is the same.", PDF_PASSWORD],
+  },
+  {
+    id: "company-fd-statement",
+    institution: "The company",
+    title: "FD statement and interest certificate",
+    steps:
+      "The company's site or app → Login → Fixed deposits → each FD → Statement of account and Interest certificate → Download (PDF). " +
+      "The FD receipt gives the rate, start, maturity and payout.",
+    format: "PDF",
+    range: "Every FD, closed ones too; the interest certificate for each FY.",
+    saveAs: "fixed-income/<company>-fd-statement.pdf",
+    notes: [
+      "After a merger the certificate has the new company's name; the FD is the same.",
+      "An FD booked through a platform belongs under that platform.",
+      PDF_PASSWORD,
+    ],
+  },
+  {
+    id: "equitylist-grants",
+    institution: "EquityList",
+    title: "Option grants and vesting schedules",
+    steps: "EquityList (the link in your grant email) → Grants → each grant → download the grant letter and the vesting schedule (PDF, or CSV where offered).",
+    format: "PDF / CSV",
+    range: "Every grant, vested and unvested.",
+    saveAs: "us/equitylist-grants-2026-10-29.pdf",
+    notes: ["Vested options are valued at the share's price less the strike.", "The strike is in the currency the grant states."],
+  },
+  {
+    id: "indmoney-us-statement",
+    institution: "INDmoney",
+    title: "US stocks account and transaction statements",
+    steps: "INDmoney app → US Stocks → Reports (or Statements) → Account statement and Transaction statement → each year → Download. Then Add funds history (remittances) → Download.",
+    format: "CSV / PDF",
+    range: "Since the first remittance, one year per file.",
+    saveAs: "us/indmoney-transactions-2026.csv",
+    notes: ["Remittances are matched to the bank debits that funded them.", "It also lists dividends and the US tax withheld on them."],
+  },
+  {
+    id: "digital-gold-statement",
+    institution: "SafeGold / MMTC-PAMP / Augmont",
+    title: "Digital gold transaction statement",
+    steps:
+      "Open the app you bought through (Paytm, PhonePe or Google Pay) → Gold → the page names the provider (SafeGold, MMTC-PAMP or Augmont) → " +
+      "Transactions → download, or screenshot each purchase and sale. " +
+      "Each purchase's invoice from the provider was emailed and states the grams, rate and GST.",
+    format: "PDF / screenshot",
+    range: "Every purchase and sale, and today's balance in grams.",
+    saveAs: "gold/digital-gold-2026-10-29.pdf",
+    notes: ["The gold sits in the provider's vault; the app values it at the Indian gold rate."],
+  },
+  {
+    id: "physical-gold-list",
+    institution: "You",
+    title: "Physical gold inventory",
+    steps:
+      "Write a list with one row per piece: item, net grams, purity (24k, 22k, 18k), purchase date, cost in INR, invoice file if any. " +
+      "Then enter each piece as a purchase in the account that holds it (Transactions → + Transaction).",
+    format: "CSV (written by you)",
+    range: "Everything you hold.",
+    saveAs: "gold/physical-gold.csv",
+    notes: ["Purity comes from the invoice or the hallmark (916 is 22k, 750 is 18k).", "Header row: item,grams,purity,purchase_date,cost_inr,invoice"],
+  },
+  {
+    id: "hdfcsec-trades",
+    institution: "HDFC Securities",
+    title: "Trade book (transaction statement)",
+    steps: "hdfcsec.com → Log in → Reports → Equity → Trade book (or Transaction statement) → set the dates to one financial year → Download Excel. Repeat for each year.",
+    format: "XLS",
+    range: FULL_HISTORY,
+    saveAs: "hdfcsec/hdfcsec-trades-FY2025-26.xls",
+    notes: ["Contract notes in your email cover a year the report does not reach."],
+  },
+  {
+    id: "hdfcsec-ledger",
+    institution: "HDFC Securities",
+    title: "Ledger (funds statement)",
+    steps: "hdfcsec.com → Log in → Reports → Ledger → set the dates to one financial year → Download Excel. Repeat for each year.",
+    format: "XLS",
+    range: FULL_HISTORY,
+    saveAs: "hdfcsec/hdfcsec-ledger-FY2025-26.xls",
+    notes: ["It itemises pay-ins, pay-outs and charges, so it explains a cash difference."],
+  },
+
+  // Fallback
+  {
+    id: "account-statement",
+    institution: "The institution",
+    title: "Account statement for the period",
+    steps: "The institution's site or app → Statements (or Reports) → the account → the dates the item names → Download, as CSV or Excel where offered, else PDF.",
+    format: "CSV / XLS / PDF",
+    range: "The dates the item names.",
+    notes: [PDF_PASSWORD],
+  },
+];
+
+const GUIDES_BY_ID: ReadonlyMap<string, DocumentGuide> = new Map(DOCUMENT_GUIDES.map((g) => [g.id, g]));
+
+export function guideById(id: string): DocumentGuide {
+  const g = GUIDES_BY_ID.get(id);
+  if (!g) throw new Error(`Unknown document guide: ${id}`);
+  return g;
+}
+
+// -- Matching helpers ---------------------------------------------------------------------------------------------------
+
+/**
+ * An institution as an account, an import's source id ("hdfc_fd_summary") or a file name ("hdfc-card-2026-09.pdf")
+ * names it. Letters on either side break the match but `_`, digits and punctuation do not, so a parser id counts.
+ */
+const named = (core: string): RegExp => new RegExp(String.raw`(?<![a-z])(?:${core})(?![a-z])`, "i");
+
+/**
+ * Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKSBICARD"), as the transfer matching reads them (match.ts).
+ * Peeled off in front of a narration word; nothing else may run into its start.
+ */
+const GLUED_GATEWAY = "(?:atom|billdesk|razorpay|payu|ccavenue|cashfree|juspay|instamojo)?";
+
+/**
+ * A word or phrase in a bank or card narration, whole: a word boundary on each side, a gateway's name allowed glued in
+ * front, and digits allowed after (the user half of a collect handle, "zerodha1@hdfcbank").
+ */
+const said = (core: string): RegExp => new RegExp(String.raw`\b${GLUED_GATEWAY}(?:${core})\d*\b`, "i");
+
+/** Bank of India, never State Bank of India or another "… Bank of India". */
+const BOI = String.raw`boi|(?<!(?:state|reserve|union|central|development|exim|import)[\W_]{1,3})bank[\W_]*of[\W_]*india`;
+/** A deposit word, after the name anywhere later in the text; in a narration, after the company's. */
+const DEPOSIT_LATER = String.raw`.*(?<![a-z])(?:fds?|fixed[\W_]*deposits?|term[\W_]*deposits?|deposits?)`;
+const DEPOSIT_WORD = String.raw`\b.*\b(?:fds?|(?:fixed\s*|term\s*)?deposits?)`;
+/** A card word, after the issuer's name anywhere later in the text. */
+const CARD_LATER = String.raw`.*(?<![a-z])(?:credit[\W_]*)?(?:cards?|cc)`;
+
+// -- Plan sources -------------------------------------------------------------------------------------------------------
+//
+// One entry per institution or kind of account the app reads, by kind and then by name. `importOrder` is the order the plan
+// lists them in: banks first, since the other accounts are paid from them; then the brokers and the depository CAS that
+// checks what they hold; then the rest. A source without one comes after those that have it, in array order. Lookups that
+// take the first match go by the array order too.
+//
+// Merges and splits: a bank whose statement or summary lists its FDs has one source, and they are imported into the savings
+// account; a bank with a separate FD advice has a source for its FDs. What a broker keeps in demat (SGBs, gold ETFs,
+// funds) comes in with the broker, and a card a bank prints in its monthly statement with the bank.
+//
+// `institutionMatch` is tested against an account's institution and name, and against an import's source id and file
+// name. Where two sources share an institution (HDFC Bank and the HDFC card, Axis Bank and the Axis card, BOI savings and
+// BOI FDs), the card and deposit sources also need a card or deposit word, so a savings statement's file never counts as
+// the card's. An account of the card's own type gets that word from its type (see `sourceForAccount`).
+//
+// `narrationWords`: false positives are the main risk, so company-specific forms only. A bank's own name is not used:
+// in a narration it names whichever party banks there (an IFSC, a UPI handle's bank half, the payer's bank in a NEFT
+// credit), so it cannot say the money went to the user's own account at that bank.
+
+export const PLAN_SOURCES: readonly PlanSource[] = [
+  // Banks
+  {
+    id: "axis-bank",
+    institution: "Axis Bank",
+    title: "Axis Bank savings, FDs and Forex card",
+    group: "banks",
+    accountType: "bank",
+    institutionMatch: named("axis"),
+    narrationWords: [], // a bank's name names whoever banks there
+    guides: ["bank-statement-axis", "fd-advice-axis"],
+    importOrder: 1,
+  },
+  {
+    id: "boi-savings",
+    institution: "Bank of India",
+    title: "Bank of India savings",
+    group: "banks",
+    accountType: "bank",
+    institutionMatch: named(String.raw`(?:${BOI})(?![a-z])(?!${DEPOSIT_LATER})`),
+    narrationWords: [], // a bank's name names whoever banks there
+    guides: ["bank-statement-boi"],
+    importOrder: 2,
+  },
+  {
+    id: "canara-bank",
+    institution: "Canara Bank",
+    title: "Canara Bank savings",
+    group: "banks",
+    accountType: "bank",
+    institutionMatch: named(String.raw`canara(?![\W_]*(?:robeco|hsbc))`),
+    narrationWords: [], // a bank's name names whoever banks there
+    guides: ["bank-statement-canara"],
+    importOrder: 3,
+  },
+  {
+    id: "dbs-singapore",
+    institution: "DBS Bank (Singapore)",
+    title: "DBS Singapore SGD account",
+    group: "banks",
+    accountType: "bank",
+    institutionMatch: named("dbs"),
+    // Singapore's own SWIFT code and name, never "DBS" alone: DBS Bank India (IFSC DBSS0IN…) is a different bank.
+    narrationWords: [said(String.raw`dbsssgsg(?:[a-z0-9]{3})?`), said(String.raw`dbs\s*bank\s*(?:ltd\W*)?singapore`)],
+    guides: ["bank-statement-dbs"],
+    importOrder: 4,
+  },
+  {
+    id: "hdfc-bank",
+    institution: "HDFC Bank",
+    title: "HDFC Bank savings and FDs",
+    group: "banks",
+    accountType: "bank",
+    institutionMatch: named(String.raw`hdfc(?![\W_]*sec)`),
+    narrationWords: [], // a bank's name names whoever banks there (see above)
+    guides: ["bank-statement-hdfc", "fd-advice-hdfc"],
+    importOrder: 5,
+  },
+  {
+    id: "jupiter-federal",
+    institution: "Federal Bank (Jupiter)",
+    title: "Jupiter (Federal Bank) savings",
+    group: "banks",
+    accountType: "bank",
+    institutionMatch: named("jupiter|federal"),
+    narrationWords: [], // a bank's name names whoever banks there; "JUPITER" is also a listed company that pays dividends
+    guides: ["bank-statement-jupiter"],
+    importOrder: null,
+  },
+
+  // Brokers
+  {
+    id: "hdfc-securities",
+    institution: "HDFC Securities",
+    title: "HDFC Securities trades and ledger",
+    group: "broker",
+    accountType: "broker",
+    institutionMatch: named(String.raw`hdfc[\W_]*sec(?:urities)?`),
+    narrationWords: [said(String.raw`hdfc\s*sec(?:urities)?`)],
+    guides: ["hdfcsec-trades", "hdfcsec-ledger"],
+    importOrder: 6,
+  },
+  {
+    id: "zerodha",
+    institution: "Zerodha",
+    title: "Zerodha tradebooks and Tax P&L",
+    group: "broker",
+    accountType: "broker",
+    institutionMatch: named("zerodha"),
+    // ICCL, Indian Clearing Corporation and BSE StAR MF are the rails Coin pays funds through. Other platforms use
+    // them too (bond purchases settle through the clearing corporations), so they only count while Zerodha has no account.
+    narrationWords: [said("(?:iccl)?zerodha"), said("iccl"), said(String.raw`indian\s*clearing\s*corp[a-z]*`), said(String.raw`bse\s*star\s*mf[a-z]*`)],
+    guides: ["zerodha-tradebook-equity", "zerodha-tradebook-mf", "zerodha-taxpnl", "zerodha-funds-statement"],
+    importOrder: 7,
+  },
+
+  // The depositories
+  {
+    id: "depository-cas",
+    institution: "CDSL / NSDL",
+    title: "CDSL / NSDL demat statements",
+    group: "checkpoints",
+    // Imported into the broker accounts as holding checkpoints; it never gets an account of its own.
+    accountType: "broker",
+    institutionMatch: named(String.raw`(?:cdsl|nsdl)(?![\W_]*(?:cra|e[\W_]*gov))`),
+    narrationWords: [], // no money moves to a depository: DP charges are billed by the broker
+    guides: ["depository-cas"],
+    importOrder: 8,
+  },
+
+  // Bond and FD platforms
+  {
+    id: "stable-money",
+    institution: "Stable Money",
+    title: "Stable Money FDs and bonds",
+    group: "fixed_income",
+    accountType: "fd_platform",
+    institutionMatch: named(String.raw`stable[\W_]*money`),
+    // An FD booked here may be paid straight to the partner bank, whose name cannot be told from any other payment to it.
+    narrationWords: [said(String.raw`stable\s*money`)],
+    guides: ["stable-money-holdings"],
+    importOrder: 9,
+  },
+  {
+    id: "wint-wealth",
+    institution: "Wint Wealth",
+    title: "Wint Wealth bonds and SDIs",
+    group: "fixed_income",
+    accountType: "bond_platform",
+    // "Wint Wealth" as an account's institution, "WintWealth_Report_…" as the report's file name; never "WINTER".
+    institutionMatch: named(String.raw`wint(?:[\W_]*wealth)?`),
+    // Never "WINT" alone ("WINTER"); purchases that settle through a clearing corporation do not name Wint at all.
+    narrationWords: [said(String.raw`wint\s*wealth`), said(String.raw`wint\s*capital`)],
+    guides: ["wint-holdings"],
+    importOrder: 10,
+  },
+
+  // Deposits. The companies are the larger lenders that take FDs from the public; most payments to them are a loan's EMIs, so a payment
+  // counts where it says that it is for a deposit, or where the name is one that few would pay for anything else
+  {
+    id: "bajaj-finance",
+    institution: "Bajaj Finance",
+    title: "Bajaj Finance FDs",
+    group: "fixed_income",
+    accountType: "fd_platform",
+    institutionMatch: named(String.raw`bajaj[\W_]*fin(?:ance|serv)`),
+    narrationWords: [said(String.raw`bajaj\s*fin(?:ance|serv)?${DEPOSIT_WORD}`)],
+    guides: ["company-fd-statement"],
+    importOrder: 11,
+  },
+  {
+    id: "boi-fds",
+    institution: "Bank of India FDs",
+    title: "Bank of India FDs",
+    group: "fixed_income",
+    accountType: "fd_platform",
+    institutionMatch: named(String.raw`(?:${BOI})(?![a-z])${DEPOSIT_LATER}`),
+    narrationWords: [], // an FD is booked from the bank's own savings account; a bank's name names whoever banks there
+    guides: ["fd-advice-boi"],
+    importOrder: 12,
+  },
+  {
+    id: "lic-housing-finance",
+    institution: "LIC Housing Finance",
+    title: "LIC Housing Finance FDs",
+    group: "fixed_income",
+    accountType: "fd_platform",
+    institutionMatch: named(String.raw`lic[\W_]*(?:housing|hfl)`),
+    narrationWords: [said(String.raw`lic\s*(?:housing\s*fin(?:ance)?|hfl)${DEPOSIT_WORD}`)],
+    guides: ["company-fd-statement"],
+    importOrder: 13,
+  },
+  {
+    id: "mahindra-finance",
+    institution: "Mahindra Finance",
+    title: "Mahindra Finance FDs",
+    group: "fixed_income",
+    accountType: "fd_platform",
+    institutionMatch: named(String.raw`mahindra[\W_]*fin(?:ance|ancial)?`),
+    narrationWords: [said(String.raw`mahindra\s*fin(?:ance|ancial)?${DEPOSIT_WORD}`)],
+    guides: ["company-fd-statement"],
+    importOrder: 14,
+  },
+  {
+    id: "shriram-finance",
+    institution: "Shriram Finance",
+    title: "Shriram Finance FDs",
+    group: "fixed_income",
+    accountType: "fd_platform",
+    institutionMatch: named("shriram"),
+    // The company's name only: "SHRIRAM" alone is a common given name. Its pre-2022 names count too (merged into it).
+    narrationWords: [said(String.raw`shriram\s*fin(?:ance)?`), said(String.raw`shriram\s*transport\s*fin(?:ance)?`), said(String.raw`shriram\s*city\s*union\s*fin(?:ance)?`)],
+    guides: ["company-fd-statement"],
+    importOrder: 15,
+  },
+  {
+    id: "sundaram-finance",
+    institution: "Sundaram Finance",
+    title: "Sundaram Finance FDs",
+    group: "fixed_income",
+    accountType: "fd_platform",
+    institutionMatch: named(String.raw`sundaram[\W_]*fin(?:ance)?`),
+    narrationWords: [said(String.raw`sundaram\s*fin(?:ance)?${DEPOSIT_WORD}`)],
+    guides: ["company-fd-statement"],
+    importOrder: 16,
+  },
+
+  // EPF, NPS and PPF
+  {
+    id: "ppf-canara",
+    institution: "Canara Bank PPF",
+    title: "PPF at Canara Bank",
+    group: "retirement",
+    accountType: "ppf",
+    institutionMatch: named(String.raw`ppf|public[\W_]*provident[\W_]*fund`),
+    // PPF as a whole word: never inside another ("PPFAS", Parag Parikh's fund house).
+    narrationWords: [said("ppf"), said(String.raw`public\s*provident\s*fund`)],
+    guides: ["ppf-statement"],
+    importOrder: 17,
+  },
+  {
+    id: "epf",
+    institution: "EPFO",
+    title: "EPF passbooks",
+    group: "retirement",
+    accountType: "epf",
+    institutionMatch: named(String.raw`epfo?|uan|employees?'?[\W_]*provident[\W_]*fund`),
+    // Contributions are paid by the employer and never pass through the bank; only a withdrawal or a final settlement
+    // credited by EPFO reaches a bank statement. "PF" or "PROVIDENT FUND" alone would catch salary and PPF lines.
+    narrationWords: [said("epfo"), said(String.raw`employees?\s*provident\s*fund`)],
+    guides: ["epf-passbook"],
+    importOrder: 18,
+  },
+  {
+    id: "nps",
+    institution: "NPS (Protean CRA)",
+    title: "NPS transaction statement",
+    group: "retirement",
+    accountType: "nps",
+    institutionMatch: named(String.raw`nps|pran|national[\W_]*pension|protean|cra`),
+    // Not "NPS" alone (schools, shops). Protean and its old name NSDL e-Gov also take PAN and TAN fees, which are not NPS.
+    narrationWords: [
+      said(String.raw`nps\s*trust(?:ee)?`),
+      said("npscra"),
+      said(String.raw`national\s*pension\s*(?:system|scheme)`),
+      said(String.raw`protean(?!.*\b(?:pan|tan|tin)\b)`),
+      said(String.raw`nsdl\s*e[\s-]*gov(?:ernance)?(?!.*\b(?:pan|tan|tin)\b)`),
+    ],
+    guides: ["nps-transactions"],
+    importOrder: 19,
+  },
+
+  // Mutual funds
+  {
+    id: "cams-kfintech",
+    institution: "CAMS / KFintech",
+    title: "CAMS + KFintech mutual fund statement",
+    group: "mf",
+    accountType: "mf_folio_set",
+    institutionMatch: named(String.raw`cams|kfin(?:tech)?|karvy|mf[\W_]*central|mutual[\W_]*funds?`),
+    // A SIP mandate or purchase names the fund house ("… MUTUAL FUND") or the registrar; bare "CAMS" or "MF" is too short to trust.
+    narrationWords: [said(String.raw`mutual\s*funds?`), said(String.raw`kfin\s*tech`), said(String.raw`karvy\s*fintech`), said(String.raw`mf\s*utilit(?:y|ies)`)],
+    guides: ["cams-cas"],
+    importOrder: 20,
+  },
+
+  // Shares abroad and ESOPs
+  {
+    id: "equitylist",
+    institution: "EquityList",
+    title: "EquityList option grants",
+    group: "us",
+    accountType: "esop_plan",
+    institutionMatch: named(String.raw`equity[\W_]*list|esops?`),
+    narrationWords: [], // an exercise is paid to the employer, not to EquityList
+    guides: ["equitylist-grants"],
+    importOrder: 21,
+  },
+  {
+    id: "indmoney-us",
+    institution: "INDmoney",
+    title: "INDmoney US stocks",
+    group: "us",
+    accountType: "broker",
+    institutionMatch: named(String.raw`ind[\W_]*money|indstocks|indwealth`),
+    // Finwizard Technology runs INDmoney; INDstocks is its broking arm.
+    narrationWords: [said(String.raw`ind\s*money`), said("indwealth"), said(String.raw`ind\s*stocks`), said("finwizard")],
+    guides: ["indmoney-us-statement"],
+    importOrder: 22,
+  },
+
+  // Gold
+  {
+    id: "digital-gold",
+    institution: "Digital gold (SafeGold / MMTC-PAMP / Augmont)",
+    title: "digital gold bought through Paytm, PhonePe or Google Pay",
+    group: "gold",
+    // Held, not cash: purchases are paid from outside and sales leave.
+    accountType: "physical",
+    institutionMatch: named(String.raw`safe[\W_]*gold|mmtc[\W_]*pamp|augmont|digital[\W_]*gold|(?:paytm|phone[\W_]*pe|google[\W_]*pay|gpay)[\W_]*gold`),
+    // The vault providers' names. Payments made inside Paytm, PhonePe or Google Pay name only the app, which is everything.
+    narrationWords: [said(String.raw`safe\s*gold`), said(String.raw`digital\s*gold`), said(String.raw`mmtc[\s-]*pamp`), said("augmont")],
+    guides: ["digital-gold-statement"],
+    importOrder: 23,
+  },
+  {
+    id: "physical-gold",
+    institution: "Physical gold",
+    title: "physical gold",
+    group: "gold",
+    accountType: "physical",
+    institutionMatch: named(String.raw`physical|locker|home|jewel+e?ry|jewel+ers?`),
+    narrationWords: [], // jewellers' names are endless, and not every purchase there is gold
+    guides: ["physical-gold-list", "gold-invoice"],
+    importOrder: 24,
+  },
+
+  // Credit cards
+  {
+    id: "amex-card",
+    institution: "American Express card",
+    title: "American Express card",
+    group: "cards",
+    accountType: "credit_card",
+    institutionMatch: named(String.raw`amex|american[\W_]*express`),
+    // Never inside a word ("AMEXPRESSO"); the long name is often cut short in a narration ("AMERICAN EXPRES").
+    narrationWords: [said("amex"), said(String.raw`american\s*exp(?:ress|res|re|r)?`)],
+    guides: ["card-statement-amex"],
+    importOrder: null,
+  },
+  {
+    id: "axis-card",
+    institution: "Axis Bank credit card",
+    title: "Axis credit card",
+    group: "cards",
+    accountType: "credit_card",
+    institutionMatch: named(String.raw`axis(?![a-z])(?!.*forex)${CARD_LATER}`),
+    narrationWords: [said(String.raw`axis\s*(?:bank\s*)?credit\s*cards?`)],
+    guides: ["card-statement-axis"],
+    importOrder: null,
+  },
+  {
+    id: "hdfc-card",
+    institution: "HDFC Bank credit card",
+    title: "HDFC credit card",
+    group: "cards",
+    accountType: "credit_card",
+    institutionMatch: named(String.raw`hdfc(?![a-z])(?![\W_]*sec)${CARD_LATER}`),
+    // "AUTOPAY SI-TAD / SI-MAD" is HDFC Bank paying its own card (total or minimum due).
+    narrationWords: [said(String.raw`hdfc\s*(?:bank\s*)?credit\s*cards?`), said(String.raw`autopay\s*si[\s-]*(?:tad|mad)`)],
+    guides: ["card-statement-hdfc"],
+    importOrder: null,
+  },
+  {
+    id: "icici-card",
+    institution: "ICICI Bank Amazon Pay card",
+    title: "ICICI Amazon Pay credit card",
+    group: "cards",
+    accountType: "credit_card",
+    institutionMatch: named(String.raw`(?:icici|amazon[\W_]*pay)(?![a-z])${CARD_LATER}`),
+    // Not "AMAZON PAY": that is the wallet and UPI merchant on countless purchases.
+    narrationWords: [said(String.raw`icici\s*(?:bank\s*)?credit\s*cards?`)],
+    guides: ["card-statement-icici"],
+    importOrder: null,
+  },
+  {
+    id: "sbi-card",
+    institution: "SBI Card",
+    title: "SBI Card",
+    group: "cards",
+    accountType: "credit_card",
+    institutionMatch: named(String.raw`sbi[\W_]*cards?|(?:sbi|state[\W_]*bank[\W_]*of[\W_]*india)(?![a-z])${CARD_LATER}`),
+    narrationWords: [said(String.raw`sbi\s*(?:credit\s*)?cards?`)],
+    guides: ["card-statement-sbi"],
+    importOrder: null,
+  },
+];
+
+export const PLAN_GROUP_LABELS: Record<PlanGroup, string> = {
+  banks: "Banks",
+  cards: "Credit cards",
+  broker: "Brokers",
+  mf: "Mutual funds",
+  us: "US stocks and ESOPs",
+  fixed_income: "Fixed income",
+  retirement: "Retirement",
+  gold: "Gold",
+  checkpoints: "Cross-checks",
+};
+
+// -- Lookups by account -------------------------------------------------------------------------------------------------
+
+type AccountLike = { institution: string; name: string; type: AccountType };
+
+/** A word for each account type, added when testing a source of the account's own type: a card at HDFC Bank is the HDFC card. */
+const TYPE_WORD: Record<AccountType, string> = {
+  bank: "bank",
+  broker: "broker",
+  mf_folio_set: "mutual fund",
+  esop_plan: "ESOP",
+  fd_platform: "FD",
+  bond_platform: "bonds",
+  epf: "EPF",
+  ppf: "PPF",
+  nps: "NPS",
+  credit_card: "credit card",
+  physical: "physical",
+};
+
+/**
+ * The plan source an account belongs to: a source of the account's own type first, then any other. Within each, a match
+ * on the institution beats one on the name, which beats one only the account's type supplies; ties go to the earlier
+ * source. Null when nothing matches.
+ */
+export function sourceForAccount(account: AccountLike): PlanSource | null {
+  const both = `${account.institution} ${account.name}`;
+  const typed = `${both} ${TYPE_WORD[account.type]}`;
+  let best: PlanSource | null = null;
+  let bestScore = -1;
+  for (const s of PLAN_SOURCES) {
+    const same = s.accountType === account.type;
+    const m = s.institutionMatch;
+    const how = m.test(account.institution) ? 2 : m.test(account.name) || m.test(both) ? 1 : same && m.test(typed) ? 0 : -1;
+    if (how < 0) continue;
+    const score = (same ? 3 : 0) + how;
+    if (score > bestScore) {
+      best = s;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** The statement that itemises the money of each source's own account type. */
+const STATEMENT_BY_SOURCE: Readonly<Record<string, string>> = {
+  "hdfc-bank": "bank-statement-hdfc",
+  "axis-bank": "bank-statement-axis",
+  "canara-bank": "bank-statement-canara",
+  "boi-savings": "bank-statement-boi",
+  "jupiter-federal": "bank-statement-jupiter",
+  "dbs-singapore": "bank-statement-dbs",
+  "hdfc-card": "card-statement-hdfc",
+  "axis-card": "card-statement-axis",
+  "amex-card": "card-statement-amex",
+  "icici-card": "card-statement-icici",
+  "sbi-card": "card-statement-sbi",
+  zerodha: "zerodha-funds-statement",
+  "hdfc-securities": "hdfcsec-ledger",
+  "indmoney-us": "indmoney-us-statement",
+  equitylist: "equitylist-grants",
+};
+
+/** A deposit's or a platform's own document, by the source its institution belongs to (whatever the account's type). */
+const PLATFORM_BY_SOURCE: Readonly<Record<string, string>> = {
+  "stable-money": "stable-money-holdings",
+  "wint-wealth": "wint-holdings",
+  "bajaj-finance": "company-fd-statement",
+  "lic-housing-finance": "company-fd-statement",
+  "mahindra-finance": "company-fd-statement",
+  "shriram-finance": "company-fd-statement",
+  "sundaram-finance": "company-fd-statement",
+  "boi-fds": "fd-advice-boi",
+  "boi-savings": "fd-advice-boi",
+  "hdfc-bank": "fd-advice-hdfc",
+  "axis-bank": "fd-advice-axis",
+  "canara-bank": "fd-advice-canara",
+};
+
+function platformGuide(sourceId: string | undefined, type: AccountType): string {
+  const known = sourceId === undefined ? undefined : PLATFORM_BY_SOURCE[sourceId];
+  return known ?? (type === "fd_platform" ? "fd-advice" : "account-statement");
+}
+
+/** The guide id of the statement that itemises the account's money; `account-statement` when the institution is unknown. */
+export function statementGuideFor(account: AccountLike): string {
+  const s = sourceForAccount(account);
+  const same = s !== null && s.accountType === account.type ? s.id : undefined;
+  switch (account.type) {
+    case "mf_folio_set":
+      return "cams-cas";
+    case "ppf":
+      return "ppf-statement";
+    case "epf":
+      return "epf-passbook";
+    case "nps":
+      return "nps-transactions";
+    case "fd_platform":
+    case "bond_platform":
+      return platformGuide(s?.id, account.type);
+    case "physical":
+      return same === "digital-gold" ? "digital-gold-statement" : "physical-gold-list";
+    default:
+      return (same !== undefined ? STATEMENT_BY_SOURCE[same] : undefined) ?? "account-statement";
+  }
+}
+
+/**
+ * The document that shows what the account holds. A demat broker: the depository CAS (never the broker's own holdings
+ * export); funds: the CAMS / KFintech CAS; a deposit or bond platform, or FDs kept in a bank account: the platform's
+ * or bank's own deposit document. Where the institution's own statement lists the holding (a US broker outside Indian
+ * demat, EPF, PPF, NPS units, grants, a digital gold balance), that statement; otherwise a dated
+ * manual value.
+ */
+export function holdingsGuideFor(account: AccountLike): string {
+  const s = sourceForAccount(account);
+  const same = s !== null && s.accountType === account.type ? s.id : undefined;
+  switch (account.type) {
+    case "broker":
+      return same === "indmoney-us" ? "indmoney-us-statement" : "depository-cas";
+    case "mf_folio_set":
+      return "cams-cas";
+    case "fd_platform":
+    case "bond_platform":
+      return platformGuide(s?.id, account.type);
+    case "bank":
+      // a bank account holds deposits, if anything: their terms and month-end values are in the bank's deposit document
+      return platformGuide(s?.id, "fd_platform");
+    case "epf":
+    case "ppf":
+    case "nps":
+      return statementGuideFor(account);
+    case "esop_plan":
+      return (same !== undefined ? STATEMENT_BY_SOURCE[same] : undefined) ?? "manual-valuation";
+    case "physical":
+      return same === "digital-gold" ? "digital-gold-statement" : "manual-valuation";
+    default:
+      return "manual-valuation";
+  }
+}
