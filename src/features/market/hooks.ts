@@ -14,6 +14,8 @@ import {
 } from "@/core/market";
 import { reconstructAfterSplits } from "@/core/holdings/reconstruct";
 import { httpGet } from "@/platform/http";
+import { earliestFeedPriceDate, earliestTransactionDate } from "@/core/market/store";
+import * as repo from "@/core/repo";
 
 export const marketKeys = {
   latestPrices: ["market", "latestPrices"] as const,
@@ -56,7 +58,21 @@ export function useRefreshMarket() {
       return refreshMarketData(db, httpGet, opts).then(async (report) => {
         // a split the feed just reported (or withdrew) changes what every account holding the share holds
         const withdrawn = report.instruments.filter((r) => (r.splitsRemoved ?? 0) > 0).map((r) => r.instrumentId);
-        if (withdrawn.length > 0 || report.instruments.some((r) => (r.splitsStored ?? 0) > 0)) await reconstructAfterSplits(db, undefined, withdrawn);
+        if (withdrawn.length > 0 || report.instruments.some((r) => (r.splitsStored ?? 0) > 0)) {
+          await reconstructAfterSplits(db, undefined, withdrawn);
+          // the rebuild may date a holding earlier than the prices this refresh fetched for it (a bond or SGB placed at an
+          // earlier year-end): fetch their missing history in the same run
+          const earlier: string[] = [];
+          for (const i of await repo.listInstruments(db)) {
+            const [firstTxn, firstPrice] = await Promise.all([earliestTransactionDate(db, i.id), earliestFeedPriceDate(db, i.id)]);
+            if (firstTxn && firstPrice && firstTxn < firstPrice) earlier.push(i.id);
+          }
+          if (earlier.length > 0) {
+            const again = await refreshMarketData(db, httpGet, { ...opts, instrumentIds: earlier, fx: false });
+            report.notes.push(...again.notes, `Fetched the earlier price history of ${earlier.length} holding${earlier.length === 1 ? "" : "s"} the rebuild dated earlier`);
+            report.instruments.push(...again.instruments.filter((r) => r.fetched > 0));
+          }
+        }
         return report;
       });
     },

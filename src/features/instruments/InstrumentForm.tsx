@@ -15,7 +15,7 @@ const KIND_DEFAULTS: Record<InstrumentKind, Partial<InstrumentInput>> = {
   sdi: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: true },
   fd: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "locked", manualValued: true },
   option_grant: { assetClass: "projected", geography: "us", currency: "USD", liquidity: "illiquid", manualValued: false },
-  gold_physical: { assetClass: "gold", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: true },
+  gold_physical: { assetClass: "gold", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: false },
   nps_scheme: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "locked", manualValued: false },
   cash: { assetClass: "cash", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
   index: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
@@ -142,6 +142,15 @@ export function InstrumentForm({
             ))}
           </Select>
         </Field>
+        {f.kind === "gold_physical" && (
+          <Field label="Purity" hint="Held in grams; priced daily from the gold rate at this purity">
+            <Select value={ids.gold ?? "24k"} onChange={(e) => setId("gold", e.target.value)}>
+              <option value="24k">24 carat (999)</option>
+              <option value="22k">22 carat (916, most jewellery)</option>
+              <option value="18k">18 carat (750)</option>
+            </Select>
+          </Field>
+        )}
         <Field label="Yahoo symbol" hint="INFY.NS, AAPL">
           <Input value={ids.yahoo ?? ""} onChange={(e) => setId("yahoo", e.target.value)} />
         </Field>

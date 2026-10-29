@@ -24,6 +24,8 @@ import {
 } from "@/core/transfers";
 import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
+import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import type { Db } from "@/core/db/drizzle";
 
 const SUGGESTIONS_KEY = (o: SuggestOptions) => ["transfers", "suggestions", o] as const;
 const LINKS_KEY = ["transfers", "links"] as const;
@@ -69,8 +71,20 @@ export function TransfersPage() {
   const unlink = useDbMutation((db, linkId: string) => unlinkTransfer(db, linkId));
   const auto = useDbMutation((db, o: SuggestOptions) => autoConfirm(db, { ...o, minScore: AUTO_CONFIRM_SCORE }));
   const mirrors = useQuery({ queryKey: ["transfers", "mirrors", opts] as const, queryFn: () => suggestMirrors(db, opts) });
-  const mirror = useDbMutation((db, m: { legId: string; toAccountId: string }) => mirrorTransfer(db, m.legId, m.toAccountId));
-  const mirrorEvery = useDbMutation((db, o: SuggestOptions) => mirrorAll(db, o));
+  // a broker's holdings are reconstructed against its cash: the other sides created here change it, so they are rebuilt
+  const rebuildBrokers = async (db: Db) => {
+    for (const a of await repo.listAccounts(db)) if (a.type === "broker") await reconstructAfterLedgerChange(db, a.id);
+  };
+  const mirror = useDbMutation(async (db, m: { legId: string; toAccountId: string }) => {
+    const link = await mirrorTransfer(db, m.legId, m.toAccountId);
+    await rebuildBrokers(db);
+    return link;
+  });
+  const mirrorEvery = useDbMutation(async (db, o: SuggestOptions) => {
+    const n = await mirrorAll(db, o);
+    if (n > 0) await rebuildBrokers(db);
+    return n;
+  });
   const doubtful = useQuery({ queryKey: ["transfers", "doubtful"] as const, queryFn: () => doubtfulTransferLinks(db) });
   const keep = useDbMutation((db, linkId: string) => keepTransferLink(db, linkId));
 

@@ -19,12 +19,15 @@ export const TROY_OUNCE_GRAMS = D("31.1034768");
 export const GOLD_PURITY: Record<string, Dec> = {
   "24k": D("0.999"),
   "22k": D("0.916"),
+  "18k": D("0.750"),
 };
 
 export function goldPurityFor(instr: Instrument): Dec | null {
   const key = instr.identifiers["gold"]?.trim().toLowerCase();
   if (key) return GOLD_PURITY[key] ?? null;
-  return instr.kind === "sgb" ? GOLD_PURITY["24k"]! : null; // a sovereign gold bond unit is one gram of 999 gold
+  if (instr.kind === "sgb") return GOLD_PURITY["24k"]!; // a sovereign gold bond unit is one gram of 999 gold
+  // physical gold is held in grams of a purity; 24 carat unless the instrument says otherwise
+  return instr.kind === "gold_physical" && !instr.manualValued ? GOLD_PURITY["24k"]! : null;
 }
 
 /** USD/oz × USD→INR ÷ grams per troy ounce × fineness, rounded to the paisa. */
