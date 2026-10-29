@@ -37,7 +37,7 @@ import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import { adjustToStatementCheckpoints } from "@/core/importers/opening";
 import { commitImport, sha256HexBytes, type CommitImportResult } from "@/core/importers/commit";
 import { headerSignatures, matchBuiltinPreset, toColumnMapping, type BuiltinPreset } from "@/core/importers/presets";
-import { applyPrintedTerms, isFixedIncomeKind, linkLateBookings, priceBondsFromEvidence, rebuildAccrualPrices } from "@/core/fixedincome";
+import { applyPrintedTerms, isFixedIncomeKind, linkLateBookingsDetailed, priceBondsFromEvidence, rebuildAccrualPrices } from "@/core/fixedincome";
 import { attributeReportedIncome } from "@/core/income";
 import { reconstructAfterLedgerChange, reconstructHoldings } from "@/core/holdings/reconstruct";
 import { today } from "@/core/model/dates";
@@ -137,7 +137,7 @@ export function ImportPage() {
   const [recordGaps, setRecordGaps] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[] } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[] } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);
   const [pwValue, setPwValue] = useState("");
   // Last password that opened a file in this pick: card statements share one password across months. Cleared after each pick.
@@ -674,8 +674,8 @@ export function ImportPage() {
           if (inst && isFixedIncomeKind(inst.kind)) await rebuildAccrualPrices(db, inst);
         }
       }
-      // instalments of deposits already added link themselves to them
-      if (account.type === "bank" && results.length > 0) await linkLateBookings(db);
+      // instalments of deposits already added link themselves to them; the rest of a deposit booked closed short arrives
+      const depositsLinked = account.type === "bank" && results.length > 0 ? await linkLateBookingsDetailed(db) : null;
       // statement gaps: the bank's balance wins where the ledger cannot reach it
       const gaps = recordGaps && chain && chain.breaks.length > 0 && !chain.breaks.some((b) => b.overlap) && results.length > 0 ? await adjustToStatementCheckpoints(db, account.id) : [];
       // reported dividends / interest meet their bank credits, whichever side arrived last
@@ -715,6 +715,7 @@ export function ImportPage() {
         mirrorsDropped: results.reduce((n, x) => n + x.mirrorsDropped, 0),
         reconstructed: reconstructed?.lines ?? [],
         settled: settled?.lines ?? [],
+        deposits: depositsLinked?.lines ?? [],
       };
       if (!parser && mapping && savePreset && presetName.trim()) {
         await repo.saveImportPreset(db, {
@@ -1127,6 +1128,16 @@ export function ImportPage() {
                 <li key={s}>Skipped {s}.</li>
               ))}
             </ul>
+          )}
+          {result.deposits.length > 0 && (
+            <div className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
+              <div className="font-medium">Deposits brought up to date from this statement ({result.deposits.length}):</div>
+              <ul className="mt-1 list-disc pl-5">
+                {result.deposits.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
           )}
           {result.settled.length > 0 && (
             <div className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">

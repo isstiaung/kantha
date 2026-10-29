@@ -159,8 +159,8 @@ export function closureOf(own: readonly Transaction[]): Closure | null {
   const bought = own.filter((t) => t.type === "BUY" && t.quantity).reduce((s, t) => s.plus(t.quantity!), ZERO);
   const left = bought.minus(parts.reduce((s, t) => s.plus(t.quantity!), ZERO));
   if (left.lte(0)) return { date, proceeds, paid: proceeds };
-  const lastPart = parts.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), parts[0]!.tradeDate);
-  const closing = credits.filter((t) => t.tradeDate > lastPart).reduce((s, t) => s.plus(t.amount), ZERO);
+  // what was paid on the closing day for the units left (a payout before it is that period's, not the closure's)
+  const closing = credits.filter((t) => t.tradeDate === date).reduce((s, t) => s.plus(t.amount), ZERO);
   return { date, proceeds, paid: closing.times(bought).div(left) };
 }
 
@@ -281,10 +281,16 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
     const credits = own.filter((x) => x.type === "INTEREST" && x.tradeDate > terms.startDate && x.tradeDate <= terms.maturityDate).map((x) => ({ date: x.tradeDate, amount: x.amount }));
     // a closing credit of principal and the last period's interest together: what it pays over the principal booked is that day's interest
     const closure = closureOf(own);
-    if (closure) {
+    if (closure && closure.date > terms.startDate && closure.date <= terms.maturityDate) {
       const principalBack = own.filter((x) => x.type === "MATURITY" || x.type === "SELL").reduce((s, x) => s.plus(x.amount), ZERO);
       const booked = own.filter((x) => x.type === "BUY" || x.type === "OPENING_BALANCE").reduce((s, x) => s.plus(x.amount), ZERO);
-      if (principalBack.gt(booked) && closure.date > terms.startDate && closure.date <= terms.maturityDate) credits.push({ date: closure.date, amount: principalBack.minus(booked) });
+      const parted = own.some((x) => x.type === "SELL" && x.tradeDate < closure.date && x.quantity);
+      if (parted) {
+        // withdrawn in parts: the closing day is what the bank paid for the units left, as the whole deposit
+        const onClose = credits.filter((c) => c.date === closure.date).reduce((s, c) => s.plus(c.amount), ZERO);
+        const extra = closure.paid.minus(terms.principal).minus(onClose);
+        if (!extra.isZero()) credits.push({ date: closure.date, amount: extra });
+      } else if (principalBack.gt(booked)) credits.push({ date: closure.date, amount: principalBack.minus(booked) });
     }
     rows = observedPayoutSeries(terms, rows, credits);
   } else if (!payout && !reproducesEvidence(terms, closureOf(own))) {

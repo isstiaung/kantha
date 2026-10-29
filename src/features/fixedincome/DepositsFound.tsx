@@ -181,11 +181,15 @@ export function DepositsFound() {
                 <span>
                   …{o.reference.slice(-4)} on {fmtDate(o.date)}, {fmtMoney(o.principal)}
                   {o.interest.gt(0) ? ` + ${fmtMoney(o.interest)} interest` : ""}
-                  {o.closes ? ` — the number of ${o.closes.name}, which is still open` : " — opened before the statement starts, or a renewal that could not be paired"}
+                  {o.closes?.reopens
+                    ? ` — the rest of ${o.closes.name}, booked closed on ${fmtDate(o.closes.reopens)} by a credit short of its principal: that credit was a part withdrawn`
+                    : o.closes
+                      ? ` — the number of ${o.closes.name}, which is still open`
+                      : " — opened before the statement starts, or a renewal that could not be paired"}
                 </span>
                 {o.closes && (
                   <Button size="sm" variant="primary" disabled={closeWith.isPending} onClick={() => closeWith.mutate({ o, instrumentId: o.closes!.instrumentId })}>
-                    Close it with this
+                    {o.closes.reopens ? "Book it as the rest" : "Close it with this"}
                   </Button>
                 )}
               </li>

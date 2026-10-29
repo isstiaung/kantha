@@ -212,10 +212,10 @@ function wholeDepositPaid(c: DepositCandidate): Dec {
   if (!c.closedDate) return total;
   const earlier = c.principalCredits.filter((t) => t.tradeDate < c.closedDate!);
   if (earlier.length === 0) return total;
-  const lastPart = earlier.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), earlier[0]!.tradeDate);
   const left = c.principal.minus(earlier.reduce((s, t) => s.plus(t.amount), ZERO));
   if (left.lte(0)) return total;
-  const closing = [...c.principalCredits, ...c.interestCredits].filter((t) => t.tradeDate > lastPart).reduce((s, t) => s.plus(t.amount), ZERO);
+  // what was paid on the closing day for the units left (a payout before it is that period's, not the closure's)
+  const closing = [...c.principalCredits, ...c.interestCredits].filter((t) => t.tradeDate === c.closedDate).reduce((s, t) => s.plus(t.amount), ZERO);
   return closing.times(c.principal).div(left);
 }
 
@@ -283,8 +283,12 @@ export interface OrphanClosure {
   interest: Dec;
   principalCredits: Transaction[];
   interestCredits: Transaction[];
-  /** A deposit already booked and still open whose number this closure carries: it is that deposit's closure. */
-  closes?: { instrumentId: string; name: string };
+  /**
+   * A deposit already booked whose number this closure carries: it is that deposit's closure. `reopens`: the
+   * deposit was booked closed on that date by a credit that returned less than its principal (the clawback rule),
+   * and this later credit is the rest, so the earlier credit was a part withdrawn.
+   */
+  closes?: { instrumentId: string; name: string; reopens?: IsoDate };
 }
 
 export interface DepositScan {
@@ -349,6 +353,18 @@ function lateBookingsFor(bookings: readonly Transaction[], ownerId: string, clos
 }
 
 /**
+ * A deposit booked closed by a credit from the bank (not a renewal handover) that, with everything returned before it,
+ * is short of the principal booked: the clawback rule read it as a closure, but it may have been a part.
+ */
+function closedShort(own: readonly Transaction[], closedAt: IsoDate): boolean {
+  const closing = own.filter((t) => t.type === "MATURITY" && t.tradeDate === closedAt);
+  if (closing.length === 0 || closing.some((t) => t.groupId?.startsWith("renewal:"))) return false;
+  const returned = own.filter((t) => (t.type === "MATURITY" || t.type === "SELL") && !t.groupId?.startsWith("renewal:")).reduce((s, t) => s.plus(t.amount), ZERO);
+  const booked = own.filter((t) => t.type === "BUY" || t.type === "OPENING_BALANCE").reduce((s, t) => s.plus(t.amount), ZERO);
+  return returned.lt(booked);
+}
+
+/**
  * Group a bank account's rows by deposit number. Rows already linked to an instrument mark the
  * candidate as adopted (shown, not offered again). Ignored references are filtered by the caller.
  */
@@ -400,6 +416,7 @@ export function scanDepositsDetailed(txns: readonly Transaction[], instruments: 
   const taken = new Set<string>();
   const closedInstruments = new Set<string>();
   const closedOn = new Map<string, IsoDate>();
+  const rowsOf = new Map<string, Transaction[]>();
   for (const t of txns) {
     if (!t.instrumentId) continue;
     taken.add(t.instrumentId);
@@ -407,6 +424,11 @@ export function scanDepositsDetailed(txns: readonly Transaction[], instruments: 
       closedInstruments.add(t.instrumentId);
       const prev = closedOn.get(t.instrumentId);
       if (!prev || t.tradeDate > prev) closedOn.set(t.instrumentId, t.tradeDate);
+    }
+    if (t.instrumentId) {
+      const list = rowsOf.get(t.instrumentId) ?? [];
+      list.push(t);
+      rowsOf.set(t.instrumentId, list);
     }
   }
   for (const [key, g] of groups) {
@@ -434,7 +456,24 @@ export function scanDepositsDetailed(txns: readonly Transaction[], instruments: 
       const owner = g.bookings.find((t) => t.instrumentId)?.instrumentId ?? null;
       const latePrincipal = g.principal.filter((t) => !t.instrumentId);
       const lateInterest = g.interest.filter((t) => !t.instrumentId);
-      if (owner && !closedInstruments.has(owner) && latePrincipal.length > 0) {
+      const closedAt = owner ? (closedOn.get(owner) ?? null) : null;
+      const rest = closedAt && owner && closedShort(rowsOf.get(owner) ?? [], closedAt) ? latePrincipal.filter((t) => t.tradeDate > closedAt) : [];
+      if (closedAt && rest.length > 0) {
+        // booked closed by a credit short of its principal, and a principal credit under its number came later: the
+        // earlier credit was a part withdrawn and this is the rest
+        const inst = instruments.find((i) => i.id === owner);
+        const restInterest = lateInterest.filter((t) => t.tradeDate > closedAt);
+        orphans.push({
+          reference,
+          accountId: g.accountId,
+          date: rest[rest.length - 1]!.tradeDate,
+          principal: rest.reduce((s, t) => s.plus(t.amount), ZERO),
+          interest: restInterest.reduce((s, t) => s.plus(t.amount), ZERO),
+          principalCredits: rest,
+          interestCredits: restInterest,
+          closes: { instrumentId: owner!, name: inst?.name ?? owner!, reopens: closedAt },
+        });
+      } else if (owner && !closedInstruments.has(owner) && latePrincipal.length > 0) {
         const inst = instruments.find((i) => i.id === owner);
         orphans.push({
           reference,
@@ -553,6 +592,7 @@ export function scanDepositsDetailed(txns: readonly Transaction[], instruments: 
   // A closure credit carrying the number of a deposit that is already booked and still open closes
   // that deposit; it is offered as such and never treated as a renewal of something else.
   for (const o of orphans) {
+    if (o.closes) continue;
     const inst = instruments.find((i) => (i.kind === "fd" || i.kind === "bond" || i.kind === "sdi") && taken.has(i.id) && !closedInstruments.has(i.id) && !!i.identifiers?.reference && referenceMatches(o.reference, i.identifiers.reference));
     if (inst) o.closes = { instrumentId: inst.id, name: inst.name };
   }
@@ -992,12 +1032,44 @@ export async function splitRenewedDeposit(db: Db, c: DepositCandidate): Promise<
  * credits become MATURITY (the last one) / SELL, interest credits INTEREST, all on that
  * instrument; cash is unchanged and the accrual series is rebuilt.
  */
-export async function adoptClosure(db: Db, o: OrphanClosure, instrumentId: string): Promise<{ instrument: Instrument; retyped: number }> {
-  const instrument = await repo.getInstrument(db, instrumentId);
+export async function adoptClosure(db: Db, o: OrphanClosure, instrumentId: string): Promise<{ instrument: Instrument; retyped: number; reopened?: IsoDate }> {
+  let instrument = await repo.getInstrument(db, instrumentId);
   if (!instrument) throw new Error("Instrument not found");
-  const terms = termsOf(instrument);
-  const rupeeUnits = terms?.unit === "rupee";
+  let terms = termsOf(instrument);
   let retyped = 0;
+  // the deposit was booked closed before these credits: that closing credit was a part withdrawn
+  const first = o.principalCredits.reduce<IsoDate | null>((m, t) => (m === null || t.tradeDate < m ? t.tradeDate : m), null);
+  const own = (await repo.listTransactions(db, { instrumentId }, { limit: 100_000, offset: 0 })).rows;
+  const earlier = first ? own.filter((t) => t.type === "MATURITY" && t.tradeDate < first) : [];
+  let reopened: IsoDate | undefined;
+  if (earlier.length > 0) {
+    if (earlier.some((t) => t.groupId?.startsWith("renewal:"))) throw new Error(`${instrument.name} ended a term that was renewed; a later credit is not its closure`);
+    if (!closedShort(own, earlier.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), earlier[0]!.tradeDate))) throw new Error(`${instrument.name} was paid its principal in full; a later credit is not part of it`);
+    // units become rupees of principal: the booking, any part already out, and the earlier "closing" credit as a part
+    if (terms && terms.unit !== "rupee") {
+      for (const b of own.filter((t) => t.type === "BUY" || t.type === "OPENING_BALANCE")) {
+        await repo.updateTransaction(db, b.id, { quantity: b.amount, price: ONE });
+        retyped++;
+      }
+    }
+    for (const m of earlier) {
+      await repo.updateTransaction(db, m.id, { type: "SELL", quantity: m.amount, price: ONE });
+      retyped++;
+    }
+    reopened = earlier[earlier.length - 1]!.tradeDate;
+    if (terms) {
+      const last = o.principalCredits.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), first!);
+      const next: FixedIncomeTerms = { ...terms, unit: "rupee", maturityDate: last };
+      delete next.maturityAmount;
+      delete next.autoRenew;
+      instrument = await repo.updateInstrument(db, instrument.id, {
+        identifiers: withTerms(instrument.identifiers, next),
+        notes: `${instrument.notes ? `${instrument.notes} ` : ""}The ${reopened} credit was a part withdrawn: the rest came back on ${last}.`,
+      });
+      terms = next;
+    }
+  }
+  const rupeeUnits = terms?.unit === "rupee";
   for (const [i, t] of o.principalCredits.entries()) {
     const last = i === o.principalCredits.length - 1;
     await repo.updateTransaction(db, t.id, {
@@ -1013,9 +1085,10 @@ export async function adoptClosure(db: Db, o: OrphanClosure, instrumentId: strin
     retyped++;
   }
   // closed now: what the bank paid settles the rate unless the terms already pay exactly that
-  await settleClosedRate(db, instrument);
-  await rebuildAccrualPrices(db, (await repo.getInstrument(db, instrument.id))!);
-  return { instrument, retyped };
+  await settleClosedRate(db, instrument, { force: reopened !== undefined });
+  const settled = (await repo.getInstrument(db, instrument.id))!;
+  await rebuildAccrualPrices(db, settled);
+  return { instrument: settled, retyped, ...(reopened ? { reopened } : {}) };
 }
 
 /**
@@ -1070,22 +1143,43 @@ export async function adoptInstalments(db: Db, c: DepositCandidate): Promise<{ i
 
 /** After an import: link every instalment that belongs to a deposit already added (no decision to make). Returns how many rows. */
 export async function linkLateBookings(db: Db): Promise<number> {
+  return (await linkLateBookingsDetailed(db)).linked;
+}
+
+/**
+ * After an import (and in healDeposits): link every instalment that belongs to a deposit already added, and give a
+ * deposit booked closed by a credit short of its principal the rest that came back under its number later (the earlier
+ * credit becomes a part withdrawn). Nothing to decide, cash unchanged; `lines` say what was done, for the banner.
+ */
+export async function linkLateBookingsDetailed(db: Db): Promise<{ linked: number; lines: string[] }> {
   const txns = await repo.allTransactions(db);
   const instruments = await repo.listInstruments(db);
   let n = 0;
-  for (const c of scanDepositsDetailed(txns, instruments).candidates) {
+  const lines: string[] = [];
+  const scan = scanDepositsDetailed(txns, instruments);
+  for (const c of scan.candidates) {
     if (!c.adopted || !c.lateBookings?.length) continue;
     const owner = c.bookings.find((t) => t.instrumentId)?.instrumentId;
     const inst = owner ? instruments.find((i) => i.id === owner) : undefined;
     if (!inst || termsOf(inst)?.unit !== "rupee") continue;
-    n += (await adoptInstalments(db, c)).linked;
+    const linked = (await adoptInstalments(db, c)).linked;
+    n += linked;
+    if (linked > 0) lines.push(`${inst.name}: ${linked} instalment${linked === 1 ? "" : "s"} linked`);
   }
-  return n;
+  for (const o of scan.orphans) {
+    if (!o.closes?.reopens) continue;
+    await adoptClosure(db, o, o.closes.instrumentId);
+    n += o.principalCredits.length + o.interestCredits.length;
+    lines.push(`${o.closes.name}: the ${o.closes.reopens} credit was a part withdrawn; closed with the rest (${o.principal.plus(o.interest).toFixed()}) on ${o.date}`);
+  }
+  return { linked: n, lines };
 }
 
 export interface HealReport {
-  /** Instalments linked to deposits already added (an Axis RD's "FUNDING TO ACC" first instalment). */
+  /** Instalments linked to deposits already added (an Axis RD's "FUNDING TO ACC" first instalment), and the rest of deposits closed short. */
   linked: number;
+  /** What linking did, one line per deposit. */
+  linkedLines: string[];
   /** Deposits split into their terms (renewed under the same number, booked as one payout deposit by an earlier version). */
   split: string[];
   /** Closed deposits whose rate was settled on what the bank paid. */
@@ -1136,7 +1230,7 @@ export async function priceBondsFromEvidence(db: Db): Promise<string[]> {
  * once per database as a maintenance task.
  */
 export async function healDeposits(db: Db, asOf: IsoDate = todayIso()): Promise<HealReport> {
-  const linked = await linkLateBookings(db);
+  const { linked, lines: linkedLines } = await linkLateBookingsDetailed(db);
   const split: string[] = [];
   for (const c of scanDepositsDetailed(await repo.allTransactions(db), await repo.listInstruments(db)).candidates) {
     if (!c.adopted || !c.renewals?.length) continue;
@@ -1148,7 +1242,7 @@ export async function healDeposits(db: Db, asOf: IsoDate = todayIso()): Promise<
   const bonds = await priceBondsFromEvidence(db);
   let rebuilt = 0;
   for (const i of await repo.listInstruments(db)) if (isFixedIncomeKind(i.kind)) rebuilt += (await rebuildAccrualPrices(db, i, asOf)) > 0 ? 1 : 0;
-  return { linked, split, settled, bonds, rebuilt };
+  return { linked, linkedLines, split, settled, bonds, rebuilt };
 }
 
 /** The second leg of a renewal: a BUY funded by the first leg's maturity, then its own closure rows. */

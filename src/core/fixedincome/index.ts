@@ -79,6 +79,7 @@ export {
   adoptClosure,
   adoptInstalments,
   linkLateBookings,
+  linkLateBookingsDetailed,
   settleClosedRate,
   splitRenewedDeposit,
   healDeposits,
