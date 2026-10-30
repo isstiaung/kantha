@@ -92,6 +92,11 @@ export interface ParseResult {
    * records it at zero, so the difference shows (a fund wound up, a share extinguished).
    */
   completeHoldings?: IsoDate;
+  /**
+   * Numbers the statement prints for the account it is imported into (`demat`: the demat account its holdings sit in). Written
+   * onto that account, so accounts whose statements name one demat share it.
+   */
+  accountIdentifiers?: Record<string, string>;
 }
 
 export interface ParseOptions {

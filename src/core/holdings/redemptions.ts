@@ -62,14 +62,26 @@ export interface RedemptionResult {
   accounts: string[];
 }
 
+const HOLDER_TYPES = new Set<string>(["broker", "bond_platform", "fd_platform"]);
+
 /** Remove redemption rows whose bank credit is gone (its import was deleted), then book the redemptions the evidence shows. */
 export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
   const out: RedemptionResult = { booked: 0, lines: [], accounts: [] };
   let txns = await repo.allTransactions(db);
   const ids = new Set(txns.map((t) => t.id));
+  // a redemption is booked where the bond is held: one whose account no longer held the units that day (the bond turned out to sit
+  // in a platform account sharing the demat) goes too, and is booked again in the holder below
+  const heldBefore = (t: Transaction): Dec =>
+    buildPositionBook(txns.filter((x) => x.id !== t.id && x.accountId === t.accountId), t.tradeDate).positions().find((p) => p.instrumentId === t.instrumentId)?.quantity ?? ZERO;
+  const moved = new Set<string>();
   for (const t of txns) {
     const redeems = (t.raw as Record<string, unknown> | null)?.redeems;
-    if (typeof redeems === "string" && !ids.has(redeems)) {
+    if (t.type === "MATURITY" && typeof redeems === "string" && t.quantity !== null && heldBefore(t).lt(t.quantity)) moved.add(redeems);
+  }
+  for (const t of txns) {
+    const redeems = (t.raw as Record<string, unknown> | null)?.redeems;
+    // the whole redemption goes (its units, the coupon paid with them, the money sent to the bank), so it can be booked again
+    if (typeof redeems === "string" && (!ids.has(redeems) || moved.has(redeems))) {
       const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, t.id), eq(transferLinks.inTxnId, t.id)));
       if (link) await unlinkTransfer(db, link.id);
       await repo.deleteTransaction(db, t.id);
@@ -111,7 +123,8 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
     const lines = income.filter((r) => r.instrumentId === inst.id && r.quantity && r.perUnit).sort((a, b) => a.date.localeCompare(b.date));
     const couponRate = couponFromSymbol(inst.symbol);
     const maturityYear = maturityYearFromSymbol(inst.symbol);
-    const holders = [...new Set(txns.filter((t) => t.instrumentId === inst.id && accountType.get(t.accountId) === "broker").map((t) => t.accountId))];
+    // any account that holds bonds: a broker's demat, or a platform's account sharing it
+    const holders = [...new Set(txns.filter((t) => t.instrumentId === inst.id && HOLDER_TYPES.has(accountType.get(t.accountId) ?? "")).map((t) => t.accountId))];
     for (const accountId of holders) {
       const own = () => txns.filter((t) => t.accountId === accountId);
       const face = faceOf(inst, own().filter((t) => t.instrumentId === inst.id && (t.type === "BUY" || t.type === "DEPOSIT") && t.quantity?.gt(0)));

@@ -33,6 +33,8 @@ export interface CommitImportParams {
   /** Sold lots a report describes (entry date, cost), stored for reconstructing acquisitions the ledger never saw. */
   lots?: readonly { instrumentId: string | null; symbol?: string; isin?: string; section: string; entryDate: IsoDate; exitDate: IsoDate; quantity: Dec; buyValue: Dec; sellValue: Dec }[];
   instrumentIdFor?: (ref: { symbol?: string; isin?: string; name?: string }) => string | null;
+  /** Numbers the statement prints for this account (its demat), merged into the account's identifiers. */
+  accountIdentifiers?: Record<string, string>;
 }
 
 export interface CommitImportResult {
@@ -71,6 +73,10 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     params: p.params,
   });
   try {
+    if (p.accountIdentifiers && Object.keys(p.accountIdentifiers).length > 0) {
+      const account = await repo.getAccount(db, p.accountId);
+      if (account && Object.entries(p.accountIdentifiers).some(([k, v]) => account.identifiers[k] !== v)) await repo.updateAccount(db, p.accountId, { identifiers: { ...account.identifiers, ...p.accountIdentifiers } });
+    }
     const rows = toNewTransactions(fresh, {
       accountId: p.accountId,
       importBatchId: batch.id,

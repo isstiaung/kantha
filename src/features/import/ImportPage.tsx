@@ -39,7 +39,7 @@ import { commitImport, sha256HexBytes, type CommitImportResult } from "@/core/im
 import { headerSignatures, matchBuiltinPreset, toColumnMapping, type BuiltinPreset } from "@/core/importers/presets";
 import { applyPrintedTerms, isFixedIncomeKind, linkLateBookingsDetailed, priceBondsFromEvidence, rebuildAccrualPrices } from "@/core/fixedincome";
 import { attributeReportedIncome } from "@/core/income";
-import { reconstructAfterLedgerChange, reconstructHoldings } from "@/core/holdings/reconstruct";
+import { reconstructAfterLedgerChange, reconstructHoldings, reconstructSharingBrokers } from "@/core/holdings/reconstruct";
 import { today } from "@/core/model/dates";
 import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
@@ -690,6 +690,7 @@ export function ImportPage() {
             reportedIncome,
             lots,
             instrumentIdFor,
+            ...(parsed?.accountIdentifiers ? { accountIdentifiers: parsed.accountIdentifiers } : {}),
           }),
         );
         opening = null;
@@ -711,10 +712,12 @@ export function ImportPage() {
       const settled = results.length > 0 && (account.type === "broker" || account.type === "bank") ? await settleRedemptionsPaidToBank(db) : null;
       // a broker's holdings are rebuilt from its reports after anything that changes the evidence or the ledger
       let reconstructed = results.length > 0 && account.type === "broker" ? await reconstructHoldings(db, account.id) : null;
+      // a platform account that shares a broker's demat changes what that broker's reconstruction counts
+      if (results.length > 0 && account.type !== "broker") await reconstructSharingBrokers(db, account.id);
       for (const other of settled?.accounts ?? []) if (other !== account.id) await reconstructAfterLedgerChange(db, other);
       // then a bond whose principal reached the bank is gone: after the rebuild, so units only it books can be retired,
       // and the broker's holdings rebuilt once more over what it retired
-      const redeemed = results.length > 0 && (account.type === "broker" || account.type === "bank") ? await bookBondRedemptions(db) : null;
+      const redeemed = results.length > 0 && (account.type === "broker" || account.type === "bank" || account.type === "bond_platform") ? await bookBondRedemptions(db) : null;
       if (redeemed && redeemed.booked > 0) {
         for (const a of redeemed.accounts) {
           const r = await reconstructAfterLedgerChange(db, a);
@@ -725,7 +728,7 @@ export function ImportPage() {
       // an account that holds things, not money, keeps no cash
       if (results.length > 0) await balanceCashlessAccounts(db, account.id);
       // bonds the reconstruction or a redemption changed are priced from their evidence
-      if (account.type === "broker" || account.type === "bank") await priceBondsFromEvidence(db);
+      if (account.type === "broker" || account.type === "bank" || account.type === "bond_platform") await priceBondsFromEvidence(db);
       // saved decisions this import lets through, in their order; this section already holds the ledger lock
       const replay = await afterImportCommitted(db);
       const r = {

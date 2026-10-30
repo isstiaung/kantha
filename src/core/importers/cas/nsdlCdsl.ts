@@ -59,6 +59,8 @@ export interface CasAccount {
   /** The depository participant (the broker): "ZERODHA BROKING LIMITED". */
   participant: string;
   dpId: string | null;
+  /** The client id after the DP id; with it, the demat account number. */
+  clientId?: string | null;
 }
 
 /** The accounts in the summary ("Your Demat Account and Mutual Fund Folios"), in the order the statement lists them. */
@@ -92,7 +94,7 @@ export function summaryAccounts(lines: readonly TextLine[]): CasAccount[] {
     }
     const dp = l.text.match(DP_RE);
     if (dp && pending) {
-      out.push({ ...pending, participant: nameParts.join(" ").replace(/\s+/g, " ").trim(), dpId: dp[1]! });
+      out.push({ ...pending, participant: nameParts.join(" ").replace(/\s+/g, " ").trim(), dpId: dp[1]!, clientId: dp[2] ?? null });
       pending = null;
       nameParts = [];
     }
@@ -328,6 +330,9 @@ export function parseDepositoryCas(lines: readonly TextLine[], opts: ParseOption
     result.checkpoints.push(cp);
   }
   // every holding of the account that day: what the ledger holds beyond them was not held
+  // the demat these holdings sit in: an account that shares it (a platform delivering bonds here) is linked by it
+  const demats = [...new Set(kept.map((h) => (h.account?.kind === "demat" && h.account.dpId && h.account.clientId ? `${h.account.dpId}${h.account.clientId}` : null)))];
+  if (target && demats.length === 1 && demats[0] && /^[A-Z0-9]{12,}$/i.test(demats[0])) result.accountIdentifiers = { demat: demats[0].toUpperCase() };
   const dates = [...new Set(kept.map((h) => h.date))];
   if (target && kept.length > 0 && dates.length === 1) result.completeHoldings = dates[0]!;
   if (result.checkpoints.length === 0 && holdings.length === 0) result.warnings.push("No holdings found in this statement's holdings tables");

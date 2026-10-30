@@ -38,6 +38,7 @@
 // Reconcile shows them as assumptions. A row the user edited keeps the edit across re-runs (same
 // evidence, same hash); one they deleted comes back, which the Reconcile line says.
 
+import { brokersSharingDemat, sharingDemat } from "./demat";
 import type { Db } from "@/core/db/drizzle";
 import type { Instrument, ReportedIncomeRow, Transaction } from "@/core/db/schema";
 import { acquiredOn, buildPositionBook } from "@/core/engine/positions";
@@ -193,7 +194,21 @@ export async function accountsAffectedBySplits(db: Db, alsoInstruments: readonly
  * reconstruction stands on that ledger, so it is rebuilt when it exists or a stored split can touch the account. A change to
  * a reconstructed row itself is not followed (rebuilding would bring a deleted one straight back; an edit is kept anyway).
  */
+const UNITS_IN = new Set<string>(["BUY", "DEPOSIT", "BONUS", "REWARD", "GRANT", "VEST", "EXERCISE", "OPENING_BALANCE"]);
+const UNITS_OUT = new Set<string>(["SELL", "WITHDRAWAL", "MATURITY", "EXPIRE"]);
+
+/** After the ledger of an account that shares a demat changed: the brokers' reconstructions that count it are rebuilt. */
+export async function reconstructSharingBrokers(db: Db, accountId: string, asOf: IsoDate = today()): Promise<ReconstructionResult[]> {
+  const accounts = await repo.listAccounts(db);
+  const account = accounts.find((a) => a.id === accountId);
+  if (!account) return [];
+  const out: ReconstructionResult[] = [];
+  for (const broker of brokersSharingDemat(accounts, account)) out.push(await reconstructHoldings(db, broker.id, asOf));
+  return out;
+}
+
 export async function reconstructAfterLedgerChange(db: Db, accountId: string, asOf: IsoDate = today()): Promise<ReconstructionResult | null> {
+  await reconstructSharingBrokers(db, accountId, asOf);
   const hasBatch = (await repo.listImportBatches(db)).some((b) => b.source === RECONSTRUCTION_SOURCE && b.accountId === accountId);
   if (!hasBatch && !(await accountsAffectedBySplits(db)).includes(accountId)) return null;
   return reconstructHoldings(db, accountId, asOf);
@@ -259,7 +274,16 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     for (const x of await p) if (x.date <= date && (!best || x.date > best.date)) best = x;
     return best?.price ?? null;
   };
-  const ledger = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  // what accounts sharing this demat hold (a platform's bonds delivered here) counts as held here, in kind, for every rule
+  const shared: Transaction[] = [];
+  for (const other of sharingDemat(await repo.listAccounts(db), account)) {
+    for (const t of (await repo.listTransactions(db, { accountId: other.id }, { limit: 1_000_000, offset: 0 })).rows) {
+      if (!t.instrumentId || !t.quantity || t.quantity.isZero()) continue;
+      const type = UNITS_IN.has(t.type) ? "DEPOSIT" : UNITS_OUT.has(t.type) ? "WITHDRAWAL" : null;
+      if (type) shared.push({ ...t, id: `shared-${t.id}`, accountId, type, quantity: t.quantity.abs(), raw: { sharedDemat: other.id } });
+    }
+  }
+  const ledger = [...(await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows, ...shared];
   // the broker's own year-end cash balances (the Tax P&L's ledger checkpoints) say in which year money left for an unlisted purchase
   const balanceCheckpoints = (await repo.allCheckpoints(db)).filter((c) => c.accountId === accountId && c.kind === "balance" && c.value !== null).sort((a, b) => a.date.localeCompare(b.date));
   // the bank legs the account's mirrors stand for: the fund rails' money is not in the trading ledger

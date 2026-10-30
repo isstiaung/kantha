@@ -1,6 +1,7 @@
 // Reconciliation (statement checkpoints vs the engine) and data-health checks.
 // Pure TS over the drizzle `Db`; no Tauri/DOM.
 
+import { sharingDemat } from "@/core/holdings/demat";
 import type { Db } from "@/core/db/drizzle";
 import { sourceIdsFor } from "@/core/market";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
@@ -168,7 +169,7 @@ function reconcileBalance(e: Engine, account: Account, cp: Checkpoint): Reconcil
   };
 }
 
-function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instruments: Map<string, Instrument>): ReconciliationLine {
+function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instruments: Map<string, Instrument>, holders: ReadonlySet<string> = new Set([account.id])): ReconciliationLine {
   const instrument = cp.instrumentId ? instruments.get(cp.instrumentId) : undefined;
   const base = {
     checkpointId: cp.id,
@@ -185,11 +186,13 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
   const book = bookAt(e, cp.date);
   const pos = book.get(instrumentKey(account.id, cp.instrumentId));
   if (cp.quantity !== null) {
-    let engine = pos?.quantity ?? ZERO;
+    // what the accounts sharing this demat hold is in it too
+    let engine = [...holders].reduce((q, id) => q.plus(book.get(instrumentKey(id, cp.instrumentId!))?.quantity ?? ZERO), ZERO);
     let note: string | undefined;
+    if (holders.size > 1 && !engine.eq(pos?.quantity ?? ZERO)) note = "counts what the accounts sharing this demat hold";
     // a depository statement "as on" a date has not seen that date's trades, which settle the next day (T+1)
     if (cp.source === "nsdl_cdsl_cas") {
-      const sameDay = e.txns.filter((t) => t.accountId === account.id && t.instrumentId === cp.instrumentId && t.tradeDate === cp.date && (t.type === "BUY" || t.type === "SELL"));
+      const sameDay = e.txns.filter((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.tradeDate === cp.date && (t.type === "BUY" || t.type === "SELL"));
       if (sameDay.length > 0) {
         engine = sameDay.reduce((q, t) => (t.type === "BUY" ? q.minus(t.quantity ?? ZERO) : q.plus(t.quantity ?? ZERO)), engine);
         note = "the day's own trades settle the next day, so the statement has not seen them; they are left out here";
@@ -199,7 +202,7 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     // depository still counts those units (each now worth less face); count them back for the comparison
     if (instrument && (instrument.kind === "bond" || instrument.kind === "sdi")) {
       const partial = e.txns
-        .filter((t) => t.accountId === account.id && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && (t.raw as Record<string, unknown> | null)?.redemption === "partial")
+        .filter((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && (t.raw as Record<string, unknown> | null)?.redemption === "partial")
         .reduce((s, t) => s.plus(t.quantity ?? ZERO), ZERO);
       // only while units remain: after the final redemption nothing is held, whatever was repaid in parts before
       if (partial.gt(0) && engine.gt(0)) {
@@ -210,7 +213,7 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     // a bond redeemed shortly before the statement date, against the issuer's payment: depositories extinguish redeemed
     // units some days after the money is paid, so the statement can still list them. The ledger is right
     if (instrument && (instrument.kind === "bond" || instrument.kind === "sdi") && engine.isZero() && cp.quantity.gt(0)) {
-      const redeemed = e.txns.find((t) => t.accountId === account.id && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && t.tradeDate >= addDaysIso(cp.date, -REDEMPTION_LAG_DAYS) && (t.raw as Record<string, unknown> | null)?.redemption === "full" && (cp.quantity !== null && (t.quantity?.eq(cp.quantity) ?? false)));
+      const redeemed = e.txns.find((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && t.tradeDate >= addDaysIso(cp.date, -REDEMPTION_LAG_DAYS) && (t.raw as Record<string, unknown> | null)?.redemption === "full" && (cp.quantity !== null && (t.quantity?.eq(cp.quantity) ?? false)));
       if (redeemed) {
         return { ...base, measure: "quantity", statement: cp.quantity, engine, diff: ZERO, tolerance: HOLDING_QTY_TOLERANCE, status: "ok", note: `redeemed on ${redeemed.tradeDate} for ${redeemed.amount.toFixed(2)}; the depository had not yet removed the units by the statement date, and its next statement should not list them` };
       }
@@ -326,7 +329,7 @@ export async function reconcileAccounts(db: Db, asOf?: IsoDate): Promise<Account
         if (!prev || c.createdAt > prev.createdAt) perInstrument.set(key, c);
       }
       for (const c of [...perInstrument.values()].sort((a, b) => (a.instrumentId ?? "").localeCompare(b.instrumentId ?? ""))) {
-        lines.push(reconcileHolding(e, account, c, instruments));
+        lines.push(reconcileHolding(e, account, c, instruments, new Set([account.id, ...sharingDemat(input.accounts, account).map((a) => a.id)])));
       }
     }
     const checkpointDate = lines.reduce<IsoDate | null>((m, l) => (m === null || l.date > m ? l.date : m), null);

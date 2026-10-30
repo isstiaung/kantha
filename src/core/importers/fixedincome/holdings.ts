@@ -22,7 +22,7 @@ const RE = {
   type: /^type$|product type|instrument type|category|asset type|^kind$/i,
   principal: /principal|invested|investment amount|amount invested|deposit amount|purchase amount|^amount$|^cost$|investment$/i,
   rate: /\brate\b|yield|coupon|ytm|xirr|interest(?!.*(date|payment|frequency|type))/i,
-  startDate: /(start|booking|invest|invested|purchase|value|issue|open|deposit|allot).*date|^(start|booking|invested|issued|purchased) on$|^start$|^booked$/i,
+  startDate: /(start|booking|invest|invested|purchase|value|issue|open|deposit|allot).*date|^date of (investment|purchase|booking|allotment|deposit|issue)|^(start|booking|invested|issued|purchased) on$|^start$|^booked$/i,
   maturityDate: /matur|end date|redemption|due date|close/i,
   payout: /payout|interest payment|interest frequency|frequency|compounding|interest type|interest option/i,
   units: /units|\bqty\b|quantity|no\.? of/i,
@@ -125,17 +125,23 @@ export const fixedIncomeHoldings: BespokeParser = {
     if (c.rate < 0) warnings.push("No rate/yield column: accrual will be flat until terms are edited");
     if (c.payout < 0) warnings.push("No payout/frequency column: FDs assumed cumulative with quarterly compounding, bonds yearly coupons");
 
+    const headerKey = grid.headers.map((h) => h.trim().toLowerCase()).join("|");
     grid.rows.forEach((cells, i) => {
       if (isBlankRow(cells)) return;
+      // a report with one table per year repeats its header, and closes each with a total and a title for the next (Wint Wealth)
+      if (cells.map((x) => x.trim().toLowerCase()).join("|") === headerKey) return;
+      if (cells.some((x) => /^total:?$/i.test(x.trim()))) return;
+      if (cells.filter((x) => x.trim()).length <= 1) return;
       const issuer = cell(cells, c.issuer);
       const product = cell(cells, c.product);
       const label = product || issuer || `row ${i + 1}`;
       const principal = magnitude(cell(cells, c.principal));
       const start = c.startDate >= 0 ? parseDate(cell(cells, c.startDate), "auto") : null;
       const maturity = parseDate(cell(cells, c.maturityDate), "auto");
-      const rate = c.rate >= 0 ? magnitude(cell(cells, c.rate)) : null;
+      const rate = c.rate >= 0 ? magnitude(cell(cells, c.rate).replace(/%$/, "")) : null;
       if (!principal || principal.isZero()) {
-        if (cells.some((x) => x.trim())) warnings.push(`${label}: no invested amount; skipped`);
+        // a footnote under the table ("Date of report generation:") is not a holding
+        if (cells.some((x) => x.trim()) && !/:\s*$/.test(cells.find((x) => x.trim())!.trim())) warnings.push(`${label}: no invested amount; skipped`);
         return;
       }
       if (!start) return void warnings.push(`${label}: no start date; skipped`);
@@ -143,7 +149,8 @@ export const fixedIncomeHoldings: BespokeParser = {
       if (maturity <= start) return void warnings.push(`${label}: maturity ${maturity} is not after start ${start}; skipped`);
       if (!rate) warnings.push(`${label}: no rate; set to 0 until edited`);
 
-      const kind = kindOf(cell(cells, c.type), product);
+      // a security with an ISIN is a bond or debenture: a deposit has none
+      const kind = cell(cells, c.isin).trim() ? "bond" : kindOf(cell(cells, c.type), product);
       const payoutText = cell(cells, c.payout);
       const payout = payoutOf(payoutText) ?? (kind === "fd" ? "cumulative" : "yearly");
       const units = c.units >= 0 ? magnitude(cell(cells, c.units)) : null;
