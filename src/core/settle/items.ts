@@ -589,13 +589,32 @@ export type SourceState = "done" | "account_only" | "cash_only" | "none";
 /** Sources whose account holds investments: a cash row alone (an opening balance typed in) does not bring them in. */
 const HOLDING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond_platform", "fd_platform", "mf_folio_set", "nps", "esop_plan", "physical"]);
 
+type BatchLike = { source: string; filename: string; accountId?: string | null };
+
+/**
+ * An import names a source when its parser id or file name does, unless it went into an account of another source that the
+ * name fits as well: an HDFC card statement in the card's account names HDFC, and is the card's, not HDFC Bank's. To settle
+ * and the Sources page both read a source's imports by this.
+ */
+export function batchNamesSource(b: BatchLike, s: PlanSource, sourceOf: (accountId: string) => PlanSource | null): boolean {
+  if (DERIVED_BATCH_SOURCES.has(b.source)) return false;
+  if (!s.institutionMatch.test(b.source) && !s.institutionMatch.test(b.filename)) return false;
+  const own = b.accountId ? sourceOf(b.accountId) : null;
+  return own === null || own.id === s.id || !(own.institutionMatch.test(b.source) || own.institutionMatch.test(b.filename));
+}
+
 /**
  * Where a source stands. Done: an account of it holds a row the user brought in, or an import of it (its parser id or file
  * name names it) exists. Account only: an account exists, but holds only rows the app wrote (the other side of bank transfers
  * created on the Transfers page), so what the money bought is still not in the ledger. None: no account.
  */
-export function sourceState(ctx: Pick<Context, "accounts" | "txns">, batches: readonly { source: string; filename: string }[], holdingCheckpoints: ReadonlySet<string>, s: PlanSource): SourceState {
-  if (batches.some((b) => !DERIVED_BATCH_SOURCES.has(b.source) && (s.institutionMatch.test(b.source) || s.institutionMatch.test(b.filename)))) return "done";
+export function sourceState(ctx: Pick<Context, "accounts" | "txns">, batches: readonly BatchLike[], holdingCheckpoints: ReadonlySet<string>, s: PlanSource): SourceState {
+  const accountById = new Map(ctx.accounts.map((a) => [a.id, a]));
+  const sourceOf = (accountId: string): PlanSource | null => {
+    const a = accountById.get(accountId);
+    return a ? sourceForAccount(a) : null;
+  };
+  if (batches.some((b) => batchNamesSource(b, s, sourceOf))) return "done";
   const accounts = ctx.accounts.filter((a) => sourceForAccount(a)?.id === s.id);
   const holds = HOLDING_ACCOUNT_TYPES.has(s.accountType);
   let cash = false;

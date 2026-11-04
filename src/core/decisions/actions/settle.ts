@@ -1,6 +1,11 @@
 // To settle and Reconcile. An item is named by its id with the ids in it rewritten as the results snapshot does;
 // a replay finds today's item with that key. Applying a suggestion re-derives it from the data as it stands (the action);
 // an acceptance keeps its reason and the day the list was read for.
+//
+// The list is read for the day the decision was made when the user was looking at that day's list (the normal case), so a
+// replay reads it for the decision's own day as well. A list shown for an earlier As-of is read for that day again, and when
+// that past list no longer produces the item (a rule fixed since, a statement now in), the item is looked for in the
+// decision's own day's list.
 
 import type { Db } from "@/core/db/drizzle";
 import { reconstructHoldings } from "@/core/holdings/reconstruct";
@@ -13,11 +18,18 @@ import { accountsNamedIn, defineAction } from "../registry";
 
 const itemRefOf = async (db: Db, item: Pick<OpenItem, "id" | "title">): Promise<SettleItemRef> => ({ key: (await settleKeys(db))(item.id), title: item.title });
 
-/** The item the list shows for `asOf` under that key. */
-async function itemOf(db: Db, ref: SettleItemRef, asOf: IsoDate): Promise<OpenItem> {
+/** The day whose list the decision reads: its own day when it was made looking at that day's list, else the As-of it was shown for. */
+export function listDay(asOf: IsoDate, today: IsoDate): IsoDate {
+  return asOf >= today ? today : asOf;
+}
+
+/** The item the list shows for `asOf` under that key; when an earlier As-of's list no longer has it, the one `today`'s list has. */
+async function itemOf(db: Db, ref: SettleItemRef, asOf: IsoDate, today: IsoDate): Promise<OpenItem> {
   const key = await settleKeys(db);
-  const item = (await openItems(db, asOf)).find((i) => key(i.id) === ref.key);
-  if (!item) throw new TargetNotFound(`No open item "${ref.title}" on ${asOf}`);
+  const matches = (i: OpenItem) => key(i.id) === ref.key || key.legacy(i.id) === ref.key;
+  const day = listDay(asOf, today);
+  const item = (await openItems(db, day)).find(matches) ?? (day !== today ? (await openItems(db, today)).find(matches) : undefined);
+  if (!item) throw new TargetNotFound(`No open item "${ref.title}" on ${day}`);
   return item;
 }
 
@@ -25,8 +37,8 @@ export const settleApply = defineAction({
   kind: "settle.apply",
   ledger: true,
   prepare: async (db, input: { item: OpenItem; asOf: IsoDate }): Promise<{ item: SettleItemRef; asOf: IsoDate }> => ({ item: await itemRefOf(db, input.item), asOf: input.asOf }),
-  async apply(db, p: { item: SettleItemRef; asOf: IsoDate }) {
-    const item = await itemOf(db, p.item, p.asOf);
+  async apply(db, p: { item: SettleItemRef; asOf: IsoDate }, ctx) {
+    const item = await itemOf(db, p.item, p.asOf, ctx.today);
     if (!item.suggestion) throw new TargetNotFound(`"${p.item.title}" has no suggestion to apply any more`);
     return applySuggestion(db, item.suggestion);
   },
@@ -38,7 +50,7 @@ type Accept = { item: SettleItemRef; reason: string; asOf: IsoDate };
 export const settleAccept = defineAction({
   kind: "settle.accept",
   prepare: async (db, input: { item: OpenItem; reason: string; asOf: IsoDate }): Promise<Accept> => ({ item: await itemRefOf(db, input.item), reason: input.reason, asOf: input.asOf }),
-  apply: async (db, p: Accept) => acceptItem(db, await itemOf(db, p.item, p.asOf), p.reason, p.asOf),
+  apply: async (db, p: Accept, ctx) => acceptItem(db, await itemOf(db, p.item, p.asOf, ctx.today), p.reason, listDay(p.asOf, ctx.today)),
   describe: (p) => `To settle: accept "${p.item.title}" (${p.reason})`,
 });
 
@@ -50,7 +62,7 @@ export const settleReopen = defineAction({
   },
   async apply(db, p: { item: SettleItemRef }) {
     const key = await settleKeys(db);
-    const id = Object.keys(await loadAccepted(db)).find((k) => key(k) === p.item.key);
+    const id = Object.keys(await loadAccepted(db)).find((k) => key(k) === p.item.key || key.legacy(k) === p.item.key);
     if (!id) throw new TargetNotFound(`"${p.item.title}" is not accepted`);
     await reopenItem(db, id);
   },

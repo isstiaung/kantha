@@ -24,6 +24,7 @@ const RE = {
   rate: /\brate\b|yield|coupon|ytm|xirr|interest(?!.*(date|payment|frequency|type))/i,
   startDate: /(start|booking|invest|invested|purchase|value|issue|open|deposit|allot).*date|^date of (investment|purchase|booking|allotment|deposit|issue)|^(start|booking|invested|issued|purchased) on$|^start$|^booked$/i,
   maturityDate: /matur|end date|redemption|due date|close/i,
+  principalFrequency: /principal.*(repay|frequency|schedule)|(repay|frequency).*principal|amortis/i,
   payout: /payout|interest payment|interest frequency|frequency|compounding|interest type|interest option/i,
   units: /units|\bqty\b|quantity|no\.? of/i,
   faceValue: /face|\bpar\b/i,
@@ -40,6 +41,7 @@ interface Cols {
   startDate: number;
   maturityDate: number;
   payout: number;
+  principalFrequency: number;
   units: number;
   faceValue: number;
   isin: number;
@@ -51,7 +53,8 @@ function columns(grid: Grid): Cols {
   const maturity = findHeaderRe(h, RE.maturityDate);
   const start = h.findIndex((x, i) => i !== maturity && RE.startDate.test(x) && !RE.maturityDate.test(x));
   const rate = h.findIndex((x) => RE.rate.test(x) && !/tds|tax/i.test(x) && !RE.maturityDate.test(x));
-  const principal = h.findIndex((x, i) => RE.principal.test(x) && !isDateCol(i) && !/value|current|matur/i.test(x));
+  const principal = h.findIndex((x, i) => RE.principal.test(x) && !isDateCol(i) && !/value|current|matur|frequency|repay/i.test(x));
+  const principalFrequency = findHeaderRe(h, RE.principalFrequency);
   return {
     issuer: findHeaderRe(h, RE.issuer),
     product: h.findIndex((x) => RE.product.test(x) && !RE.issuer.test(x) && !RE.type.test(x)),
@@ -60,7 +63,8 @@ function columns(grid: Grid): Cols {
     rate,
     startDate: start,
     maturityDate: maturity,
-    payout: findHeaderRe(h, RE.payout),
+    payout: h.findIndex((x, i) => i !== principalFrequency && RE.payout.test(x)),
+    principalFrequency,
     units: findHeaderRe(h, RE.units),
     faceValue: findHeaderRe(h, RE.faceValue),
     isin: findHeaderRe(h, RE.isin),
@@ -171,9 +175,20 @@ export const fixedIncomeHoldings: BespokeParser = {
         ...(issuer ? { issuer } : {}),
       };
       if (kind === "bond") {
-        terms.faceValue = faceValue && faceValue.gt(0) ? faceValue : principal.div(quantity);
+        // the face value column is per unit on most sheets, the whole holding's on others (Wint: 4 units, "Face Value" 40000):
+        // the one of the two that the invested amount is close to
+        const perUnitFace = (f: Dec): Dec => {
+          if (quantity.lte(1)) return f;
+          const asPerUnit = f.times(quantity).minus(principal).abs();
+          const asTotal = f.minus(principal).abs();
+          return asTotal.lt(asPerUnit) ? f.div(quantity) : f;
+        };
+        terms.faceValue = faceValue && faceValue.gt(0) ? perUnitFace(faceValue) : principal.div(quantity);
         terms.couponRate = rate ?? ZERO;
         terms.couponFrequency = couponFrequencyOf(payoutOf(payoutText));
+        // how the principal comes back: in instalments ("Quarterly", "Half Yearly", "Annually") or all at maturity
+        const repays = c.principalFrequency >= 0 ? cell(cells, c.principalFrequency).trim() : "";
+        if (repays) terms.principalFrequency = /matur|bullet|end/i.test(repays) ? "at_maturity" : couponFrequencyOf(payoutOf(repays));
         if (!faceValue) warnings.push(`${label}: no face value; using invested amount ÷ units`);
       }
       const serialised = serialiseTerms(terms);

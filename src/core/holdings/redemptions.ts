@@ -13,12 +13,20 @@
 // the credit (matched to the reported line it pays, when one is unmatched), and a WITHDRAWAL of the whole credit linked to
 // the bank's row as a transfer, so the broker's cash is unchanged, the bond is gone and the bank's credit is internal. Rows
 // carry `raw.redeems` (the bank row) and go if that row does.
+//
+// A bond held on a bond platform has no broker reporting its coupons and no coupon credits attributed to it. Its payer is
+// then named by the bond itself (the issuer's distinctive words: "NORTHLINE" in "NORTHLINESERVICES") or by the platform holding
+// it ("ACORN" for Acorn Wealth), and a part-redemption is proven by its terms: a bond that repays principal in instalments (principalFrequency)
+// pays, with each instalment, the coupon its rate and frequency expect on the units held (gross, or net of 10% TDS). The
+// instalments are equal, so the k-th from last returns 1/k of what is still held; a bond repaid at maturity is never
+// part-redeemed this way.
 
 import { eq, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Instrument, type ReportedIncomeRow, type Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
-import { termsOf } from "@/core/fixedincome/terms";
+import { termsOf, type FixedIncomeTerms } from "@/core/fixedincome/terms";
+import { monthsPerPeriod, periodEnds, periodsPerYear, yearFraction } from "@/core/fixedincome/accrual";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays } from "@/core/model/dates";
 import * as repo from "@/core/repo";
@@ -33,6 +41,38 @@ const RAIL_WORDS = new Set(["NEFT", "IMPS", "RTGS", "CR", "DR", "CREDIT", "LIMIT
 /** The words of a narration that can name a payer: letters only, four or more of them, no rail or company-form words. */
 export function partyWords(narration: string | null): Set<string> {
   return new Set((narration ?? "").toUpperCase().split(/[^A-Z]+/).filter((w) => w.length >= 4 && !RAIL_WORDS.has(w)));
+}
+
+/** Words of a bond's or a platform's name too common to name a payer on their own. */
+const GENERIC_NAME_WORDS = new Set(["CAPITAL", "FINANCE", "FINANCIAL", "FINANCIALS", "FINSERV", "FINVEST", "MICROFINANCE", "MICRO", "CREDIT", "WEALTH", "BOND", "BONDS", "SECURED", "UNSECURED", "SERIES", "TRANCHE", "NCDS", "INVESTMENTS", "INVESTMENT", "HOLDINGS", "VENTURES", "TECHNOLOGIES", "SOLUTIONS", "CORPORATION", "COMPANY", "ENTERPRISES", "LEASING", "FUND", "FUNDS", "TRUST", "BANK", "MONEY", "HOUSING", "HOME", "LOANS", "LENDING", "RETAIL", "GROUP", "INDUSTRIES", "MARKET", "MARKETS"]);
+
+/** The distinctive words of a name that can name a payer on a bank credit (issuer "Northline Services Private Limited" → NORTHLINE). */
+export function nameWords(name: string | null | undefined): string[] {
+  return [...partyWords(name ?? null)].filter((w) => !GENERIC_NAME_WORDS.has(w));
+}
+
+/** A narration names a payer word, even run together with the next ("NORTHLINESERVICES"). */
+export function narrationNames(narration: string | null, word: string): boolean {
+  return (narration ?? "").toUpperCase().replace(/[^A-Z]+/g, " ").split(" ").some((w) => w.includes(word));
+}
+
+/** The coupon a bond's terms expect on `held` units for the period ending around `date`: one period's on a periodic bond, accrued since start otherwise. */
+export function expectedCoupon(t: FixedIncomeTerms, held: Dec, date: string): Dec {
+  const face = t.faceValue ?? t.principal;
+  const rate = (t.couponRate ?? t.rate).div(100);
+  const f = t.couponFrequency ?? "yearly";
+  const perUnit = f === "at_maturity" ? face.times(rate).times(yearFraction(t.startDate, date < t.maturityDate ? date : t.maturityDate)) : face.times(rate).div(periodsPerYear(f));
+  return perUnit.times(held);
+}
+
+/** On an amortising bond, how many equal instalments are still due on `date` (the one paid that day included); null if it repays at maturity. */
+export function instalmentsLeft(t: FixedIncomeTerms, date: string): number | null {
+  const f = t.principalFrequency;
+  if (!f || f === "at_maturity") return null;
+  const due = periodEnds(t.startDate, t.maturityDate, monthsPerPeriod(f));
+  if (due.at(-1) !== t.maturityDate) due.push(t.maturityDate);
+  // a credit arrives a few days after its due date
+  return due.filter((d) => d >= addDays(date, -20)).length;
 }
 
 /** A bond's maturity year from its symbol: "1200SFL26" → 2026, "725GS2026" → 2026. */
@@ -55,6 +95,8 @@ function faceOf(inst: Instrument, acquisitions: readonly Transaction[]): Dec | n
   }
   return null;
 }
+
+const Dec_min = (a: Dec, b: Dec): Dec => (a.lt(b) ? a : b);
 
 export interface RedemptionResult {
   booked: number;
@@ -106,9 +148,13 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
   }
 
   const paidLines = new Set<string>();
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
   for (const inst of bonds) {
     const coupons = attributed.filter((t) => t.instrumentId === inst.id);
-    if (coupons.length === 0) continue;
+    const terms = termsOf(inst);
+    // no coupon credit names the payer: a bond with terms is named by its issuer, or the platform holding it (below)
+    const byName = coupons.length === 0 && terms && (terms.couponRate ?? terms.rate).gt(0) ? [...new Set([...nameWords(terms.issuer), ...nameWords(inst.name)])] : null;
+    if (coupons.length === 0 && !byName) continue;
     let payer: Set<string> | null = null;
     for (const c of coupons) {
       const w = partyWords(c.narration);
@@ -119,18 +165,24 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
     const own: string[] = [...(payer ?? new Set<string>())];
     const distinct = own.filter((w) => !shared.has(w));
     const words = distinct.length > 0 ? distinct : own;
-    if (words.length === 0) continue;
+    if (!byName && words.length === 0) continue;
     const lines = income.filter((r) => r.instrumentId === inst.id && r.quantity && r.perUnit).sort((a, b) => a.date.localeCompare(b.date));
-    const couponRate = couponFromSymbol(inst.symbol);
-    const maturityYear = maturityYearFromSymbol(inst.symbol);
+    const couponRate = couponFromSymbol(inst.symbol) ?? terms?.couponRate ?? null;
+    const maturityYear = maturityYearFromSymbol(inst.symbol) ?? (terms ? Number(terms.maturityDate.slice(0, 4)) : null);
+    // without reported coupons, the terms tell what coupon rides with the principal
+    const byTerms = lines.length === 0 && terms && (terms.couponRate ?? terms.rate).gt(0) ? terms : null;
     // any account that holds bonds: a broker's demat, or a platform's account sharing it
     const holders = [...new Set(txns.filter((t) => t.instrumentId === inst.id && HOLDER_TYPES.has(accountType.get(t.accountId) ?? "")).map((t) => t.accountId))];
     for (const accountId of holders) {
       const own = () => txns.filter((t) => t.accountId === accountId);
       const face = faceOf(inst, own().filter((t) => t.instrumentId === inst.id && (t.type === "BUY" || t.type === "DEPOSIT") && t.quantity?.gt(0)));
       if (!face) continue;
+      const holder = accountById.get(accountId);
+      const platformWords = holder && holder.type !== "broker" ? nameWords(holder.institution) : [];
+      const paidBy = (narration: string | null): boolean =>
+        byName ? [...byName, ...platformWords].some((w) => narrationNames(narration, w)) : words.every((w) => partyWords(narration).has(w));
       const candidates = txns
-        .filter((t) => accountType.get(t.accountId) === "bank" && t.type === "DEPOSIT" && t.instrumentId === null && t.flowClass === null && !linked.has(t.id) && !alreadyRedeemed.has(t.id) && words.every((w) => partyWords(t.narration).has(w)))
+        .filter((t) => accountType.get(t.accountId) === "bank" && t.type === "DEPOSIT" && t.instrumentId === null && t.flowClass === null && !linked.has(t.id) && !alreadyRedeemed.has(t.id) && paidBy(t.narration))
         .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
       for (const credit of candidates) {
         const held = buildPositionBook(own(), credit.tradeDate).positions().find((p) => p.instrumentId === inst.id)?.quantity ?? ZERO;
@@ -139,12 +191,27 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
         // the largest coupon this bond paid on what is held, with room for a longer period: what may ride with the principal
         const biggestCoupon = lines.reduce((m, r) => (r.perUnit!.gt(m) ? r.perUnit! : m), ZERO).times(held).times("1.25").plus(1);
         const halfYear = couponRate ? whole.times(couponRate).div(100).div(2) : ZERO;
-        const maxCoupon = halfYear.gt(biggestCoupon) ? halfYear : biggestCoupon;
-        // every fraction the amount fits, the closest fit first (the coupon riding with it is the smallest), and the first the
-        // evidence bears out
-        const fits = FRACTIONS.map((f) => ({ f, rest: credit.amount.minus(whole.times(f)) })).filter((x) => x.rest.gte(0) && x.rest.lte(maxCoupon)).sort((a, b) => a.rest.comparedTo(b.rest));
-        const proven = (f: Dec): boolean => {
-          if (f.eq(1)) return maturityYear === null || Number(credit.tradeDate.slice(0, 4)) >= maturityYear; // not before the year it matures
+        const expected = byTerms ? expectedCoupon(byTerms, held, credit.tradeDate) : ZERO;
+        const maxCoupon = [halfYear, biggestCoupon, expected.times("1.25").plus(1)].reduce((m, x) => (x.gt(m) ? x : m));
+        const left = byTerms ? instalmentsLeft(byTerms, credit.tradeDate) : null;
+        const fractions = left && left > 1 && !FRACTIONS.some((f) => f.eq(D(1).div(left))) ? [...FRACTIONS, D(1).div(left)] : FRACTIONS;
+        // how far a coupon is from the one the terms expect, gross or net of 10% TDS (relative)
+        const offExpected = (rest: Dec): Dec => (expected.gt(0) ? Dec_min(rest.minus(expected).abs(), rest.minus(expected.times("0.9")).abs()).div(expected) : rest);
+        // every fraction the amount fits, the closest fit first (the coupon riding with it is the smallest, or the nearest to
+        // what the terms expect), and the first the evidence bears out
+        const fits = fractions
+          .map((f) => ({ f, rest: credit.amount.minus(whole.times(f)) }))
+          .filter((x) => x.rest.gte(0) && x.rest.lte(maxCoupon))
+          .sort((a, b) => (byTerms ? offExpected(a.rest).comparedTo(offExpected(b.rest)) : a.rest.comparedTo(b.rest)));
+        const proven = (f: Dec, rest: Dec): boolean => {
+          if (f.eq(1)) {
+            if (maturityYear !== null && Number(credit.tradeDate.slice(0, 4)) < maturityYear) return false; // not before the year it matures
+            return left === null || left <= 1; // an amortising bond is repaid whole only by its last instalment
+          }
+          if (byTerms) {
+            // an instalment of a bond that repays in instalments, carrying the coupon its terms expect on what was held
+            return left !== null && offExpected(rest).lte("0.15");
+          }
           // a part-redemption shows in the next coupon: per unit, it falls by the fraction returned
           const before = lines.filter((r) => r.date <= credit.tradeDate).at(-1);
           const after = lines.find((r) => r.date > credit.tradeDate);
@@ -152,9 +219,10 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
           const expected = before.perUnit!.times(D(1).minus(f));
           return after.perUnit!.minus(expected).abs().lte(expected.times("0.15"));
         };
-        const fraction = fits.find((x) => proven(x.f))?.f ?? null;
+        const fraction = fits.find((x) => proven(x.f, x.rest))?.f ?? null;
         if (!fraction) continue;
-        const units = held.times(fraction);
+        // a third of three units is one unit, not 0.99999…
+        const units = held.times(fraction).toDecimalPlaces(8);
         const principal = whole.times(fraction).toDecimalPlaces(2);
         const coupon = credit.amount.minus(principal);
         const name = inst.symbol ?? inst.name;

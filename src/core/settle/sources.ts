@@ -11,7 +11,7 @@ import { BUILTIN_PRESETS, type PresetConfidence } from "@/core/importers/presets
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { writtenByApp } from "@/core/transfers/coverage";
 import { PLAN_SOURCES, guideById, sourceForAccount } from "./catalogue";
-import { openItems, sourceState, type SourceState } from "./items";
+import { batchNamesSource, openItems, sourceState, type SourceState } from "./items";
 import { loadAccepted, movedSinceAccepted } from "./state";
 import type { PlanGroup, PlanSource } from "./types";
 
@@ -214,10 +214,8 @@ function periodOf(params: Record<string, unknown>): { from: IsoDate; to: IsoDate
 function batchIsFor(b: ImportBatch, s: PlanSource, accountSource: Map<string, PlanSource | null>, mine: ReadonlySet<string>): boolean {
   if (DERIVED_BATCH_SOURCES.has(b.source)) return false;
   if (b.accountId !== null && mine.has(b.accountId)) return true;
-  if (!s.institutionMatch.test(b.source) && !s.institutionMatch.test(b.filename)) return false;
-  const own = b.accountId === null ? null : (accountSource.get(b.accountId) ?? null);
-  // an HDFC card statement in the card's account names HDFC too: it is the card's, not the bank's
-  return own === null || !(own.institutionMatch.test(b.source) || own.institutionMatch.test(b.filename));
+  // an HDFC card statement in the card's account names HDFC too: it is the card's, not the bank's (the rule To settle uses)
+  return batchNamesSource(b, s, (id) => accountSource.get(id) ?? null);
 }
 
 /** Every plan source, grouped and in the suggested order, with where it stands and what came in for it. */

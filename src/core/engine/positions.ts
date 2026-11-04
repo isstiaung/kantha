@@ -94,11 +94,32 @@ function rankOf(t: Transaction): number {
 
 const contentKeys = new WeakMap<Transaction, string>();
 
-/** What a row says, for ordering rows nothing else tells apart: never its id, which is new on every import. */
+const ID_LIKE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A row's raw without the ids it carries (mirrorOf, standsOn, settles, fundEvent, paidTo, holding, from, to, child, redeems,
+ * cashless, sharedDemat…: any string that is an id). They are new on every import and every creation, so they must not order
+ * rows: two created counterparts would otherwise swap places on a rebuild.
+ */
+export function rawWithoutIds(v: unknown): unknown {
+  if (typeof v === "string") return ID_LIKE.test(v.trim()) ? undefined : v;
+  if (Array.isArray(v)) return v.map(rawWithoutIds).filter((x) => x !== undefined);
+  if (v !== null && typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, x] of Object.entries(v as Record<string, unknown>)) {
+      const kept = rawWithoutIds(x);
+      if (kept !== undefined) out[key] = kept;
+    }
+    return out;
+  }
+  return v;
+}
+
+/** What a row says, for ordering rows nothing else tells apart: never its id, which is new on every import, nor ids in its raw. */
 function contentKey(t: Transaction): string {
   let k = contentKeys.get(t);
   if (k === undefined) {
-    k = JSON.stringify([t.quantity?.toFixed() ?? "", t.price?.toFixed() ?? "", t.amount.toFixed(), t.fees.toFixed(), t.taxes.toFixed(), t.currency, t.narration ?? "", t.notes ?? "", t.flowClass ?? "", t.raw ?? null]);
+    k = JSON.stringify([t.quantity?.toFixed() ?? "", t.price?.toFixed() ?? "", t.amount.toFixed(), t.fees.toFixed(), t.taxes.toFixed(), t.currency, t.narration ?? "", t.notes ?? "", t.flowClass ?? "", rawWithoutIds(t.raw ?? null) ?? null]);
     contentKeys.set(t, k);
   }
   return k;

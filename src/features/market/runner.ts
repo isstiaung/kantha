@@ -3,7 +3,7 @@
 import type { Db } from "@/core/db/drizzle";
 import { createRefreshRunner, type RefreshRunner } from "@/core/market";
 import { refreshWithFollowUps } from "@/core/holdings/afterRefresh";
-import { withLedgerLock } from "@/core/ledgerLock";
+import { withDecisionsHeld } from "@/core/decisions/journal";
 import { httpGet } from "@/platform/http";
 
 const runners = new WeakMap<Db, RefreshRunner>();
@@ -19,8 +19,9 @@ export function marketRunner(db: Db): RefreshRunner {
 
 /**
  * Runs `fn` that replaces the data (Start over, Restore) alone: after the refresh in progress, with the refreshes queued behind
- * it dropped, and holding the ledger lock, so no late price, split, setting or rebuild lands on the replaced data.
+ * it dropped, and holding the ledger lock and then the decision journal's, so no late price, split, setting, rebuild or
+ * decision (a goal or a setting saved meanwhile, which takes no ledger lock) lands on the replaced data.
  */
 export function replacingData<T>(db: Db, fn: () => Promise<T>): Promise<T> {
-  return marketRunner(db).runAlone(() => withLedgerLock(db, fn));
+  return marketRunner(db).runAlone(() => withDecisionsHeld(db, fn));
 }

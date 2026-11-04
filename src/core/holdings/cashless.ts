@@ -8,6 +8,11 @@
 // follow their purchase or sale: created, updated or removed whenever this runs (after an edit on the Transactions page, an
 // import or a deleted import, and on every open). A companion keeps its transfer link when its purchase changes; while the
 // link's two legs carry different money, Transfers and Reconcile list it as doubtful.
+//
+// Bond and FD platforms follow the same rule for their purchases and sales: their reports show the bond arriving
+// in kind (a DEPOSIT or OPENING_BALANCE with units, which needs no money) and a sale's proceeds going to the bank, never staying
+// on the platform. So a SELL there gets its WITHDRAWAL, which pairs with the bank's credit, and a BUY its DEPOSIT. Only trades:
+// a platform's charges and everything else it records are left as they are.
 
 import type { Db } from "@/core/db/drizzle";
 import type { Transaction } from "@/core/db/schema";
@@ -20,6 +25,8 @@ import { eq, or } from "drizzle-orm";
 
 /** Account types that hold things, never cash. */
 export const CASHLESS_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["physical"]);
+/** Account types whose purchases are paid from outside and whose sales' proceeds leave: the cashless ones, and bond and FD platforms. */
+export const TRADES_SETTLED_OUTSIDE_TYPES: ReadonlySet<AccountType> = new Set([...CASHLESS_ACCOUNT_TYPES, "bond_platform", "fd_platform"]);
 
 const companionOf = (t: Transaction): string | null => {
   const v = (t.raw as Record<string, unknown> | null)?.cashless;
@@ -28,7 +35,7 @@ const companionOf = (t: Transaction): string | null => {
 
 /** Bring every cashless account's companions in line with its purchases and sales; returns how many rows changed. */
 export async function balanceCashlessAccounts(db: Db, accountId?: string): Promise<number> {
-  const accounts = (await repo.listAccounts(db)).filter((a) => CASHLESS_ACCOUNT_TYPES.has(a.type) && (!accountId || a.id === accountId));
+  const accounts = (await repo.listAccounts(db)).filter((a) => TRADES_SETTLED_OUTSIDE_TYPES.has(a.type) && (!accountId || a.id === accountId));
   let changed = 0;
   for (const a of accounts) {
     const rows = (await repo.listTransactions(db, { accountId: a.id }, { limit: 1_000_000, offset: 0 })).rows;
@@ -39,7 +46,9 @@ export async function balanceCashlessAccounts(db: Db, accountId?: string): Promi
     }
     // a fund event's payout writes its own money leaving
     // a fee or tax charged here (locker rent) is paid from outside too, like a purchase
-    const sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL" || ((t.type === "FEE" || t.type === "TAX") && (t.quantity === null || t.quantity.isZero()))) && !companionOf(t) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined);
+    // (a platform's own charges are not: only an account that holds no money at all has its charges paid from outside)
+    const charges = CASHLESS_ACCOUNT_TYPES.has(a.type);
+    const sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL" || (charges && (t.type === "FEE" || t.type === "TAX") && (t.quantity === null || t.quantity.isZero()))) && !companionOf(t) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined);
     const wanted = new Set(sources.map((t) => t.id));
     // companions whose purchase or sale is gone
     for (const [of, c] of companions) {

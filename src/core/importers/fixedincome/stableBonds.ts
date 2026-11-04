@@ -4,7 +4,8 @@
 // A buy is the bond arriving in the demat in kind at what it cost: the money left the bank, whose statement shows it, so
 // no cash moves in this account. The cost is the clean price × units ("Total Value"); the interest accrued since the last coupon
 // and paid on top ("Accrued at Buy") comes back with the first coupon, and is kept in raw. The demat number goes onto the
-// account, which links it to the broker whose demat holds the bonds. Coupons are left to that broker's reports while the bonds
+// account, which links it to the broker whose demat holds the bonds. A sale is a SELL at its total value; its proceeds go to the
+// bank, so the platform's SELL gets a WITHDRAWAL companion like any account that keeps no money. Coupons are left to that broker's reports while the bonds
 // sit in a demat (the Zerodha Tax P&L reports each one and the bank statement has the credit); principal repayments are not read
 // from here: the redemptions are booked from the bank credits.
 
@@ -124,8 +125,49 @@ export const stableBondsReport: BespokeParser = {
       }
     }
 
+    // a sale: the units leave at the price Stable paid; the proceeds go to the bank (the platform keeps no money: its SELL gets
+    // the WITHDRAWAL that pairs with the bank's credit), and the sale realises its gain against the buy's cost
     const sells = table(cells, /^sell transactions$/);
-    if (sells && sells.rows.length > 0) result.warnings.push(`${sells.rows.length} sell row${sells.rows.length === 1 ? "" : "s"} not read yet: record the sale by hand, or tell Claude so the parser learns it`);
+    if (sells) {
+      const c = {
+        date: sells.col(/^date$/),
+        isin: sells.col(/^isin/),
+        name: sells.col(/^bond name$/),
+        type: sells.col(/^transaction type$/),
+        units: sells.col(/^quantity/),
+        price: sells.col(/^price \/ unit/),
+        total: sells.col(/^total value/),
+        face: sells.col(/^face value/),
+      };
+      for (const { cells: r, index } of sells.rows) {
+        const at = (i: number) => (i >= 0 ? (r[i] ?? "") : "");
+        const date = stableDate(at(c.date));
+        const units = dec(at(c.units))?.abs();
+        const price = dec(at(c.price))?.abs() ?? null;
+        const total = dec(at(c.total))?.abs() ?? (units && price ? units.times(price) : null);
+        const isin = at(c.isin).toUpperCase();
+        if (!date || !units || units.isZero() || !total || !isin) {
+          result.warnings.push(`Row ${index + 1}: could not read the sale (date "${at(c.date)}", units "${at(c.units)}", value "${at(c.total)}"); skipped`);
+          continue;
+        }
+        const name = at(c.name);
+        const unitPrice = price ?? total.div(units);
+        result.rows.push({
+          tradeDate: date,
+          type: "SELL",
+          amount: total,
+          quantity: units,
+          price: unitPrice,
+          fees: ZERO,
+          taxes: ZERO,
+          currency,
+          narration: `Sold on Stable Bonds: ${units.toFixed()} × ${name || isin} at ${unitPrice.toFixed()}`,
+          instrumentRef: { isin, symbol: isin, ...(name ? { name } : {}) },
+          rowIndex: index,
+          raw: { source: "stable_bonds", transactionType: at(c.type), faceValue: at(c.face) },
+        } satisfies CanonicalRow);
+      }
+    }
 
     const payouts = table(cells, /^payout summary$/);
     if (payouts && payouts.rows.length > 0) {

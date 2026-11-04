@@ -33,7 +33,7 @@ import { D } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { AccountType, FundEventKind, InstrumentKind, TransactionType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
-import { accountBaseKey, accountTail, dec, instrumentBaseKey, stableKeys } from "@/core/snapshot/build";
+import { accountBaseKey, accountTail, dec, instrumentBaseKey, stableKeys, UUID_RE } from "@/core/snapshot/build";
 
 /** An account: institution and name; type, currency and number tail tell apart accounts that share them. */
 export type AccountRef = {
@@ -386,8 +386,59 @@ export async function resolvePreset(db: Db, ref: PresetRef): Promise<Resolved<Im
 
 // -- To settle items ----------------------------------------------------------------------------------------------------------
 
-/** Rewrites the ids inside a To settle item's id as the results snapshot does: the same question gets the same key after a rebuild. */
-export async function settleKeys(db: Db): Promise<(itemId: string) => string> {
-  const [as, is, txns, events] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), repo.listFundEvents(db)]);
-  return stableKeys(as, is, txns, undefined, events).rewrite;
+export interface SettleKeys {
+  /** The key a decision keeps: accounts, instruments and fund events as the results snapshot keys them, a ledger row as its LedgerRowRef. */
+  (itemId: string): string;
+  /** The key setup files saved before rows were keyed by their full ref (account, date, type and amount only), still read. */
+  legacy(itemId: string): string;
+}
+
+/**
+ * Rewrites the ids inside a To settle item's id so the same question gets the same key after a rebuild. A ledger row becomes its
+ * whole `LedgerRowRef` (narration, instrument and its place among rows alike included), so two rows that share account, date,
+ * type and amount keep apart; the rest is rewritten as the results snapshot does.
+ */
+export async function settleKeys(db: Db): Promise<SettleKeys> {
+  const [as, is, txns, events, accountsOrdered, instrumentsOrdered] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), repo.listFundEvents(db), accountsInOrder(db), instrumentsInOrder(db)]);
+  const stable = stableKeys(as, is, txns, undefined, events).rewrite;
+  const byId = new Map(txns.map((t) => [t.id, t]));
+  const byAccount = new Map<string, Transaction[]>();
+  for (const t of txns) byAccount.set(t.accountId, [...(byAccount.get(t.accountId) ?? []), t]);
+  const refs = new Map<string, string>();
+  const rowKey = (id: string): string | undefined => {
+    const t = byId.get(id);
+    if (!t) return undefined;
+    let k = refs.get(id);
+    if (k === undefined) {
+      const account = accountsOrdered.find((a) => a.id === t.accountId);
+      const inst = t.instrumentId ? instrumentsOrdered.find((i) => i.id === t.instrumentId) : undefined;
+      const base = { tradeDate: t.tradeDate, type: t.type, amount: dec(t.amount), narration: t.narration ?? null };
+      const ref: LedgerRowRef = {
+        account: account ? accountRefFor(account, accountsOrdered) : { institution: "?", name: "?", type: "bank", currency: t.currency },
+        ...base,
+        instrument: inst ? instrumentRefFor(inst, instrumentsOrdered) : null,
+        n: rowsAlike(byAccount.get(t.accountId) ?? [], base, t.instrumentId).findIndex((x) => x.id === t.id),
+      };
+      k = `row${JSON.stringify(ref)}`;
+      refs.set(id, k);
+    }
+    return k;
+  };
+  const key = ((itemId: string): string => {
+    // rows' ids out of the way first (a placeholder the snapshot rewrite leaves alone), then everything else, then the rows back
+    const rows: string[] = [];
+    const hold = (id: string): string | undefined => {
+      const k = rowKey(id);
+      if (k === undefined) return undefined;
+      rows.push(k);
+      return `\u0000${rows.length - 1}\u0000`;
+    };
+    const held = itemId
+      .split(":")
+      .map((seg) => hold(seg) ?? seg.replace(UUID_RE, (id) => hold(id) ?? id))
+      .join(":");
+    return stable(held).replace(/\u0000(\d+)\u0000/g, (_, n: string) => rows[Number(n)]!);
+  }) as SettleKeys;
+  key.legacy = stable;
+  return key;
 }

@@ -56,6 +56,9 @@ export interface FixedIncomeTerms {
   /** Bond: annual coupon % on face value. */
   couponRate?: Dec;
   couponFrequency?: CouponFrequency;
+  /** Bond: how often principal is repaid. Absent or "at_maturity": all at maturity. Otherwise the bond amortises in equal
+   *  instalments on that schedule (Wint's "Frequency Of Principal Repayment"); each instalment is a part-redemption. */
+  principalFrequency?: CouponFrequency;
   issuer?: string;
   platform?: string;
   /** RD: monthly instalment and number of instalments (principal = instalment × months). */
@@ -104,6 +107,7 @@ export const TERM_KEYS = [
   "faceValue",
   "couponRate",
   "couponFrequency",
+  "principalFrequency",
   "issuer",
   "platform",
   "instalment",
@@ -212,6 +216,7 @@ export function parseTerms(identifiers: Record<string, string>, kindHint: FixedI
   if (faceValue && faceValue.gt(0)) terms.faceValue = faceValue;
   if (couponRate) terms.couponRate = couponRate;
   if (identifiers.couponFrequency) terms.couponFrequency = oneOf(identifiers.couponFrequency, COUPON_FREQUENCIES, "yearly");
+  if (identifiers.principalFrequency) terms.principalFrequency = oneOf(identifiers.principalFrequency, COUPON_FREQUENCIES, "at_maturity");
   if (identifiers.issuer) terms.issuer = identifiers.issuer;
   if (identifiers.platform) terms.platform = identifiers.platform;
   if (identifiers.reference) terms.reference = identifiers.reference;
@@ -262,6 +267,7 @@ export function serialiseTerms(t: FixedIncomeTerms): Record<string, string> {
   if (t.faceValue) out.faceValue = t.faceValue.toFixed();
   if (t.couponRate) out.couponRate = t.couponRate.toFixed();
   if (t.couponFrequency) out.couponFrequency = t.couponFrequency;
+  if (t.principalFrequency) out.principalFrequency = t.principalFrequency;
   if (t.issuer) out.issuer = t.issuer;
   if (t.platform) out.platform = t.platform;
   if (t.instalment) out.instalment = t.instalment.toFixed();

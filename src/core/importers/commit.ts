@@ -9,7 +9,7 @@ import { sourceListsCashMovements } from "./bespoke/registry";
 import { unattributeReportedIncome } from "@/core/income";
 import { hashedOpeningRow, rederiveOpeningPlugs, type ImpliedOpening, type PlugChange } from "./opening";
 import { toNewTransactions } from "./toTransactions";
-import { balanceCashlessAccounts, CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
+import { balanceCashlessAccounts, TRADES_SETTLED_OUTSIDE_TYPES } from "@/core/holdings/cashless";
 import { applyFundEvents } from "@/core/fundevents";
 
 export interface CommitImportParams {
@@ -257,7 +257,7 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   const openingChanges: PlugChange[] = [];
   if (earliest !== null) for (const accountId of accountIds) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, earliest)));
   // an account that holds things, not money: the money its deleted purchases and sales moved goes with them
-  for (const a of await repo.listAccounts(db)) if (accountIds.has(a.id) && CASHLESS_ACCOUNT_TYPES.has(a.type)) await balanceCashlessAccounts(db, a.id);
+  for (const a of await repo.listAccounts(db)) if (accountIds.has(a.id) && TRADES_SETTLED_OUTSIDE_TYPES.has(a.type)) await balanceCashlessAccounts(db, a.id);
   // a fund's payout whose bank credit went with this statement is marked so, and its event says to pick it again
   await refreshFundEvents(db);
   return { transactions, checkpoints, links, openingChanges, incomeReported, lotsReported: lotsDeleted };

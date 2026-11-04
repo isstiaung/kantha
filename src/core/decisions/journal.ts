@@ -24,6 +24,15 @@ export function exclusive<T>(db: Db, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/**
+ * Runs `fn` that replaces the data (Start over, Restore) with no decision being made or replayed meanwhile: it takes the ledger
+ * lock, then the journal's, the order every other holder takes them in, so a setting or a goal saved mid-wipe (a decision that
+ * takes no ledger lock) runs before the wipe or after it, never during.
+ */
+export function withDecisionsHeld<T>(db: Db, fn: () => Promise<T>): Promise<T> {
+  return withLedgerLock(db, () => exclusive(db, fn));
+}
+
 const contextAt = (recordedAt: IsoTimestamp, replay: boolean): ApplyContext => ({ recordedAt, today: localDate(new Date(recordedAt)), replay });
 
 const actionOf = (kind: string): AnyAction | undefined => (isActionKind(kind) ? (ACTIONS[kind] as AnyAction) : undefined);
