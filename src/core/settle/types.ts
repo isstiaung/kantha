@@ -22,6 +22,10 @@ export interface DocumentGuide {
   /** A suggested file name under ~/Documents/statements/. */
   saveAs?: string;
   notes?: string[];
+  /** The account to import it into, as "Institution · Name" (more than one when the file goes into several). */
+  account?: string;
+  /** That account's type. */
+  accountType?: AccountType;
   /** Get it now: a closed account's login can stop working without warning. */
   urgent?: boolean;
 }
@@ -30,7 +34,7 @@ export type PlanGroup = "banks" | "cards" | "broker" | "mf" | "us" | "fixed_inco
 
 /** One source of the import plan: an institution and the documents that bring it in. */
 export interface PlanSource {
-  /** Stable id, e.g. "stable-money". */
+  /** Stable id, e.g. "stable-bonds". */
   id: string;
   /** Display name of the institution: "Stable Money". */
   institution: string;

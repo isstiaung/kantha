@@ -14,7 +14,7 @@ export {
   type MappingError,
   type ApplyResult,
 } from "./generic/mapping";
-export { hashRow, hashRows, partitionByHash, sha256Hex, type HashedRow } from "./hash";
+export { hashRow, hashRows, legacyHashRows, partitionByHash, possibleCrossFileDuplicates, sha256Hex, type HashedRow } from "./hash";
 export { openingRow, openingPlugsFrom, rederiveOpeningPlugs, adjustToStatementCheckpoints, writeOffOnClose, type ImpliedOpening, type OpeningPlug, type PlugChange, type StatementAdjustment } from "./opening";
 export { toNewTransactions, checkpointFromRows, openingBalanceFromRows, balanceContinuity, type BalanceContinuity, type BalanceBreak, type ToTransactionsCtx, type InstrumentRef } from "./toTransactions";
 export { PARSERS, parserById, sourceListsCashMovements, detectAll, detectParser, type BespokeParser, type ParseInput, type ParseOptions, type ParseResult, type ParsedCheckpoint, type Detection } from "./bespoke/registry";

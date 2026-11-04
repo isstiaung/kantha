@@ -44,7 +44,8 @@ export function collapseByDate(flows: readonly CashFlow[]): CashFlow[] {
 }
 
 /** Rates to probe for a sign change in NPV, from -99.99%/yr to 100,000,000%/yr. */
-const BRACKET_GRID = [-0.9999, -0.999, -0.99, -0.9, -0.7, -0.5, -0.3, -0.1, 0, 0.1, 0.25, 0.5, 1, 2, 5, 10, 100, 1e3, 1e4, 1e6];
+// down to −99.999999…%: a month-old holding down 60% annualises to about −99.9986%
+const BRACKET_GRID = [-0.99999999999, -0.999999999, -0.9999999, -0.99999, -0.9999, -0.999, -0.99, -0.9, -0.7, -0.5, -0.3, -0.1, 0, 0.1, 0.25, 0.5, 1, 2, 5, 10, 100, 1e3, 1e4, 1e6];
 
 export function xirr(flows: readonly CashFlow[], opts: XirrOptions = {}): XirrResult {
   const pts = collapseByDate(flows);

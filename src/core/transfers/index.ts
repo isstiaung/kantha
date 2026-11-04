@@ -11,7 +11,7 @@ import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
 import { buildPositionBook } from "@/core/engine/positions";
-import { ledgerBalance } from "@/core/reconcile/balance";
+import { FUND_RAIL_RE, ledgerBalance } from "@/core/reconcile/balance";
 import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, isInflowLeg, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
 
 export * from "./match";
@@ -170,6 +170,17 @@ function dayNumber(iso: IsoDate): number {
   return Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
 }
 
+/** Platforms whose statements show purchases as the instrument arriving, with no cash leg. */
+const IN_KIND_PLATFORM_TYPES: ReadonlySet<string> = new Set(["bond_platform", "fd_platform"]);
+/** An instrument arriving in an account: a deposit in kind, a buy, or an opening holding. */
+function arrivesInKind(t: Transaction): boolean {
+  return t.instrumentId !== null && (t.type === "DEPOSIT" || t.type === "BUY" || t.type === "OPENING_BALANCE");
+}
+/** A payment through the mutual-fund rails (ICCL, BSE StAR MF) into a broker: its trading ledger never shows that money. */
+function isFundRailLegInto(narration: string | null | undefined, account: Pick<Account, "type">): boolean {
+  return account.type === "broker" && FUND_RAIL_RE.test(narration ?? "");
+}
+
 export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
   const [accounts, allTxns, allCheckpoints, allLinks, paired] = await Promise.all([
     repo.listAccounts(db),
@@ -210,11 +221,15 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
     // would be a figure the account never held, and an account whose statement covers that date already
     // shows its own side (or genuinely does not: then it is an unmatched transfer to look at, not a gap)
     if (to.currency !== t.currency) continue;
-    if (covered(to.id, t.tradeDate)) continue;
+    // a broker's trading ledger never shows money paid through the fund rails: it does not cover that side
+    if (covered(to.id, t.tradeDate) && !isFundRailLegInto(t.narration, to)) continue;
     const outgoing = isOutflowLeg(t);
     const d = dayNumber(t.tradeDate);
-    const counterpart = txns.some((o) => o.accountId === to.id && !taken.has(o.id) && (outgoing ? isInflowLeg(o) : isOutflowLeg(o)) && o.amount.eq(t.amount) && o.currency === t.currency && Math.abs(dayNumber(o.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS);
+    const near = (o: Transaction) => o.accountId === to.id && !taken.has(o.id) && o.amount.eq(t.amount) && o.currency === t.currency && Math.abs(dayNumber(o.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS;
+    const counterpart = txns.some((o) => near(o) && (outgoing ? isInflowLeg(o) : isOutflowLeg(o)));
     if (counterpart) continue;
+    // a bond or deposit platform whose purchases arrive in kind: the holding arriving for the money is its other side
+    if (outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && txns.some((o) => near(o) && arrivesInKind(o))) continue;
     out.push({ leg: t, fromAccount: from, toAccount: to });
   }
   return out;
@@ -263,8 +278,13 @@ export async function dropMirrorsDisprovedByStatements(db: Db, accountId?: strin
   const coverage = await loadStatementCoverage(db, all);
   const txns = accountId ? all.filter((t) => t.accountId === accountId) : all;
   let dropped = 0;
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const accountById = new Map((await repo.listAccounts(db)).map((a) => [a.id, a]));
   for (const m of txns) {
-    if (!(m.raw as Record<string, unknown> | null)?.mirrorOf || !isCovered(coverage, m.accountId, m.tradeDate)) continue;
+    const mirrorOf = (m.raw as Record<string, unknown> | null)?.mirrorOf;
+    if (!mirrorOf || !isCovered(coverage, m.accountId, m.tradeDate)) continue;
+    const account = accountById.get(m.accountId);
+    if (account && typeof mirrorOf === "string" && isFundRailLegInto(byId.get(mirrorOf)?.narration, account)) continue;
     const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, m.id), eq(transferLinks.inTxnId, m.id)));
     if (link) await unlinkTransfer(db, link.id);
     await repo.deleteTransaction(db, m.id);
@@ -286,21 +306,29 @@ export async function dropMirrorsDisprovedByRows(db: Db, accountId: string, _row
 export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: readonly Transaction[], maxDays: number = MIRROR_COUNTERPART_DAYS): Promise<number> {
   const mirrors = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => !!(t.raw as Record<string, unknown> | null)?.mirrorOf);
   if (mirrors.length === 0) return 0;
-  let replaced = 0;
-  const used = new Set<string>();
   // a card's own spend row is money out of the card, like a withdrawal is out of a bank
   const isDebitLeg = (t: Transaction) => isOutflowLeg(t) || t.type === "CARD_SPEND";
+  // same direction (a card's own row is CARD_PAYMENT where the mirror said DEPOSIT), same money, within the window a mirror
+  // would have been refused for; every pair, nearest-dated first, then by content, each side used once (not file order)
+  const pairs: { real: Transaction; mirror: Transaction; gap: number }[] = [];
   for (const real of rows) {
     if ((real.raw as Record<string, unknown> | null)?.mirrorOf) continue;
     if (!(isInflowLeg(real) || isDebitLeg(real))) continue;
     const d = dayNumber(real.tradeDate);
-    // same direction (a card's own row is CARD_PAYMENT where the mirror said DEPOSIT), same money, within the
-    // window a mirror would have been refused for; the nearest-dated mirror when several qualify
     const inflow = isInflowLeg(real);
-    const mirror = mirrors
-      .filter((m) => !used.has(m.id) && isInflowLeg(m) === inflow && isDebitLeg(m) === !inflow && m.currency === real.currency && m.amount.eq(real.amount) && Math.abs(dayNumber(m.tradeDate) - d) <= maxDays)
-      .sort((a, b) => Math.abs(dayNumber(a.tradeDate) - d) - Math.abs(dayNumber(b.tradeDate) - d))[0];
-    if (!mirror) continue;
+    for (const m of mirrors) {
+      const gap = Math.abs(dayNumber(m.tradeDate) - d);
+      if (isInflowLeg(m) === inflow && isDebitLeg(m) === !inflow && m.currency === real.currency && m.amount.eq(real.amount) && gap <= maxDays) pairs.push({ real, mirror: m, gap });
+    }
+  }
+  const key = (t: Transaction) => `${t.tradeDate}|${t.type}|${t.amount.toFixed()}|${t.narration ?? ""}|${t.sourceRowHash ?? ""}|${t.id}`;
+  pairs.sort((a, b) => a.gap - b.gap || key(a.mirror).localeCompare(key(b.mirror)) || key(a.real).localeCompare(key(b.real)));
+  let replaced = 0;
+  const used = new Set<string>();
+  for (const { real, mirror } of pairs) {
+    if (used.has(real.id) || used.has(mirror.id)) continue;
+    used.add(real.id);
+    used.add(mirror.id);
     const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, mirror.id), eq(transferLinks.inTxnId, mirror.id)));
     if (link) {
       const other = link.outTxnId === mirror.id ? link.inTxnId : link.outTxnId;
@@ -308,7 +336,6 @@ export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: re
       await confirmTransfer(db, link.outTxnId === mirror.id ? { fromTxnId: real.id, toTxnId: other } : { fromTxnId: other, toTxnId: real.id });
     }
     await repo.deleteTransaction(db, mirror.id);
-    used.add(mirror.id);
     replaced++;
   }
   return replaced;

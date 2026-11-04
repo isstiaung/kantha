@@ -75,6 +75,14 @@ export async function latestFxDate(db: Db, base: string, quote: string): Promise
   return row?.d ?? null;
 }
 
+export async function earliestFxDate(db: Db, base: string, quote: string): Promise<IsoDate | null> {
+  const [row] = await db
+    .select({ d: min(fxRates.date) })
+    .from(fxRates)
+    .where(and(eq(fxRates.base, base), eq(fxRates.quote, quote)));
+  return row?.d ?? null;
+}
+
 export async function fxRatesBetween(db: Db, base: string, quote: string, from: IsoDate, to: IsoDate): Promise<FxRate[]> {
   return db
     .select()

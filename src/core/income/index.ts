@@ -68,6 +68,28 @@ const CANDIDATE_TYPES = new Set<Transaction["type"]>(["DEPOSIT", "DIVIDEND", "IN
 /** Listed banks' short names, which NEFT narrations print for any customer of theirs; as a symbol they prove nothing on their own. */
 const BANK_WORDS = new Set(["pnb", "iob", "idbi", "idfc", "idfcfirstb", "hdfc", "hdfcbank", "icici", "icicibank", "sbi", "sbin", "axis", "axisbank", "kotak", "kotakbank", "yes", "yesbank", "rbl", "rblbank", "boi", "bob", "bankbaroda", "canara", "canbk", "ubi", "unionbank", "uco", "ucobank", "indusind", "indusindbk", "federal", "federalbnk", "au", "aubank", "dcb", "dcbbank", "csb", "csbbank", "kvb", "karurvysya", "sib", "southbank", "tmb", "bandhan", "bandhanbnk", "equitas", "ujjivan", "esaf", "karnataka", "ktkbank", "j&k", "jkbank", "cub", "indianb", "centralbk", "maharashtra", "mahabank", "psb"]);
 const MANDATE_RE = /\bN?ACH\b/i;
+/** A credit from a company: its name carries a company form ("ACME FINSERV LIMITED", "… LTD", "… LLP"). */
+const COMPANY_CREDIT_RE = /\b(?:LIMITED|LTD|LLP|CORPORATION|CORP)\b/i;
+/** Words naming a company's legal form, which a narration may print or drop: left out of a name compared whole. */
+const COMPANY_FORM_WORDS = new Set(["limited", "ltd", "the", "pvt", "private", "co", "company", "corporation", "corp", "inc", "llp", "plc"]);
+
+/**
+ * An instrument's full name without its company-form words, compacted ("GAMMA MOTORS LIMITED" → "gammamotors"), when it has
+ * at least two words: printed whole inside a payer's credit, it names that company and no sister company sharing a word.
+ */
+export function compactFullName(name: string | null | undefined): string | null {
+  const words = (name ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 0 && !COMPANY_FORM_WORDS.has(w));
+  if (words.length < 2) return null;
+  const c = words.join("");
+  return c.length >= 6 ? c : null;
+}
+
+/** Whether a payer-style credit prints the instrument's full name (company-form words aside), separators ignored. */
+export function narrationPrintsFullName(narration: string | null | undefined, name: string | null | undefined): boolean {
+  const full = compactFullName(name);
+  if (full === null || !PAYER_STYLE_RE.test(narration ?? "")) return false;
+  return (narration ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "").includes(full);
+}
 
 export interface IncomeMatch {
   /** The first (earliest) of the lines the credit pays. */
@@ -239,7 +261,8 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
   }
   const tdsPossible = (r: ReportedIncomeRow): boolean => {
     if (r.kind === "DIVIDEND") return (cumulative.get(`${r.instrumentId}|${financialYear(r.date)}|${r.id}`) ?? ZERO).gte(dividendTdsThreshold(r.date));
-    return !(r.isin ?? instById.get(r.instrumentId!)?.isin ?? "").toUpperCase().startsWith("IN00"); // government securities pay interest in full
+    // central (IN00…) and state (IN + a state code) government securities pay interest in full; companies' ISINs read INE…
+    return !/^IN\d/.test((r.isin ?? instById.get(r.instrumentId!)?.isin ?? "").toUpperCase());
   };
   // how a credit pays a gross: exactly, cut to the rupee by the registrar, or net of 10% TDS
   type Fit = "exact" | "rounded" | "tds";
@@ -249,8 +272,10 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
   const fitOf = (lines: readonly ReportedIncomeRow[], gross: Dec, t: Transaction, payerNamed: boolean): { fit: Fit; taxes: Dec } | null => {
     if (t.amount.minus(gross).abs().lt("0.005")) return { fit: "exact", taxes: ZERO };
     const kind = lines[0]!.kind;
-    // a weaker reading needs a payer's credit (interest arrives by NEFT under the issuer's name, which the report does not carry)
-    if (kind !== "INTEREST" && !payerNamed) return null;
+    // a weaker reading (rounding, TDS) needs a payer's credit: one that names the instrument or reads like a payer's, or
+    // for interest a company's own credit (an issuer pays its coupon by NEFT under its name, which the report does not carry);
+    // a person's NEFT of a near amount is not a coupon net of tax
+    if (!payerNamed && !(kind === "INTEREST" && COMPANY_CREDIT_RE.test(t.narration ?? ""))) return null;
     if (!t.amount.lt(gross)) return null;
     const whole = t.amount.isInteger();
     if (whole && gross.minus(t.amount).lt(1)) return { fit: "rounded", taxes: gross.minus(t.amount) };
@@ -270,6 +295,8 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
       if (id === instrumentId || !(other.kind === "equity" || other.kind === "etf" || other.kind === "bond" || other.kind === "sgb" || other.kind === "mf")) continue;
       const words = (distinctive.get(id) ?? []).filter((w) => !ownWord(compact(w)));
       const symbol = other.symbol && !ownWord(compact(other.symbol)) ? other.symbol : null;
+      const full = compactFullName(other.name);
+      if (full !== null && !ownWord(full) && narrationPrintsFullName(t.narration, other.name)) return true;
       if (words.length === 0 && !symbol) continue;
       if (narrationNamesInstrument(t.narration, { symbol, name: words.join(" ") }, symbol, words, bankWords)) return true;
     }
@@ -279,7 +306,7 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
     if (lines.some((l) => released.has(`${l.id}|${t.id}`))) return;
     const r = lines[0]!;
     const inst = instById.get(r.instrumentId!);
-    const namesInstrument = narrationNamesInstrument(t.narration, inst, r.symbol, distinctive.get(r.instrumentId!), bankWords);
+    const namesInstrument = narrationNamesInstrument(t.narration, inst, r.symbol, distinctive.get(r.instrumentId!), bankWords) || narrationPrintsFullName(t.narration, inst?.name);
     const mandate = MANDATE_RE.test(t.narration ?? "");
     // a payout from the broker or a transfer from another of our accounts is never a dividend; a mandate credit
     // (ACH / NACH) is never such a transfer, which is how a bank's own dividend reaches its customer

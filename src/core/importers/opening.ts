@@ -16,7 +16,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import * as repo from "@/core/repo";
 import { ledgerBalance, plugToReach } from "@/core/reconcile/balance";
-import { hashRows, type HashedRow } from "./hash";
+import { hashRows, legacyHashRows, type HashedRow } from "./hash";
 import type { CanonicalRow } from "./types";
 
 export interface ImpliedOpening {
@@ -54,7 +54,9 @@ export async function hashedOpeningRow(db: Db, source: string, accountId: string
   const row = openingRow(o, currency);
   const [hash] = await hashRows(`${source}:opening`, accountId, [row]);
   if (!hash) return null;
-  if ((await repo.existingHashes(db, [hash])).size > 0) return null;
+  // a plug stored under the legacy identity is the same plug
+  const [legacy] = await legacyHashRows(`${source}:opening`, accountId, [row]);
+  if ((await repo.existingHashes(db, [hash, ...(legacy ?? [])])).size > 0) return null;
   return { row, hash };
 }
 

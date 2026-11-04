@@ -25,7 +25,7 @@ import {
   type InstrumentRef,
   type LedgerRowRef,
 } from "../refs";
-import { defineAction, type Json } from "../registry";
+import { accountsNamedIn, defineAction, type Json } from "../registry";
 
 /** Where a payout went: a credit by its row, a credit no longer in the ledger by what it was, or an account the app lacks. */
 type PaidToRef =
@@ -106,6 +106,7 @@ const describeDraft = (p: EventPayload) => `${p.kind.replace(/_/g, " ")} of ${de
 
 export const fundEventSave = defineAction({
   kind: "fundEvent.save",
+  accounts: accountsNamedIn,
   ledger: true,
   prepare: (db, input: FundEventInput): Promise<EventPayload> => toPayload(db, input),
   apply: async (db, p: EventPayload): Promise<FundEventRow> => saveFundEvent(db, await toDraft(db, p)),
@@ -114,6 +115,7 @@ export const fundEventSave = defineAction({
 
 export const fundEventsSaveAll = defineAction({
   kind: "fundEvents.saveAll",
+  accounts: accountsNamedIn,
   ledger: true,
   prepare: async (db, drafts: FundEventDraft[]): Promise<{ events: EventPayload[] }> => ({ events: await Promise.all(drafts.map((draft) => toPayload(db, { draft }))) }),
   async apply(db, p: { events: EventPayload[] }) {
@@ -126,6 +128,7 @@ export const fundEventsSaveAll = defineAction({
 
 export const fundEventRemove = defineAction({
   kind: "fundEvent.remove",
+  accounts: accountsNamedIn,
   ledger: true,
   prepare: async (db, input: { id: string }): Promise<{ event: FundEventRef }> => ({ event: await fundEventRefOf(db, input.id) }),
   apply: async (db, p: { event: FundEventRef }) => removeFundEvent(db, need(await resolveFundEvent(db, p.event)).id),

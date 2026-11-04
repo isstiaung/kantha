@@ -12,6 +12,7 @@ export {
   type RequiredFile,
   type SetupStatus,
 } from "./journal";
+export { afterPricesFetched } from "./afterPrices";
 export { buildSetup, loadSetup, parseSetup, serialiseSetup, SETUP_KIND, SETUP_VERSION, type SetupDecision, type SetupFile } from "./file";
-export { DERIVED_BATCH_SOURCES, importedStatementFiles, isStatementBatch } from "./statements";
+export { DERIVED_BATCH_SOURCES, importedStatementFiles, isStatementBatch, noteFileReturned, type StatementFile } from "./statements";
 export * from "./refs";

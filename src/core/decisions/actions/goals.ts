@@ -30,7 +30,7 @@ import {
   type InstrumentRef,
   type PresetRef,
 } from "../refs";
-import { defineAction, type Json } from "../registry";
+import { accountsNamedIn, noAccounts, defineAction, type Json } from "../registry";
 import { changedFields } from "./fields";
 
 type GoalFields = { name: string; targetAmount: string; targetDate: IsoDate; expectedReturnPct: string };
@@ -51,6 +51,7 @@ const goalInput = (f: Partial<GoalFields>): Partial<GoalInput> => ({
 
 export const goalCreate = defineAction({
   kind: "goal.create",
+  accounts: noAccounts,
   prepare: async (_db, input: GoalInput): Promise<GoalFields> => goalFields(input) as GoalFields,
   apply: (db, p: GoalFields): Promise<Goal> => createGoal(db, goalInput(p) as GoalInput),
   describe: (p) => `Goals: create "${p.name}"`,
@@ -58,6 +59,7 @@ export const goalCreate = defineAction({
 
 export const goalUpdate = defineAction({
   kind: "goal.update",
+  accounts: noAccounts,
   async prepare(db, input: { id: string; patch: Partial<GoalInput> }): Promise<{ goal: GoalRef; patch: Partial<GoalFields> }> {
     const current = await repo.getGoal(db, input.id);
     if (!current) throw new Error("Goal not found");
@@ -69,6 +71,7 @@ export const goalUpdate = defineAction({
 
 export const goalDelete = defineAction({
   kind: "goal.delete",
+  accounts: noAccounts,
   prepare: async (db, input: { id: string }): Promise<{ goal: GoalRef }> => ({ goal: await goalRefOf(db, input.id) }),
   apply: async (db, p: { goal: GoalRef }) => deleteGoal(db, need(await resolveGoal(db, p.goal)).id),
   describe: (p) => `Goals: delete ${describeGoal(p.goal)}`,
@@ -78,6 +81,7 @@ type LinkAdd = { goal: GoalRef; account: AccountRef | null; instrument: Instrume
 
 export const goalLinkAdd = defineAction({
   kind: "goalLink.add",
+  accounts: accountsNamedIn,
   prepare: async (db, input: GoalLinkInput): Promise<LinkAdd> => ({
     goal: await goalRefOf(db, input.goalId),
     account: input.accountId ? await accountRefOf(db, input.accountId) : null,
@@ -96,6 +100,7 @@ export const goalLinkAdd = defineAction({
 
 export const goalLinkUpdate = defineAction({
   kind: "goalLink.update",
+  accounts: accountsNamedIn,
   prepare: async (db, input: { id: string; allocationPct: string }): Promise<{ link: GoalLinkRef; allocationPct: string }> => ({ link: await goalLinkRefOf(db, input.id), allocationPct: dec(D(input.allocationPct)) }),
   apply: async (db, p: { link: GoalLinkRef; allocationPct: string }) => updateGoalLink(db, need(await resolveGoalLink(db, p.link)).id, { allocationPct: D(p.allocationPct) }),
   describe: (p) => `Goals: set a link of ${describeGoal(p.link.goal)} to ${p.allocationPct}%`,
@@ -103,6 +108,7 @@ export const goalLinkUpdate = defineAction({
 
 export const goalLinkDelete = defineAction({
   kind: "goalLink.delete",
+  accounts: accountsNamedIn,
   prepare: async (db, input: { id: string }): Promise<{ link: GoalLinkRef }> => ({ link: await goalLinkRefOf(db, input.id) }),
   apply: async (db, p: { link: GoalLinkRef }) => deleteGoalLink(db, need(await resolveGoalLink(db, p.link)).id),
   describe: (p) => `Goals: remove a link of ${describeGoal(p.link.goal)}`,
@@ -112,6 +118,7 @@ type Targets = { dimension: TargetDimension; rows: { key: string; targetPct: str
 
 export const targetsReplace = defineAction({
   kind: "targets.replace",
+  accounts: noAccounts,
   prepare: async (_db, input: { dimension: TargetDimension; rows: { key: string; targetPct: Dec }[] }): Promise<Targets> => ({ dimension: input.dimension, rows: input.rows.map((r) => ({ key: r.key, targetPct: dec(r.targetPct) })) }),
   apply: (db, p: Targets) => replaceTargets(db, p.dimension, p.rows.map((r) => ({ key: r.key, targetPct: D(r.targetPct) }))),
   describe: (p) => `Allocation: set the ${p.dimension} targets`,
@@ -128,6 +135,7 @@ export const priceManualAdd = defineAction({
 
 export const settingsSave = defineAction({
   kind: "settings.save",
+  accounts: noAccounts,
   prepare: async (_db, patch: Partial<repo.AppSettings>): Promise<{ patch: { [k: string]: Json } }> => ({ patch: JSON.parse(JSON.stringify(patch)) as { [k: string]: Json } }),
   apply: (db, p: { patch: { [k: string]: Json } }) => repo.saveAppSettings(db, p.patch as Partial<repo.AppSettings>),
   describe: (p) => `Settings: ${Object.keys(p.patch).join(", ")}`,
@@ -137,6 +145,7 @@ type Preset = { preset: PresetRef | null; name: string; account: AccountRef | nu
 
 export const presetSave = defineAction({
   kind: "preset.save",
+  accounts: noAccounts,
   prepare: async (db, input: { id?: string; name: string; accountId: string | null; mapping: Record<string, unknown> }): Promise<Preset> => ({
     preset: input.id ? await presetRefOf(db, input.id) : null,
     name: input.name,

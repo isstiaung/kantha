@@ -1,7 +1,7 @@
 // TanStack Query hooks for the Market page. Prices feed the engine, so every write here invalidates everything.
 import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { perform } from "@/core/decisions";
+import { afterPricesFetched, perform } from "@/core/decisions";
 import { useDb } from "@/app/DbProvider";
 import type { Instrument } from "@/core/db/schema";
 import {
@@ -120,7 +120,12 @@ export function useAutoPrices() {
         await track(
           need.map((n) => n.instrument),
           label,
-          () => marketRunner(db).fetchMissing(need.map((n) => n.instrument.id)),
+          async () => {
+            const report = await marketRunner(db).fetchMissing(need.map((n) => n.instrument.id));
+            // decisions still waiting replay over the prices and splits just stored, the reconstructions rebuilt first
+            if (report) await afterPricesFetched(db);
+            return report;
+          },
         );
       })(),
     [db, track],

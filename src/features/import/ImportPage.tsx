@@ -9,6 +9,8 @@ import {
   type BalanceBreak,
   detectAll,
   hashRows,
+  legacyHashRows,
+  possibleCrossFileDuplicates,
   instrumentIdLookup,
   loadGrid,
   openingBalanceFromRows,
@@ -56,7 +58,7 @@ import { GridPreview, MappingEditor } from "./MappingEditor";
 import { BespokeReview, type BespokeFile } from "./BespokeReview";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { acquireLedgerLock } from "@/core/ledgerLock";
-import { afterImportCommitted, perform, type ReplayResult } from "@/core/decisions";
+import { afterImportCommitted, noteFileReturned, perform, type ReplayResult } from "@/core/decisions";
 
 /** What a replay after an import did, for the done card. */
 function replayLines(r: ReplayResult): string[] {
@@ -122,6 +124,8 @@ interface Partitioned {
   opening: { date: string; balance: import("@/core/model/decimal").Dec; firstRowDate: string; alreadyOnLedger: boolean } | null;
   /** Opening balances recorded earlier that these rows reach back over; re-derived after import. */
   priorPlugs: OpeningPlug[];
+  /** Balance-less rows taken as the same row as one of another file ("possible duplicate: check"). */
+  crossFile: string[];
 }
 
 export function ImportPage() {
@@ -484,11 +488,12 @@ export function ImportPage() {
     setBusy(true);
     setError(null);
     try {
-      const perFile: { f: FileResult; hashes: string[] }[] = [];
-      for (const f of applied) perFile.push({ f, hashes: await hashRows(parser?.id ?? SOURCE, account.id, f.rows) });
-      const existing = new Set(await repo.existingHashes(db, perFile.flatMap((p) => p.hashes)));
+      // rows stored under the legacy identity (type, parser id) are found through their legacy hashes too
+      const perFile: { f: FileResult; hashes: string[]; legacy: string[][] }[] = [];
+      for (const f of applied) perFile.push({ f, hashes: await hashRows(parser?.id ?? SOURCE, account.id, f.rows), legacy: await legacyHashRows(parser?.id ?? SOURCE, account.id, f.rows) });
+      const existing = new Set(await repo.existingHashes(db, perFile.flatMap((p) => [...p.hashes, ...p.legacy.flat()])));
       const parts: FilePartition[] = [];
-      for (const { f, hashes } of perFile) {
+      for (const { f, hashes, legacy } of perFile) {
         // a summary report may be skipped (same file, or a larger / partly overlapping one already imported) or replace
         // earlier imports of periods inside its own; the preview says so, and a replaced import's rows do not count as duplicates
         let outcome: FilePartition["outcome"];
@@ -508,7 +513,7 @@ export function ImportPage() {
           continue;
         }
         // rows accepted from earlier files count as existing for later ones (overlapping date ranges)
-        const part = partitionByHash(f.rows, hashes, existing);
+        const part = partitionByHash(f.rows, hashes, existing, legacy);
         for (const h of part.fresh) existing.add(h.hash);
         parts.push({ file: f.file, fresh: part.fresh, duplicates: part.duplicates, checkpoint: fileCheckpoint(f), ...(outcome ? { outcome } : {}) });
       }
@@ -530,7 +535,15 @@ export function ImportPage() {
       let earliestFresh: string | null = null;
       for (const h of fresh) if (earliestFresh === null || h.row.tradeDate < earliestFresh) earliestFresh = h.row.tradeDate;
       const priorPlugs = earliestFresh ? await openingPlugsFrom(db, account.id, earliestFresh) : [];
-      setPartitioned({ files: parts, fresh, duplicates: parts.flatMap((p) => p.duplicates), checkpoint: best, opening, priorPlugs });
+      // a balance-less row that dedupes against another file may be a second, real spend (identical rows are numbered per file only)
+      const loose = new Set(parts.flatMap((p) => p.duplicates).filter((d) => d.row.balance === undefined).map((d) => d.hash));
+      const storedFrom = new Map<string, string>();
+      if (loose.size > 0) {
+        const names = new Map((await repo.listImportBatches(db)).map((b) => [b.id, b.filename]));
+        for (const t of await repo.allTransactions(db)) if (t.sourceRowHash && loose.has(t.sourceRowHash) && t.importBatchId) storedFrom.set(t.sourceRowHash, names.get(t.importBatchId) ?? "an earlier import");
+      }
+      const crossFile = possibleCrossFileDuplicates(perFile.filter((p) => !parts.find((x) => x.file === p.f.file)?.outcome?.skip).map((p) => ({ filename: p.f.file.filename, rows: p.f.rows, hashes: p.hashes })), storedFrom);
+      setPartitioned({ files: parts, fresh, duplicates: parts.flatMap((p) => p.duplicates), checkpoint: best, opening, priorPlugs, crossFile });
       setStep("preview");
     } catch (e) {
       setError(e);
@@ -610,6 +623,8 @@ export function ImportPage() {
           }
           if (conflicts.containing) {
             skipped.push(`${part.file.filename}: ${conflicts.containing.filename} already covers ${fmtDate(parsed.period.from)} – ${fmtDate(parsed.period.to)}`);
+            // a saved decision waiting for this file need not wait: it is back, covered
+            await noteFileReturned(db, sha);
             continue;
           }
           if (conflicts.partial.length > 0) {
@@ -621,7 +636,8 @@ export function ImportPage() {
             superseded.push(...gone.map((g) => g.filename));
             const rows = applied?.find((f) => f.file.path === part.file.path)?.rows ?? [];
             const hashes = await hashRows(parser.id, account.id, rows);
-            fresh = partitionByHash(rows, hashes, await repo.existingHashes(db, hashes)).fresh;
+            const legacy = await legacyHashRows(parser.id, account.id, rows);
+            fresh = partitionByHash(rows, hashes, await repo.existingHashes(db, [...hashes, ...legacy.flat()]), legacy).fresh;
           }
         }
         const reportedIncome = (parsed?.reportedIncome ?? []).map((r) => ({
@@ -667,7 +683,11 @@ export function ImportPage() {
         // A file with nothing new on the ledger still records the holdings, terms or closing balance it reports (a month
         // with no card activity is still a month-end balance), and leaves a batch to show for it.
         const newBalance = part.checkpoint ? !(await repo.hasBalanceCheckpoint(db, account.id, part.checkpoint.date, part.checkpoint.balance)) : false;
-        if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !newBalance) continue;
+        if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !newBalance) {
+          // nothing new in it, but it is back for a saved decision waiting for it
+          await noteFileReturned(db, sha);
+          continue;
+        }
         const storedPath = `${dir}/${day}/${sha.slice(0, 12)}-${part.file.filename}`;
         await writeBytes(storedPath, part.file.bytes);
         results.push(
@@ -1096,6 +1116,15 @@ export function ImportPage() {
             </Card>
           ) : (
             <CanonicalTable rows={partitioned.fresh} currency={currency} />
+          )}
+          {partitioned.crossFile.length > 0 && (
+            <Card>
+              <ul className="list-disc pl-5 text-sm text-amber-800 dark:text-amber-300">
+                {partitioned.crossFile.map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            </Card>
           )}
           {partitioned.duplicates.length > 0 && (
             <div>

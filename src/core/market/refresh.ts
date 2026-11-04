@@ -14,7 +14,7 @@ import { dayClosedAt } from "./closes";
 import { createDefaultSources, resolveSources } from "./resolve";
 import { fundsWithoutCode, resolveAmfiCodes } from "./sources/amfiCodes";
 import { frankfurterSource } from "./sources/frankfurter";
-import { clearFeedPrices, currenciesInUse, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
+import { clearFeedPrices, currenciesInUse, earliestFxDate, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
 import type { CorporateAction, FetchResult, FxSource, PriceSource } from "./types";
 import { errorMessage, glitchDates } from "./util";
 
@@ -66,6 +66,8 @@ export interface FxRefreshResult {
   to: IsoDate;
   error?: string;
   skipped?: SkipReason;
+  /** The source does not publish the pair: no refresh will fetch it. */
+  unsupported?: true;
 }
 
 export interface RefreshReport {
@@ -117,6 +119,10 @@ export interface MarketSettings {
   eventsFrom?: Record<string, IsoDate>;
   /** Per instrument, the date its price history is still to be fetched from: the feed served only the latest price. */
   incompleteHistory?: Record<string, IsoDate>;
+  /** Per FX pair ("USD/INR"), "<start date>|<source>" its history was last fetched back to (an earlier statement arrived). */
+  fxBackfilled?: Record<string, string>;
+  /** What failed in the last full refresh (instrument ids, and "fx" for any pair): its prices are not final yet. */
+  lastFullRefreshFailed?: string[];
   lastRefreshAt: IsoTimestamp | null;
   lastFullRefreshAt: IsoTimestamp | null;
   lastErrors: string[];
@@ -130,9 +136,11 @@ export async function getMarketSettings(db: Db): Promise<MarketSettings> {
 /**
  * Whether the prices dated `asOf` may still be provisional: no full refresh has run since every feed closed that day
  * (`dayClosedAt`). A refresh re-fetches from the latest stored day inclusive, so one after the close makes them final. A
- * run for a few instruments (a row's Refresh, prices fetched for a new instrument) leaves the others as they were.
+ * run for a few instruments (a row's Refresh, prices fetched for a new instrument) leaves the others as they were. A full
+ * run in which something failed made nothing final for what failed: a refresh is needed until a full run comes through clean.
  */
-export function refreshNeededForFinalPrices(settings: Pick<MarketSettings, "lastFullRefreshAt">, asOf: IsoDate): boolean {
+export function refreshNeededForFinalPrices(settings: Pick<MarketSettings, "lastFullRefreshAt" | "lastFullRefreshFailed">, asOf: IsoDate): boolean {
+  if ((settings.lastFullRefreshFailed ?? []).length > 0) return true;
   return settings.lastFullRefreshAt === null || Date.parse(settings.lastFullRefreshAt) < dayClosedAt(asOf);
 }
 
@@ -156,7 +164,8 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   const ctx: RunContext = { db, http, asOf, force, pace, progress, note: (m) => void (notes.includes(m) || notes.push(m)), replaceFeedPrices: opts.replaceFeedPrices ?? false, cleared: new Set() };
 
   const wantFx = opts.fx ?? opts.instrumentIds === undefined;
-  const fx = wantFx ? await refreshFx(ctx, opts.fxSource ?? frankfurterSource) : [];
+  const fxBackfilled = { ...((await getMarketSettings(db)).fxBackfilled ?? {}) };
+  const fx = wantFx ? await refreshFx(ctx, opts.fxSource ?? frankfurterSource, fxBackfilled) : [];
 
   // Gold needs USD/INR for every GC=F date; index what the FX step just stored.
   const fxIndex = new FxIndex(await repo.allFxRates(db));
@@ -226,6 +235,12 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
     backfilled: memo.backfilled,
     eventsFrom: memo.eventsFrom,
     incompleteHistory: memo.incomplete,
+    fxBackfilled,
+    // a full run decides what is final; a failed instrument or pair keeps the day provisional until a clean full run
+    lastFullRefreshFailed:
+      ids === null
+        ? [...instruments.filter((r) => r.error).map((r) => r.instrumentId), ...(fx.some((r) => r.error && !r.unsupported) ? ["fx"] : [])]
+        : (prev.lastFullRefreshFailed ?? []),
   };
   await repo.setSetting(db, MARKET_SETTINGS_KEY, next);
   return report;
@@ -375,8 +390,10 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
     for (const s of splitsKnown) if (s.date > date) p = p.times(s.ratio);
     return p.eq(price) ? price : p.gte(1) ? p.toDecimalPlaces(4) : p.toSignificantDigits(8);
   };
+  // a provisional point (an opening rate) does not replace a price this source stored for its day
+  const storedBySource = result.points.some((p) => p.keepStored) ? new Set((await repo.pricesFor(ctx.db, instr.id)).filter((p) => p.source === sourceId).map((p) => p.date)) : new Set<IsoDate>();
   let rows: Price[] = result.points
-    .filter((p) => !manual.has(p.date))
+    .filter((p) => !manual.has(p.date) && !(p.keepStored && storedBySource.has(p.date)))
     .map((p) => ({ instrumentId: instr.id, date: p.date, price: traded(p.date, p.price), currency: p.currency, source: sourceId }));
   // a short run of closes far from both neighbours is the feed's error, not a market: it is not stored, and a copy stored
   // earlier goes
@@ -398,7 +415,8 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   if (result.partial) {
     const storedTo = start.backfill && !start.eventsOnly ? null : start.latest;
     const firstServed = result.points.reduce((m, p) => (p.date < m ? p.date : m), result.points[0]!.date);
-    if (firstServed > (storedTo ? addDays(storedTo, 1) : usedFrom)) memo.incomplete[instr.id] = gap !== undefined && gap < usedFrom ? gap : usedFrom;
+    // a gap is a weekday with no price between what is stored and what came: a weekend has no NAV or close to miss
+    if (weekdayBetween(storedTo ?? addDays(usedFrom, -1), firstServed)) memo.incomplete[instr.id] = gap !== undefined && gap < usedFrom ? gap : usedFrom;
   } else if (gap !== undefined && usedFrom <= gap) delete memo.incomplete[instr.id];
   // what the source settled on the way (a Yahoo symbol found from the ISIN) is kept, and said
   if (result.resolved) {
@@ -408,6 +426,15 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   const incompleteFrom = result.partial ? memo.incomplete[instr.id] : undefined;
   ctx.progress(result.partial ? `${instr.name}: only the latest price came through from ${sourceId}` : `${instr.name}: ${rows.length} prices from ${sourceId}`);
   return { ...base, source: sourceId, fetched: rows.length, from: usedFrom, corporateActions: result.corporateActions ?? [], splitsStored, splitsRemoved, ...(incompleteFrom ? { incompleteFrom } : {}) };
+}
+
+/** Whether a weekday (Monday to Friday) lies strictly between two dates. */
+export function weekdayBetween(after: IsoDate, before: IsoDate): boolean {
+  for (let d = addDays(after, 1); d < before; d = addDays(d, 1)) {
+    const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (wd !== 0 && wd !== 6) return true;
+  }
+  return false;
 }
 
 /** Pairs to keep: every non-INR currency in use against INR, plus the always-on pairs. */
@@ -428,7 +455,7 @@ export function fxPairsFor(currencies: Iterable<string>): [string, string][] {
   return pairs;
 }
 
-async function refreshFx(ctx: RunContext, fxSource: FxSource): Promise<FxRefreshResult[]> {
+async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record<string, string>): Promise<FxRefreshResult[]> {
   const { db, asOf, force } = ctx;
   const pairs = fxPairsFor(await currenciesInUse(db));
   const firstTxn = await earliestTransactionDate(db);
@@ -439,29 +466,58 @@ async function refreshFx(ctx: RunContext, fxSource: FxSource): Promise<FxRefresh
     const latest = await latestFxDate(db, base, quote);
     return latest ? addDays(latest, 1) : globalStart;
   };
+  // the ledger now reaches back before the stored rates (an earlier statement arrived): the missing years are fetched once
+  const earlierGap = async (base: string, quote: string): Promise<{ from: IsoDate; to: IsoDate } | null> => {
+    if (force) return null;
+    const earliest = await earliestFxDate(db, base, quote);
+    if (earliest === null || earliest <= globalStart) return null;
+    return { from: globalStart, to: addDays(earliest, -1) };
+  };
 
   const results: FxRefreshResult[] = [];
   for (const [base, quote] of pairs) {
     const result = { base, quote, source: fxSource.id, to: asOf };
     if (!fxSource.supports(base, quote)) {
-      results.push({ ...result, fetched: 0, from: asOf, error: `${base}/${quote} is not published by ${fxSource.id}; enter rates manually` });
+      results.push({ ...result, fetched: 0, from: asOf, unsupported: true, error: `${base}/${quote} is not published by ${fxSource.id}; enter rates manually` });
       continue;
     }
+    const key = `${base}/${quote}`;
+    const memo = `${globalStart}|${fxSource.id}`;
+    const gap = backfilled[key] === memo ? null : await earlierGap(base, quote);
     const from = await startFor(base, quote);
-    if (from > asOf) {
+    if (from > asOf && gap === null) {
       results.push({ ...result, fetched: 0, from, skipped: "up-to-date" });
       continue;
     }
-    try {
-      await ctx.pace();
-      ctx.progress(`FX ${base}/${quote}: fetching ${from} to ${asOf}`);
-      const points = await fxSource.fetchRange(base, quote, from, asOf, ctx.http);
-      const rows: FxRate[] = points.map((p) => ({ base, quote, date: p.date, rate: p.rate, source: fxSource.id }));
-      await repo.upsertFxRates(db, rows);
-      results.push({ ...result, fetched: rows.length, from });
-    } catch (e) {
-      results.push({ ...result, fetched: 0, from, error: errorMessage(e) });
+    let fetched = 0;
+    const errors: string[] = [];
+    if (gap !== null) {
+      try {
+        await ctx.pace();
+        ctx.progress(`FX ${base}/${quote}: fetching ${gap.from} to ${gap.to}`);
+        const points = await fxSource.fetchRange(base, quote, gap.from, gap.to, ctx.http);
+        await repo.upsertFxRates(db, points.map((p) => ({ base, quote, date: p.date, rate: p.rate, source: fxSource.id })));
+        fetched += points.length;
+        backfilled[key] = memo;
+      } catch (e) {
+        errors.push(errorMessage(e));
+      }
     }
+    if (from <= asOf) {
+      try {
+        await ctx.pace();
+        ctx.progress(`FX ${base}/${quote}: fetching ${from} to ${asOf}`);
+        const points = await fxSource.fetchRange(base, quote, from, asOf, ctx.http);
+        const rows: FxRate[] = points.map((p) => ({ base, quote, date: p.date, rate: p.rate, source: fxSource.id }));
+        await repo.upsertFxRates(db, rows);
+        fetched += rows.length;
+        // a fetch from the start is the whole history: a first rate after it (a holiday) is not a gap
+        if (from <= globalStart) backfilled[key] = memo;
+      } catch (e) {
+        errors.push(errorMessage(e));
+      }
+    }
+    results.push({ ...result, fetched, from: gap?.from ?? from, ...(errors.length > 0 ? { error: errors.join("; ") } : {}) });
   }
   return results;
 }

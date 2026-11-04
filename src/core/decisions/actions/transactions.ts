@@ -26,7 +26,7 @@ import {
   type InstrumentRef,
   type LedgerRowRef,
 } from "../refs";
-import { defineAction, type Json } from "../registry";
+import { accountsNamedIn, defineAction, type Json } from "../registry";
 import { stableJson } from "./fields";
 
 /** A row's fields as the journal keeps them. */
@@ -111,6 +111,7 @@ async function followLedger(db: Db, before: Transaction | undefined, after: Tran
 
 export const txnCreate = defineAction({
   kind: "txn.create",
+  accounts: accountsNamedIn,
   ledger: true,
   async prepare(db, input: HandRowInput): Promise<RowFields> {
     const f = await toFields(db, { ...input, instrumentId: input.instrumentId ?? null });
@@ -130,6 +131,7 @@ type RowUpdate = { row: LedgerRowRef; patch: Partial<RowFields> };
 
 export const txnUpdate = defineAction({
   kind: "txn.update",
+  accounts: accountsNamedIn,
   ledger: true,
   /** The row as it was before the edit, and only what the edit changed. */
   async prepare(db, input: { id: string; patch: Partial<HandRowInput> }): Promise<RowUpdate> {
@@ -154,6 +156,7 @@ export const txnUpdate = defineAction({
 
 export const txnDelete = defineAction({
   kind: "txn.delete",
+  accounts: accountsNamedIn,
   ledger: true,
   prepare: async (db, input: { id: string }): Promise<{ row: LedgerRowRef }> => ({ row: await ledgerRowRefOf(db, input.id) }),
   async apply(db, p: { row: LedgerRowRef }) {

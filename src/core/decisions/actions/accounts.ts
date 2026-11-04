@@ -4,20 +4,38 @@ import type { Account } from "@/core/db/schema";
 import { deleteAccountWithData } from "@/core/importers/commit";
 import { writeOffOnClose } from "@/core/importers/opening";
 import * as repo from "@/core/repo";
-import { accountRefOf, describeAccount, need, resolveAccount, type AccountRef } from "../refs";
-import { defineAction } from "../registry";
+import { accountRefOf, accountsInCreationOrder, describeAccount, need, resolveAccount, type AccountRef } from "../refs";
+import { accountsNamedIn, noAccounts, defineAction } from "../registry";
 import { changedFields } from "./fields";
 
 export const accountCreate = defineAction({
   kind: "account.create",
-  apply: (db, p: repo.AccountInput): Promise<Account> => repo.createAccount(db, p),
+  accounts: noAccounts,
+  async apply(db, p: repo.AccountInput, ctx): Promise<Account> {
+    // on a replay the account may be here already (made again by hand, or by an import's own step): the nth replayed creation
+    // of an account takes the nth exactly alike (institution, name, type, currency) in creation order, so two alike made on
+    // purpose stay two
+    if (ctx.replay) {
+      const key = sameAccount(p);
+      const alike = (await accountsInCreationOrder(db)).filter((a) => sameAccount(a) === key);
+      const before = (await repo.listDecisions(db)).filter((d) => d.kind === "account.create" && d.status === "applied" && sameAccount(d.payload as unknown as repo.AccountInput) === key).length;
+      const existing = alike[before];
+      if (existing) return existing;
+    }
+    return repo.createAccount(db, p);
+  },
   describe: (p) => `Create account ${describeAccount(p)}`,
 });
+
+const sameAccount = (a: Pick<repo.AccountInput, "institution" | "name" | "type" | "currency">): string => JSON.stringify([a.institution.trim(), a.name.trim(), a.type, a.currency]);
 
 type AccountUpdate = { account: AccountRef; patch: Partial<repo.AccountInput> };
 
 export const accountUpdate = defineAction({
   kind: "account.update",
+  accounts: accountsNamedIn,
+  // closing writes the balance off: a ledger row
+  ledger: true,
   async prepare(db, input: { id: string; patch: Partial<repo.AccountInput> }): Promise<AccountUpdate> {
     const current = await repo.getAccount(db, input.id);
     if (!current) throw new Error("Account not found");
@@ -41,6 +59,7 @@ export const accountUpdate = defineAction({
 
 export const accountDelete = defineAction({
   kind: "account.delete",
+  accounts: accountsNamedIn,
   ledger: true,
   prepare: async (db, input: { id: string }): Promise<{ account: AccountRef }> => ({ account: await accountRefOf(db, input.id) }),
   apply: async (db, p: { account: AccountRef }) => deleteAccountWithData(db, need(await resolveAccount(db, p.account)).id),

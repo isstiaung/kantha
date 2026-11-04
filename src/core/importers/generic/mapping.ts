@@ -39,6 +39,8 @@ export interface ColumnMapping {
   dateFormat: DateFormat;
   amount: AmountMapping;
   balance?: string;
+  /** A column beside the balance that says whether it is "Dr" (overdrawn, negative) or "Cr". */
+  balanceTypeColumn?: string;
   narration?: string;
   /** Further columns appended to the narration with a space (DBS splits it over Ref1/Ref2/Ref3). */
   narrationExtra?: string[];
@@ -92,7 +94,40 @@ export function defaultTypeFor(direction: Direction, accountType: AccountType): 
 
 type AmountResult = { ok: true; magnitude: Dec; direction: Direction } | { ok: false; error?: string };
 
-function resolveAmount(cells: readonly string[], m: AmountMapping, cols: Record<string, number>): AmountResult {
+/** "Dr." → "dr": a type cell compared without case, spaces or a trailing full stop. */
+function normMarker(v: string): string {
+  return v.trim().toLowerCase().replace(/\.$/, "");
+}
+
+/** The values a typed column may use for a credit; anything that is neither these nor one of the mapping's debit values is an error. */
+const CREDIT_MARKERS = new Set(["cr", "c", "credit", "deposit"]);
+/** What a balance Dr/Cr column writes for an overdrawn (negative) balance. */
+const DEBIT_MARKERS = new Set(["dr", "d", "debit"]);
+
+function typedDirection(value: string, m: Extract<AmountMapping, { mode: "typed" }>): Direction | null {
+  const v = normMarker(value);
+  if (v === "") return null;
+  if (m.debitValues.some((dv) => normMarker(dv) === v)) return "debit";
+  return CREDIT_MARKERS.has(v) ? "credit" : null;
+}
+
+/**
+ * What a blank type cell means: when every marked row of the column carries the same one marker (a card statement
+ * that writes "CR" on credits only), a blank is the other direction; otherwise a blank says nothing.
+ */
+function blankTypedDirection(grid: Grid, m: Extract<AmountMapping, { mode: "typed" }>, amountCol: number, typeCol: number): Direction | null {
+  const seen = new Set<string>();
+  for (const cells of grid.rows) {
+    if (parseAmount(cells[amountCol] ?? "") === null) continue;
+    const v = normMarker(cells[typeCol] ?? "");
+    if (v !== "") seen.add(v);
+  }
+  if (seen.size !== 1) return null;
+  const only = typedDirection([...seen][0]!, m);
+  return only === "debit" ? "credit" : only === "credit" ? "debit" : null;
+}
+
+function resolveAmount(cells: readonly string[], m: AmountMapping, cols: Record<string, number>, blankTyped: Direction | null = null): AmountResult {
   switch (m.mode) {
     case "debit_credit": {
       const d = parseAmount(cells[cols.debit!] ?? "");
@@ -120,9 +155,10 @@ function resolveAmount(cells: readonly string[], m: AmountMapping, cols: Record<
     case "typed": {
       const v = parseAmount(cells[cols.column!] ?? "");
       if (v === null) return { ok: false };
-      const t = (cells[cols.typeColumn!] ?? "").trim().toLowerCase();
-      const isDebit = m.debitValues.some((dv) => dv.trim().toLowerCase() === t);
-      return { ok: true, magnitude: v.abs(), direction: isDebit ? "debit" : "credit" };
+      const cell = (cells[cols.typeColumn!] ?? "").trim();
+      const direction = cell === "" ? blankTyped : typedDirection(cell, m);
+      if (direction === null) return { ok: false, error: cell === "" ? "No debit/credit marker on the row" : `Unrecognised debit/credit marker "${cell}"` };
+      return { ok: true, magnitude: v.abs(), direction };
     }
   }
 }
@@ -166,7 +202,9 @@ export function applyMapping(grid: Grid, mapping: ColumnMapping, ctx: { accountT
   const required = [dateCol, ...Object.values(amountCols)];
   if (required.some((i) => i < 0)) return { rows, errors };
 
+  const blankTyped = am.mode === "typed" ? blankTypedDirection(grid, am, amountCols.column!, amountCols.typeColumn!) : null;
   const balanceCol = col(mapping.balance, "balance", false);
+  const balanceTypeCol = col(mapping.balanceTypeColumn, "balance Dr/Cr", false);
   const narrCol = col(mapping.narration, "narration", false);
   const narrExtraCols = (mapping.narrationExtra ?? []).map((n) => col(n, "narration", false)).filter((i) => i >= 0);
   const qtyCol = col(mapping.quantity, "quantity", false);
@@ -200,7 +238,7 @@ export function applyMapping(grid: Grid, mapping: ColumnMapping, ctx: { accountT
     if (skipRe && skipRe.test(cells.join(" "))) continue;
 
     const date = parseDate(cells[dateCol] ?? "", mapping.dateFormat);
-    const amount = resolveAmount(cells, am, amountCols);
+    const amount = resolveAmount(cells, am, amountCols, blankTyped);
     const narration = [text(cells, narrCol), ...narrExtraCols.map((i) => text(cells, i))].filter((t): t is string => t !== undefined).join(" ") || undefined;
     const firstCell = cells.find((c) => !isBlank(c))?.trim() ?? "";
     const footerish = FOOTER_RE.test(firstCell) || (narration !== undefined && FOOTER_RE.test(narration));
@@ -245,7 +283,12 @@ export function applyMapping(grid: Grid, mapping: ColumnMapping, ctx: { accountT
           }
         : undefined;
 
-    const balance = balanceCol >= 0 ? (parseAmount(cells[balanceCol] ?? "") ?? undefined) : undefined;
+    let balance = balanceCol >= 0 ? (parseAmount(cells[balanceCol] ?? "") ?? undefined) : undefined;
+    if (balance !== undefined && balanceTypeCol >= 0) {
+      const side = normMarker(cells[balanceTypeCol] ?? "");
+      if (DEBIT_MARKERS.has(side)) balance = balance.abs().negated();
+      else if (CREDIT_MARKERS.has(side)) balance = balance.abs();
+    }
     const quantity = magnitude(cells, qtyCol);
     const price = magnitude(cells, priceCol);
 
@@ -362,7 +405,19 @@ export function suggestMapping(grid: Grid, ctx: { accountType: AccountType; curr
     }
   }
 
-  // 2. Type column (DR/CR indicator): by values, else by header.
+  // 2. Type column (DR/CR indicator): by values, else by header. A Dr/Cr column that belongs to the balance (its
+  // header names the balance, or it sits right after the balance column) says the balance's side instead.
+  const isBalanceSide = (ci: number): boolean => BALANCE_RE.test(headers[ci]!) || (ci > 0 && BALANCE_RE.test(headers[ci - 1]!) && !AMOUNT_RE.test(headers[ci - 1]!));
+  let balanceTypeCol = -1;
+  for (let ci = 0; ci < headers.length; ci++) {
+    if (used.has(ci) || !isBalanceSide(ci)) continue;
+    const s = samples(ci);
+    if (s.length > 0 && s.every((v) => /^(dr|cr)\.?$/i.test(v))) {
+      balanceTypeCol = ci;
+      used.add(ci);
+      break;
+    }
+  }
   let typeCol = -1;
   let debitValues: string[] = [];
   for (let ci = 0; ci < headers.length; ci++) {
@@ -450,6 +505,7 @@ export function suggestMapping(grid: Grid, ctx: { accountType: AccountType; curr
     dateFormat,
     amount,
     ...opt("balance", balanceCol),
+    ...(balanceCol >= 0 ? opt("balanceTypeColumn", balanceTypeCol) : {}),
     ...opt("narration", narrCol),
     ...opt("quantity", qtyCol),
     ...opt("price", priceCol),

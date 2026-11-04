@@ -6,6 +6,7 @@ import { fundEventRemove, fundEventSave, fundEventsSaveAll } from "./fundEvents"
 import { goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, settingsSave, targetsReplace } from "./goals";
 import { importDelete } from "./imports";
 import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instruments";
+import { decisionSkipFile } from "./setup";
 import { reconcileAdjust, reconcileReconstruct, settleAccept, settleApply, settleReopen } from "./settle";
 import { txnCreate, txnDelete, txnUpdate } from "./transactions";
 import { transferConfirm, transferKeep, transferMirror, transferReject, transfersAutoConfirm, transfersMirrorAll, transferUnlink } from "./transfers";
@@ -54,6 +55,7 @@ export const ACTIONS = {
   "price.manual.add": priceManualAdd,
   "settings.save": settingsSave,
   "preset.save": presetSave,
+  "decision.skipFile": decisionSkipFile,
 } as const;
 
 export type Actions = typeof ACTIONS;

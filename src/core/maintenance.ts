@@ -16,6 +16,7 @@ import { applyFundEvents } from "@/core/fundevents";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { zerodhaTradebook, tradebookTradeAtFromRaw } from "@/core/importers/zerodha/tradebook";
+import { rehashStoredRows } from "@/core/importers/rehash";
 import * as repo from "@/core/repo";
 
 export const MAINTENANCE_DONE_KEY = "maintenance.done";
@@ -146,6 +147,13 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
         const tradeAt = tradebookTradeAtFromRaw(t.raw, t.tradeDate);
         if (tradeAt) await repo.updateTransaction(db, t.id, { tradeAt });
       }
+    },
+  },
+  {
+    key: "rehash-direction-identity",
+    what: "rewrite each imported row's dedupe hash under the current identity (the row's direction for its type, one key for the sources that read the same cash statement), so files already imported keep deduping after a type rule changes or through the other importer",
+    run: async (db) => {
+      await rehashStoredRows(db);
     },
   },
 ];

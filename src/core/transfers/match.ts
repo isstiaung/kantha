@@ -143,7 +143,7 @@ export function p2mMerchant(text: string): string | null {
   return m ? m[1]!.trim() : null;
 }
 
-export function narrationNamesInstitution(narration: string | null | undefined, institution: string): boolean {
+export function narrationNamesInstitution(narration: string | null | undefined, institution: string, accountType?: Account["type"]): boolean {
   const handles: string[] = [];
   const merchant = p2mMerchant(narration ?? "");
   const text = (merchant ?? narration ?? "")
@@ -156,10 +156,12 @@ export function narrationNamesInstitution(narration: string | null | undefined, 
     .replace(/[/-][a-z]{2,6}[/-]x{4,}\d*/g, " ")
     .replace(GATEWAY_RE, "$& ");
   const own = new Set(institution.toLowerCase().split(/[^a-z0-9]+/));
+  // "HDFC CREDIT CARD", "SBI CARD": the bank's card, never a deposit account at that bank
+  const cardIsOwn = accountType === undefined || accountType === "credit_card";
   return institutionTokens(institution).some((tok) => {
     const t = escapeRe(tok);
     // "CANARA ROBECO MUTUAL FUND", "HDFC LIFE", "SBI FUNDS MANAGEMENT": the bank's name inside a group company's names the company
-    for (const m of text.matchAll(new RegExp(`\\b${t}\\b`, "g"))) if (!groupCompanyAfter(text.slice(m.index + m[0].length), own)) return true;
+    for (const m of text.matchAll(new RegExp(`\\b${t}\\b`, "g"))) if (!groupCompanyAfter(text.slice(m.index + m[0].length), own, cardIsOwn)) return true;
     // "upi-…-zerodha1@hdfcbank": the party's handle is theirs; a token at its start followed by a digit, a separator or nothing
     return handles.some((h) => new RegExp(`^${t}(?:[0-9._-]|$)`).test(h) || new RegExp(`(?:^|[._-])${t}(?:[0-9._-]|$)`).test(h));
   });
@@ -171,15 +173,18 @@ export function narrationNamesInstitution(narration: string | null | undefined, 
  * "HDFC LIFE", "AXIS MAX LIFE", "CANARA HSBC LIFE"). Such a narration is money to or from that company, never the bank account.
  */
 const GROUP_COMPANY_WORDS = ["robeco", "hsbc", "max", "mutual", "mf", "amc", "asset", "assets", "fund", "funds", "prudential", "pru", "lombard", "life", "securities", "sec", "ergo", "general", "insurance", "pension", "trustee", "trustees", "capital", "cap", "direct", "investments"];
+/** Words that, right after a bank's name, make it the bank's credit card ("HDFC CREDIT CARD", "SBI CARD", "AXIS CARDS"): only a card account answers to them. Whole words only ("HDFC CAR LOAN" is not a card). */
+const CARD_WORDS = ["credit", "card", "cards"];
 /** Words a group company's name may put between the bank's and its line of business ("KOTAK MAHINDRA ASSET MANAGEMENT"). */
 const GROUP_BRIDGE_WORDS = new Set(["mahindra"]);
 
 /** Whether the text right after a bank's name reads as a group company's line of business that `own` (the account's institution words) does not share. */
-function groupCompanyAfter(rest: string, own: ReadonlySet<string>): boolean {
+function groupCompanyAfter(rest: string, own: ReadonlySet<string>, cardIsOwn = true): boolean {
   const words = rest.split(/[^a-z0-9]+/).filter(Boolean).slice(0, 3);
   let w = words[0];
   if (w !== undefined && GROUP_BRIDGE_WORDS.has(w)) w = words[1];
   if (w === undefined) return false;
+  if (CARD_WORDS.includes(w)) return !cardIsOwn;
   // a cut-short word ("MUTUA", "SECURIT") counts from three letters on
   const group = GROUP_COMPANY_WORDS.find((g) => g === w || (w!.length >= 3 && g.startsWith(w!)));
   return group !== undefined && !own.has(group) && !own.has(w);
@@ -230,7 +235,7 @@ const MERCHANT_COLLECTING_TYPES: ReadonlySet<string> = new Set(["broker", "mf_fo
 export function narrationNamesAccount(narration: string | null | undefined, account: Pick<Account, "institution" | "identifiers"> & { type?: Account["type"] }): boolean {
   // "UPI/P2M/…/ICICI LOMBARD…/ICICI BANK LTD" is a premium to a group company, not money into an ICICI savings account
   if (p2mMerchant(narration ?? "") !== null && account.type !== undefined && !MERCHANT_COLLECTING_TYPES.has(account.type)) return false;
-  if (narrationNamesInstitution(narration, account.institution)) return true;
+  if (narrationNamesInstitution(narration, account.institution, account.type)) return true;
   const extra = [...ownNarrationNames(account).map((n) => ({ n, trusted: false })), ...builtinNarrationNames(account).map((n) => ({ n, trusted: true }))];
   if (extra.length === 0) return false;
   const handles: string[] = [];
@@ -488,6 +493,11 @@ export function sharedReference(a: string | null | undefined, b: string | null |
   return null;
 }
 
+/** Whether a narration prints these last four digits as a number of their own (a masked "XXXX5678", "…5678", "A/C 5678"), not inside a longer one (an RRN "456780012345"). */
+export function carriesLast4(text: string, last4: string): boolean {
+  return new RegExp(`(?<![0-9])${escapeRe(last4)}(?![0-9])`).test(text);
+}
+
 export interface HintResult {
   score: number;
   hints: string[];
@@ -519,12 +529,12 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
     score += 0.6;
   }
   const toLast4 = accountLast4(toAccount);
-  if (toLast4 && outText.includes(toLast4)) {
+  if (toLast4 && carriesLast4(outText, toLast4)) {
     hints.push(`outflow narration carries ${toAccount.name} last-4 ${toLast4}`);
     score += 0.6;
   }
   const fromLast4 = accountLast4(fromAccount);
-  if (fromLast4 && inText.includes(fromLast4)) {
+  if (fromLast4 && carriesLast4(inText, fromLast4)) {
     hints.push(`inflow narration carries ${fromAccount.name} last-4 ${fromLast4}`);
     score += 0.6;
   }

@@ -14,6 +14,8 @@ export interface DailyPoint {
   date: IsoDate;
   price: Dec;
   currency: string;
+  /** A provisional price (IBJA's opening rate): stored only for a day with no stored price from the same source. */
+  keepStored?: true;
 }
 
 /** Splits and dividends reported by a feed. Splits are stored (`corporate_actions`) and applied by holdings reconstruction. */

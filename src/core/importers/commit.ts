@@ -72,11 +72,11 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     rowCount: fresh.length,
     params: p.params,
   });
+  // What this commit changes outside its own batch, kept so a failure part-way puts it back: the account's
+  // identifiers and its plugs (an adjustment to a statement adopted or removed, an opening plug re-derived).
+  const accountBefore = await repo.getAccount(db, p.accountId);
+  const plugsBefore = (await repo.listTransactions(db, { accountId: p.accountId }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => t.type === "OPENING_BALANCE");
   try {
-    if (p.accountIdentifiers && Object.keys(p.accountIdentifiers).length > 0) {
-      const account = await repo.getAccount(db, p.accountId);
-      if (account && Object.entries(p.accountIdentifiers).some(([k, v]) => account.identifiers[k] !== v)) await repo.updateAccount(db, p.accountId, { identifiers: { ...account.identifiers, ...p.accountIdentifiers } });
-    }
     const rows = toNewTransactions(fresh, {
       accountId: p.accountId,
       importBatchId: batch.id,
@@ -119,15 +119,6 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
         importBatchId: batch.id,
       });
     }
-    // A balance adjustment left behind by a report this one replaced follows the new report when it
-    // carries a checkpoint on that date; with no checkpoint left on its date it has nothing to stand on and goes.
-    const written = new Set([...(p.checkpoint ? [p.checkpoint.date] : []), ...(p.extraBalanceCheckpoints ?? []).map((c) => c.date)]);
-    const onDate = new Set((await repo.allCheckpoints(db)).filter((c) => c.accountId === p.accountId && c.kind === "balance").map((c) => c.date));
-    for (const t of (await repo.listTransactions(db, { accountId: p.accountId }, { limit: 1_000_000, offset: 0 })).rows) {
-      if (t.importBatchId !== null || t.type !== "OPENING_BALANCE" || (t.raw as Record<string, unknown> | null)?.adjustment !== "statement_gap") continue;
-      if (written.has(t.tradeDate)) await repo.updateTransaction(db, t.id, { importBatchId: batch.id });
-      else if (!onDate.has(t.tradeDate)) await repo.deleteTransaction(db, t.id);
-    }
     if (p.reportedIncome && p.reportedIncome.length > 0) {
       const now = nowIso();
       await repo.insertReportedIncome(
@@ -157,6 +148,19 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
         p.lots.map((l) => ({ id: repo.newId(), accountId: p.accountId, instrumentId: l.instrumentId, importBatchId: batch.id, symbol: l.symbol ?? null, isin: l.isin ?? null, section: l.section, entryDate: l.entryDate, exitDate: l.exitDate, quantity: l.quantity, buyValue: l.buyValue, sellValue: l.sellValue, source: p.source, createdAt: now })),
       );
     }
+    // Everything below changes rows outside this batch; the catch restores them from the snapshot above.
+    if (accountBefore && p.accountIdentifiers && Object.entries(p.accountIdentifiers).some(([k, v]) => accountBefore.identifiers[k] !== v)) {
+      await repo.updateAccount(db, p.accountId, { identifiers: { ...accountBefore.identifiers, ...p.accountIdentifiers } });
+    }
+    // A balance adjustment left behind by a report this one replaced follows the new report when it
+    // carries a checkpoint on that date; with no checkpoint left on its date it has nothing to stand on and goes.
+    const written = new Set([...(p.checkpoint ? [p.checkpoint.date] : []), ...(p.extraBalanceCheckpoints ?? []).map((c) => c.date)]);
+    const onDate = new Set((await repo.allCheckpoints(db)).filter((c) => c.accountId === p.accountId && c.kind === "balance").map((c) => c.date));
+    for (const t of plugsBefore) {
+      if (t.importBatchId !== null || (t.raw as Record<string, unknown> | null)?.adjustment !== "statement_gap") continue;
+      if (written.has(t.tradeDate)) await repo.updateTransaction(db, t.id, { importBatchId: batch.id });
+      else if (!onDate.has(t.tradeDate)) await repo.deleteTransaction(db, t.id);
+    }
     // Rows dated on/before an earlier-recorded opening plug change what that plug has to cover.
     let earliest: IsoDate | null = null;
     for (const h of p.fresh) if (earliest === null || h.row.tradeDate < earliest) earliest = h.row.tradeDate;
@@ -180,6 +184,9 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
       lotsReported: p.lots?.length ?? 0,
     };
   } catch (e) {
+    // plugs the commit adopted, removed or re-derived, and the account's identifiers, go back as they were
+    await restorePlugs(db, plugsBefore).catch(() => undefined);
+    if (accountBefore) await repo.updateAccount(db, p.accountId, { identifiers: accountBefore.identifiers }).catch(() => undefined);
     // links on the batch's rows would refuse the row delete; they go first
     const ids = (await repo.listTransactions(db, { importBatchId: batch.id }, { limit: 1_000_000, offset: 0 }).catch(() => ({ rows: [] as { id: string }[] }))).rows.map((r) => r.id);
     await repo.deleteTransferLinksForTransactions(db, ids).catch(() => 0);
@@ -189,6 +196,17 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     await repo.deleteTransactionsByBatch(db, batch.id).catch(() => 0);
     await repo.deleteImportBatch(db, batch.id).catch(() => undefined);
     throw e;
+  }
+}
+
+/** Put the account's plugs back as a failed commit found them: adopted ones detached, removed ones re-inserted, re-derived ones reverted. */
+async function restorePlugs(db: Db, before: readonly Transaction[]): Promise<void> {
+  for (const t of before) {
+    const now = await repo.getTransaction(db, t.id);
+    if (!now) await repo.insertTransactions(db, [t]);
+    else if (now.importBatchId !== t.importBatchId || !now.amount.eq(t.amount) || now.narration !== t.narration) {
+      await repo.updateTransaction(db, t.id, { importBatchId: t.importBatchId, amount: t.amount, narration: t.narration });
+    }
   }
 }
 

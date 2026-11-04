@@ -64,6 +64,20 @@ interface YahooChart {
   chart?: { result?: YahooResult[] | null; error?: { code?: string; description?: string } | null };
 }
 
+/** Yahoo quotes some listings in a currency's minor unit: GBp/GBX (pence), ZAc (cents), ILA (agorot). */
+const MINOR_UNITS: Record<string, { currency: string; divisor: number }> = {
+  GBp: { currency: "GBP", divisor: 100 },
+  GBX: { currency: "GBP", divisor: 100 },
+  ZAc: { currency: "ZAR", divisor: 100 },
+  ZAC: { currency: "ZAR", divisor: 100 },
+  ILA: { currency: "ILS", divisor: 100 },
+};
+
+export function minorUnit(code: string | undefined): { currency: string; divisor: number } | undefined {
+  if (!code) return undefined;
+  return MINOR_UNITS[code] ?? { currency: code.toUpperCase(), divisor: 1 };
+}
+
 /** Parse a chart response into daily closes (nulls skipped) plus split/dividend events, limited to [from, to]. */
 export function parseYahooChart(raw: unknown, from: IsoDate, to: IsoDate): FetchResult {
   const chart = (raw as YahooChart | null)?.chart;
@@ -72,7 +86,9 @@ export function parseYahooChart(raw: unknown, from: IsoDate, to: IsoDate): Fetch
   const result = chart.result?.[0];
   if (!result) throw new Error("Yahoo: empty result");
 
-  const currency = result.meta?.currency?.toUpperCase();
+  // a minor unit (pence, cents) is mapped before upper-casing: "GBp" upper-cased would read as pounds
+  const unit = minorUnit(result.meta?.currency);
+  const currency = unit?.currency;
   const offset = result.meta?.gmtoffset ?? 0;
   const timestamps = result.timestamp ?? [];
   const closes = result.indicators?.quote?.[0]?.close ?? [];
@@ -81,7 +97,8 @@ export function parseYahooChart(raw: unknown, from: IsoDate, to: IsoDate): Fetch
   const points: DailyPoint[] = [];
   for (let i = 0; i < timestamps.length; i++) {
     const ts = timestamps[i];
-    const price = normalizePrice(closes[i]);
+    const close = normalizePrice(closes[i]);
+    const price = close === null || !unit ? close : unit.divisor === 1 ? close : close.div(unit.divisor);
     if (ts === null || ts === undefined || price === null || !currency) continue;
     points.push({ date: isoFromUnix(ts, offset), price, currency });
   }
@@ -94,7 +111,7 @@ export function parseYahooChart(raw: unknown, from: IsoDate, to: IsoDate): Fetch
   }
   for (const ev of Object.values(result.events?.dividends ?? {})) {
     if (ev.date === undefined || typeof ev.amount !== "number") continue;
-    corporateActions.push({ date: isoFromUnix(ev.date, offset), kind: "dividend", amount: D(ev.amount) });
+    corporateActions.push({ date: isoFromUnix(ev.date, offset), kind: "dividend", amount: unit && unit.divisor !== 1 ? D(ev.amount).div(unit.divisor) : D(ev.amount) });
   }
   corporateActions.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 

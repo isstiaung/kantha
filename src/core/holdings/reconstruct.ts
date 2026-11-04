@@ -44,7 +44,7 @@ import type { Instrument, ReportedIncomeRow, Transaction } from "@/core/db/schem
 import { acquiredOn, buildPositionBook } from "@/core/engine/positions";
 import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { commitImport, deleteImport } from "@/core/importers/commit";
-import { hashRows } from "@/core/importers/hash";
+import { hashRows, legacyHashRows } from "@/core/importers/hash";
 import { RECONSTRUCTION_SOURCE } from "@/core/importers/derived";
 import type { CanonicalRow } from "@/core/importers/types";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
@@ -276,9 +276,12 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
   };
   // what accounts sharing this demat hold (a platform's bonds delivered here) counts as held here, in kind, for every rule
   const shared: Transaction[] = [];
+  const reconstructionBatches = new Set((await repo.listImportBatches(db)).filter((b) => b.source === RECONSTRUCTION_SOURCE).map((b) => b.id));
   for (const other of sharingDemat(await repo.listAccounts(db), account)) {
     for (const t of (await repo.listTransactions(db, { accountId: other.id }, { limit: 1_000_000, offset: 0 })).rows) {
       if (!t.instrumentId || !t.quantity || t.quantity.isZero()) continue;
+      // another broker's own reconstruction is its inference, not a holding: counting it would make the result depend on which rebuilt first
+      if (t.importBatchId !== null && reconstructionBatches.has(t.importBatchId)) continue;
       const type = UNITS_IN.has(t.type) ? "DEPOSIT" : UNITS_OUT.has(t.type) ? "WITHDRAWAL" : null;
       if (type) shared.push({ ...t, id: `shared-${t.id}`, accountId, type, quantity: t.quantity.abs(), raw: { sharedDemat: other.id } });
     }
@@ -724,10 +727,12 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
 
   if (rows.length === 0) return { batchId: null, created: 0, fromLots, fromIncome, fromSplits, lines };
   const hashes = await hashRows(RECONSTRUCTION_SOURCE, accountId, rows);
+  const legacy = await legacyHashRows(RECONSTRUCTION_SOURCE, accountId, rows);
   // an earlier run's row the user changed keeps the change: amount, type, quantity, price and note
   const notes = new Map<string, string>();
   rows.forEach((row, i) => {
-    const old = previous.get(hashes[i]!);
+    // a row stored before the hash identity changed is found by its old hash, so the user's edit to it is kept
+    const old = previous.get(hashes[i]!) ?? legacy[i]!.map((h) => previous.get(h)).find((t) => t !== undefined);
     if (!old) return;
     const changed = !old.amount.eq(row.amount) || old.type !== row.type || (old.quantity && row.quantity && !old.quantity.eq(row.quantity)) || !!old.notes;
     if (!changed) return;

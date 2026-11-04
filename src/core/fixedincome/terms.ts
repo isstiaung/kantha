@@ -81,7 +81,11 @@ export interface FixedIncomeTerms {
 }
 
 /** A printed deposit number may mask its middle digits ("12345XXXXX67890"); it matches a full number of the same length digit for digit elsewhere. */
-export function referenceMatches(full: string, printed: string): boolean {
+export function referenceMatches(fullRaw: string, printedRaw: string): boolean {
+  // a bank masks with X, x or * ("50300XXXXX2222", "503001*****222")
+  const mask = (s: string) => s.replace(/[x*]/g, "X");
+  const full = mask(fullRaw);
+  const printed = mask(printedRaw);
   if (printed === full) return true;
   if (printed.length !== full.length) return false;
   if (!printed.includes("X") && !full.includes("X")) return false;

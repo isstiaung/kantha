@@ -82,6 +82,9 @@ const TYPE_RANK: Record<TransactionType, number> = {
  * (a payout takes what the ledger holds that day), so it comes after them and before the day's income and sales.
  */
 function rankOf(t: Transaction): number {
+  // a split or a reverse bonus is dated on its ex-date, where the day's purchases are already in the new units: it rescales only
+  // what was held before them
+  if (t.type === "SPLIT" || ((t.type === "BONUS" || t.type === "CORP_ACTION") && t.quantity !== null && t.quantity.isNegative())) return 0.5;
   if (t.type === "CORP_ACTION" && (t.quantity === null || t.quantity.isZero())) {
     const r = t.raw as Record<string, unknown> | null;
     if (typeof r?.costFraction === "string") return r.returnOfCapital === true ? 2.5 : 1.5;

@@ -139,6 +139,11 @@ export interface KnownDeposit {
   maturityDate: IsoDate;
   /** As the instrument carries it, possibly masked by the bank ("12345XXXXX67890"). */
   reference: string;
+  /**
+   * A deposit the user entered by hand (an opening balance, no cash leg) that this booking is: adding the candidate books the
+   * bank's row on it and these opening rows go, so the deposit is held once and cash does not change.
+   */
+  entered?: string[];
 }
 
 export { referenceMatches } from "./terms";
@@ -177,6 +182,32 @@ function knownByTerms(instruments: readonly Instrument[], c: DepositCandidate, t
     const booked = rd ? c.bookings[0]!.amount : c.principal;
     if (!printed.eq(booked)) continue;
     return { instrumentId: i.id, name: i.name, ratePct: t.rate, startDate: t.startDate, maturityDate: t.maturityDate, reference: ref };
+  }
+  return undefined;
+}
+
+/**
+ * A deposit already held in the candidate's account, entered by hand as an opening balance (no cash leg), that the bank's
+ * booking is: the same number, or (no number on it) the same start date (±3 days) and principal. Only one booked once,
+ * by hand, still open.
+ */
+function heldByTerms(instruments: readonly Instrument[], c: DepositCandidate, rowsOf: ReadonlyMap<string, Transaction[]>, closed: ReadonlySet<string>, claimed: ReadonlySet<string>): KnownDeposit | undefined {
+  if (c.kind !== "fd" || c.bookings.length !== 1) return undefined;
+  for (const i of instruments) {
+    if (i.kind !== "fd" || i.subClass === "RD" || claimed.has(i.id) || closed.has(i.id)) continue;
+    const rows = rowsOf.get(i.id) ?? [];
+    const openings = rows.filter((t) => t.type === "OPENING_BALANCE");
+    if (openings.length !== 1 || openings[0]!.importBatchId !== null) continue;
+    if (rows.some((t) => t.accountId !== c.accountId || t.type === "BUY")) continue;
+    const t = parseTerms(i.identifiers, "fd");
+    if (!t) continue;
+    const ref = i.identifiers?.reference;
+    const sameNumber = !!ref && referenceMatches(c.reference, ref);
+    if (!sameNumber) {
+      if (ref && /\d{4,}/.test(ref)) continue; // a different number is a different deposit
+      if (Math.abs(daysBetween(t.startDate, c.startDate)) > 3 || !t.principal.eq(c.principal)) continue;
+    }
+    return { instrumentId: i.id, name: i.name, ratePct: t.rate, startDate: t.startDate, maturityDate: t.maturityDate, reference: ref || c.reference, entered: [openings[0]!.id] };
   }
   return undefined;
 }
@@ -574,6 +605,16 @@ export function scanDepositsDetailed(txns: readonly Transaction[], instruments: 
       taken.add(hit.instrumentId);
     }
   }
+  // A deposit entered by hand (an opening balance) whose booking the statement then shows is that deposit, not a second one.
+  const claimed = new Set<string>();
+  for (const c of out) {
+    if (c.known || c.adopted) continue;
+    const hit = heldByTerms(instruments, c, rowsOf, closedInstruments, claimed);
+    if (hit) {
+      c.known = hit;
+      claimed.add(hit.instrumentId);
+    }
+  }
   // A closure credit carrying the full deposit number while the booking carried none: the printed
   // deposit ties them, so the orphan is this candidate's own closure, not a renewal.
   for (const c of out) {
@@ -605,7 +646,10 @@ export function scanDepositsDetailed(txns: readonly Transaction[], instruments: 
     // an added deposit cannot take a second leg: its instrument is already booked
     if (c.closedDate !== null || c.adopted) continue;
     const lastBooking = c.bookings[c.bookings.length - 1]!.tradeDate;
-    const idx = orphans.findIndex((o) => !o.closes && o.accountId === c.accountId && o.date > lastBooking && o.principal.gte(c.principal) && o.principal.lte(c.principal.times("1.6")));
+    // the money must have grown into the closure at believable rates on both legs: a ratio alone would let an older
+    // deposit's maturity weeks after this booking "renew" it at 60% a year; otherwise the closure stays an orphan
+    const fits = (o: OrphanClosure) => !o.closes && o.accountId === c.accountId && o.date > lastBooking && o.principal.gte(c.principal) && o.principal.lte(c.principal.times("1.6"));
+    const idx = orphans.findIndex((o) => fits(o) && renewalPlausible(estimateRenewal(c, o)));
     if (idx < 0) continue;
     const o = orphans.splice(idx, 1)[0]!;
     const est = estimateRenewal(c, o);
@@ -655,6 +699,13 @@ const PLAUSIBLE_SECOND: [number, number] = [2.5, 9];
 function outside(x: number | null, [lo, hi]: [number, number]): number {
   if (x === null) return 100;
   return x < lo ? lo - x : x > hi ? x - hi : 0;
+}
+
+/** Both legs of an estimated renewal earn a rate a bank pays: otherwise the closure is not this deposit's renewal. */
+export function renewalPlausible(e: RenewalEstimate): boolean {
+  const f = e.firstRatePct?.toNumber() ?? null;
+  const s = e.secondRatePct?.toNumber() ?? null;
+  return outside(f, PLAUSIBLE_FIRST) + outside(s, PLAUSIBLE_SECOND) === 0;
 }
 
 /**
@@ -798,7 +849,7 @@ export async function adoptDeposit(db: Db, c: DepositCandidate, opts: AdoptOptio
         ...(opts.name ? { name: opts.name } : {}),
         // keep the printed (masked) number unless the statement's own number agrees with it digit for digit
         identifiers: withTerms(existing.identifiers, { ...terms, reference: referenceMatches(c.reference, c.known!.reference) ? c.reference : c.known!.reference, unit: rupeeUnits ? "rupee" : "deposit" }),
-        notes: `Terms from the bank's deposit summary; rows linked from the bank statement (booking reference ${c.reference}).`,
+        notes: c.known?.entered ? `${existing.notes ? `${existing.notes} ` : ""}Booked from the bank statement (booking reference ${c.reference}); the opening balance entered by hand gave way to it.` : `Terms from the bank's deposit summary; rows linked from the bank statement (booking reference ${c.reference}).`,
       })
     : await repo.createInstrument(db, {
     kind: "fd",
@@ -818,6 +869,14 @@ export async function adoptDeposit(db: Db, c: DepositCandidate, opts: AdoptOptio
   });
 
   let retyped = 0;
+  // the deposit was entered by hand as an opening balance: the bank's booking takes its place (cash does not change)
+  for (const id of c.known?.entered ?? []) {
+    const row = await repo.getTransaction(db, id);
+    if (row && row.type === "OPENING_BALANCE" && row.instrumentId === instrument.id) {
+      await repo.deleteTransaction(db, id);
+      retyped++;
+    }
+  }
   for (const t of c.bookings) {
     await repo.updateTransaction(db, t.id, {
       type: "BUY",
@@ -1068,6 +1127,17 @@ export async function adoptClosure(db: Db, o: OrphanClosure, instrumentId: strin
       });
       terms = next;
     }
+  }
+  // a closure paid in parts on a deposit booked as one unit: units become rupees of principal, so a part withdrawn
+  // leaves the rest on deposit instead of emptying the holding at the first credit
+  if (reopened === undefined && o.principalCredits.length > 1 && terms && terms.unit !== "rupee") {
+    for (const b of own.filter((t) => t.type === "BUY" || t.type === "OPENING_BALANCE")) {
+      await repo.updateTransaction(db, b.id, { quantity: b.amount, price: ONE });
+      retyped++;
+    }
+    const next: FixedIncomeTerms = { ...terms, unit: "rupee" };
+    instrument = await repo.updateInstrument(db, instrument.id, { identifiers: withTerms(instrument.identifiers, next) });
+    terms = next;
   }
   const rupeeUnits = terms?.unit === "rupee";
   for (const [i, t] of o.principalCredits.entries()) {

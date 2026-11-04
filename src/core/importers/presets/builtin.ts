@@ -414,7 +414,7 @@ export function toColumnMapping(preset: BuiltinPreset, grid: Grid, currency: str
   };
   if (m.dataStartRow !== undefined) out.dataStartRow = m.dataStartRow;
   if (m.sheet !== undefined) out.sheet = m.sheet;
-  for (const key of ["balance", "narration", "quantity", "price", "fees", "taxes", "symbol", "isin", "name"] as const) {
+  for (const key of ["balance", "balanceTypeColumn", "narration", "quantity", "price", "fees", "taxes", "symbol", "isin", "name"] as const) {
     const v = opt(m[key]);
     if (v !== undefined) out[key] = v;
   }

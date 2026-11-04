@@ -14,8 +14,12 @@ export const IBJA_HOME = "https://ibjarates.com/";
 export const IBJA_PURITIES = ["999", "995", "916", "750", "585"] as const;
 export type IbjaPurity = (typeof IBJA_PURITIES)[number];
 
-/** One day's rates, rupees per gram: the closing (PM) rate where published, else the opening (AM). */
-export type IbjaDay = Partial<Record<IbjaPurity, Dec>>;
+/**
+ * One day's rates, rupees per gram: the closing (PM) rate where published, else the opening (AM). `session` says which; a day
+ * read without it is the closing rate when the PDF was read, else the home page's opening rate.
+ */
+export type IbjaDay = Partial<Record<IbjaPurity, Dec>> & { session?: IbjaSession };
+export type IbjaSession = "am" | "pm";
 
 const MONTHS: Record<string, string> = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
 
@@ -48,8 +52,13 @@ export function parseIbjaPdfLines(lines: readonly string[], skipped: string[] = 
     const nums = tokens.slice(1).filter((t) => /^\d+(\.\d+)?$/.test(t)).map((t) => D(t));
     if (nums.length === 0) continue;
     const day: IbjaDay = {};
-    if (nums.length === 12 || nums.length === 10) IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i * 2 + 1]!.div(10)));
-    else if (nums.length === 6 || nums.length === 5) IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i]!.div(10)));
+    if (nums.length === 12 || nums.length === 10) {
+      IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i * 2 + 1]!.div(10)));
+      day.session = "pm";
+    } else if (nums.length === 6 || nums.length === 5) {
+      IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i]!.div(10)));
+      day.session = "am";
+    }
     else {
       skipped.push(`${date}: ${nums.length} figures, a layout not known`);
       continue;
@@ -105,18 +114,18 @@ export function parseIbjaHome(html: string, today: IsoDate, skipped: string[] = 
     const date = ibjaDate(m[1]!);
     const nums = m[2]!.trim().split(/\s+/).map((t) => D(t));
     if (!date || nums.length < 5) continue;
-    const day: IbjaDay = {};
+    const day: IbjaDay = { session: "am" };
     IBJA_PURITIES.forEach((p, i) => (day[p] = nums[i]!.div(10)));
     const why = saneIbjaDay(day);
     if (why) skipped.push(`${date}: ${why}`);
     else out.set(date, day);
   }
-  const cards: IbjaDay = {};
+  const cards: IbjaDay = { session: "am" };
   for (const p of IBJA_PURITIES) {
     const m = text.match(new RegExp(`${p} Purity (\\d{3,6}(?:\\.\\d+)?) \\(1 Gram\\)`));
     if (m) cards[p] = D(m[1]!);
   }
-  if (Object.keys(cards).length > 0 && !out.has(today)) {
+  if (IBJA_PURITIES.some((p) => cards[p]) && !out.has(today)) {
     const why = saneIbjaDay(cards);
     if (why) skipped.push(`${today}: ${why}`);
     else out.set(today, cards);

@@ -138,7 +138,9 @@ export const fixedIncomeHoldings: BespokeParser = {
       const principal = magnitude(cell(cells, c.principal));
       const start = c.startDate >= 0 ? parseDate(cell(cells, c.startDate), "auto") : null;
       const maturity = parseDate(cell(cells, c.maturityDate), "auto");
-      const rate = c.rate >= 0 ? magnitude(cell(cells, c.rate).replace(/%$/, "")) : null;
+      // the first number in the cell is the rate, however the platform dresses it ("9.25% p.a.", "Rate: 9.25 %")
+      const rateFigure = c.rate >= 0 ? /\d+(?:\.\d+)?|\.\d+/.exec(cell(cells, c.rate)) : null;
+      const rate = rateFigure ? magnitude(rateFigure[0]) : null;
       if (!principal || principal.isZero()) {
         // a footnote under the table ("Date of report generation:") is not a holding
         if (cells.some((x) => x.trim()) && !/:\s*$/.test(cells.find((x) => x.trim())!.trim())) warnings.push(`${label}: no invested amount; skipped`);
@@ -147,7 +149,7 @@ export const fixedIncomeHoldings: BespokeParser = {
       if (!start) return void warnings.push(`${label}: no start date; skipped`);
       if (!maturity) return void warnings.push(`${label}: no maturity date; skipped`);
       if (maturity <= start) return void warnings.push(`${label}: maturity ${maturity} is not after start ${start}; skipped`);
-      if (!rate) warnings.push(`${label}: no rate; set to 0 until edited`);
+      if (!rate || rate.isZero()) warnings.push(`${label}: no rate; set to 0 until edited`);
 
       // a security with an ISIN is a bond or debenture: a deposit has none
       const kind = cell(cells, c.isin).trim() ? "bond" : kindOf(cell(cells, c.type), product);

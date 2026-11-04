@@ -1,18 +1,107 @@
 // Which imports are statement files: a decision requires the files imported when it was made, and waits for them on a
 // replay. Batches the app writes itself have no file behind them.
+//
+// A required file counts as back when its own SHA-256 is imported again, or when an imported file of the same source and
+// account covers its period (a full-year report imported in place of the part-year one), or when the import page saw it
+// again but had nothing to commit from it (covered, or every row already on the ledger), or when the user stopped waiting for
+// it (`decision.skipFile`).
 
 import type { Db } from "@/core/db/drizzle";
 import type { ImportBatch } from "@/core/db/schema";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
+import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { accountRefOf, resolveAccount, type AccountRef } from "./refs";
 
 export { DERIVED_BATCH_SOURCES };
 
 export const isStatementBatch = (b: Pick<ImportBatch, "source">): boolean => !DERIVED_BATCH_SOURCES.has(b.source);
 
+/** A statement file as a decision remembers it: its name, and what it was imported as (source, account, period). */
+export interface StatementFile {
+  filename: string;
+  source?: string;
+  account?: AccountRef;
+  period?: { from: IsoDate; to: IsoDate };
+}
+
+/** The period a batch's file covers, when its parser read one. */
+export function periodOfImport(params: Record<string, unknown>): { from: IsoDate; to: IsoDate } | null {
+  const p = params.period as { from?: unknown; to?: unknown } | undefined;
+  return p && typeof p.from === "string" && typeof p.to === "string" ? { from: p.from, to: p.to } : null;
+}
+
+/** Every statement file imported now, with its batch, in SHA order. */
+export async function importedStatementBatches(db: Db): Promise<Map<string, ImportBatch>> {
+  const out = new Map<string, ImportBatch>();
+  for (const b of await repo.listImportBatches(db)) if (isStatementBatch(b) && !out.has(b.sha256)) out.set(b.sha256, b);
+  return new Map([...out].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+}
+
 /** Every statement file imported now: its SHA-256 and name, in SHA order. */
 export async function importedStatementFiles(db: Db): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  for (const b of await repo.listImportBatches(db)) if (isStatementBatch(b) && !out.has(b.sha256)) out.set(b.sha256, b.filename);
-  return new Map([...out].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+  return new Map([...(await importedStatementBatches(db))].map(([sha, b]) => [sha, b.filename]));
+}
+
+/** The statement files of these batches as a decision remembers them. */
+export async function statementFilesOf(db: Db, batches: Iterable<ImportBatch>): Promise<Record<string, StatementFile>> {
+  const out: Record<string, StatementFile> = {};
+  for (const b of batches) {
+    const f: StatementFile = { filename: b.filename, source: b.source };
+    if (b.accountId && (await repo.getAccount(db, b.accountId))) f.account = await accountRefOf(db, b.accountId);
+    const period = periodOfImport(b.params);
+    if (period) f.period = period;
+    out[b.sha256] = f;
+  }
+  return out;
+}
+
+const FILE_INFO = "decisions.fileInfo";
+const RETURNED = "decisions.returned";
+
+/** What is remembered of each required file beyond its name (source, account, period), by SHA-256. */
+export async function rememberedFileInfo(db: Db): Promise<Record<string, Omit<StatementFile, "filename">>> {
+  return (await repo.getSetting<Record<string, Omit<StatementFile, "filename">>>(db, FILE_INFO)) ?? {};
+}
+
+export async function rememberFileInfo(db: Db, files: Readonly<Record<string, StatementFile>>): Promise<void> {
+  const known = await rememberedFileInfo(db);
+  let changed = false;
+  for (const [sha, f] of Object.entries(files)) {
+    const { filename: _name, ...info } = f;
+    if (Object.keys(info).length === 0 || JSON.stringify(known[sha]) === JSON.stringify(info)) continue;
+    known[sha] = info;
+    changed = true;
+  }
+  if (changed) await repo.setSetting(db, FILE_INFO, known);
+  await repo.rememberDecisionFiles(db, Object.fromEntries(Object.entries(files).map(([sha, f]) => [sha, f.filename])));
+}
+
+/**
+ * The import page read this file again but committed nothing from it (a larger report already covers it, or every row is on
+ * the ledger): for the decisions waiting for it, it is back.
+ */
+export async function noteFileReturned(db: Db, sha256: string): Promise<void> {
+  const seen = (await repo.getSetting<string[]>(db, RETURNED)) ?? [];
+  if (!seen.includes(sha256)) await repo.setSetting(db, RETURNED, [...seen, sha256]);
+}
+
+/** Which required files count as back now (see the head of this file). `waived` are the files the user stopped waiting for. */
+export async function presentFiles(db: Db, waived: ReadonlySet<string>): Promise<(sha: string) => Promise<boolean>> {
+  const batches = (await repo.listImportBatches(db)).filter(isStatementBatch);
+  const imported = new Set(batches.map((b) => b.sha256));
+  const returned = new Set((await repo.getSetting<string[]>(db, RETURNED)) ?? []);
+  const info = await rememberedFileInfo(db);
+  return async (sha) => {
+    if (imported.has(sha) || returned.has(sha) || waived.has(sha)) return true;
+    const f = info[sha];
+    if (!f?.source || !f.account || !f.period) return false;
+    const account = await resolveAccount(db, f.account);
+    if ("missing" in account) return false;
+    return batches.some((b) => {
+      if (b.source !== f.source || b.accountId !== account.found.id) return false;
+      const p = periodOfImport(b.params);
+      return p !== null && p.from <= f.period!.from && p.to >= f.period!.to;
+    });
+  };
 }

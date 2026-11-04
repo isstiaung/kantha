@@ -38,7 +38,8 @@ export async function balanceCashlessAccounts(db: Db, accountId?: string): Promi
       if (of) companions.set(of, t);
     }
     // a fund event's payout writes its own money leaving
-    const sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL") && !companionOf(t) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined);
+    // a fee or tax charged here (locker rent) is paid from outside too, like a purchase
+    const sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL" || ((t.type === "FEE" || t.type === "TAX") && (t.quantity === null || t.quantity.isZero()))) && !companionOf(t) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined);
     const wanted = new Set(sources.map((t) => t.id));
     // companions whose purchase or sale is gone
     for (const [of, c] of companions) {
@@ -49,10 +50,11 @@ export async function balanceCashlessAccounts(db: Db, accountId?: string): Promi
       changed++;
     }
     for (const s of sources) {
-      const buy = s.type === "BUY";
-      const amount = buy ? s.amount.plus(s.fees).plus(s.taxes) : s.amount.minus(s.fees).minus(s.taxes);
+      const charge = s.type === "FEE" || s.type === "TAX";
+      const buy = s.type === "BUY" || charge;
+      const amount = charge ? s.amount : buy ? s.amount.plus(s.fees).plus(s.taxes) : s.amount.minus(s.fees).minus(s.taxes);
       const type = buy ? "DEPOSIT" : "WITHDRAWAL";
-      const narration = buy ? `Paid from outside this account for the purchase on ${s.tradeDate}` : `Proceeds of the sale on ${s.tradeDate} leave this account`;
+      const narration = charge ? `Paid from outside this account for the charge on ${s.tradeDate}` : buy ? `Paid from outside this account for the purchase on ${s.tradeDate}` : `Proceeds of the sale on ${s.tradeDate} leave this account`;
       const c = companions.get(s.id);
       if (!c) {
         await repo.createTransaction(db, { accountId: a.id, instrumentId: null, type, tradeDate: s.tradeDate, quantity: null, price: null, amount, fees: ZERO, taxes: ZERO, currency: s.currency, narration, raw: { cashless: s.id } });

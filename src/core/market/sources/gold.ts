@@ -159,7 +159,10 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
               continue;
             }
           } else unchecked++;
-          byDate.set(date, { date, price: price.toDecimalPlaces(2), currency: "INR" });
+          // an opening (AM) rate never replaces a past day's stored price, which may be its closing rate; today's may
+          // move, as the day's close will replace it
+          const session = day.session ?? (read.pdfProblem ? "am" : "pm");
+          byDate.set(date, session === "am" && date < to ? { date, price: price.toDecimalPlaces(2), currency: "INR", keepStored: true } : { date, price: price.toDecimalPlaces(2), currency: "INR" });
         }
         points.splice(0, points.length, ...[...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)));
         if (read.failed) notes.push(`IBJA's rates could not be read (${read.failed}): gold is at the estimate (international price with import duty) until a refresh reads them`);

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
-import { loadSetup, parseSetup, serialiseSetup, setupStatus, type ReplayResult } from "@/core/decisions";
+import { loadSetup, parseSetup, perform, replayWaiting, serialiseSetup, setupStatus, type ReplayResult, type RequiredFile } from "@/core/decisions";
 import { withLedgerLock } from "@/core/ledgerLock";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
@@ -31,7 +31,7 @@ export function SetupCard() {
   const [ask, confirmDialog] = useConfirm();
   const status = useQuery({ queryKey: ["setupStatus"], queryFn: () => setupStatus(db) });
   const autoPrices = useAutoPrices();
-  const [busy, setBusy] = useState<"save" | "load" | null>(null);
+  const [busy, setBusy] = useState<"save" | "load" | "skip" | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const s = status.data;
@@ -92,6 +92,34 @@ export function SetupCard() {
     }
   }
 
+  async function skip(file: RequiredFile) {
+    setError(null);
+    setMsg(null);
+    const ok = await ask(
+      <>
+        <p>Stop waiting for {file.filename}?</p>
+        <p className="mt-2 text-neutral-500">The decisions waiting for it apply now, in their order, as if it were back. Do this only for a file you no longer have or will not import again; a decision whose rows are missing without it is listed under "could not apply".</p>
+      </>,
+      "Stop waiting",
+    );
+    if (!ok) return;
+    setBusy("skip");
+    try {
+      // the replay writes the ledger as an import does: under the ledger lock
+      const r = await withLedgerLock(db, async () => {
+        await perform(db, "decision.skipFile", { sha256: file.sha256, filename: file.filename });
+        return replayWaiting(db);
+      });
+      await qc.invalidateQueries();
+      setMsg(`No longer waiting for ${file.filename}. ${outcomeLine(r)}`);
+      autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <Card className="mt-4 p-4">
       {confirmDialog}
@@ -117,9 +145,21 @@ export function SetupCard() {
                 : `${plural(s.total, "decision")} recorded: ${s.applied} applied.`}
           </p>
           {s.waiting > 0 && (
-            <p className="text-amber-700 dark:text-amber-400">
-              {s.waiting} waiting for {s.waitingFor.length === 1 ? "this statement file" : "these statement files"} to be imported: {s.waitingFor.map((f) => f.filename).join(", ")}.
-            </p>
+            <div className="text-amber-700 dark:text-amber-400">
+              <p>
+                {s.waiting} waiting for {s.waitingFor.length === 1 ? "this statement file" : "these statement files"} to be imported:
+              </p>
+              <ul className="mt-1 space-y-1 pl-5">
+                {s.waitingFor.map((f) => (
+                  <li key={f.sha256} className="flex flex-wrap items-center gap-2">
+                    <span className="break-all">{f.filename}</span>
+                    <Button size="sm" disabled={busy !== null} onClick={() => void skip(f)}>
+                      Stop waiting for this file
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {s.failed.length > 0 && (
             <div className="text-red-700 dark:text-red-400">

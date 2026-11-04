@@ -42,7 +42,7 @@ import {
   type InstrumentRef,
   type LedgerRowRef,
 } from "../refs";
-import { defineAction } from "../registry";
+import { accountsNamedIn, defineAction } from "../registry";
 
 /** A deposit found in a bank account's statements: the account and the number printed. */
 type DepositRef = { account: AccountRef; reference: string };
@@ -75,6 +75,7 @@ type DepositAdd = { deposit: DepositRef; partner: string | null; opts: AdoptOpts
 
 export const depositAdd = defineAction({
   kind: "deposit.add",
+  accounts: accountsNamedIn,
   ledger: true,
   async prepare(db, r: AdoptRequest): Promise<DepositAdd> {
     const { ratePct, asOf: _asOf, compounding: _c, ...rest } = r.opts;
@@ -91,6 +92,7 @@ export const depositAdd = defineAction({
 
 export const depositInstalments = defineAction({
   kind: "deposit.instalments",
+  accounts: accountsNamedIn,
   ledger: true,
   prepare: async (db, c: DepositCandidate): Promise<{ deposit: DepositRef }> => ({ deposit: await depositRefOf(db, c) }),
   apply: async (db, p: { deposit: DepositRef }) => adoptInstalments(db, await candidateOf(db, p.deposit)),
@@ -101,6 +103,7 @@ type Closure = { credit: LedgerRowRef; instrument: InstrumentRef };
 
 export const depositClosure = defineAction({
   kind: "deposit.closure",
+  accounts: accountsNamedIn,
   ledger: true,
   async prepare(db, input: { o: OrphanClosure; instrumentId: string }): Promise<Closure> {
     const credit = input.o.principalCredits[0] ?? input.o.interestCredits[0];
@@ -118,12 +121,14 @@ export const depositClosure = defineAction({
 
 export const depositIgnore = defineAction({
   kind: "deposit.ignore",
+  accounts: accountsNamedIn,
   apply: (db, p: { reference: string }) => setDepositIgnored(db, p.reference, true),
   describe: (p) => `Deposits found: ignore …${p.reference.slice(-6)}`,
 });
 
 export const depositUnignore = defineAction({
   kind: "deposit.unignore",
+  accounts: accountsNamedIn,
   apply: (db, p: { reference: string }) => setDepositIgnored(db, p.reference, false),
   describe: (p) => `Deposits found: stop ignoring …${p.reference.slice(-6)}`,
 });
@@ -149,6 +154,7 @@ type HoldingCreate = {
 
 export const fixedIncomeCreate = defineAction({
   kind: "fixedIncome.create",
+  accounts: accountsNamedIn,
   ledger: true,
   prepare: async (db, h: NewFixedIncomeHolding): Promise<HoldingCreate> => ({
     account: await accountRefOf(db, h.accountId),

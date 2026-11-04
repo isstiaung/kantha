@@ -48,9 +48,31 @@ function stripTime(s: string): string {
   return s.replace(TRAILING_TIME, "").trim();
 }
 
+const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** "May", "Sept", "September" → 5/9/9; a word that is not a month's name or its abbreviation → null. */
 function monthFromName(name: string): number | null {
-  const m = MONTHS[name.slice(0, 3).toLowerCase()];
-  return m ?? null;
+  const n = name.toLowerCase();
+  const m = MONTHS[n.slice(0, 3)];
+  if (m === undefined) return null;
+  return MONTH_NAMES[m - 1]!.startsWith(n) || n === "sept" ? m : null;
+}
+
+/**
+ * Day, month name, year in one rule: an optional leading weekday ("Wed, "), the day with an optional
+ * ordinal suffix, then the month name and a 2- or 4-digit year, each separated by a space, "-", "/",
+ * ".", "," or nothing: "14 May 25", "14-May 2025", "14May2025", "14/May/2025", "14th May, 2025".
+ */
+const DAY_MONTH_NAME_RE =
+  /^(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s*)?(\d{1,2})(?:st|nd|rd|th)?[\s\-/.,]*([A-Za-z]{3,9})\.?[\s\-/.,]*(\d{4}|\d{2})$/i;
+
+function parseDayMonthName(s: string): IsoDate | null {
+  const m = s.match(DAY_MONTH_NAME_RE);
+  if (!m) return null;
+  const mo = monthFromName(m[2]!);
+  if (!mo) return null;
+  const y = m[3]!.length === 2 ? expandYear(+m[3]!) : +m[3]!;
+  return toIso(y, mo, +m[1]!);
 }
 
 /** Two-digit years: 00–69 → 20xx, 70–99 → 19xx. */
@@ -111,24 +133,11 @@ function parseConcrete(s: string, format: Exclude<DateFormat, "auto">): IsoDate 
     case "MM/DD/YY":
       m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/);
       return m ? toIso(expandYear(+m[3]!), +m[1]!, +m[2]!) : null;
-    case "DD-MMM-YYYY": {
-      m = s.match(/^(\d{1,2})-([A-Za-z]{3,9})-(\d{4})$/);
-      if (!m) return null;
-      const mo = monthFromName(m[2]!);
-      return mo ? toIso(+m[3]!, mo, +m[1]!) : null;
-    }
-    case "DD MMM YYYY": {
-      m = s.match(/^(\d{1,2})\s+([A-Za-z]{3,9})[,.]?\s+(\d{4})$/);
-      if (!m) return null;
-      const mo = monthFromName(m[2]!);
-      return mo ? toIso(+m[3]!, mo, +m[1]!) : null;
-    }
-    case "DD-MMM-YY": {
-      m = s.match(/^(\d{1,2})-([A-Za-z]{3,9})-(\d{2})$/);
-      if (!m) return null;
-      const mo = monthFromName(m[2]!);
-      return mo ? toIso(expandYear(+m[3]!), mo, +m[1]!) : null;
-    }
+    // a named month is never ambiguous: the three day-month-year formats share one rule
+    case "DD-MMM-YYYY":
+    case "DD MMM YYYY":
+    case "DD-MMM-YY":
+      return parseDayMonthName(s);
     case "MMM DD, YYYY": {
       m = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/);
       if (!m) return null;
@@ -173,17 +182,20 @@ export interface ParsedAmount {
   marker: AmountMarker;
 }
 
-const MARKER_RE = /^(?:(credit|debit|cr|dr)\.?\s+)?(.*?)(?:\s*(credit|debit|cr|dr)\.?)?$/i;
+const MARKER_RE = /^(?:(credit|debit|cr|dr)\.?\s+)?(.*?)(?:\s*\(?(credit|debit|cr|dr)\.?\)?)?$/i;
 
 /**
  * Parse an amount cell into a signed Decimal plus any explicit Cr/Dr marker.
  * Handles ₹ $ S$ US$ Rs. INR/USD/SGD prefixes, thousands separators (incl. Indian
- * 1,23,456.78), NBSP, "(1,234.00)" → −1234, trailing "Cr"/"Dr", trailing "-".
+ * 1,23,456.78), NBSP, "(1,234.00)" / "$ (12.30)" → negative, trailing "Cr"/"Dr"/"(Dr)", trailing "-",
+ * a U+2212 minus or en dash. European grouping ("1.234,56") is refused.
  * "", "-", "--", "—", "NA" → null.
  */
 export function parseAmountDetailed(s: string): ParsedAmount | null {
   let t = s.replace(/[   ]/g, " ").trim();
   if (!t || /^[-–—]+$/.test(t)) return null;
+  // a typographic minus (U+2212) or an en dash before a figure is a minus sign
+  t = t.replace(/[−–]/g, "-");
 
   let marker: AmountMarker = null;
   const mm = t.match(MARKER_RE);
@@ -194,17 +206,19 @@ export function parseAmountDetailed(s: string): ParsedAmount | null {
     t = (mm[2] ?? "").trim();
   }
 
+  // Currency words/symbols anywhere; letters left after this mean "not a number".
+  t = t.replace(/\b(?:rs\.?|inr|usd|sgd|eur|gbp|aed)(?![a-z])/gi, "").replace(/[₹$€£¥]|S\$|US\$|A\$|C\$/g, "");
+  // A "," after the last "." is European grouping ("1.234,56"): refused rather than read as 1.23456.
+  const lastDot = t.lastIndexOf(".");
+  if (lastDot >= 0 && t.indexOf(",", lastDot) >= 0) return null;
+  t = t.replace(/[,\s']/g, "");
+
+  // parentheses after the currency is gone too: "(1,234.00)", "$ (12.30)"
   let negative = false;
   if (/^\(.*\)$/.test(t)) {
     negative = true;
     t = t.slice(1, -1).trim();
   }
-
-  // Currency words/symbols anywhere; letters left after this mean "not a number".
-  t = t
-    .replace(/\b(?:rs\.?|inr|usd|sgd|eur|gbp|aed)(?![a-z])/gi, "")
-    .replace(/[₹$€£¥]|S\$|US\$|A\$|C\$/g, "")
-    .replace(/[,\s']/g, "");
 
   if (/^[+-]?\d[\d.]*-$/.test(t)) {
     // trailing minus: "1234.00-"
@@ -230,6 +244,19 @@ export function parseAmountDetailed(s: string): ParsedAmount | null {
 /** Signed amount; see `parseAmountDetailed`. */
 export function parseAmount(s: string): Dec | null {
   return parseAmountDetailed(s)?.value ?? null;
+}
+
+/** The written shape each named-month format stands for, so inference can name the one a column uses (all three read alike). */
+const NAMED_MONTH_SHAPES: Partial<Record<DateFormat, RegExp>> = {
+  "DD-MMM-YYYY": /^\d{1,2}-[A-Za-z]{3,9}-\d{4}$/,
+  "DD MMM YYYY": /^\d{1,2}\s+[A-Za-z]{3,9}[,.]?\s+\d{4}$/,
+  "DD-MMM-YY": /^\d{1,2}-[A-Za-z]{3,9}-\d{2}$/,
+};
+
+function inShape(s: string, f: Exclude<DateFormat, "auto">): boolean {
+  const shape = NAMED_MONTH_SHAPES[f];
+  if (shape && !shape.test(s)) return false;
+  return parseConcrete(s, f) !== null;
 }
 
 /**
@@ -259,7 +286,7 @@ export function inferDateFormat(samples: string[]): DateFormat {
   let bestCount = 0;
   for (const f of candidates) {
     let n = 0;
-    for (const s of cleaned) if (parseConcrete(stripTime(s), f)) n++;
+    for (const s of cleaned) if (inShape(stripTime(s), f)) n++;
     if (n > bestCount) {
       best = f;
       bestCount = n;

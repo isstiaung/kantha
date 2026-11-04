@@ -154,21 +154,28 @@ export function TransactionsPage() {
                       )}
                     </Td>
                     <Td right>
-                      <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label="Delete transaction"
-                          onClick={async () => {
-                            if (await ask("Delete this transaction?", "Delete")) remove.mutate(t.id);
-                          }}
-                        >
-                          ✕
-                        </Button>
-                      </div>
+                      {(t.raw as Record<string, unknown> | null)?.reconstructed ? (
+                        // rebuilt from the broker's reports and the feed on every rebuild: not a row to change by hand
+                        <span className="whitespace-nowrap text-[11px] text-neutral-500" title="Rebuilt from the broker's reports and the price feed; correct the statement it is built from">
+                          rebuilt
+                        </span>
+                      ) : (
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
+                            Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label="Delete transaction"
+                            onClick={async () => {
+                              if (await ask("Delete this transaction?", "Delete")) remove.mutate(t.id);
+                            }}
+                          >
+                            ✕
+                          </Button>
+                        </div>
+                      )}
                     </Td>
                   </tr>
                 );

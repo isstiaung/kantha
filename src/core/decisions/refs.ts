@@ -115,6 +115,7 @@ export function need<T>(r: Resolved<T>): T {
 async function accountsInOrder(db: Db): Promise<Account[]> {
   return db.select().from(accounts).orderBy(asc(accounts.createdAt), sql`rowid`);
 }
+export const accountsInCreationOrder = accountsInOrder;
 
 async function instrumentsInOrder(db: Db): Promise<Instrument[]> {
   return db.select().from(instruments).orderBy(asc(instruments.createdAt), sql`rowid`);
@@ -232,6 +233,9 @@ async function accountRows(db: Db, accountId: string): Promise<Transaction[]> {
 export async function ledgerRowRefOf(db: Db, id: string): Promise<LedgerRowRef> {
   const t = await repo.getTransaction(db, id);
   if (!t) throw new Error("Transaction not found");
+  // a reconstructed row is rebuilt from the broker's reports and the feed's prices and splits on every rebuild: a
+  // decision about it could not be replayed, since its date and amounts follow prices fetched later
+  if ((t.raw as Record<string, unknown> | null)?.reconstructed) throw new Error("This row is rebuilt from the broker's reports and the price feed, so it cannot be changed by hand. Correct the statement it is built from, or book a row of your own.");
   const account = await accountRefOf(db, t.accountId);
   const instrument = t.instrumentId ? await instrumentRefOf(db, t.instrumentId) : null;
   const ref = { tradeDate: t.tradeDate, type: t.type, amount: dec(t.amount), narration: t.narration ?? null };

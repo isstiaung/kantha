@@ -169,7 +169,7 @@ function reconcileBalance(e: Engine, account: Account, cp: Checkpoint): Reconcil
   };
 }
 
-function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instruments: Map<string, Instrument>, holders: ReadonlySet<string> = new Set([account.id])): ReconciliationLine {
+function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instruments: Map<string, Instrument>, holders: ReadonlySet<string> = new Set([account.id]), unlisted = false): ReconciliationLine {
   const instrument = cp.instrumentId ? instruments.get(cp.instrumentId) : undefined;
   const base = {
     checkpointId: cp.id,
@@ -192,7 +192,8 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     if (holders.size > 1 && !engine.eq(pos?.quantity ?? ZERO)) note = "counts what the accounts sharing this demat hold";
     // a depository statement "as on" a date has not seen that date's trades, which settle the next day (T+1)
     if (cp.source === "nsdl_cdsl_cas") {
-      const sameDay = e.txns.filter((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.tradeDate === cp.date && (t.type === "BUY" || t.type === "SELL"));
+      // a trade settles on its next weekday: one on or before the statement date that settles after it is not in it yet
+      const sameDay = e.txns.filter((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.tradeDate <= cp.date && nextWeekday(t.tradeDate) > cp.date && (t.type === "BUY" || t.type === "SELL"));
       if (sameDay.length > 0) {
         engine = sameDay.reduce((q, t) => (t.type === "BUY" ? q.minus(t.quantity ?? ZERO) : q.plus(t.quantity ?? ZERO)), engine);
         note = "the day's own trades settle the next day, so the statement has not seen them; they are left out here";
@@ -218,6 +219,7 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
         return { ...base, measure: "quantity", statement: cp.quantity, engine, diff: ZERO, tolerance: HOLDING_QTY_TOLERANCE, status: "ok", note: `redeemed on ${redeemed.tradeDate} for ${redeemed.amount.toFixed(2)}; the depository had not yet removed the units by the statement date, and its next statement should not list them` };
       }
     }
+    if (unlisted && !engine.isZero()) note = `the statement does not list it, while the ledger holds ${engine.toFixed()}${note ? `; ${note}` : ""}`;
     const diff = engine.minus(cp.quantity);
     return { ...base, measure: "quantity", statement: cp.quantity, engine, diff, tolerance: HOLDING_QTY_TOLERANCE, status: statusFor(diff, cp.quantity, HOLDING_QTY_TOLERANCE), ...(note ? { note } : {}) };
   }
@@ -274,11 +276,28 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
   };
 }
 
-/** Latest row by date, then createdAt. */
-function latest<T extends { date: IsoDate; createdAt: string }>(rows: readonly T[]): T | undefined {
-  let best: T | undefined;
+/** The next Monday-to-Friday after a date: when a trade on that date settles (T+1). */
+function nextWeekday(date: IsoDate): IsoDate {
+  let d = addDaysIso(date, 1);
+  for (let dow = new Date(`${d}T00:00:00Z`).getUTCDay(); dow === 0 || dow === 6; dow = new Date(`${d}T00:00:00Z`).getUTCDay()) d = addDaysIso(d, 1);
+  return d;
+}
+
+/** Instrument kinds a depository holds: what its statement lists when the demat holds it. */
+const DEPOSITORY_KINDS: ReadonlySet<string> = new Set(["equity", "etf", "mf", "sgb", "bond", "sdi"]);
+/** Checkpoint sources that list every holding of a demat: what they leave out is not held. */
+const DEPOSITORY_SOURCES: ReadonlySet<string> = new Set(["nsdl_cdsl_cas"]);
+
+/** A checkpoint's content, for an order that does not depend on when rows were written. */
+function checkpointContent(c: Checkpoint): string {
+  return [c.source ?? "", c.kind, c.instrumentId ?? "", c.quantity?.toFixed() ?? "", c.value?.toFixed() ?? "", c.currency, c.id].join("|");
+}
+
+/** Latest row by date; on one date, the same winner whatever order the rows were written in (by content). */
+function latest(rows: readonly Checkpoint[]): Checkpoint | undefined {
+  let best: Checkpoint | undefined;
   for (const r of rows) {
-    if (!best || r.date > best.date || (r.date === best.date && r.createdAt > best.createdAt)) best = r;
+    if (!best || r.date > best.date || (r.date === best.date && checkpointContent(r) > checkpointContent(best))) best = r;
   }
   return best;
 }
@@ -326,10 +345,24 @@ export async function reconcileAccounts(db: Db, asOf?: IsoDate): Promise<Account
         if (c.date !== latestHolding.date) continue;
         const key = c.instrumentId ?? "";
         const prev = perInstrument.get(key);
-        if (!prev || c.createdAt > prev.createdAt) perInstrument.set(key, c);
+        if (!prev || checkpointContent(c) > checkpointContent(prev)) perInstrument.set(key, c);
       }
+      const holders = new Set([account.id, ...sharingDemat(input.accounts, account).map((a) => a.id)]);
       for (const c of [...perInstrument.values()].sort((a, b) => (a.instrumentId ?? "").localeCompare(b.instrumentId ?? ""))) {
-        lines.push(reconcileHolding(e, account, c, instruments, new Set([account.id, ...sharingDemat(input.accounts, account).map((a) => a.id)])));
+        lines.push(reconcileHolding(e, account, c, instruments, holders));
+      }
+      // a depository statement lists every holding of the demat: one the holders hold that it leaves out is a difference
+      if (latestHolding.source !== null && DEPOSITORY_SOURCES.has(latestHolding.source)) {
+        const book = bookAt(e, latestHolding.date);
+        const missing = new Set<string>();
+        for (const p of book.positions()) {
+          if (!holders.has(p.accountId) || p.instrumentId === null || !p.quantity.gt(0) || perInstrument.has(p.instrumentId)) continue;
+          if (DEPOSITORY_KINDS.has(instruments.get(p.instrumentId)?.kind ?? "")) missing.add(p.instrumentId);
+        }
+        for (const instrumentId of [...missing].sort()) {
+          const cp: Checkpoint = { ...latestHolding, id: `${latestHolding.id}:unlisted:${instrumentId}`, instrumentId, quantity: ZERO, value: null };
+          lines.push(reconcileHolding(e, account, cp, instruments, holders, true));
+        }
       }
     }
     const checkpointDate = lines.reduce<IsoDate | null>((m, l) => (m === null || l.date > m ? l.date : m), null);

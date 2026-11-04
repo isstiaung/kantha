@@ -6,6 +6,7 @@ import { isIsoDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { isActionKind } from "./actions";
 import { loadDecisions, requiredFileNames, type ReplayResult, type RequiredFile } from "./journal";
+import type { AccountRef } from "./refs";
 import type { Payload } from "./registry";
 
 export const SETUP_KIND = "kantha-setup";
@@ -64,12 +65,29 @@ export function parseSetup(text: string): SetupFile {
   v.files.forEach((f, i) => {
     const where = `File ${i + 1}`;
     if (!isObject(f)) throw new Error(`${where} is not a file entry`);
-    onlyKeys(f, ["sha256", "filename"], where);
+    onlyKeys(f, ["sha256", "filename", "source", "account", "period"], where);
     if (typeof f.sha256 !== "string" || !SHA256.test(f.sha256)) throw new Error(`${where} has no valid SHA-256`);
     if (typeof f.filename !== "string" || f.filename.trim() === "") throw new Error(`${where} has no file name`);
     if (named.has(f.sha256)) throw new Error(`${where} names a file listed before it`);
     named.add(f.sha256);
-    files.push({ sha256: f.sha256, filename: f.filename });
+    const file: RequiredFile = { sha256: f.sha256, filename: f.filename };
+    // what it was imported as (optional: a file saved before these were kept has only its name)
+    if (f.source !== undefined) {
+      if (typeof f.source !== "string" || f.source.trim() === "") throw new Error(`${where} has an invalid source`);
+      file.source = f.source;
+    }
+    if (f.account !== undefined) {
+      const a = f.account;
+      if (!isObject(a) || !["institution", "name", "type", "currency"].every((k) => typeof a[k] === "string") || (a.last4 !== undefined && typeof a.last4 !== "string") || (a.n !== undefined && (typeof a.n !== "number" || !Number.isInteger(a.n) || a.n < 0))) throw new Error(`${where} has an invalid account`);
+      onlyKeys(a, ["institution", "name", "type", "currency", "last4", "n"], `${where}'s account`);
+      file.account = a as unknown as AccountRef;
+    }
+    if (f.period !== undefined) {
+      const p = f.period;
+      if (!isObject(p) || typeof p.from !== "string" || typeof p.to !== "string" || !isIsoDate(p.from) || !isIsoDate(p.to) || p.from > p.to) throw new Error(`${where} has an invalid period`);
+      file.period = { from: p.from, to: p.to };
+    }
+    files.push(file);
   });
   if (!Array.isArray(v.decisions)) throw new Error("The setup file has no list of decisions");
   const decisions: SetupDecision[] = [];

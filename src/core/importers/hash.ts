@@ -1,5 +1,6 @@
 // Row hashing for dedupe. SHA-256 via WebCrypto: works in Node ≥ 20 and WebKit.
 
+import type { TransactionType } from "@/core/model/enums";
 import type { CanonicalRow } from "./types";
 
 export interface HashedRow {
@@ -12,9 +13,36 @@ export async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Types that take money out of the account and types that bring it in (sign conventions in core/model/enums.ts). */
+const DEBIT_TYPES: ReadonlySet<TransactionType> = new Set(["BUY", "WITHDRAWAL", "FEE", "TAX", "CARD_SPEND"]);
+const CREDIT_TYPES: ReadonlySet<TransactionType> = new Set(["SELL", "DIVIDEND", "INTEREST", "COUPON", "DEPOSIT", "CARD_PAYMENT", "MATURITY"]);
+
+/**
+ * What the statement says of a row's type: the way its money moved. A cash type stands for its direction, so a
+ * changed type rule (SALARY → INTEREST) re-imports onto the same rows; the types that move no cash (splits, bonuses,
+ * opening plugs, grants, rewards) keep their own name.
+ */
+export function identityDirection(type: TransactionType): string {
+  return DEBIT_TYPES.has(type) ? "debit" : CREDIT_TYPES.has(type) ? "credit" : type;
+}
+
+/**
+ * Sources that read the same cash statement hash under one key, so a file imported through a bespoke parser that
+ * wraps a preset (Axis: `axis_relationship` over `axis_savings`) dedupes against the same file mapped by the column
+ * mapper ("generic"), and the other way round. A suffix (":opening") is kept.
+ */
+const CASH_STATEMENT_SOURCES: ReadonlySet<string> = new Set(["generic", "axis_relationship"]);
+const CASH_STATEMENT_KEY = "cash_statement";
+
+export function dedupeSource(source: string): string {
+  const i = source.indexOf(":");
+  const base = i < 0 ? source : source.slice(0, i);
+  return CASH_STATEMENT_SOURCES.has(base) ? CASH_STATEMENT_KEY + (i < 0 ? "" : source.slice(i)) : source;
+}
+
 /** The fields that make two rows "the same transaction" for dedupe purposes. */
 function identityParts(row: CanonicalRow): [string, string, string, string, string] {
-  return [row.tradeDate, row.type, row.amount.toFixed(), row.narration ?? "", row.balance?.toFixed() ?? ""];
+  return [row.tradeDate, identityDirection(row.type), row.amount.toFixed(), row.narration ?? "", row.balance?.toFixed() ?? ""];
 }
 
 /**
@@ -23,7 +51,20 @@ function identityParts(row: CanonicalRow): [string, string, string, string, stri
  * re-import of the same statement maps onto the same hashes.
  */
 export function hashRow(source: string, accountId: string, row: CanonicalRow, occurrence: number): Promise<string> {
-  return sha256Hex(JSON.stringify([source, accountId, ...identityParts(row), occurrence]));
+  return sha256Hex(JSON.stringify([dedupeSource(source), accountId, ...identityParts(row), occurrence]));
+}
+
+/** The identity of a row as `hashRows` numbers it: rows with the same key in one file are told apart by occurrence. */
+export function identityKey(row: CanonicalRow): string {
+  return JSON.stringify(identityParts(row));
+}
+
+/**
+ * The hash a row had before the identity took its direction (the type itself in the identity, the source as given). Only the one-off rehash of
+ * stored rows uses it, to recognise a row's stored hash and recover its balance and occurrence.
+ */
+export function legacyHashRow(source: string, accountId: string, row: CanonicalRow, occurrence: number): Promise<string> {
+  return sha256Hex(JSON.stringify([source, accountId, row.tradeDate, row.type, row.amount.toFixed(), row.narration ?? "", row.balance?.toFixed() ?? "", occurrence]));
 }
 
 /** Hash every row of a file, numbering identical rows by their order of appearance. */
@@ -31,7 +72,7 @@ export function hashRows(source: string, accountId: string, rows: readonly Canon
   const seen = new Map<string, number>();
   return Promise.all(
     rows.map((row) => {
-      const key = JSON.stringify(identityParts(row));
+      const key = identityKey(row);
       const k = seen.get(key) ?? 0;
       seen.set(key, k + 1);
       return hashRow(source, accountId, row, k);
@@ -39,17 +80,75 @@ export function hashRows(source: string, accountId: string, rows: readonly Canon
   );
 }
 
+/** The sources a row read under `source` may have been stored with under the legacy identity. */
+function legacySources(source: string): string[] {
+  const i = source.indexOf(":");
+  const base = i < 0 ? source : source.slice(0, i);
+  const suffix = i < 0 ? "" : source.slice(i);
+  return CASH_STATEMENT_SOURCES.has(base) ? [...CASH_STATEMENT_SOURCES].map((s) => s + suffix) : [source];
+}
+
+/**
+ * Each row's legacy hashes (type in the identity, the source as given), numbered within the file as `hashRows` numbered
+ * them then, under every source the row may have been stored with. A stored row the one-off rehash could not reproduce
+ * (re-typed or re-worded since import) still carries one of these, so a re-import of its file still finds it.
+ */
+export async function legacyHashRows(source: string, accountId: string, rows: readonly CanonicalRow[]): Promise<string[][]> {
+  const out: string[][] = rows.map(() => []);
+  for (const src of legacySources(source)) {
+    const seen = new Map<string, number>();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const key = JSON.stringify([row.tradeDate, row.type, row.amount.toFixed(), row.narration ?? "", row.balance?.toFixed() ?? ""]);
+      const k = seen.get(key) ?? 0;
+      seen.set(key, k + 1);
+      out[i]!.push(await legacyHashRow(src, accountId, row, k));
+    }
+  }
+  return out;
+}
+
+/** A row is a duplicate when its hash, or one of its legacy hashes (`legacyHashRows`), is already stored. */
 export function partitionByHash(
   rows: readonly CanonicalRow[],
   hashes: readonly string[],
   existing: ReadonlySet<string>,
+  legacy?: readonly (readonly string[])[],
 ): { fresh: HashedRow[]; duplicates: HashedRow[] } {
   if (rows.length !== hashes.length) throw new Error(`partitionByHash: ${rows.length} rows but ${hashes.length} hashes`);
   const fresh: HashedRow[] = [];
   const duplicates: HashedRow[] = [];
   rows.forEach((row, i) => {
     const hash = hashes[i]!;
-    (existing.has(hash) ? duplicates : fresh).push({ row, hash });
+    const stored = existing.has(hash) || (legacy?.[i] ?? []).some((h) => existing.has(h));
+    (stored ? duplicates : fresh).push({ row, hash });
   });
   return { fresh, duplicates };
+}
+
+/**
+ * Rows with no running balance that dedupe against a row of another file. Identical rows are numbered within one file
+ * only, and a card statement prints no balance to tell two equal spends apart, so two files each holding one such
+ * spend collapse into one row: right for an overlapping download, wrong for two real spends. The preview names them
+ * ("possible duplicate: check") without changing the dedupe. `stored` maps a stored row's hash to the file it came from.
+ */
+export function possibleCrossFileDuplicates(
+  files: readonly { filename: string; rows: readonly CanonicalRow[]; hashes: readonly string[] }[],
+  stored: ReadonlyMap<string, string> = new Map(),
+): string[] {
+  const out: string[] = [];
+  const earlier = new Map<string, string>();
+  for (const f of files) {
+    f.rows.forEach((row, i) => {
+      const hash = f.hashes[i]!;
+      const other = earlier.get(hash) ?? stored.get(hash);
+      if (row.balance === undefined && other !== undefined && other !== f.filename) {
+        out.push(`possible duplicate: check — ${f.filename}: ${row.tradeDate} ${row.narration ?? ""} ${row.amount.toFixed()} is taken as the same row as one in ${other}`.replace(/\s+/g, " "));
+      }
+    });
+    f.rows.forEach((_, i) => {
+      if (!earlier.has(f.hashes[i]!)) earlier.set(f.hashes[i]!, f.filename);
+    });
+  }
+  return out;
 }

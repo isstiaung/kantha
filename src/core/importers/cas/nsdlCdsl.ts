@@ -44,10 +44,16 @@ function detectScore(text: string): number {
   return score >= 0.6 ? Math.min(1, score + 0.1) : 0;
 }
 
+/** A day and a month name in any of the ways a date is written ("30 Jun 2022", "30th June, 2022"). */
+const NAMED_DATE_RE = /\d{1,2}(?:st|nd|rd|th)?[\s\-/.,]*[A-Za-z]{3,9}\.?[\s\-/.,]*\d{2,4}/;
+
+/** The date of a heading's "AS ON …": dd-mm-yyyy and dd-MMM-yyyy as printed, else any date the auto parser reads. */
 function dateOf(s: string): IsoDate | null {
   const m = s.match(DATE_RE);
-  if (!m) return null;
-  return /[A-Za-z]/.test(m[1]!) ? parseDate(m[1]!, "DD-MMM-YYYY") : parseDate(m[1]!, "DD-MM-YYYY");
+  const fixed = m ? (/[A-Za-z]/.test(m[1]!) ? parseDate(m[1]!, "DD-MMM-YYYY") : parseDate(m[1]!, "DD-MM-YYYY")) : null;
+  if (fixed) return fixed;
+  const rest = s.replace(/^\s*AS\s+ON\s*:?\s*/i, "").trim();
+  return parseDate(rest, "auto") ?? (NAMED_DATE_RE.exec(rest) ? parseDate(NAMED_DATE_RE.exec(rest)![0], "auto") : null);
 }
 
 const numberOf = (s: string): Dec | null => (NUM_TOKEN.test(s.trim()) ? parseAmount(s.trim()) : null);
@@ -232,6 +238,9 @@ export function parseDepositoryCas(lines: readonly TextLine[], opts: ParseOption
   // a table's lines, page by page: the rows above the first row that carries an ISIN are its header (repeated on every
   // page the table runs over, under the page's own furniture); the rows from there on are holdings
   const flush = () => {
+    if ((mode === "holdings" || mode === "bonds" || mode === "folios") && table.length > 0 && !date) {
+      result.warnings.push(`A ${mode === "bonds" ? "bonds" : mode === "folios" ? "fund folio" : "holdings"} table's heading carries no date that could be read; its rows were not read`);
+    }
     if ((mode === "holdings" || mode === "bonds" || mode === "folios") && table.length > 0 && date) {
       let cols: Columns | null = null;
       const owner = mode === "folios" ? (accounts.find((a) => a.kind === "folios") ?? null) : account;
@@ -300,6 +309,8 @@ export function parseDepositoryCas(lines: readonly TextLine[], opts: ParseOption
     table.push(l);
   }
   flush();
+  // every warning so far is a table or a row of one that was not read: the statement then does not list every holding
+  const unread = result.warnings.length;
 
   if (tables === 0) return legacyParse(lines, opts);
 
@@ -334,7 +345,7 @@ export function parseDepositoryCas(lines: readonly TextLine[], opts: ParseOption
   const demats = [...new Set(kept.map((h) => (h.account?.kind === "demat" && h.account.dpId && h.account.clientId ? `${h.account.dpId}${h.account.clientId}` : null)))];
   if (target && demats.length === 1 && demats[0] && /^[A-Z0-9]{12,}$/i.test(demats[0])) result.accountIdentifiers = { demat: demats[0].toUpperCase() };
   const dates = [...new Set(kept.map((h) => h.date))];
-  if (target && kept.length > 0 && dates.length === 1) result.completeHoldings = dates[0]!;
+  if (target && kept.length > 0 && dates.length === 1 && unread === 0) result.completeHoldings = dates[0]!;
   if (result.checkpoints.length === 0 && holdings.length === 0) result.warnings.push("No holdings found in this statement's holdings tables");
   const out = finishResult(result);
   for (const seen of out.instrumentsSeen) {

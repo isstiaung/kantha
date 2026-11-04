@@ -8,7 +8,8 @@ import { localDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { ACTIONS, isActionKind, type ActionKind, type Actions } from "./actions";
 import type { AnyAction, ApplyContext, InputOf, Payload, ResultOf } from "./registry";
-import { importedStatementFiles } from "./statements";
+import { resolveAccount, type AccountRef } from "./refs";
+import { importedStatementBatches, presentFiles, rememberedFileInfo, rememberFileInfo, statementFilesOf, type StatementFile } from "./statements";
 
 /**
  * One at a time per database: a replay and a click never interleave, and two clicks never take one seq. Always taken inside the
@@ -46,14 +47,36 @@ export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Ac
   const run = () => exclusive(db, async () => {
     const prepared: unknown = def.prepare ? await def.prepare(db, input) : input;
     const payload = JSON.parse(JSON.stringify(prepared)) as Payload;
-    const files = await importedStatementFiles(db);
+    const files = await requiredNow(db, def.accounts ? def.accounts(payload) : null);
     const recordedAt = nowIso();
     const result = (await def.apply(db, payload, contextAt(recordedAt, false))) as ResultOf<Actions[K]>;
-    await repo.rememberDecisionFiles(db, Object.fromEntries(files));
-    await repo.appendDecision(db, { kind, payload, requires: [...files.keys()], recordedAt, status: "applied", appliedAt: nowIso() });
+    await rememberFileInfo(db, files);
+    await repo.appendDecision(db, { kind, payload, requires: Object.keys(files).sort(), recordedAt, status: "applied", appliedAt: nowIso() });
     return result;
   });
   return def.ledger ? withLedgerLock(db, run) : run();
+}
+
+/**
+ * The statement files a decision made now requires: every one imported, or with `accounts` given only those imported into
+ * these accounts (a ref no longer found requires nothing of its own).
+ */
+async function requiredNow(db: Db, accounts: readonly AccountRef[] | null): Promise<Record<string, StatementFile>> {
+  let batches = [...(await importedStatementBatches(db)).values()];
+  if (accounts !== null) {
+    const ids = new Set<string>();
+    for (const ref of accounts) {
+      const r = await resolveAccount(db, ref);
+      if ("found" in r) ids.add(r.found.id);
+    }
+    batches = batches.filter((b) => b.accountId !== null && ids.has(b.accountId));
+  }
+  return statementFilesOf(db, batches);
+}
+
+/** The files the user stopped waiting for: every `decision.skipFile` in the journal, wherever it stands. */
+function waivedFiles(all: readonly DecisionRow[]): Set<string> {
+  return new Set(all.filter((d) => d.kind === "decision.skipFile" && typeof d.payload.sha256 === "string").map((d) => d.payload.sha256 as string));
 }
 
 export interface DecisionOutcome {
@@ -64,9 +87,8 @@ export interface DecisionOutcome {
   message: string | null;
 }
 
-export interface RequiredFile {
+export interface RequiredFile extends StatementFile {
   sha256: string;
-  filename: string;
 }
 
 export interface ReplayResult {
@@ -87,14 +109,17 @@ async function fileNames(db: Db): Promise<Map<string, string>> {
 }
 
 async function replay(db: Db): Promise<ReplayResult> {
-  const waiting = (await repo.listDecisions(db)).filter((d) => d.status === "waiting");
+  const all = await repo.listDecisions(db);
+  const waiting = all.filter((d) => d.status === "waiting");
+  const waived = waivedFiles(all);
   const outcomes: DecisionOutcome[] = [];
   let blocked: ReplayResult["blocked"] = null;
   let done = 0;
   for (const d of waiting) {
     // read each time: a replayed import.delete takes a file away again
-    const imported = new Set((await repo.listImportBatches(db)).map((b) => b.sha256));
-    const missing = d.requires.filter((sha) => !imported.has(sha));
+    const present = await presentFiles(db, waived);
+    const missing: string[] = [];
+    for (const sha of d.requires) if (!(await present(sha))) missing.push(sha);
     if (missing.length > 0) {
       const names = await fileNames(db);
       blocked = { seq: d.seq, what: describeDecision(d.kind, d.payload), files: missing.map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) })) };
@@ -155,7 +180,7 @@ export function loadDecisions(
   return exclusive(db, async () => {
     const n = await repo.countDecisions(db);
     if (n > 0) throw new Error(`This database already has ${n} decision${n === 1 ? "" : "s"}. A setup loads only into a database with none, right after Start over.`);
-    await repo.rememberDecisionFiles(db, Object.fromEntries(files.map((f) => [f.sha256, f.filename])));
+    await rememberFileInfo(db, Object.fromEntries(files.map(({ sha256, ...f }) => [sha256, f])));
     await repo.insertDecisions(db, decisions.map((d) => ({ ...d, status: "waiting" as const })));
     return replay(db);
   });
@@ -173,12 +198,12 @@ export interface SetupStatus {
 /** What Settings → Setup shows. */
 export async function setupStatus(db: Db): Promise<SetupStatus> {
   const all = await repo.listDecisions(db);
-  const imported = new Set((await repo.listImportBatches(db)).map((b) => b.sha256));
+  const present = await presentFiles(db, waivedFiles(all));
   const names = await fileNames(db);
   const waitingFor = new Map<string, RequiredFile>();
   for (const d of all) {
     if (d.status !== "waiting") continue;
-    for (const sha of d.requires) if (!imported.has(sha) && !waitingFor.has(sha)) waitingFor.set(sha, { sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) });
+    for (const sha of d.requires) if (!waitingFor.has(sha) && !(await present(sha))) waitingFor.set(sha, { sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) });
   }
   return {
     total: all.length,
@@ -189,8 +214,9 @@ export async function setupStatus(db: Db): Promise<SetupStatus> {
   };
 }
 
-/** Every required file's name, for the setup file. */
+/** Every required file's name, and what it was imported as (source, account, period), for the setup file. */
 export async function requiredFileNames(db: Db, shas: Iterable<string>): Promise<RequiredFile[]> {
   const names = await fileNames(db);
-  return [...new Set(shas)].sort().map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) }));
+  const info = await rememberedFileInfo(db);
+  return [...new Set(shas)].sort().map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12), ...(info[sha] ?? {}) }));
 }

@@ -9,7 +9,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { acceptItem, applySuggestion, openItems, reopenItem, type OpenItem } from "@/core/settle";
 import { loadAccepted } from "@/core/settle/state";
 import { accountRefOf, describeAccount, need, resolveAccount, settleKeys, TargetNotFound, type AccountRef, type SettleItemRef } from "../refs";
-import { defineAction } from "../registry";
+import { accountsNamedIn, defineAction } from "../registry";
 
 const itemRefOf = async (db: Db, item: Pick<OpenItem, "id" | "title">): Promise<SettleItemRef> => ({ key: (await settleKeys(db))(item.id), title: item.title });
 
@@ -61,6 +61,7 @@ const accountAction = <K extends string, R>(kind: K, what: string, run: (db: Db,
   defineAction({
     kind,
     ledger: true,
+    accounts: accountsNamedIn,
     prepare: async (db, input: { accountId: string }): Promise<{ account: AccountRef }> => ({ account: await accountRefOf(db, input.accountId) }),
     apply: async (db, p: { account: AccountRef }) => run(db, need(await resolveAccount(db, p.account)).id),
     describe: (p) => `Reconcile: ${what} ${describeAccount(p.account)}`,

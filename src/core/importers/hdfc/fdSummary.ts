@@ -49,8 +49,9 @@ export const hdfcFdSummary: BespokeParser = {
     }
     const instrumentsSeen: InstrumentSeen[] = [];
     grid.rows.forEach((r, k) => {
-      const reference = (r[iAcct] ?? "").replace(/\D/g, "");
-      if (reference.length < 6) return; // the Total line, wrapped fragments
+      // a masked number ("50300XXXXX2222", "503001****2222") keeps its mask, as X, so it still lines up digit for digit
+      const reference = (r[iAcct] ?? "").replace(/[^0-9Xx*]/g, "").replace(/[x*]/g, "X");
+      if (reference.length < 6 || (reference.match(/\d/g) ?? []).length < 4) return; // the Total line, wrapped fragments
       const principal = parseAmount(r[iPrincipal] ?? "");
       const maturityValue = parseAmount(r[iMatAmt] ?? "");
       const maturityDate = parseDate((r[iMatDate] ?? "").trim(), "auto");
