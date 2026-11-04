@@ -584,7 +584,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
 const broughtIn = (t: Transaction): boolean => !writtenByApp(t) && (t.raw as Record<string, unknown> | null)?.cashless === undefined;
 
 
-type SourceState = "done" | "account_only" | "cash_only" | "none";
+export type SourceState = "done" | "account_only" | "cash_only" | "none";
 
 /** Sources whose account holds investments: a cash row alone (an opening balance typed in) does not bring them in. */
 const HOLDING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond_platform", "fd_platform", "mf_folio_set", "nps", "esop_plan", "physical"]);
@@ -594,7 +594,7 @@ const HOLDING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond
  * name names it) exists. Account only: an account exists, but holds only rows the app wrote (the other side of bank transfers
  * created on the Transfers page), so what the money bought is still not in the ledger. None: no account.
  */
-function sourceState(ctx: Context, batches: readonly { source: string; filename: string }[], holdingCheckpoints: ReadonlySet<string>, s: PlanSource): SourceState {
+export function sourceState(ctx: Pick<Context, "accounts" | "txns">, batches: readonly { source: string; filename: string }[], holdingCheckpoints: ReadonlySet<string>, s: PlanSource): SourceState {
   if (batches.some((b) => !DERIVED_BATCH_SOURCES.has(b.source) && (s.institutionMatch.test(b.source) || s.institutionMatch.test(b.filename)))) return "done";
   const accounts = ctx.accounts.filter((a) => sourceForAccount(a)?.id === s.id);
   const holds = HOLDING_ACCOUNT_TYPES.has(s.accountType);

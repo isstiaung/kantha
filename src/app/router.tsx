@@ -6,6 +6,7 @@ import { AccountsPage } from "@/features/accounts/AccountsPage";
 import { InstrumentsPage } from "@/features/instruments/InstrumentsPage";
 import { TransactionsPage } from "@/features/transactions/TransactionsPage";
 import { ImportPage } from "@/features/import/ImportPage";
+import { SourcesPage } from "@/features/sources/SourcesPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { MarketPage } from "@/features/market/MarketPage";
 import { TransfersPage } from "@/features/transfers/TransfersPage";
@@ -36,6 +37,7 @@ export const router = createHashRouter([
       { path: "transfers", Component: TransfersPage },
       { path: "reconcile", Component: ReconcilePage },
       { path: "import", Component: ImportPage },
+      { path: "sources", Component: SourcesPage },
       { path: "settings", Component: SettingsPage },
       { path: "*", Component: NotFoundPage },
         ],

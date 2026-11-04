@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import type { Account, ImportPreset } from "@/core/db/schema";
 import {
   applyMapping,
@@ -138,7 +138,9 @@ export function ImportPage() {
   const instruments = useInstruments();
 
   const [step, setStep] = useState<Step>("pick");
-  const [accountId, setAccountId] = useState("");
+  const [searchParams] = useSearchParams();
+  // ?account=<id>: preselected from the Sources page
+  const [accountId, setAccountId] = useState(() => searchParams.get("account") ?? "");
   const [presetId, setPresetId] = useState("");
   const [files, setFiles] = useState<LoadedFile[]>([]);
   const [mapping, setMapping] = useState<ColumnMapping | null>(null);

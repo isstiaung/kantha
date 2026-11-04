@@ -93,3 +93,4 @@ export async function applySuggestion(db: Db, s: Suggestion): Promise<string> {
   }
   throw new Error("Unknown suggestion");
 }
+export { sourcesOverview, whatTheAppReads, emptyMonthSpans, monthSpanLabel, sourceGroupOf, SOURCE_GROUPS, SOURCE_STATUS_LABELS, MAX_GAPS, type SourcesOverview, type SourceGroup, type SourceRow, type SourceAccount, type SourceFile, type SourceGap, type SourceStatus, type SourceGroupId, type Reader, type ReaderGroup, type ReadFormat } from "./sources";

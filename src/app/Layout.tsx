@@ -13,6 +13,7 @@ const nav = [
   { to: "/fixed-income", label: "Fixed income" },
   { to: "/market", label: "Market data" },
   { to: "/import", label: "Import" },
+  { to: "/sources", label: "Sources" },
   { to: "/reconcile", label: "Reconcile" },
   { to: "/settings", label: "Settings" },
 ];

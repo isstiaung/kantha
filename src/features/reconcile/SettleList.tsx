@@ -8,7 +8,7 @@ import { guideById, settleList, type OpenItem, type OpenItemKind, type Settler }
 import { perform } from "@/core/decisions";
 import { Badge, Button, Card, Dialog, ErrorText, Field, Textarea } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
-import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
+import { GuideDetails } from "./GuideDetails";
 import { D } from "@/core/model/decimal";
 
 const KIND_LABEL: Record<OpenItemKind, string> = { mismatch: "Mismatch", doubt: "Doubt", gap: "Gap", plan: "To import" };
@@ -57,43 +57,7 @@ function SettlerView({ s }: { s: Settler }) {
         <span className="text-neutral-400"> {open ? "▾" : "▸"} how to get it</span>
       </button>
       {s.why && <div className="text-neutral-500">Settles it because {s.why}.</div>}
-      {open && (
-        <dl className="mt-1 grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 rounded-md bg-neutral-50 p-2 dark:bg-neutral-900">
-          <dt className="text-neutral-500">Steps</dt>
-          <dd>{g.steps}</dd>
-          <dt className="text-neutral-500">Format</dt>
-          <dd>{g.format}</dd>
-          <dt className="text-neutral-500">Ask for</dt>
-          <dd>{p ? `${p}. ` : ""}{g.range}</dd>
-          {g.account && (
-            <>
-              <dt className="text-neutral-500">Import into</dt>
-              <dd>
-                {g.account}
-                {g.accountType && ` (${ACCOUNT_TYPE_LABELS[g.accountType]})`}
-              </dd>
-            </>
-          )}
-          {g.saveAs && (
-            <>
-              <dt className="text-neutral-500">Save as</dt>
-              <dd className="font-mono">~/Documents/statements/{g.saveAs}</dd>
-            </>
-          )}
-          {g.notes && g.notes.length > 0 && (
-            <>
-              <dt className="text-neutral-500">Notes</dt>
-              <dd>
-                <ul className="list-disc pl-4">
-                  {g.notes.map((n) => (
-                    <li key={n}>{n}</li>
-                  ))}
-                </ul>
-              </dd>
-            </>
-          )}
-        </dl>
-      )}
+      {open && <GuideDetails g={g} period={p} />}
     </div>
   );
 }
