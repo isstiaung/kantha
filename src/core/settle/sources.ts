@@ -11,6 +11,7 @@ import { BUILTIN_PRESETS, type PresetConfidence } from "@/core/importers/presets
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { writtenByApp } from "@/core/transfers/coverage";
 import { PLAN_SOURCES, guideById, sourceForAccount } from "./catalogue";
+import { sourceDue, type SourceDue } from "./due";
 import { batchNamesSource, openItems, sourceState, type SourceState } from "./items";
 import { loadAccepted, movedSinceAccepted } from "./state";
 import type { PlanGroup, PlanSource } from "./types";
@@ -146,6 +147,8 @@ export interface SourceRow {
   guides: string[];
   /** Open To settle items (not accepted, not the plan entry itself) about its accounts or the source. */
   openItems: number;
+  /** When its recurring statements are next out; null when none recurs or its accounts are all closed. */
+  due: SourceDue | null;
 }
 
 export interface SourceGroup {
@@ -156,7 +159,8 @@ export interface SourceGroup {
 
 export interface SourcesOverview {
   groups: SourceGroup[];
-  totals: Record<SourceStatus, number> & { sources: number };
+  /** `due`: sources with a statement due or overdue. */
+  totals: Record<SourceStatus, number> & { sources: number; due: number };
 }
 
 /** Gap spans listed per account; the rest are counted. */
@@ -218,14 +222,17 @@ function batchIsFor(b: ImportBatch, s: PlanSource, accountSource: Map<string, Pl
   return batchNamesSource(b, s, (id) => accountSource.get(id) ?? null);
 }
 
-/** Every plan source, grouped and in the suggested order, with where it stands and what came in for it. */
-export async function sourcesOverview(db: Db, asOf: IsoDate = today()): Promise<SourcesOverview> {
+/**
+ * Every plan source, grouped and in the suggested order, with where it stands and what came in for it. `withOpenItems: false`
+ * skips working out To settle (open item counts and statement holes come out empty) where only the files and dates matter.
+ */
+export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { withOpenItems?: boolean } = {}): Promise<SourcesOverview> {
   const [accounts, txns, checkpoints, batches, produced, accepted] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allCheckpoints(db),
     repo.listImportBatches(db),
-    openItems(db, asOf),
+    opts.withOpenItems === false ? Promise.resolve([]) : openItems(db, asOf),
     loadAccepted(db),
   ]);
   const holdingCheckpoints = new Set(checkpoints.filter((c) => c.kind === "holding").map((c) => c.accountId));
@@ -279,7 +286,7 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today()): Promise<
     .map(({ s }) => s);
 
   const byGroup = new Map<SourceGroupId, SourceRow[]>();
-  const totals: SourcesOverview["totals"] = { imported: 0, partly: 0, account_only: 0, not_started: 0, sources: 0 };
+  const totals: SourcesOverview["totals"] = { imported: 0, partly: 0, account_only: 0, not_started: 0, sources: 0, due: 0 };
   for (const s of ordered) {
     const mine = accounts.filter((a) => accountSource.get(a.id)?.id === s.id);
     const mineIds = new Set(mine.map((a) => a.id));
@@ -300,6 +307,11 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today()): Promise<
       const g = s.guides.map(guideById).find((x) => x.account);
       intendedAccount = g ? { label: g.account!, type: g.accountType ?? s.accountType } : null;
     }
+    const fileEnds = files.map((f) => f.to).filter((d): d is IsoDate => d !== null).sort();
+    const due = sourceDue(
+      { guides: s.guides.map(guideById), lastCovered: fileEnds.at(-1) ?? tos.at(-1) ?? null, closed: mine.length > 0 && mine.every((a) => a.status === "closed") },
+      asOf,
+    );
     const row: SourceRow = {
       id: s.id,
       institution: s.institution,
@@ -315,12 +327,28 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today()): Promise<
       to: tos.at(-1) ?? null,
       guides: [...s.guides],
       openItems: open.filter((i) => i.sourceId === s.id || (i.accountId !== undefined && mineIds.has(i.accountId))).length,
+      due,
     };
     byGroup.set(row.group, [...(byGroup.get(row.group) ?? []), row]);
     totals[status]++;
     totals.sources++;
+    if (due?.status === "due" || due?.status === "overdue") totals.due++;
   }
   return { groups: SOURCE_GROUPS.filter((g) => byGroup.has(g.id)).map((g) => ({ ...g, sources: byGroup.get(g.id)! })), totals };
+}
+
+/** The sources with a statement due or overdue on `asOf`, overdue first, then by due date (the dashboard's count). */
+export async function statementsDue(db: Db, asOf: IsoDate = today()): Promise<SourceRow[]> {
+  const o = await sourcesOverview(db, asOf, { withOpenItems: false });
+  return dueNow(o);
+}
+
+/** An overview's sources with a statement due or overdue, overdue first, then by due date. */
+export function dueNow(o: SourcesOverview): SourceRow[] {
+  return o.groups
+    .flatMap((g) => g.sources)
+    .filter((s) => s.due?.status === "due" || s.due?.status === "overdue")
+    .sort((a, b) => (a.due!.status === b.due!.status ? 0 : a.due!.status === "overdue" ? -1 : 1) || a.due!.nextDue!.localeCompare(b.due!.nextDue!));
 }
 
 // -- What the app reads ---------------------------------------------------------------------------------------------------

@@ -8,6 +8,8 @@ export interface AppSettings {
   esopVestedInNetWorth: boolean;
   staleDays: number;
   benchmarks: string[];
+  /** After each import the app runs Transfers' Confirm all and Create all and adds the found deposits its values fill. */
+  autoAfterImport: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -15,6 +17,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   esopVestedInNetWorth: true,
   staleDays: 7,
   benchmarks: ["^NSEI", "^GSPC"],
+  autoAfterImport: true,
 };
 
 export async function getSetting<T>(db: Db, key: string): Promise<T | undefined> {

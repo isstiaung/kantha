@@ -4,8 +4,8 @@
 import { reconstructHoldings, RECONSTRUCTION_SOURCE } from "@/core/holdings/reconstruct";
 import { deleteImport } from "@/core/importers/commit";
 import * as repo from "@/core/repo";
-import { describeImport, importRefFor, need, resolveImport, type ImportRef } from "../refs";
-import { defineAction } from "../registry";
+import { describeAccount, describeImport, importRefFor, need, resolveImport, type AccountRef, type ImportRef } from "../refs";
+import { defineAction, noAccounts } from "../registry";
 import { isStatementBatch } from "../statements";
 
 export const importDelete = defineAction({
@@ -24,4 +24,21 @@ export const importDelete = defineAction({
     return result;
   },
   describe: (p) => `Delete the import of ${describeImport(p.import)}`,
+});
+
+type ImportAssign = { sha256: string; filename: string; part: string; account: AccountRef | null };
+
+/**
+ * The folder import's account for a line, chosen by the user (a file, and the part of it a hint names): the plan reads the latest
+ * choice for each from the journal, so a replayed run puts the file where the user put it. Null: do not import that line. It
+ * changes no data of its own.
+ */
+export const importAssign = defineAction({
+  kind: "import.assign",
+  accounts: noAccounts,
+  apply: async (_db, _p: ImportAssign): Promise<void> => undefined,
+  describe: (p) => {
+    const part = p.part && p.part !== "file" ? p.part.split("|").filter(Boolean).join(", ") : "";
+    return `Import ${p.filename}${part ? ` (${part})` : ""} ${p.account ? `into ${describeAccount(p.account)}` : "nowhere"}`;
+  },
 });

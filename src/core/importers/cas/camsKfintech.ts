@@ -158,6 +158,8 @@ export const camsKfintechCas: BespokeParser = {
     const lines = allLines(pages);
     const currency = opts.accountCurrency || "INR";
     parseLines(lines, currency, result);
+    // every folio at every fund house: one account of fund folios
+    result.accountHints = [{ institution: "CAMS / KFintech", accountType: "mf_folio_set", part: "fund folios" }];
     return finishResult(result);
   },
 };

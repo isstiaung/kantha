@@ -15,7 +15,8 @@ export {
   ensureBackupsDir,
   statementsDir,
 } from "./paths";
-export { readBytes, writeBytes, listDirRecursive, clearDir } from "./fs";
-export { pickFiles, pickSavePath } from "./dialog";
+export { readBytes, writeBytes, listDirRecursive, clearDir, filesUnder } from "./fs";
+export { pickFiles, pickFolder, pickSavePath } from "./dialog";
 export type { PickFilesOptions, PickSavePathOptions } from "./dialog";
-export { createBackup, restoreBackup } from "./backup";
+export { createBackup, createBackupAt, restoreBackup } from "./backup";
+export { onFilesDropped } from "./drop";

@@ -70,6 +70,29 @@ export interface ReportedLot {
   sellValue: Dec;
 }
 
+/**
+ * What a statement prints about an account it covers: who holds it and the numbers that identify it. The folder import matches
+ * a file to its account by these, and a new account gets them as its identifiers. A statement covering several accounts (an Axis
+ * relationship statement's savings table and Forex card, a depository CAS's demat accounts and fund folios) gives one per account.
+ */
+export interface AccountHint {
+  /** The institution as the statement names it: "Axis Bank", or a CAS demat's participant, "ZERODHA BROKING LIMITED". */
+  institution: string;
+  /** The account type it belongs in, when the statement says; a CAS demat's is its broker's, left to the matching. */
+  accountType?: AccountType;
+  /** The account's cash currency, when the statement says (a Forex card's SGD). */
+  currency?: string;
+  /** The account (or card) number's last four digits. */
+  last4?: string;
+  ifsc?: string;
+  /** DP id + client id, as `identifiers.demat` keeps it. */
+  demat?: string;
+  /** A broker's client id (Zerodha's "AB1234"). */
+  clientId?: string;
+  /** Which part of the statement, for display: "savings", "Forex card", "fund folios". */
+  part?: string;
+}
+
 export interface ParseResult {
   rows: CanonicalRow[];
   /** Human-readable notes: skipped lines, unrecognised narrations, non-zero opening balances. Never fatal. */
@@ -97,6 +120,8 @@ export interface ParseResult {
    * onto that account, so accounts whose statements name one demat share it.
    */
   accountIdentifiers?: Record<string, string>;
+  /** Every account the statement covers, as it describes them (see AccountHint). */
+  accountHints?: AccountHint[];
 }
 
 export interface ParseOptions {

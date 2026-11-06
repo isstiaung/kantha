@@ -13,7 +13,8 @@ import { addMonths, fitConvention } from "@/core/fixedincome/accrual";
 import { serialiseTerms, type FixedIncomeTerms } from "@/core/fixedincome/terms";
 import type { IsoDate } from "@/core/model/dates";
 import { D } from "@/core/model/decimal";
-import type { BespokeParser, InstrumentSeen, ParsedCheckpoint, ParseInput, ParseOptions, ParseResult } from "../bespoke/types";
+import type { AccountHint, BespokeParser, InstrumentSeen, ParsedCheckpoint, ParseInput, ParseOptions, ParseResult } from "../bespoke/types";
+import { identifiersOf, IFSC_RE, last4Of, linesBeforeRows, numbersInText, openingText } from "../accountHints";
 import { applyMapping } from "../generic/mapping";
 import { parseAmount, parseDate } from "../generic/parse";
 import { gridFromCells } from "../generic/parseFile";
@@ -269,6 +270,40 @@ function sheetRows(grid: Grid, currency: string, warnings: string[]): CanonicalR
   return rows;
 }
 
+/**
+ * The accounts a relationship statement covers: the savings account (its number's tail from "Statement for Account No. …", the
+ * branch's IFSC) and, when the statement carries the Forex card (its "Prime CRN : EUR" line), the card in its own currency, its
+ * tail from the card's summary line.
+ */
+export function axisAccountHints(lines: readonly string[]): AccountHint[] {
+  // only what the statement prints above its first row: a later section (the credit card's "Card No") or a narration names
+  // other numbers, never the savings account's
+  const opening = linesBeforeRows(lines);
+  const text = opening.join("\n");
+  const own = lines.find((l) => /Statement\s+for\s+Account\s+No/i.test(l));
+  const savings: AccountHint = { institution: "Axis Bank", accountType: "bank", currency: "INR", part: "savings", ...numbersInText(text) };
+  // the summary prints the branch's IFSC under its "IFSC Code" header, on the account's own line
+  const ifsc = opening.map((l) => (/UTIB0/.test(l) ? IFSC_RE.exec(l)?.[1] : undefined)).find((x): x is string => x !== undefined);
+  if (ifsc) savings.ifsc = ifsc;
+  const ownTail = own ? numbersInText(own).last4 : undefined;
+  if (ownTail) savings.last4 = ownTail;
+  const out: AccountHint[] = [savings];
+  const card = lines.map((l) => CARD_CURRENCY_RE.exec(l)?.[1]).find((c): c is string => c !== undefined);
+  if (card && card !== "INR") {
+    const summary = lines.find((l) => SUMMARY_BALANCE_RE.exec(l)?.[1] === card);
+    const tail = summary ? last4Of(summary.trim().split(/\s+/)[0] ?? "") : undefined;
+    out.push({ institution: "Axis Bank", accountType: "bank", currency: card, part: "Forex card", ...(tail ? { last4: tail } : {}) });
+  }
+  return out;
+}
+
+/** The hint of the account a statement is imported into (its currency picks the table), as identifiers. */
+function identifiersFor(hints: readonly AccountHint[], currency: string): Record<string, string> | undefined {
+  const h = hints.find((x) => x.currency === currency);
+  const ids = h ? identifiersOf(h) : {};
+  return Object.keys(ids).length > 0 ? ids : undefined;
+}
+
 export const axisRelationship: BespokeParser = {
   id: "axis_relationship",
   label: "Axis Bank statement (e-mailed relationship PDF or NetBanking XLS)",
@@ -288,22 +323,27 @@ export const axisRelationship: BespokeParser = {
     const warnings: string[] = [];
     if (!isPdf(input.bytes, input.filename)) {
       if (!input.grid) throw new Error("Axis XLS export: no sheet was parsed");
+      const accountHints: AccountHint[] = [{ institution: "Axis Bank", accountType: "bank", currency: "INR", part: "savings", ...numbersInText(await openingText(input, input.grid)) }];
       if (opts.accountCurrency !== "INR") {
-        return { rows: [], warnings: [`The Axis XLS export is the INR savings account; nothing in it belongs to a ${opts.accountCurrency} account`], checkpoints: [], instrumentsSeen: [] };
+        return { rows: [], warnings: [`The Axis XLS export is the INR savings account; nothing in it belongs to a ${opts.accountCurrency} account`], checkpoints: [], instrumentsSeen: [], accountHints };
       }
-      return { rows: sheetRows(input.grid, opts.accountCurrency, warnings), warnings, checkpoints: [], instrumentsSeen: [] };
+      const accountIdentifiers = identifiersFor(accountHints, "INR");
+      return { rows: sheetRows(input.grid, opts.accountCurrency, warnings), warnings, checkpoints: [], instrumentsSeen: [], accountHints, ...(accountIdentifiers ? { accountIdentifiers } : {}) };
     }
     const pages = await extractPdfPages(input.bytes, input.password !== undefined ? { password: input.password } : {});
     const lines = pdfPageLines(pages).flat();
     const period = statementPeriod(lines);
+    const accountHints = axisAccountHints(lines);
+    const accountIdentifiers = identifiersFor(accountHints, opts.accountCurrency);
+    const ids = accountIdentifiers ? { accountIdentifiers } : {};
     if (opts.accountCurrency !== "INR") {
       const balance = period ? summaryBalance(lines, opts.accountCurrency) : null;
       const rows = forexRows(pages, lines, opts.accountCurrency, warnings, balance !== null);
       const checkpoints: ParsedCheckpoint[] = balance !== null && period ? [{ date: period.to, kind: "balance", value: balance, currency: opts.accountCurrency }] : [];
-      return { rows, warnings, checkpoints, instrumentsSeen: [] };
+      return { rows, warnings, checkpoints, instrumentsSeen: [], accountHints, ...ids };
     }
     const rows = savingsRows(pages, warnings);
     const { instrumentsSeen, checkpoints } = depositHoldings(lines, period?.to ?? null, warnings);
-    return { rows, warnings, checkpoints, instrumentsSeen };
+    return { rows, warnings, checkpoints, instrumentsSeen, accountHints, ...ids };
   },
 };

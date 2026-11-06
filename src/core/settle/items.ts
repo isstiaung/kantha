@@ -21,10 +21,12 @@ import * as repo from "@/core/repo";
 import { dataHealth, reconcileAccounts, type ReconciliationLine } from "@/core/reconcile";
 import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { loadEngineInput } from "@/core/reconcile/load";
-import { batchesAsOf, loadStatementCoverage, suggestMirrors } from "@/core/transfers";
+import { batchesAsOf, doubtfulTransferLinks, loadStatementCoverage, suggestMirrors, suggestTransfers } from "@/core/transfers";
 import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
 import { overdueReportedIncome } from "@/core/income";
 import { termsOf } from "@/core/fixedincome/terms";
+import { ignoredDeposits, scanDepositsDetailed } from "@/core/fixedincome/scan";
+import { depositsToAdd } from "@/core/fixedincome/adoptForm";
 import { suggestBondTerms } from "@/core/fixedincome/bondEvidence";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
@@ -367,6 +369,68 @@ function fdAdviceFor(ctx: Context, accountIds: readonly string[]): string {
   return "fd-advice";
 }
 
+// -- Left for review ----------------------------------------------------------------------------------------------------
+
+/** What an acceptance of a list rests on: how many and how much, so one more (or one fewer) reopens it. */
+const listBasis = (amounts: readonly Dec[]): string => `${amounts.length}|${amounts.reduce((s, a) => s.plus(a), ZERO).toFixed()}`;
+
+/**
+ * Transfers and deposits the app did not settle by itself (after an import it links pairs scoring 0.9 or more, creates the
+ * other sides, and adds the deposits its values fill): each is the user's to look at, so each is listed.
+ */
+async function leftForReview(db: Db, ctx: Context): Promise<OpenItem[]> {
+  const out: OpenItem[] = [];
+  const pairs = await suggestTransfers(db, ctx.cut ? { asOf: ctx.asOf } : {});
+  if (pairs.length > 0) {
+    const dates = pairs.map((p) => p.from.tradeDate).sort();
+    out.push({
+      id: "gap:transfer-pairs",
+      basis: listBasis(pairs.map((p) => p.from.amount)),
+      kind: "gap",
+      title: `${pairs.length} possible transfer${pairs.length === 1 ? "" : "s"} between your accounts to confirm or reject`,
+      detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}. Each scores below the bar the app links at by itself (0.9), or shares a row with another candidate. Until confirmed, both rows count as money spent and earned rather than moved. Confirm each on Transfers, or reject one that is not yours.`,
+      atStake: null,
+      settlers: [],
+      route: "/transfers",
+    });
+  }
+  const doubtful = (await doubtfulTransferLinks(db)).filter((d) => !ctx.cut || (d.out.tradeDate <= ctx.asOf && d.in.tradeDate <= ctx.asOf));
+  if (doubtful.length > 0) {
+    out.push({
+      id: "doubt:transfer-links",
+      basis: listBasis(doubtful.map((d) => d.out.amount)),
+      kind: "doubt",
+      title: `${doubtful.length} linked transfer${doubtful.length === 1 ? "" : "s"} may not be between your accounts, or no longer balance`,
+      detail: `${doubtful.map((d) => `${d.fromAccount.institution} → ${d.toAccount.institution} ${fmtDay(d.out.tradeDate)} ${fmtMoney(d.out.amount, d.out.currency)}: ${d.reasons.join("; ")}`).join(". ")}. Until unlinked they count as money moved, not spent or earned. On Transfers, unlink each that is not yours and keep one that is.`,
+      atStake: null,
+      settlers: [],
+      route: "/transfers",
+    });
+  }
+  const ignored = await ignoredDeposits(db);
+  const byAccount = new Map<string, ReturnType<typeof depositsToAdd>>();
+  for (const c of depositsToAdd(scanDepositsDetailed(ctx.txns, [...ctx.instruments.values()]).candidates, ignored)) byAccount.set(c.accountId, [...(byAccount.get(c.accountId) ?? []), c]);
+  for (const [accountId, list] of byAccount) {
+    const a = ctx.accountById.get(accountId);
+    if (!a) continue;
+    // an open deposit not added is money that left the account and is held nowhere in the app
+    const open = list.filter((c) => c.closedDate === null);
+    const held = open.reduce((s, c) => s.plus(c.principal), ZERO);
+    out.push({
+      id: `gap:deposits:${accountId}`,
+      basis: listBasis(list.map((c) => c.principal)),
+      kind: "gap",
+      title: `${label(a)}: ${list.length} deposit${list.length === 1 ? "" : "s"} found in its statements, not added yet`,
+      detail: `${list.map((c) => `…${c.reference.slice(-6)} from ${fmtDay(c.startDate)}, ${fmtMoney(c.principal, a.currency)}${c.closedDate ? `, closed ${fmtDay(c.closedDate)}` : ""}`).join("; ")}. The app adds a found deposit by itself only when its values fill the Add dialog. Add each from Fixed income → Deposits found, with the rate and maturity from its advice, or ignore one that is not a deposit.`,
+      atStake: held.gt(0) ? stake(ctx, held, a.currency, "unrecorded") : null,
+      settlers: [{ guideId: fdAdviceFor(ctx, [accountId]), why: "it prints the deposit's rate and maturity" }],
+      accountId,
+      route: "/fixed-income",
+    });
+  }
+  return out;
+}
+
 // -- Gaps ---------------------------------------------------------------------------------------------------------------
 
 interface Untracked {
@@ -504,6 +568,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
       route: "/transfers",
     });
   }
+
+  // what the app leaves for the user after linking and adding by itself after each import: pairs below the bar it links at,
+  // links that may not be between the user's accounts, deposits its values cannot fill (nothing is left behind unlisted)
+  out.push(...(await leftForReview(db, ctx)));
 
   // income a broker reported that no bank statement shows
   const overdue = await overdueReportedIncome(db, ctx.asOf, ctx.cut ? { credits: new Set(ctx.txns.map((t) => t.id)) } : {});

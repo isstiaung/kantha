@@ -180,6 +180,8 @@ export const stableBondsReport: BespokeParser = {
 
     if (demats.size === 1) result.accountIdentifiers = { demat: [...demats][0]! };
     else if (demats.size > 1) result.warnings.push("The buys name more than one demat account; none was linked");
+    // the bond platform's own account; its demat is the broker's it shares
+    result.accountHints = [{ institution: "Stable Money", accountType: "bond_platform", ...(demats.size === 1 ? { demat: [...demats][0]! } : {}) }];
     if (!buys) result.warnings.push("No Buy Transactions table found");
     return finishResult(result);
   },

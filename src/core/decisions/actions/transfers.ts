@@ -1,12 +1,12 @@
 // Transfers: Create all and Confirm all replay as the action (today's rules); a pair confirmed, kept, rejected or unlinked
 // names both legs. Created counterparts are followed by the broker reconstructions that stand on their cash.
 
-import { eq, and } from "drizzle-orm";
+import { eq, and, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
-import { transferLinks, type TransferLink } from "@/core/db/schema";
+import { transferLinks, type Transaction, type TransferLink } from "@/core/db/schema";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import * as repo from "@/core/repo";
-import { autoConfirm, confirmTransfer, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, unlinkTransfer } from "@/core/transfers";
+import { autoConfirm, confirmTransfer, declineMirror, declinePair, keepTransferLink, listKeptPairs, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
 import { accountRefOf, describeAccount, describeRow, ledgerRowRefOf, need, resolveAccount, resolveLedgerRow, TargetNotFound, type AccountRef, type LedgerRowRef } from "../refs";
 import { defineAction } from "../registry";
 
@@ -59,12 +59,52 @@ export const transfersAutoConfirm = defineAction({
   describe: (p) => `Transfers: confirm every pair scoring ${p.minScore} or more`,
 });
 
+const isMirror = (t: Transaction | undefined): boolean => !!(t?.raw as Record<string, unknown> | null | undefined)?.mirrorOf;
+
+/**
+ * Before a pair chosen by hand is linked: what the app linked by itself after an import (Confirm all, Create all) gives way to
+ * it. A leg's link that Confirm all made and nobody kept is undone; a created counterpart it is linked to goes with its link.
+ * A link made or kept by hand stays, and confirming then fails as it always did. Returns the link when it is this very pair.
+ */
+async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promise<TransferLink | null> {
+  const kept = new Set((await listKeptPairs(db)).map(([f, t]) => `${f}|${t}`));
+  for (const id of [fromTxnId, toTxnId]) {
+    const link = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, id), eq(transferLinks.inTxnId, id)) });
+    if (!link) continue;
+    if (link.outTxnId === fromTxnId && link.inTxnId === toTxnId) return link;
+    const otherId = link.outTxnId === id ? link.inTxnId : link.outTxnId;
+    const other = await repo.getTransaction(db, otherId);
+    if (isMirror(other)) {
+      await unlinkTransfer(db, link.id);
+      await repo.deleteTransaction(db, otherId);
+      // a broker's holdings stand on its cash
+      if ((await repo.getAccount(db, other!.accountId))?.type === "broker") await reconstructAfterLedgerChange(db, other!.accountId);
+    } else if (link.confidence === "high" && !kept.has(`${link.outTxnId}|${link.inTxnId}`)) await unlinkTransfer(db, link.id);
+  }
+  return null;
+}
+
 export const transferMirror = defineAction({
   kind: "transfer.mirror",
   ledger: true,
   prepare: async (db, input: { legId: string; toAccountId: string }): Promise<{ leg: LedgerRowRef; to: AccountRef }> => ({ leg: await ledgerRowRefOf(db, input.legId), to: await accountRefOf(db, input.toAccountId) }),
   async apply(db, p: { leg: LedgerRowRef; to: AccountRef }) {
-    const link = await mirrorTransfer(db, need(await resolveLedgerRow(db, p.leg)).id, need(await resolveAccount(db, p.to)).id);
+    const legId = need(await resolveLedgerRow(db, p.leg)).id;
+    const toId = need(await resolveAccount(db, p.to)).id;
+    // created already (Create all runs after each import): the same other side, not a second one; created in another account
+    // (the app's guess from the narration), it gives way to the account chosen here, and Create all does not put it back there
+    const existing = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, legId), eq(transferLinks.inTxnId, legId)) });
+    if (existing) {
+      const other = await repo.getTransaction(db, existing.outTxnId === legId ? existing.inTxnId : existing.outTxnId);
+      if (isMirror(other) && other!.accountId === toId) return existing;
+      if (isMirror(other)) {
+        await unlinkTransfer(db, existing.id);
+        await repo.deleteTransaction(db, other!.id);
+        await declineMirror(db, legId, other!.accountId);
+      }
+    }
+    await undeclineMirror(db, legId, toId);
+    const link = await mirrorTransfer(db, legId, toId);
     await rebuildBrokers(db);
     return link;
   },
@@ -76,7 +116,18 @@ export const transferConfirm = defineAction({
   ledger: true,
   prepare: async (db, input: { fromTxnId: string; toTxnId: string; note?: string }): Promise<Pair & { note: string | null }> => ({ ...(await pairOf(db, input.fromTxnId, input.toTxnId)), note: input.note ?? null }),
   // a pair confirmed one by one was looked at: never listed as doubtful
-  apply: async (db, p: Pair & { note: string | null }) => confirmTransfer(db, { ...(await legs(db, p)), ...(p.note ? { note: p.note } : {}), reviewed: true }),
+  async apply(db, p: Pair & { note: string | null }) {
+    const { fromTxnId, toTxnId } = await legs(db, p);
+    const same = await clearAppLinks(db, fromTxnId, toTxnId);
+    // linked already by the app: now looked at, so kept as a confirm by hand keeps it
+    if (same) {
+      await keepTransferLink(db, same.id);
+      return same;
+    }
+    // linked by hand: an earlier unlink of this pair is taken back
+    await undeclinePair(db, fromTxnId, toTxnId);
+    return confirmTransfer(db, { fromTxnId, toTxnId, ...(p.note ? { note: p.note } : {}), reviewed: true });
+  },
   describe: (p) => `Transfers: confirm ${describePair(p)}`,
 });
 
@@ -94,6 +145,10 @@ export const transferReject = defineAction({
   prepare: (db, input: { fromTxnId: string; toTxnId: string }): Promise<Pair> => pairOf(db, input.fromTxnId, input.toTxnId),
   async apply(db, p: Pair) {
     const { fromTxnId, toTxnId } = await legs(db, p);
+    // a pair the app linked after an import (Confirm all runs there now) that the user, on an older journal, rejected before
+    // it was ever linked: not a transfer is not a transfer, so the link goes with it
+    const linked = await db.query.transferLinks.findFirst({ where: and(eq(transferLinks.outTxnId, fromTxnId), eq(transferLinks.inTxnId, toTxnId)) });
+    if (linked) await unlinkTransfer(db, linked.id);
     await rejectSuggestion(db, fromTxnId, toTxnId);
   },
   describe: (p) => `Transfers: not a transfer, ${describePair(p)}`,
@@ -103,6 +158,11 @@ export const transferUnlink = defineAction({
   kind: "transfer.unlink",
   ledger: true,
   prepare: (db, input: { linkId: string }): Promise<Pair> => pairOfLink(db, input.linkId),
-  apply: async (db, p: Pair) => unlinkTransfer(db, (await linkOf(db, p)).id),
+  // undone by hand: the next Confirm all (after every import) does not link the pair again, nor is it suggested again
+  async apply(db, p: Pair) {
+    const link = await linkOf(db, p);
+    await unlinkTransfer(db, link.id);
+    await declinePair(db, link.outTxnId, link.inTxnId);
+  },
   describe: (p) => `Transfers: unlink ${describePair(p)}`,
 });

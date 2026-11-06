@@ -34,6 +34,7 @@ import { sheetCells } from "../generic/parseFile";
 import type { CanonicalRow } from "../types";
 import { dec, emptyResult, finishResult, isPdfInput } from "../bespoke/helpers";
 import type { BespokeParser, ParseInput, ReportedIncome, ReportedLot } from "../bespoke/types";
+import { withHints, zerodhaHints } from "../accountHints";
 
 const SEGMENT_SHEETS: { name: RegExp; label: string }[] = [
   { name: /^equity( and non equity)?$/i, label: "Equity" },
@@ -296,6 +297,6 @@ export const zerodhaTaxPnl: BespokeParser = {
       }
       if (lots.length) result.lots = lots;
     }
-    return finishResult(result);
+    return withHints(finishResult(result), zerodhaHints(input));
   },
 };

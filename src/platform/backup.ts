@@ -68,7 +68,11 @@ export async function createBackup(): Promise<string | null> {
     title: "Save backup",
   });
   if (dest === null) return null;
+  return createBackupAt(dest);
+}
 
+/** The same backup, written to `dest` without asking (a rebuild saves it beside the statements). Resolves to `dest`. */
+export async function createBackupAt(dest: string): Promise<string> {
   const backups = await ensureBackupsDir();
   const tmp = await join(backups, `tmp-${Date.now()}.sqlite`);
   try {

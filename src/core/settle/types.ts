@@ -28,6 +28,22 @@ export interface DocumentGuide {
   accountType?: AccountType;
   /** Get it now: a closed account's login can stop working without warning. */
   urgent?: boolean;
+  /** How often a fresh one is out; none: it never comes due (a one-off, a closed account). */
+  cadence?: StatementCadence;
+}
+
+/**
+ * When a recurring statement is next out. Periods are calendar months, quarters (ending Jun, Sep, Dec, Mar: the FY's) and
+ * financial years (ending 31 Mar). "statement": the period runs from the last statement's own end, a month at a time (a
+ * card's billing date), not the calendar.
+ */
+export interface StatementCadence {
+  every: "month" | "quarter" | "year";
+  /** Days after a period ends until its statement can be had. */
+  availableAfterDays: number;
+  anchor?: "calendar" | "statement";
+  /** Shown with the reminder: "or whenever you trade". */
+  note?: string;
 }
 
 export type PlanGroup = "banks" | "cards" | "broker" | "mf" | "us" | "fixed_income" | "retirement" | "gold" | "checkpoints";

@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { today } from "@/core/model/dates";
-import { guideById, sourcesOverview, whatTheAppReads, SOURCE_STATUS_LABELS, type SourceAccount, type SourceRow, type SourceStatus } from "@/core/settle";
+import { dueNow, guideById, sourcesOverview, whatTheAppReads, DUE_STATUS_LABELS, SOURCE_STATUS_LABELS, type SourceAccount, type SourceDue, type SourceRow, type SourceStatus } from "@/core/settle";
 import { Badge, Button, Card, ErrorText, PageHeader } from "@/ui/primitives";
 import { fmtDate } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
@@ -50,6 +50,67 @@ function GuideBlock({ id }: { id: string }) {
   );
 }
 
+/** "Next: 15/11/2026", or a Due / Overdue chip with the date it came due. */
+function DueText({ due }: { due: SourceDue | null }) {
+  if (!due || due.status === "not_started" || !due.nextDue) return null;
+  if (due.status === "up_to_date") return <span className="text-xs text-neutral-500">Next: {fmtDate(due.nextDue)}</span>;
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-neutral-500">
+      <Badge tone={due.status === "overdue" ? "red" : "amber"}>{DUE_STATUS_LABELS[due.status]}</Badge>
+      since {fmtDate(due.nextDue)}
+    </span>
+  );
+}
+
+function DueItem({ s }: { s: SourceRow }) {
+  const [open, setOpen] = useState(false);
+  const due = s.due!;
+  const target = s.accounts[0];
+  return (
+    <li className="border-b border-neutral-100 py-2 last:border-0 dark:border-neutral-800">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <button type="button" className="text-left text-sm font-medium hover:underline" onClick={() => setOpen((x) => !x)}>
+            {s.institution} <span className="font-normal text-neutral-500">· {due.dueGuides.map((id) => guideById(id).title).join(", ")}</span>
+            <span className="text-xs text-neutral-400"> {open ? "▾" : "▸"}</span>
+          </button>
+          <div className="text-xs text-neutral-500">
+            Covered to {fmtDate(due.lastCovered)} · <DueText due={due} />
+          </div>
+        </div>
+        <Link to={target ? `/import?account=${encodeURIComponent(target.id)}` : "/import"}>
+          <Button size="sm">Import</Button>
+        </Link>
+      </div>
+      {open && (
+        <div className="mt-2 space-y-2">
+          {due.dueGuides.map((id) => (
+            <div key={id}>
+              <GuideBlock id={id} />
+              {guideById(id).cadence?.note && <div className="mt-0.5 text-xs text-neutral-500">{guideById(id).cadence!.note}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function DueNow({ rows }: { rows: SourceRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <Card className="p-4">
+      <h2 className="text-base font-semibold">Due now</h2>
+      <p className="mb-1 text-xs text-neutral-500">Statements out since the period last imported. Open one for how to download it.</p>
+      <ul>
+        {rows.map((s) => (
+          <DueItem key={s.id} s={s} />
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function SourceItem({ s }: { s: SourceRow }) {
   const [open, setOpen] = useState(false);
   const target = s.accounts[0];
@@ -76,6 +137,7 @@ function SourceItem({ s }: { s: SourceRow }) {
           <div className="text-xs text-neutral-500">
             Covered {span(s.from, s.to)} · {s.files.length} file{s.files.length === 1 ? "" : "s"} · gaps: <GapsText accounts={s.accounts} />
           </div>
+          <DueText due={s.due} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {s.openItems > 0 && (
@@ -176,9 +238,11 @@ export function SourcesPage() {
           <Badge tone="amber">{t.partly} partly</Badge>
           {t.account_only > 0 && <Badge tone="blue">{t.account_only} account only</Badge>}
           <Badge tone="neutral">{t.not_started} not started</Badge>
+          {t.due > 0 && <Badge tone="red">{t.due} statement{t.due === 1 ? "" : "s"} due</Badge>}
         </div>
       )}
       <div className="space-y-4">
+        {q.data && <DueNow rows={dueNow(q.data)} />}
         {q.data?.groups.map((g) => (
           <Card key={g.id} className="p-4">
             <h2 className="mb-1 text-base font-semibold">{g.label}</h2>

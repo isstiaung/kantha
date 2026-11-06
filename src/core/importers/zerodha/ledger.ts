@@ -27,6 +27,7 @@ import type { InstrumentRef } from "../toTransactions";
 import type { CanonicalRow } from "../types";
 import { cellAt, dec, emptyResult, finishResult, findColumn, gridFor, isBlankRow, isPdfInput, rawOf } from "../bespoke/helpers";
 import type { BespokeParser, ParseInput } from "../bespoke/types";
+import { withHints, zerodhaHints } from "../accountHints";
 
 interface Cols {
   particulars: number;
@@ -182,6 +183,6 @@ export const zerodhaLedger: BespokeParser = {
     }
 
     if (latest) result.checkpoints.push({ date: latest.date, kind: "balance", value: latest.balance, currency });
-    return finishResult(result);
+    return withHints(finishResult(result), zerodhaHints(input));
   },
 };

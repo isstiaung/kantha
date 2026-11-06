@@ -9,6 +9,7 @@ import { today as todayIso, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { addMonths } from "./accrual";
 import { adoptDeposit, ignoredDeposits, scanDepositsDetailed, type AdoptOptions, type AdoptResult, type DepositCandidate } from "./scan";
+import { recordAppAddedDeposit } from "./appAdded";
 import type { AssumableKey } from "./terms";
 
 /** The dialog's editable fields as the inputs hold them (numbers as typed), and whether the user changed the two that can be assumed. */
@@ -139,37 +140,74 @@ export interface AdoptAllResult {
   holdings: number;
   /** The deposit it stopped at and why; it and those after it are left to add one by one. */
   stopped?: { name: string; reason: string };
+  /** With `skipUnfit`: the deposits whose dialog would not submit unedited, and why; each is left to add by hand. */
+  skipped?: { name: string; reason: string }[];
+}
+
+export interface AdoptAllOptions {
+  /**
+   * Leave a deposit whose dialog would not submit unedited (or whose booking fails) and go on with the next, instead of
+   * stopping at it: what the app does by itself after an import, where nothing should wait on one doubtful deposit.
+   */
+  skipUnfit?: boolean;
+  /** The app adds these by itself (after an import): each is remembered as its own, for a decision of the user's to undo (appAdded.ts). */
+  appAdded?: boolean;
 }
 
 /**
  * "Add all with the app's values": for each deposit still to add, in the table's order, what clicking its Add and then
  * the dialog's submit without changing a field does. The candidates are scanned again after each, as the table is, so a
- * renewal's second leg, added with its first, is not added again. Stops at the first that cannot be added.
+ * renewal's second leg, added with its first, is not added again. Stops at the first that cannot be added (with
+ * `skipUnfit`, leaves it and goes on).
  */
-export async function adoptAllWithDefaults(db: Db, asOf: IsoDate = todayIso()): Promise<AdoptAllResult> {
+export async function adoptAllWithDefaults(db: Db, asOf: IsoDate = todayIso(), opts: AdoptAllOptions = {}): Promise<AdoptAllResult> {
   const ignored = await ignoredDeposits(db);
   const accounts = await repo.listAccounts(db);
   const tried = new Set<string>();
+  const left = new Set<string>();
+  const skipped: { name: string; reason: string }[] = [];
   let deposits = 0;
   let holdings = 0;
+  const done = (): AdoptAllResult => ({ deposits, holdings, ...(opts.skipUnfit ? { skipped } : {}) });
   for (;;) {
-    const candidates = scanDepositsDetailed(await repo.allTransactions(db), await repo.listInstruments(db)).candidates;
-    const c = depositsToAdd(candidates, ignored)[0];
-    if (!c) return { deposits, holdings };
+    const txns = await repo.allTransactions(db);
+    const instruments = await repo.listInstruments(db);
+    const candidates = scanDepositsDetailed(txns, instruments).candidates;
+    const c = depositsToAdd(candidates, ignored).find((x) => !left.has(`${x.accountId}|${x.reference}`));
+    if (!c) return done();
     const form = adoptDefaults(c, renewalPartner(candidates, c), accounts.find((a) => a.id === c.accountId)?.institution ?? "", asOf);
-    const stop = (reason: string): AdoptAllResult => ({ deposits, holdings, stopped: { name: form.name, reason } });
-    // added and still offered: adding it again would loop for ever
     const key = `${c.accountId}|${c.reference}`;
-    if (tried.has(key)) return stop("it is still offered after it was added");
+    const stop = (reason: string): AdoptAllResult | null => {
+      if (!opts.skipUnfit) return { deposits, holdings, stopped: { name: form.name, reason } };
+      left.add(key);
+      // a renewal's other leg opens the same dialog: it is left with this one
+      if (form.second) left.add(`${form.second.accountId}|${form.second.reference}`);
+      left.add(`${form.first.accountId}|${form.first.reference}`);
+      skipped.push({ name: form.name, reason });
+      return null;
+    };
+    // added and still offered: adding it again would loop for ever
+    if (tried.has(key)) {
+      const r = stop("it is still offered after it was added");
+      if (r) return r;
+      continue;
+    }
     tried.add(key);
     const { problem } = checkAdoptFields(form, form);
-    if (problem) return stop(problem);
-    const { candidate, opts, partner } = adoptRequest(form);
+    if (problem) {
+      const r = stop(problem);
+      if (r) return r;
+      continue;
+    }
+    const { candidate, opts: adopt, partner } = adoptRequest(form);
     try {
-      holdings += holdingsBooked(await adoptDeposit(db, candidate, { ...opts, asOf }, partner));
+      const booked = await adoptDeposit(db, candidate, { ...adopt, asOf }, partner);
+      if (opts.appAdded) await recordAppAddedDeposit(db, candidate, partner, txns, new Set(instruments.map((i) => i.id)), booked);
+      holdings += holdingsBooked(booked);
       deposits++;
     } catch (e) {
-      return stop(e instanceof Error ? e.message : String(e));
+      const r = stop(e instanceof Error ? e.message : String(e));
+      if (r) return r;
     }
   }
 }

@@ -30,11 +30,13 @@ export async function updateInstrument(db: Db, id: string, patch: Partial<Instru
   return (await getInstrument(db, id))!;
 }
 
-export async function deleteInstrument(db: Db, id: string): Promise<void> {
-  // rows that carry money or units stay: the user deletes or re-links them first
+/** What keeps an instrument from being deleted (rows, checkpoints, valuations, goal links, fund events); empty when nothing. */
+export async function instrumentDeleteBlockers(db: Db, id: string, opts: { exceptTransactions?: boolean } = {}): Promise<string[]> {
   const blockers: string[] = [];
-  const [{ n: txns } = { n: 0 }] = await db.select({ n: count() }).from(transactions).where(eq(transactions.instrumentId, id));
-  if (txns > 0) blockers.push(`${txns} transaction${txns === 1 ? "" : "s"}`);
+  if (!opts.exceptTransactions) {
+    const [{ n: txns } = { n: 0 }] = await db.select({ n: count() }).from(transactions).where(eq(transactions.instrumentId, id));
+    if (txns > 0) blockers.push(`${txns} transaction${txns === 1 ? "" : "s"}`);
+  }
   const [{ n: cps } = { n: 0 }] = await db.select({ n: count() }).from(checkpoints).where(eq(checkpoints.instrumentId, id));
   if (cps > 0) blockers.push(`${cps} statement checkpoint${cps === 1 ? "" : "s"}`);
   const [{ n: vals } = { n: 0 }] = await db.select({ n: count() }).from(valuations).where(eq(valuations.instrumentId, id));
@@ -43,6 +45,12 @@ export async function deleteInstrument(db: Db, id: string): Promise<void> {
   if (goals > 0) blockers.push(`${goals} goal link${goals === 1 ? "" : "s"}`);
   const events = await countFundEventsFor(db, id);
   if (events > 0) blockers.push(`${events} fund event${events === 1 ? "" : "s"}`);
+  return blockers;
+}
+
+export async function deleteInstrument(db: Db, id: string): Promise<void> {
+  // rows that carry money or units stay: the user deletes or re-links them first
+  const blockers = await instrumentDeleteBlockers(db, id);
   if (blockers.length > 0) throw new Error(`Instrument still has ${blockers.join(", ")}; delete or re-link them first`);
   // what only describes the instrument goes with it; a reported dividend stays, now without an instrument
   await db.update(reportedIncome).set({ instrumentId: null }).where(eq(reportedIncome.instrumentId, id));

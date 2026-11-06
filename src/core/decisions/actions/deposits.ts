@@ -6,6 +6,9 @@ import type { Db } from "@/core/db/drizzle";
 import {
   adoptAllWithDefaults,
   adoptClosure,
+  appAddedDepositOf,
+  forgetAppAddedDeposit,
+  undoAppAddedDeposit,
   adoptDeposit,
   adoptInstalments,
   createFixedIncomeHolding,
@@ -60,6 +63,15 @@ async function candidateOf(db: Db, ref: DepositRef): Promise<DepositCandidate> {
   return c;
 }
 
+/** Undo the app's own adoption of this deposit (after an import, with its assumed values), if that is what holds it. */
+async function undoAppAdded(db: Db, c: DepositCandidate): Promise<void> {
+  if (!c.adopted) return;
+  const entry = await appAddedDepositOf(db, c);
+  if (!entry) return;
+  const why = await undoAppAddedDeposit(db, entry);
+  if (why) throw new Error(`Deposit …${c.reference.slice(-6)} was added by the app after an import and cannot be taken back: ${why}`);
+}
+
 const describeDeposit = (ref: DepositRef) => `deposit …${ref.reference.slice(-6)} in ${describeAccount(ref.account)}`;
 
 export const depositsAddAll = defineAction({
@@ -82,6 +94,8 @@ export const depositAdd = defineAction({
     return { deposit: await depositRefOf(db, r.candidate), partner: r.partner?.reference ?? null, opts: { ...rest, ...(ratePct ? { ratePct: ratePct.toFixed() } : {}) } };
   },
   async apply(db, p: DepositAdd, ctx) {
+    // added already by the app after an import, with its own values: the user's values win (appAdded.ts)
+    for (const reference of [p.deposit.reference, ...(p.partner === null ? [] : [p.partner])]) await undoAppAdded(db, await candidateOf(db, { account: p.deposit.account, reference }));
     const c = await candidateOf(db, p.deposit);
     const partner = p.partner === null ? undefined : await candidateOf(db, { account: p.deposit.account, reference: p.partner });
     const { ratePct, ...rest } = p.opts;
@@ -114,7 +128,9 @@ export const depositClosure = defineAction({
     const credit = need(await resolveLedgerRow(db, p.credit)).id;
     const o = (await scan(db)).orphans.find((x) => [...x.principalCredits, ...x.interestCredits].some((t) => t.id === credit));
     if (!o) throw new TargetNotFound(`No closure credit ${describeRow(p.credit)} without its deposit`);
-    return adoptClosure(db, o, need(await resolveInstrument(db, p.instrument)).id);
+    const instrumentId = need(await resolveInstrument(db, p.instrument)).id;
+    await forgetAppAddedDeposit(db, instrumentId);
+    return adoptClosure(db, o, instrumentId);
   },
   describe: (p) => `Deposits found: close ${describeInstrument(p.instrument)} with ${describeRow(p.credit)}`,
 });
@@ -122,7 +138,12 @@ export const depositClosure = defineAction({
 export const depositIgnore = defineAction({
   kind: "deposit.ignore",
   accounts: accountsNamedIn,
-  apply: (db, p: { reference: string }) => setDepositIgnored(db, p.reference, true),
+  ledger: true,
+  async apply(db, p: { reference: string }) {
+    // added by the app after an import: ignoring it takes it out again
+    for (const c of (await scan(db)).candidates) if (c.reference === p.reference) await undoAppAdded(db, c);
+    await setDepositIgnored(db, p.reference, true);
+  },
   describe: (p) => `Deposits found: ignore …${p.reference.slice(-6)}`,
 });
 
@@ -196,6 +217,11 @@ export const fixedIncomeUpdate = defineAction({
     terms: serialiseTerms(a.terms),
     notes: a.notes,
   }),
-  apply: async (db, p: HoldingUpdate) => updateFixedIncomeHolding(db, need(await resolveInstrument(db, p.instrument)).id, { name: p.name, isin: p.isin, terms: termsFrom(p.terms), notes: p.notes }),
+  async apply(db, p: HoldingUpdate) {
+    const id = need(await resolveInstrument(db, p.instrument)).id;
+    // edited by hand: the user's, never taken back as the app's own
+    await forgetAppAddedDeposit(db, id);
+    return updateFixedIncomeHolding(db, id, { name: p.name, isin: p.isin, terms: termsFrom(p.terms), notes: p.notes });
+  },
   describe: (p) => `Fixed income: edit the terms of ${describeInstrument(p.instrument)}`,
 });

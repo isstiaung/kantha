@@ -2,11 +2,13 @@
 // ref; amounts are kept as exact strings. Each step is followed as the Transactions page always followed it: a reported income
 // line the row paid is freed, a cashless account rebalanced, a broker's reconstruction rebuilt.
 
+import { eq, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
-import type { Transaction } from "@/core/db/schema";
+import { transferLinks, type Transaction } from "@/core/db/schema";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { releaseIncomeMatchesOf } from "@/core/income";
+import { declineMirror, replaceMirrorsWithRows, unlinkTransfer } from "@/core/transfers";
 import { D, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { FlowClass, TransactionType } from "@/core/model/enums";
@@ -121,6 +123,9 @@ export const txnCreate = defineAction({
   async apply(db, p: RowFields) {
     const input = (await toInput(db, p)) as repo.TransactionInput;
     const t = await repo.createTransaction(db, { ...input, importBatchId: null });
+    // a row entered by hand where the app created the other side of a transfer (Create all runs after every import) is
+    // that side: it takes the created row's place and link, as a statement's row does, and money is not counted twice
+    if (t.flowClass === null) await replaceMirrorsWithRows(db, t.accountId, [t]);
     await followLedger(db, undefined, t);
     return t;
   },
@@ -162,6 +167,11 @@ export const txnDelete = defineAction({
   async apply(db, p: { row: LedgerRowRef }) {
     const before = need(await resolveLedgerRow(db, p.row));
     await releaseIncomeMatchesOf(db, before.id);
+    // a linked row loses its link first; an other side the app created, deleted by hand, is not created there again
+    const link = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, before.id), eq(transferLinks.inTxnId, before.id)) });
+    if (link) await unlinkTransfer(db, link.id);
+    const mirrorOf = (before.raw as Record<string, unknown> | null)?.mirrorOf;
+    if (typeof mirrorOf === "string") await declineMirror(db, mirrorOf, before.accountId);
     await repo.deleteTransaction(db, before.id);
     await followLedger(db, before, undefined);
   },

@@ -114,5 +114,7 @@ export {
   type AdoptFields,
   type AdoptForm,
   type AdoptRequest,
+  type AdoptAllOptions,
   type AdoptAllResult,
 } from "./adoptForm";
+export { appAddedDepositOf, forgetAppAddedDeposit, listAppAddedDeposits, undoAppAddedDeposit, type AppAddedDeposit } from "./appAdded";

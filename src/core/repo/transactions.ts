@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
-import { transactions, transferLinks, type Transaction, type NewTransaction } from "@/core/db/schema";
+import { checkpoints, transactions, transferLinks, type Transaction, type NewTransaction } from "@/core/db/schema";
 import type { TransactionType } from "@/core/model/enums";
 import { nowIso, type IsoDate } from "@/core/model/dates";
 import { newId } from "./ids";
@@ -64,6 +64,17 @@ export async function listTransactions(
 /** Everything, oldest first — what the engine wants. */
 export async function allTransactions(db: Db): Promise<Transaction[]> {
   return db.select().from(transactions).orderBy(asc(transactions.tradeDate), asc(transactions.createdAt));
+}
+
+/**
+ * The last day the imported files reach: the latest imported row or statement checkpoint, across accounts; null before any
+ * import. What the app does by itself after an import reads this day, not the clock, so a rebuild on another day does the same.
+ */
+export async function importedDataDay(db: Db): Promise<IsoDate | null> {
+  const [r] = await db.select({ d: sql<string | null>`max(${transactions.tradeDate})` }).from(transactions).where(sql`${transactions.importBatchId} is not null`);
+  const [c] = await db.select({ d: sql<string | null>`max(${checkpoints.date})` }).from(checkpoints).where(sql`${checkpoints.importBatchId} is not null`);
+  const days = [r?.d, c?.d].filter((d): d is string => typeof d === "string" && d !== "");
+  return days.length > 0 ? days.sort().at(-1)! : null;
 }
 
 export async function getTransaction(db: Db, id: string): Promise<Transaction | undefined> {

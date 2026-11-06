@@ -11,24 +11,20 @@ import {
   hashRows,
   legacyHashRows,
   possibleCrossFileDuplicates,
-  instrumentIdLookup,
   loadGrid,
   openingBalanceFromRows,
   openingPlugsFrom,
   parserById,
   partitionByHash,
   PdfPasswordError,
-  resolveInstruments,
   suggestMapping,
   featuresOf,
   importConflicts,
-  supersedeOverlappingImports,
   type BespokeParser,
   type ColumnMapping,
   type Detection,
   type Grid,
   type HashedRow,
-  type InstrumentRef,
   type LoadGridOptions,
   type MappingError,
   type OpeningPlug,
@@ -36,18 +32,10 @@ import {
 } from "@/core/importers";
 import { statementChain } from "@/core/importers/chain";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
-import { adjustToStatementCheckpoints } from "@/core/importers/opening";
-import { commitImport, sha256HexBytes, type CommitImportResult } from "@/core/importers/commit";
+import { sha256HexBytes } from "@/core/importers/commit";
+import { afterStatements, changedLedger, commitStatement, type ReadStatement, type Reader, type StatementFileInput, type StatementOutcome } from "@/core/importers/statementImport";
 import { headerSignatures, matchBuiltinPreset, toColumnMapping, type BuiltinPreset } from "@/core/importers/presets";
-import { applyPrintedTerms, isFixedIncomeKind, linkLateBookingsDetailed, priceBondsFromEvidence, rebuildAccrualPrices } from "@/core/fixedincome";
-import { attributeReportedIncome } from "@/core/income";
-import { reconstructAfterLedgerChange, reconstructHoldings, reconstructSharingBrokers } from "@/core/holdings/reconstruct";
 import { today } from "@/core/model/dates";
-import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
-import { bookBondRedemptions } from "@/core/holdings/redemptions";
-import { balanceCashlessAccounts } from "@/core/holdings/cashless";
-import { absentFromSnapshot } from "@/core/holdings/snapshot";
-import { ZERO } from "@/core/model/decimal";
 import * as repo from "@/core/repo";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useImportPresets, useInstruments } from "@/app/queries";
@@ -58,7 +46,7 @@ import { GridPreview, MappingEditor } from "./MappingEditor";
 import { BespokeReview, type BespokeFile } from "./BespokeReview";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { acquireLedgerLock } from "@/core/ledgerLock";
-import { afterImportCommitted, noteFileReturned, perform, type ReplayResult } from "@/core/decisions";
+import { perform, type ReplayResult } from "@/core/decisions";
 
 /** What a replay after an import did, for the done card. */
 function replayLines(r: ReplayResult): string[] {
@@ -69,6 +57,8 @@ function replayLines(r: ReplayResult): string[] {
   return out;
 }
 import { useAutoPrices } from "@/features/market/hooks";
+import { onFilesDropped } from "@/platform";
+import { FolderImport } from "./FolderImport";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 
 const SOURCE = "generic";
@@ -138,6 +128,18 @@ export function ImportPage() {
   const instruments = useInstruments();
 
   const [step, setStep] = useState<Step>("pick");
+  // Import a folder (or files dropped on the page): the paths to plan, null for Documents/statements, false when not open
+  const [folder, setFolder] = useState<string[] | null | false>(false);
+  useEffect(() => {
+    if (step !== "pick") return;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void onFilesDropped((paths) => setFolder(paths)).then((u) => (gone ? u() : (stop = u)));
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [step]);
   const [searchParams] = useSearchParams();
   // ?account=<id>: preselected from the Sources page
   const [accountId, setAccountId] = useState(() => searchParams.get("account") ?? "");
@@ -161,7 +163,7 @@ export function ImportPage() {
   const [recordGaps, setRecordGaps] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[] } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[]; auto: string[] } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);
   const [pwValue, setPwValue] = useState("");
   // Last password that opened a file in this pick: card statements share one password across months. Cleared after each pick.
@@ -564,215 +566,57 @@ export function ImportPage() {
     const unlock = await acquireLedgerLock(db);
     try {
       const dir = await ensureImportsDir();
+      // the day only names the folder the files are kept in; what the import books never reads the clock
       const day = today();
-      const results: CommitImportResult[] = [];
-
-      // Bespoke path: resolve every referenced instrument once (creating the unknown ones), then link rows and holdings to them.
-      let instrumentIdFor: ((ref: InstrumentRef) => string | null) | undefined;
-      let instrumentsCreated = 0;
-      let termsUpdated = 0;
-      if (parser) {
-        const refs = parsedFiles.flatMap((p) => p.result?.instrumentsSeen ?? []);
-        const hints = new Map<string, { segment?: string; exchange?: string }>();
-        for (const p of parsedFiles) {
-          for (const r of p.result?.rows ?? []) {
-            if (!r.instrumentRef) continue;
-            const key = `${r.instrumentRef.isin ?? ""}|${r.instrumentRef.symbol ?? ""}|${r.instrumentRef.name ?? ""}`;
-            if (hints.has(key)) continue;
-            const segment = typeof r.raw.segment === "string" ? r.raw.segment : undefined;
-            const exchange = typeof r.raw.exchange === "string" ? r.raw.exchange : undefined;
-            if (segment || exchange) hints.set(key, { ...(segment ? { segment } : {}), ...(exchange ? { exchange } : {}) });
-          }
-        }
-        const before = new Set((instruments.data ?? []).map((i) => i.id));
-        const resolved = await resolveInstruments(db, refs, parser.id, {
-          hintFor: (ref) => hints.get(`${ref.isin ?? ""}|${ref.symbol ?? ""}|${ref.name ?? ""}`) ?? {},
-        });
-        for (const inst of resolved.values()) {
-          if (before.has(inst.id)) continue;
-          instrumentsCreated += 1;
-          // An FD/bond created from a holdings export needs its accrual price series before it can be valued.
-          if (isFixedIncomeKind(inst.kind)) await rebuildAccrualPrices(db, inst);
-        }
-        instrumentIdFor = instrumentIdLookup(resolved);
-        // A deposit the ledger already holds takes the bank's printed terms when they differ.
-        const byId = new Map([...resolved.values()].map((i) => [i.id, i]));
-        const touched = new Set<string>();
-        for (const ref of refs) {
-          if (!ref.terms) continue;
-          const id = instrumentIdFor(ref);
-          const inst = id ? byId.get(id) : undefined;
-          if (!inst || !before.has(inst.id) || touched.has(inst.id) || !isFixedIncomeKind(inst.kind)) continue;
-          touched.add(inst.id);
-          if (await applyPrintedTerms(db, inst, ref.terms)) termsUpdated += 1;
-        }
-      }
-      // The opening balance rides with the first committed file (commitImport hashes it under its own source so a re-import skips it).
+      const reader: Reader = parser ? { kind: "parser", id: parser.id, label: parser.label, parser } : { kind: "mapping", id: preset?.id ?? SOURCE, label: preset?.name ?? "Column mapping", mapping: mapping! };
+      const archive = async (f: StatementFileInput) => {
+        const storedPath = `${dir}/${day}/${f.sha256.slice(0, 12)}-${f.filename}`;
+        await writeBytes(storedPath, f.bytes);
+        return storedPath;
+      };
+      // each file through the one commit path the folder import uses too (statementImport.ts); the opening balance rides with
+      // the first committed file (commitImport hashes it under its own source so a re-import skips it)
       let opening = recordOpening && partitioned.opening && !partitioned.opening.alreadyOnLedger ? partitioned.opening : null;
-      const superseded: string[] = [];
-      const skipped: string[] = [];
+      const outcomes: StatementOutcome[] = [];
       for (const part of partitioned.files) {
-        const parsed = parser ? parsedFiles.find((p) => p.path === part.file.path)?.result : undefined;
-        let fresh = part.fresh;
-        const sha = await sha256HexBytes(part.file.bytes);
-        // A summary report replaces an earlier import of the same source whose period lies inside its own; the same
-        // file again, a report inside a larger one already imported, or one overlapping another only partly is left alone.
-        if (parser && parsed?.period) {
-          const conflicts = await importConflicts(db, { source: parser.id, accountId: account.id, period: parsed.period, sha256: sha, features: featuresOf(parsed) });
-          if (conflicts.duplicate) {
-            skipped.push(`${part.file.filename}: already imported as ${conflicts.duplicate.filename}`);
-            continue;
-          }
-          if (conflicts.containing) {
-            skipped.push(`${part.file.filename}: ${conflicts.containing.filename} already covers ${fmtDate(parsed.period.from)} – ${fmtDate(parsed.period.to)}`);
-            // a saved decision waiting for this file need not wait: it is back, covered
-            await noteFileReturned(db, sha);
-            continue;
-          }
-          if (conflicts.partial.length > 0) {
-            skipped.push(`${part.file.filename}: its period overlaps ${conflicts.partial.map((b) => b.filename).join(", ")} only partly; delete that import first or download a report covering both`);
-            continue;
-          }
-          const gone = await supersedeOverlappingImports(db, { source: parser.id, accountId: account.id, period: parsed.period });
-          if (gone.length > 0) {
-            superseded.push(...gone.map((g) => g.filename));
-            const rows = applied?.find((f) => f.file.path === part.file.path)?.rows ?? [];
-            const hashes = await hashRows(parser.id, account.id, rows);
-            const legacy = await legacyHashRows(parser.id, account.id, rows);
-            fresh = partitionByHash(rows, hashes, await repo.existingHashes(db, [...hashes, ...legacy.flat()]), legacy).fresh;
-          }
-        }
-        const reportedIncome = (parsed?.reportedIncome ?? []).map((r) => ({
-          kind: r.kind,
-          date: r.date,
-          instrumentId: instrumentIdFor ? instrumentIdFor(r.instrumentRef) : null,
-          ...(r.instrumentRef.symbol ? { symbol: r.instrumentRef.symbol } : {}),
-          ...(r.instrumentRef.isin ? { isin: r.instrumentRef.isin } : {}),
-          ...(r.quantity ? { quantity: r.quantity } : {}),
-          ...(r.perUnit ? { perUnit: r.perUnit } : {}),
-          amount: r.amount,
-          currency: r.currency,
-        }));
-        const lots = (parsed?.lots ?? []).map((l) => ({
-          instrumentId: instrumentIdFor ? instrumentIdFor(l.instrumentRef) : null,
-          ...(l.instrumentRef.symbol ? { symbol: l.instrumentRef.symbol } : {}),
-          ...(l.instrumentRef.isin ? { isin: l.instrumentRef.isin } : {}),
-          section: l.section,
-          entryDate: l.entryDate,
-          exitDate: l.exitDate,
-          quantity: l.quantity,
-          buyValue: l.buyValue,
-          sellValue: l.sellValue,
-        }));
-        // a report's other balances (its opening balance) ride along with the closing one the file is keyed on
-        const extraBalanceCheckpoints = (parsed?.checkpoints ?? []).filter((c) => c.kind === "balance" && c.value !== undefined && c.date !== part.checkpoint?.date).map((c) => ({ date: c.date, balance: c.value! }));
-        const holdingCheckpoints = (parsed?.checkpoints ?? [])
-          .filter((c) => c.kind === "holding")
-          .map((c) => ({
-            date: c.date,
-            instrumentId: c.instrumentRef && instrumentIdFor ? instrumentIdFor(c.instrumentRef) : null,
-            quantity: c.quantity ?? null,
-            value: c.value ?? null,
-            currency: c.currency,
-          }));
-        // a statement of every holding the account had that day: what the ledger holds beyond them is recorded at zero
-        if (parsed?.completeHoldings) {
-          const listed = new Set(holdingCheckpoints.map((h) => h.instrumentId).filter((id): id is string => id !== null));
-          for (const a of absentFromSnapshot(await repo.allTransactions(db), account.id, parsed.completeHoldings, listed)) {
-            holdingCheckpoints.push({ date: parsed.completeHoldings, instrumentId: a.instrumentId, quantity: ZERO, value: null, currency });
-          }
-        }
-        // A file with nothing new on the ledger still records the holdings, terms or closing balance it reports (a month
-        // with no card activity is still a month-end balance), and leaves a batch to show for it.
-        const newBalance = part.checkpoint ? !(await repo.hasBalanceCheckpoint(db, account.id, part.checkpoint.date, part.checkpoint.balance)) : false;
-        if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !newBalance) {
-          // nothing new in it, but it is back for a saved decision waiting for it
-          await noteFileReturned(db, sha);
-          continue;
-        }
-        const storedPath = `${dir}/${day}/${sha.slice(0, 12)}-${part.file.filename}`;
-        await writeBytes(storedPath, part.file.bytes);
-        results.push(
-          await commitImport(db, {
-            source: parser?.id ?? SOURCE,
-            accountId: account.id,
-            currency,
-            filename: part.file.filename,
-            sha256: sha,
-            storedPath,
-            params: parser
-              ? { parser: parser.id, files: partitioned.files.length, ...(parsed?.period ? { period: parsed.period } : {}), ...(parsed ? { features: featuresOf(parsed) } : {}) }
-              : { mapping: mapping as unknown as Record<string, unknown>, files: partitioned.files.length },
-            fresh,
-            opening,
-            // every statement's closing balance is a checkpoint of its own (monthly files give a monthly series)
-            checkpoint: part.checkpoint,
-            extraBalanceCheckpoints,
-            holdingCheckpoints,
-            reportedIncome,
-            lots,
-            instrumentIdFor,
-            ...(parsed?.accountIdentifiers ? { accountIdentifiers: parsed.accountIdentifiers } : {}),
-          }),
-        );
-        opening = null;
-        // printed month-end values re-anchor the deposits' accrual series
-        const anchored = new Set<string>();
-        for (const h of holdingCheckpoints) if (h.instrumentId && h.value && !anchored.has(h.instrumentId)) anchored.add(h.instrumentId);
-        for (const id of anchored) {
-          const inst = await repo.getInstrument(db, id);
-          if (inst && isFixedIncomeKind(inst.kind)) await rebuildAccrualPrices(db, inst);
-        }
+        const parsed = parser ? (parsedFiles.find((p) => p.path === part.file.path)?.result ?? null) : null;
+        const rows = applied?.find((f) => f.file.path === part.file.path)?.rows ?? [];
+        const file: StatementFileInput = { filename: part.file.filename, bytes: part.file.bytes, sha256: await sha256HexBytes(part.file.bytes), grid: part.file.grid, ...(part.file.password !== undefined ? { password: part.file.password } : {}) };
+        const read: ReadStatement = { file, reader, source: parser?.id ?? SOURCE, rows, parsed, mapping: parser ? null : mapping, errors: [] };
+        const o = await commitStatement(db, account, read, { archive, opening, filesInPick: partitioned.files.length });
+        if (o.commit) opening = null;
+        outcomes.push(o);
       }
-      // instalments of deposits already added link themselves to them; the rest of a deposit booked closed short arrives
-      const depositsLinked = account.type === "bank" && results.length > 0 ? await linkLateBookingsDetailed(db) : null;
-      // statement gaps: the bank's balance wins where the ledger cannot reach it
-      const gaps = recordGaps && chain && chain.breaks.length > 0 && !chain.breaks.some((b) => b.overlap) && results.length > 0 ? await adjustToStatementCheckpoints(db, account.id) : [];
-      // reported dividends / interest meet their bank credits, whichever side arrived last
-      const incomeMatched = results.length > 0 ? (await attributeReportedIncome(db)).length : 0;
-      // a fund redemption paid straight to the bank meets its bare NEFT credit, whichever side arrived last
-      const settled = results.length > 0 && (account.type === "broker" || account.type === "bank") ? await settleRedemptionsPaidToBank(db) : null;
-      // a broker's holdings are rebuilt from its reports after anything that changes the evidence or the ledger
-      let reconstructed = results.length > 0 && account.type === "broker" ? await reconstructHoldings(db, account.id) : null;
-      // a platform account that shares a broker's demat changes what that broker's reconstruction counts
-      if (results.length > 0 && account.type !== "broker") await reconstructSharingBrokers(db, account.id);
-      for (const other of settled?.accounts ?? []) if (other !== account.id) await reconstructAfterLedgerChange(db, other);
-      // then a bond whose principal reached the bank is gone: after the rebuild, so units only it books can be retired,
-      // and the broker's holdings rebuilt once more over what it retired
-      const redeemed = results.length > 0 && (account.type === "broker" || account.type === "bank" || account.type === "bond_platform") ? await bookBondRedemptions(db) : null;
-      if (redeemed && redeemed.booked > 0) {
-        for (const a of redeemed.accounts) {
-          const r = await reconstructAfterLedgerChange(db, a);
-          if (a === account.id && r) reconstructed = r;
-        }
-      }
-      if (settled && redeemed) settled.lines.push(...redeemed.lines);
-      // an account that holds things, not money, keeps no cash
-      if (results.length > 0) await balanceCashlessAccounts(db, account.id);
-      // bonds the reconstruction or a redemption changed are priced from their evidence
-      if (account.type === "broker" || account.type === "bank" || account.type === "bond_platform") await priceBondsFromEvidence(db);
-      // saved decisions this import lets through, in their order; this section already holds the ledger lock
-      const replay = await afterImportCommitted(db);
+      const results = outcomes.flatMap((o) => (o.commit ? [o.commit] : []));
+      // then the follow-ups, once for the pick: the statement chain over all its files, deposits, income, redemptions,
+      // reconstruction, the app's own steps after an import and the saved decisions this import lets through
+      const follow = await afterStatements(db, account, {
+        committed: results.length > 0,
+        changed: outcomes.some(changedLedger),
+        pick: { files: (applied ?? []).map((f) => ({ name: f.file.filename, rows: f.rows })), committed: results.length > 0 },
+        recordGaps,
+      });
       const r = {
         inserted: results.reduce((n, x) => n + x.inserted, 0),
         batches: results.length,
         checkpointed: results.some((x) => x.checkpointed),
         holdingCheckpoints: results.reduce((n, x) => n + x.holdingCheckpoints, 0),
-        instrumentsCreated,
-        termsUpdated,
-        gaps: gaps.length,
+        instrumentsCreated: outcomes.reduce((n, o) => n + o.instrumentsCreated, 0),
+        termsUpdated: outcomes.reduce((n, o) => n + o.termsUpdated, 0),
+        gaps: follow.gaps,
         mirrorsReplaced: results.reduce((n, x) => n + x.mirrorsReplaced, 0),
         openingRecorded: results.some((x) => x.openingRecorded),
         openingChanges: results.flatMap((x) => x.openingChanges),
         incomeReported: results.reduce((n, x) => n + x.incomeReported, 0),
-        incomeMatched,
-        superseded,
-        skipped,
+        incomeMatched: follow.incomeMatched,
+        superseded: outcomes.flatMap((o) => o.superseded),
+        skipped: outcomes.flatMap((o) => (o.skipped && !o.nothingNew ? [`${o.filename}: ${o.skipped}`] : [])),
         mirrorsDropped: results.reduce((n, x) => n + x.mirrorsDropped, 0),
-        reconstructed: reconstructed?.lines ?? [],
-        settled: settled?.lines ?? [],
-        deposits: depositsLinked?.lines ?? [],
-        decisions: replayLines(replay),
+        reconstructed: follow.reconstructed,
+        settled: follow.settled,
+        deposits: follow.deposits,
+        decisions: replayLines(follow.replay),
+        auto: follow.auto?.lines ?? [],
       };
       if (!parser && mapping && savePreset && presetName.trim()) {
         await perform(db, "preset.save", {
@@ -820,7 +664,9 @@ export function ImportPage() {
       </ol>
       <ErrorText error={error} />
 
-      {step === "pick" && (
+      {step === "pick" && folder !== false && <FolderImport paths={folder} onClose={() => setFolder(false)} />}
+
+      {step === "pick" && folder === false && (
         <Card className="p-5">
           <div className="grid max-w-2xl grid-cols-2 gap-4">
             <Field label="Into account">
@@ -849,6 +695,12 @@ export function ImportPage() {
               Choose file…
             </Button>
             <span className="text-xs text-neutral-500">CSV, XLS, XLSX or PDF. Statement PDFs are read as tables; a protected PDF asks for its password, which is never stored.</span>
+          </div>
+          <div className="mt-4 flex items-center gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
+            <Button disabled={busy} onClick={() => setFolder(null)}>
+              Import a folder…
+            </Button>
+            <span className="text-xs text-neutral-500">Every statement in Documents/statements (or files and folders dropped here), each matched to its account, in one plan.</span>
           </div>
           {(accounts.data?.length ?? 0) === 0 && <div className="mt-3 text-xs text-amber-700">Create the account first under Accounts.</div>}
         </Card>
@@ -1196,6 +1048,13 @@ export function ImportPage() {
             <ul className="mt-2 space-y-0.5 text-xs text-amber-800 dark:text-amber-300">
               {result.skipped.map((s) => (
                 <li key={s}>Skipped {s}.</li>
+              ))}
+            </ul>
+          )}
+          {result.auto.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 text-xs text-neutral-600 dark:text-neutral-400">
+              {result.auto.map((l) => (
+                <li key={l}>{l}</li>
               ))}
             </ul>
           )}

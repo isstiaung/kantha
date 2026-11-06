@@ -17,6 +17,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   // Zerodha
   {
     id: "zerodha-funds-statement",
+    cadence: { every: "year", availableAfterDays: 10 },
     institution: "Zerodha",
     title: "Funds statement (ledger)",
     steps: "console.zerodha.com → Funds → Statement → segment Equity → set the dates to one financial year (1 Apr to 31 Mar) → View → Download XLSX. Repeat for each year the item names.",
@@ -32,6 +33,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "zerodha-tradebook-equity",
+    cadence: { every: "quarter", availableAfterDays: 5, note: "Or monthly, whenever you trade." },
     institution: "Zerodha",
     title: "Tradebook (equity)",
     steps: "console.zerodha.com → Reports → Tradebook → segment Equity → set the dates to one financial year (1 Apr to 31 Mar) → View → Download CSV. Repeat for each year.",
@@ -48,6 +50,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "zerodha-tradebook-mf",
+    cadence: { every: "quarter", availableAfterDays: 5, note: "Or monthly, whenever you buy or sell a fund." },
     institution: "Zerodha",
     title: "Tradebook (mutual funds, Coin)",
     steps: "console.zerodha.com → Reports → Tradebook → segment Mutual funds → set the dates to one financial year (1 Apr to 31 Mar) → View → Download CSV. Repeat for each year.",
@@ -63,6 +66,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "zerodha-taxpnl",
+    cadence: { every: "quarter", availableAfterDays: 5, note: "Each quarter (Q1–Q4); the full year's file after 31 Mar." },
     institution: "Zerodha",
     title: "Tax P&L",
     steps: "console.zerodha.com → Reports → Tax P&L → choose the financial year → Download XLSX. Repeat for each year.",
@@ -82,6 +86,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   // Holdings and mutual funds
   {
     id: "depository-cas",
+    cadence: { every: "month", availableAfterDays: 15, note: "Emailed around the 10th–15th of the next month." },
     institution: "CDSL / NSDL",
     title: "Consolidated account statement (demat CAS)",
     steps:
@@ -104,6 +109,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "cams-cas",
+    cadence: { every: "month", availableAfterDays: 5 },
     institution: "CAMS / KFintech",
     title: "Consolidated account statement (mutual funds, detailed)",
     steps:
@@ -128,6 +134,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   // Bank statements
   {
     id: "bank-statement-hdfc",
+    cadence: { every: "month", availableAfterDays: 5 },
     institution: "HDFC Bank",
     title: "Savings account statement",
     steps: "HDFC NetBanking → Accounts → Account Statement → choose the account → set the period from the day the account opened (or the dates the item names) to today → Download as PDF.",
@@ -144,6 +151,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "bank-statement-axis",
+    cadence: { every: "month", availableAfterDays: 5, note: "Axis also emails a monthly statement." },
     institution: "Axis Bank",
     title: "Monthly relationship statement (PDF), or the NetBanking statement for the current period",
     steps:
@@ -178,6 +186,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "bank-statement-canara",
+    cadence: { every: "month", availableAfterDays: 5 },
     institution: "Canara Bank",
     title: "Savings account statement",
     steps: "Canara NetBanking (or the Canara ai1 app) → Accounts → Account Statement → choose the account → set the period → Download as CSV.",
@@ -190,6 +199,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "bank-statement-boi",
+    cadence: { every: "month", availableAfterDays: 5 },
     institution: "Bank of India",
     title: "Savings account statement",
     steps: "BOI Star Connect NetBanking (or the BOI Omni Neo app) → Accounts → Account Statement → choose the account → set the period → Download as Excel (or PDF).",
@@ -216,6 +226,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "bank-statement-dbs",
+    cadence: { every: "month", availableAfterDays: 5 },
     institution: "DBS Bank (Singapore)",
     title: "SGD account statement",
     steps: "DBS digibank (internet banking or the digibank app) → the SGD account → Transaction History → set the period → Download CSV. Older months: e-Statements → each month → PDF.",
@@ -230,6 +241,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   // Card statements
   {
     id: "card-statement-hdfc",
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
     institution: "HDFC Bank",
     title: "Credit card statement",
     steps: "HDFC NetBanking → Cards → Credit Cards → Enquire → View Statement → each month the item names → Download. Or mycards.hdfcbank.com → Statements. Months the site no longer lists: the monthly statement emails.",
@@ -242,6 +254,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "card-statement-axis",
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
     institution: "Axis Bank",
     title: "Credit card statement",
     steps: "Axis NetBanking or Axis Mobile → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
@@ -254,6 +267,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "card-statement-amex",
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
     institution: "American Express",
     title: "Card statement",
     steps: "americanexpress.com/in → Log in → Statements & Activity → choose the statement period → Download → CSV (or PDF). Repeat for each month.",
@@ -266,6 +280,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "card-statement-icici",
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
     institution: "ICICI Bank",
     title: "Amazon Pay credit card statement",
     steps: "ICICI NetBanking or iMobile Pay → Cards → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
@@ -278,6 +293,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "card-statement-sbi",
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
     institution: "SBI Card",
     title: "Credit card statement",
     steps: "sbicard.com or the SBI Card app → Log in → Statements → each month the item names → Download. Months the site no longer lists: the monthly statement emails.",
@@ -402,6 +418,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   // Plan guides
   {
     id: "stable-bonds-report",
+    cadence: { every: "quarter", availableAfterDays: 10, note: "The FY's report each year, and after each new purchase." },
     institution: "Stable Money (Stable Bonds)",
     title: "Consolidated investment report (bonds)",
     steps: "Stable Money app → Bonds → Reports → Consolidated investment report → choose the financial year → Download (XLSX). Repeat for each FY since your first bond.",
@@ -437,6 +454,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "wint-holdings",
+    cadence: { every: "quarter", availableAfterDays: 10, note: "The FY's report each year, and after each new purchase." },
     institution: "Wint Wealth",
     title: "Investment transactions report (all time)",
     steps: "Wint Wealth app or wintwealth.com → Reports → Investment transactions → All time → Download XLSX.",
@@ -455,6 +473,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "ppf-statement",
+    cadence: { every: "year", availableAfterDays: 15, note: "After 31 Mar, once the year's interest is credited." },
     institution: "Canara Bank",
     title: "PPF account statement",
     steps: "Canara NetBanking (or the ai1 app) → Accounts → the PPF account → Account Statement → from the opening date to today → Download (CSV or PDF). Or have the PPF passbook updated at the branch and scan it.",
@@ -467,6 +486,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "epf-passbook",
+    cadence: { every: "quarter", availableAfterDays: 15, note: "Quarterly, or at least once a year." },
     institution: "EPFO",
     title: "EPF passbook",
     steps:
@@ -486,6 +506,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "nps-transactions",
+    cadence: { every: "quarter", availableAfterDays: 10 },
     institution: "Protean CRA (NPS)",
     title: "NPS transaction statement",
     steps: "Protean CRA site (cra-nsdl.com) → log in with your PRAN → Transaction Statement → Tier I, then Tier II → from the account's opening date to today → Download (PDF, or CSV where offered).",
@@ -517,6 +538,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "equitylist-grants",
+    cadence: { every: "year", availableAfterDays: 15, note: "And whenever grants vest." },
     institution: "EquityList",
     title: "Option grants and vesting schedules",
     steps: "EquityList (the link in your grant email) → Grants → Export (CSV or Excel). Also download each grant letter (PDF) for reference.",
@@ -532,6 +554,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "indmoney-us-statement",
+    cadence: { every: "year", availableAfterDays: 15 },
     institution: "INDmoney",
     title: "US stocks transaction statement",
     steps: "INDmoney app → US Stocks → Reports (or Statements) → Transaction statement → each year → Download as CSV or Excel.",
@@ -649,10 +672,11 @@ const CARD_LATER = String.raw`.*(?<![a-z])(?:credit[\W_]*)?(?:cards?|cc)`;
 // -- Plan sources -------------------------------------------------------------------------------------------------------
 //
 // One entry per institution or kind of account the app reads, by kind and then by name. `importOrder` is the order the plan
-// lists them in: banks first, since the other accounts are paid from them; brokers before the depository CAS, which gives a
-// broker's account its demat number; and the CAS before the bond platforms, whose bonds may sit in that same demat and are
-// then known to be the same bonds. A source without one comes after those that have it, in array order. An institution that
-// sells bonds and FDs is two sources, one of each kind. Lookups that take the first match go by the array order.
+// lists them and a folder's files go in: banks first, since the other accounts are paid from them; brokers before the
+// depository CAS, which gives a broker's account its demat number; and the CAS before the bond platforms, whose bonds may
+// sit in that same demat and are then known to be the same bonds. A source without one comes after those that have it, in
+// array order. An institution that sells bonds and FDs is two sources, one of each kind. Lookups that take the first match
+// go by the array order.
 //
 // Merges and splits: a bank whose statement or summary lists its FDs has one source, and they are imported into the savings
 // account; a bank with a separate FD advice has a source for its FDs. What a broker keeps in demat (SGBs, gold ETFs,
@@ -1209,4 +1233,103 @@ export function holdingsGuideFor(account: AccountLike): string {
     default:
       return "manual-valuation";
   }
+}
+
+// -- Accounts the guides name -------------------------------------------------------------------------------------------
+
+/** An account a guide says to import into, as the app would create it. */
+export interface CatalogueAccount {
+  institution: string;
+  name: string;
+  type: AccountType;
+  currency: string;
+  country: string;
+  /** Its own guide: the first whose `account` starts with it, else the first naming it. */
+  guideId: string;
+  /** Every guide naming it, its own first: a file of any of them may go into it. */
+  guideIds: string[];
+  /** The plan source that guide belongs to, if any. */
+  sourceId: string | null;
+}
+
+const CURRENCY_WORD = /\b(INR|USD|SGD|EUR|GBP|AED)\b/;
+
+/** "Inst · Name" pairs in a guide's `account`, with the words after each name up to the next pair (where its currency is said). */
+function accountPairs(text: string): { institution: string; name: string; after: string }[] {
+  const out: { institution: string; name: string; after: string }[] = [];
+  // "SafeGold (or the provider) · …": an alternative in brackets is not part of the name
+  text = text.replace(/\s*\(or\b[^)]*\)/g, "");
+  const re = /([^;()·]*?)\s+·\s+([^;(),·]+)/g;
+  const found = [...text.matchAll(re)];
+  found.forEach((m, k) => {
+    // the institution is the last run of words before the dot: after "then", "into", "(and", "(or …)" dropped
+    const before = m[1]!.replace(/\([^)]*\)/g, " ").split(/\b(?:then|into|and)\b/).pop()!.replace(/[(),]/g, " ").replace(/\s+/g, " ").trim();
+    const name = m[2]!.trim();
+    const end = k + 1 < found.length ? found[k + 1]!.index! : text.length;
+    out.push({ institution: before, name, after: text.slice(m.index! + m[0].length, end) });
+  });
+  return out;
+}
+
+let catalogueAccountsCache: CatalogueAccount[] | null = null;
+
+/**
+ * Every account the guides name ("Import into"), once, in guide order: institution and name as written, the type of the guide
+ * that names it first (its own guide: "Wint Wealth · Bonds" is a bond platform, though the depository guide names it too), and
+ * the currency said beside it ("SGD", "cash in USD"), else INR. Placeholders ("<employer>") are not accounts the app can make.
+ */
+export function catalogueAccounts(): CatalogueAccount[] {
+  if (catalogueAccountsCache) return catalogueAccountsCache;
+  const sourceOfGuide = new Map<string, string>();
+  for (const s of PLAN_SOURCES) for (const g of s.guides) if (!sourceOfGuide.has(g)) sourceOfGuide.set(g, s.id);
+  // an account's own guide: the first whose `account` starts with it
+  const own = new Map<string, { type: AccountType; guideId: string }>();
+  for (const g of DOCUMENT_GUIDES) {
+    const first = g.account ? accountPairs(g.account)[0] : undefined;
+    if (first && g.accountType) {
+      const key = `${first.institution} · ${first.name}`;
+      if (!own.has(key)) own.set(key, { type: g.accountType, guideId: g.id });
+    }
+  }
+  const out: CatalogueAccount[] = [];
+  const seen = new Map<string, CatalogueAccount>();
+  const named = new Map<string, CatalogueAccount[]>();
+  for (const g of DOCUMENT_GUIDES) {
+    if (!g.account || !g.accountType) continue;
+    for (const p of accountPairs(g.account)) {
+      if (/[<>]/.test(p.institution) || /[<>]/.test(p.name) || !p.institution) continue;
+      const key = `${p.institution} · ${p.name}`;
+      const currency = CURRENCY_WORD.exec(`${p.name} ${p.after}`)?.[1] ?? "INR";
+      const typeKey = `${key}|${currency}`;
+      let a = seen.get(typeKey);
+      if (!a) {
+        const home = own.get(key);
+        const guideId = home?.guideId ?? g.id;
+        const sourceId = sourceOfGuide.get(guideId) ?? sourceOfGuide.get(g.id) ?? null;
+        a = { institution: p.institution, name: p.name, type: home?.type ?? g.accountType, currency, country: sourceId === "dbs-singapore" ? "SG" : "IN", guideId, guideIds: [guideId], sourceId };
+        seen.set(typeKey, a);
+        out.push(a);
+      }
+      if (!a.guideIds.includes(g.id)) a.guideIds.push(g.id);
+      const list = named.get(g.id) ?? [];
+      if (!list.includes(a)) list.push(a);
+      named.set(g.id, list);
+    }
+  }
+  catalogueAccountsCache = out;
+  accountsOfGuideCache = named;
+  return out;
+}
+
+let accountsOfGuideCache: Map<string, CatalogueAccount[]> | null = null;
+
+/** The catalogue accounts a guide names, in the order it names them (its "Import into" first). */
+export function accountsOfGuide(guideId: string): CatalogueAccount[] {
+  if (!accountsOfGuideCache) catalogueAccounts();
+  return accountsOfGuideCache?.get(guideId) ?? [];
+}
+
+/** The plan source a guide belongs to (the first that lists it), or null. */
+export function sourceOfGuide(guideId: string): PlanSource | null {
+  return PLAN_SOURCES.find((s) => s.guides.includes(guideId)) ?? null;
 }

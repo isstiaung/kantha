@@ -11,6 +11,7 @@ import { useDb } from "@/app/DbProvider";
 import { Button, Card, Dialog, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { ExportPanel } from "@/features/export/ExportPanel";
 import { RebuildCheck } from "./RebuildCheck";
+import { RebuildFromStatements } from "./RebuildFromStatements";
 import { SetupCard } from "./SetupCard";
 import { useConfirm } from "@/ui/confirm";
 import { replacingData } from "@/features/market/runner";
@@ -160,6 +161,10 @@ export function SettingsPage() {
                 />
                 Count vested, unexercised ESOP intrinsic value in net worth
               </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={s.autoAfterImport} onChange={(e) => save.mutate({ autoAfterImport: e.target.checked })} />
+                Link transfers and add found deposits automatically after each import
+              </label>
             </div>
           )}
         </Card>
@@ -172,6 +177,8 @@ export function SettingsPage() {
       <SetupCard />
 
       <RebuildCheck />
+
+      <RebuildFromStatements />
 
       <Card className="mt-4 p-4">
         <h2 className="mb-1 text-sm font-semibold">Start over</h2>

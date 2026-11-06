@@ -1,5 +1,5 @@
 import { dirname, join } from "@tauri-apps/api/path";
-import { exists, mkdir, readDir, readFile, remove, writeFile } from "@tauri-apps/plugin-fs";
+import { exists, mkdir, readDir, readFile, remove, stat, writeFile } from "@tauri-apps/plugin-fs";
 import { isTauri } from "./env";
 import { browserReadBytes, browserWriteBytes } from "./browser/browserFiles";
 
@@ -55,4 +55,20 @@ export async function listDirRecursive(dir: string): Promise<string[]> {
   };
   await walk(dir, "");
   return out.sort();
+}
+
+/**
+ * The files under each path, as a folder import reads them: a folder's files recursively (relative paths start at the folder's
+ * own name), a file as itself. Absolute paths; sorted.
+ */
+export async function filesUnder(paths: readonly string[]): Promise<{ path: string; relPath: string }[]> {
+  if (!isTauri()) return [];
+  const out: { path: string; relPath: string }[] = [];
+  for (const p of paths) {
+    const name = p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+    if ((await stat(p)).isDirectory) {
+      for (const rel of await listDirRecursive(p)) out.push({ path: await join(p, rel), relPath: paths.length === 1 ? rel : `${name}/${rel}` });
+    } else out.push({ path: p, relPath: name });
+  }
+  return out.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }

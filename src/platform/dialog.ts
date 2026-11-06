@@ -60,3 +60,10 @@ export async function pickSavePath(options: PickSavePathOptions = {}): Promise<s
     filters: toFilters(options.extensions),
   });
 }
+
+/** Choose a folder. Resolves to its absolute path, or `null` when cancelled. */
+export async function pickFolder(options: { title?: string; defaultPath?: string } = {}): Promise<string | null> {
+  if (!isTauri()) throw new Error("Choosing a folder is not available in the browser preview");
+  const result = await open({ title: options.title, defaultPath: options.defaultPath, directory: true, multiple: false });
+  return typeof result === "string" ? result : null;
+}

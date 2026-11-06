@@ -23,7 +23,7 @@ import { D, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import { parseAmount, parseDate } from "../generic/parse";
 import { allLines, emptyResult, finishResult, isPdfInput, pagesText, pdfPagesFor, type TextLine } from "../bespoke/helpers";
-import type { BespokeParser, ParsedCheckpoint, ParseOptions, ParseResult } from "../bespoke/types";
+import type { AccountHint, BespokeParser, ParsedCheckpoint, ParseOptions, ParseResult } from "../bespoke/types";
 
 const ISIN_RE = /\b(IN[A-Z0-9]{10})\b/;
 const ISIN_EXACT = /^IN[A-Z0-9]{9}[0-9]$/;
@@ -346,6 +346,7 @@ export function parseDepositoryCas(lines: readonly TextLine[], opts: ParseOption
   if (target && demats.length === 1 && demats[0] && /^[A-Z0-9]{12,}$/i.test(demats[0])) result.accountIdentifiers = { demat: demats[0].toUpperCase() };
   const dates = [...new Set(kept.map((h) => h.date))];
   if (target && kept.length > 0 && dates.length === 1 && unread === 0) result.completeHoldings = dates[0]!;
+  result.accountHints = casAccountHints(holdings);
   if (result.checkpoints.length === 0 && holdings.length === 0) result.warnings.push("No holdings found in this statement's holdings tables");
   const out = finishResult(result);
   for (const seen of out.instrumentsSeen) {
@@ -354,6 +355,35 @@ export function parseDepositoryCas(lines: readonly TextLine[], opts: ParseOption
     if (h.folio) seen.kind = "mf";
     else if (h.bond) seen.kind = "bond";
   }
+  return out;
+}
+
+/** The demat number a CAS account carries: DP id + client id, as `identifiers.demat` keeps it. */
+function dematOf(a: CasAccount): string | null {
+  const n = a.dpId && a.clientId ? `${a.dpId}${a.clientId}`.toUpperCase() : null;
+  return n && /^[A-Z0-9]{12,}$/.test(n) ? n : null;
+}
+
+/**
+ * The accounts the statement holds something in, in the order it lists them: each demat account (its participant, the broker,
+ * and its demat number) and the fund folios held with the fund houses. A demat or the folios holding nothing this month is left
+ * out: imported into its account, the statement would record nothing there.
+ */
+export function casAccountHints(holdings: readonly { account: CasAccount | null; folio?: string }[]): AccountHint[] {
+  const out: AccountHint[] = [];
+  const seen = new Set<CasAccount>();
+  let folios = false;
+  for (const h of holdings) {
+    if (h.account?.kind === "folios" || (h.account === null && h.folio)) {
+      folios = true;
+      continue;
+    }
+    if (!h.account || seen.has(h.account)) continue;
+    seen.add(h.account);
+    const demat = dematOf(h.account);
+    out.push({ institution: h.account.participant, ...(demat ? { demat } : {}), part: `${h.account.depository ?? ""} demat with ${h.account.participant}`.trim() });
+  }
+  if (folios) out.push({ institution: "CAMS / KFintech", accountType: "mf_folio_set", part: "fund folios" });
   return out;
 }
 

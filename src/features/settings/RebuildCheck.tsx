@@ -27,7 +27,7 @@ import { fmtDate } from "@/ui/format";
 /** Rows shown per section before the rest is summarised. */
 const SHOWN_PER_SECTION = 300;
 
-interface Comparison {
+export interface Comparison {
   file: string;
   saved: ResultsSnapshot;
   differences: SnapshotDifference[];
@@ -148,14 +148,14 @@ export function RebuildCheck() {
 }
 
 /** What the refresh before a snapshot left not final, one line each. */
-function notFinalAfter(r: RefreshReport, asOf: string): string[] {
+export function notFinalAfter(r: RefreshReport, asOf: string): string[] {
   const out: string[] = [];
   if (r.errors.length > 0) out.push(`Not refreshed, so their prices of ${fmtDate(asOf)} may not be final: ${r.errors.join("; ")}.`);
   if (r.incompleteHistory.length > 0) out.push(`Price history incomplete, so earlier dates are valued at cost: ${r.incompleteHistory.map((h) => h.name).join("; ")}.`);
   return out;
 }
 
-function ComparisonView({ c }: { c: Comparison }) {
+export function ComparisonView({ c }: { c: Comparison }) {
   const groups = groupDifferences(c.differences);
   const name = c.file.split(/[\\/]/).pop() ?? c.file;
   return (

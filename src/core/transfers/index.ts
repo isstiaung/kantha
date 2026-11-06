@@ -76,6 +76,46 @@ export async function unrejectSuggestion(db: Db, fromTxnId: string, toTxnId: str
   );
 }
 
+/** Settings key holding what the user undid of the app's own linking: pairs unlinked by hand, and other sides deleted by hand. */
+export const DECLINED_SETTINGS_KEY = "transfers.declined";
+
+/**
+ * What the user undid of Confirm all and Create all, so that the next run (after every import) does not do it again: a pair
+ * unlinked by hand is not confirmed or suggested again; a created other side deleted by hand is not created again in that
+ * account. A pair confirmed or an other side created by hand later takes its decline back.
+ */
+export interface DeclinedTransfers {
+  /** `[fromTxnId, toTxnId]`: not linked again. */
+  pairs: [string, string][];
+  /** `[legId, accountId]`: no other side of this leg created in this account again. */
+  mirrors: [string, string][];
+}
+
+const isIdPair = (p: unknown): p is [string, string] => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && typeof p[1] === "string";
+
+export async function listDeclined(db: Db): Promise<DeclinedTransfers> {
+  const raw = await repo.getSetting<unknown>(db, DECLINED_SETTINGS_KEY);
+  const r = (raw && typeof raw === "object" ? raw : {}) as { pairs?: unknown; mirrors?: unknown };
+  return { pairs: Array.isArray(r.pairs) ? r.pairs.filter(isIdPair) : [], mirrors: Array.isArray(r.mirrors) ? r.mirrors.filter(isIdPair) : [] };
+}
+
+async function changeDeclined(db: Db, list: keyof DeclinedTransfers, entry: [string, string], add: boolean): Promise<void> {
+  const cur = await listDeclined(db);
+  const has = cur[list].some(([a, b]) => a === entry[0] && b === entry[1]);
+  if (has === add) return;
+  cur[list] = add ? [...cur[list], entry] : cur[list].filter(([a, b]) => !(a === entry[0] && b === entry[1]));
+  await repo.setSetting(db, DECLINED_SETTINGS_KEY, cur);
+}
+
+/** The user unlinked this pair: Confirm all does not link it again, and it is not suggested again. */
+export const declinePair = (db: Db, fromTxnId: string, toTxnId: string) => changeDeclined(db, "pairs", [fromTxnId, toTxnId], true);
+/** The user linked this pair by hand: the decline is taken back. */
+export const undeclinePair = (db: Db, fromTxnId: string, toTxnId: string) => changeDeclined(db, "pairs", [fromTxnId, toTxnId], false);
+/** The user deleted the other side created for this leg in this account: Create all does not create it there again. */
+export const declineMirror = (db: Db, legId: string, accountId: string) => changeDeclined(db, "mirrors", [legId, accountId], true);
+/** The user created this other side by hand: the decline is taken back. */
+export const undeclineMirror = (db: Db, legId: string, accountId: string) => changeDeclined(db, "mirrors", [legId, accountId], false);
+
 export async function listTransferLinks(db: Db): Promise<TransferLinkView[]> {
   const links = await db.select().from(transferLinks);
   if (links.length === 0) return [];
@@ -101,12 +141,13 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
   const maxDays = opts.maxDays ?? DEFAULT_MAX_DAYS;
   const fxTolerancePct = opts.fxTolerancePct ?? DEFAULT_FX_TOLERANCE_PCT;
 
-  const [accounts, allTxns, fxRates, allLinks, rejected] = await Promise.all([
+  const [accounts, allTxns, fxRates, allLinks, rejected, declined] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allFxRates(db),
     db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
     listRejectedPairs(db),
+    listDeclined(db),
   ]);
   const { txns, links } = cutToAsOf(allTxns, allLinks, opts.asOf);
   const accountById = new Map<string, Account>(accounts.map((a) => [a.id, a]));
@@ -115,7 +156,8 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
     linked.add(l.outTxnId);
     linked.add(l.inTxnId);
   }
-  const rejectedKeys = new Set(rejected.map(([f, t]) => pairKey(f, t)));
+  // a pair the user rejected, or unlinked after the app linked it, is not offered again
+  const rejectedKeys = new Set([...rejected, ...declined.pairs].map(([f, t]) => pairKey(f, t)));
   const fx = new FxIndex(fxRates);
 
   const eligible = (t: Transaction) => !linked.has(t.id) && t.flowClass !== "internal" && accountById.has(t.accountId);
@@ -182,13 +224,16 @@ function isFundRailLegInto(narration: string | null | undefined, account: Pick<A
 }
 
 export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
-  const [accounts, allTxns, allCheckpoints, allLinks, paired] = await Promise.all([
+  const [accounts, allTxns, allCheckpoints, allLinks, paired, declined] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allCheckpoints(db),
     db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
     suggestTransfers(db, opts),
+    listDeclined(db),
   ]);
+  // an other side the user deleted is not created in that account again
+  const declinedMirrors = new Set(declined.mirrors.map(([leg, account]) => pairKey(leg, account)));
   const { txns, links } = cutToAsOf(allTxns, allLinks, opts.asOf);
   const checkpoints = opts.asOf === undefined ? allCheckpoints : allCheckpoints.filter((c) => c.date <= opts.asOf!);
   const taken = new Set<string>();
@@ -221,6 +266,7 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
     // would be a figure the account never held, and an account whose statement covers that date already
     // shows its own side (or genuinely does not: then it is an unmatched transfer to look at, not a gap)
     if (to.currency !== t.currency) continue;
+    if (declinedMirrors.has(pairKey(t.id, to.id))) continue;
     // a broker's trading ledger never shows money paid through the fund rails: it does not cover that side
     if (covered(to.id, t.tradeDate) && !isFundRailLegInto(t.narration, to)) continue;
     const outgoing = isOutflowLeg(t);
@@ -348,6 +394,9 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string)
   const to = (await repo.listAccounts(db)).find((a) => a.id === toAccountId);
   if (!to) throw new Error("Account not found");
   if (to.currency !== leg.currency) throw new Error(`${to.institution} · ${to.name} is kept in ${to.currency}; a ${leg.currency} row cannot be its side of the transfer`);
+  // checked before the counterpart is written, so a refusal leaves no row behind
+  const [taken] = await db.select({ id: transferLinks.id }).from(transferLinks).where(or(eq(transferLinks.outTxnId, leg.id), eq(transferLinks.inTxnId, leg.id)));
+  if (taken) throw new Error("This transaction is already part of a transfer link");
   const outgoing = isOutflowLeg(leg);
   // a card's inflow is a payment and its outflow a spend; a bank's or broker's are deposits and withdrawals
   const liability = LIABILITY_ACCOUNT_TYPES.has(to.type);
@@ -584,7 +633,9 @@ export interface AutoConfirmResult {
  */
 export async function autoConfirm(db: Db, opts: AutoConfirmOptions = {}): Promise<AutoConfirmResult> {
   const minScore = Math.max(opts.minScore ?? AUTO_CONFIRM_SCORE, AUTO_CONFIRM_SCORE);
-  const suggestions = await suggestTransfers(db, opts);
+  // a pair the user unlinked stays unlinked (suggestTransfers leaves it out too; this holds for any list it is given)
+  const declined = new Set((await listDeclined(db)).pairs.map(([f, t]) => pairKey(f, t)));
+  const suggestions = (await suggestTransfers(db, opts)).filter((s) => !declined.has(pairKey(s.from.id, s.to.id)));
   const picked = pickDisjoint(suggestions, minScore);
   const aboveBar = suggestions.filter((s) => s.score >= minScore).length;
   const linked: AutoConfirmResult["linked"] = [];

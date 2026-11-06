@@ -4,7 +4,7 @@ import { accountCreate, accountDelete, accountUpdate } from "./accounts";
 import { depositAdd, depositClosure, depositIgnore, depositInstalments, depositsAddAll, depositUnignore, fixedIncomeCreate, fixedIncomeUpdate } from "./deposits";
 import { fundEventRemove, fundEventSave, fundEventsSaveAll } from "./fundEvents";
 import { goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, settingsSave, targetsReplace } from "./goals";
-import { importDelete } from "./imports";
+import { importAssign, importDelete } from "./imports";
 import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instruments";
 import { decisionSkipFile } from "./setup";
 import { reconcileAdjust, reconcileReconstruct, settleAccept, settleApply, settleReopen } from "./settle";
@@ -22,6 +22,7 @@ export const ACTIONS = {
   "txn.update": txnUpdate,
   "txn.delete": txnDelete,
   "import.delete": importDelete,
+  "import.assign": importAssign,
   "transfers.mirrorAll": transfersMirrorAll,
   "transfers.autoConfirm": transfersAutoConfirm,
   "transfer.mirror": transferMirror,
