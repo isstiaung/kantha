@@ -37,6 +37,21 @@ export function couponRateFromSymbol(symbol: string | null | undefined): Dec | n
 }
 
 /** A bond's maturity year from its symbol: "1200SFL26" → 2026, "725GS2026" → 2026. */
+/**
+ * The bond's own coupon day, on the last coupon's month: the day of the month most of its coupons were paid on (the earliest
+ * of equals). A bank credits a coupon a day late when the date falls on a holiday, so the last credit alone moves the assumed
+ * maturity by a day with every statement.
+ */
+export function scheduleAnchor(coupons: readonly IsoDate[]): IsoDate {
+  const count = new Map<number, number>();
+  for (const c of coupons) count.set(Number(c.slice(8, 10)), (count.get(Number(c.slice(8, 10))) ?? 0) + 1);
+  const day = [...count.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]![0];
+  const last = [...coupons].sort().at(-1)!;
+  const [y, m] = [Number(last.slice(0, 4)), Number(last.slice(5, 7))];
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${last.slice(0, 8)}${String(Math.min(day, days)).padStart(2, "0")}` as IsoDate;
+}
+
 export function maturityYearOf(symbol: string | null | undefined): number | null {
   const s = (symbol ?? "").toUpperCase();
   const four = s.match(/(20\d{2})$/);
@@ -105,7 +120,7 @@ export function deriveBondTerms(instrument: Pick<Instrument, "kind" | "symbol" |
     if (!year) return null;
     // the last coupon date in that year on the bond's own schedule (anchored on a coupon it paid), else the year's end
     const months = monthsPerPeriod(couponFrequency);
-    const anchor = coupons[coupons.length - 1] ?? `${year}-12-31`;
+    const anchor = coupons.length > 0 ? scheduleAnchor(coupons) : `${year}-12-31`;
     let m = anchor;
     while (addMonths(m, months).slice(0, 4) <= String(year)) m = addMonths(m, months);
     while (m.slice(0, 4) > String(year)) m = addMonths(m, -months);

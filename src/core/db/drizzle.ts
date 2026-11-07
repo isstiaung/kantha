@@ -14,6 +14,11 @@ export function createDb(exec: Executor) {
       if (method === "get") return { rows: rows[0] as unknown[] };
       return { rows };
     },
+    // `db.batch([...])`: write statements in one transaction (Executor.batch); they return no rows
+    async (queries) => {
+      await exec.batch(queries.map((q) => ({ sql: q.sql, params: q.params })));
+      return queries.map(() => ({ rows: [] }));
+    },
     { schema },
   );
 }

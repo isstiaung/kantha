@@ -546,6 +546,8 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
   let changedAny: string | null = null;
   // the data the plan was made against: replaced mid-run, the rest of the plan is not written into what replaced it
   const generation = dataGeneration(db);
+  // accounts whose file went in but whose follow-ups then failed: they run again at the end, once
+  const followUpsDue = new Map<string, { filename: string; pick: { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean } | null }>();
   // saved decisions wait for the end, after the app's own steps
   const releaseReplays = deferReplays(db);
   try {
@@ -566,6 +568,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
     io.onLine?.(line.id, "running", "Importing…");
     let madeHere: Account | null = null;
     let state: LineRunState = "failed";
+    let committedTo: { account: Account; pick: { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean } | null } | null = null;
     try {
       const reader = line.file.reader!;
       const bytes = await io.read(line.file.path);
@@ -590,6 +593,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       const outcome = await commitStatement(db, account, read, { ...(io.archive ? { archive: io.archive } : {}), ...(line.hint ? { accountIdentifiers: identifiersOf(line.hint) } : {}) });
       if (outcome.commit) pick.committed = true;
       if (changedLedger(outcome)) changedAny = account.id;
+      if (outcome.commit) committedTo = { account, pick: lastOfPick.get(key) === i ? pick : null };
       // the app's own steps wait for every file (below): run after one statement they would add a deposit before the later
       // statements that carry its instalments and maturity are in, or another account's statements reached its own
       const follow = await afterStatements(db, account, { committed: outcome.commit !== null, auto: false, pick: lastOfPick.get(key) === i ? pick : null });
@@ -617,8 +621,14 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
           result.accountsCreated.splice(result.accountsCreated.indexOf(`${made.institution} · ${made.name}`), 1);
         }
       }
-      result.failed.push({ lineId: line.id, filename: line.file.filename, message });
-      io.onLine?.(line.id, "failed", message);
+      // the file is in (the next plan lists it as imported) but what follows it is not: reported, and run again at the end
+      if (committedTo) {
+        const due = followUpsDue.get(committedTo.account.id);
+        followUpsDue.set(committedTo.account.id, { filename: line.file.filename, pick: committedTo.pick ?? due?.pick ?? null });
+      }
+      const text = committedTo ? `Imported, but the steps after it failed: ${message}. They run again once every file is in.` : message;
+      result.failed.push({ lineId: line.id, filename: line.file.filename, message: text });
+      io.onLine?.(line.id, "failed", text);
     } finally {
       unlock();
     }
@@ -639,6 +649,16 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
     const unlock = await acquireLedgerLock(db);
     try {
       if (dataGeneration(db) !== generation) throw new Error("the data was replaced while the folder was importing");
+      for (const [accountId, due] of followUpsDue) {
+        const account = await repo.getAccount(db, accountId);
+        if (!account) continue;
+        try {
+          await afterStatements(db, account, { committed: true, auto: false, pick: due.pick });
+          result.after.push(`The steps after ${due.filename} ran.`);
+        } catch (e) {
+          result.after.push(`The steps after ${due.filename} failed again: ${e instanceof Error ? e.message : String(e)}. Delete that import and import the file again.`);
+        }
+      }
       if (changedAny) result.after.push(...(await afterImport(db, { accountId: changedAny })).lines);
       const replay = await afterImportCommitted(db);
       if (replay.applied > 0) result.after.push(`${replay.applied} saved decision${replay.applied === 1 ? "" : "s"} applied.`);

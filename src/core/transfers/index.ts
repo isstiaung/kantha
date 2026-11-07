@@ -308,6 +308,10 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
     if (counterpart) continue;
     // a bond or deposit platform whose purchases arrive in kind: the holding arriving for the money is its other side
     if (outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && txns.some((o) => near(o) && arrivesInKind(o))) continue;
+    // and what such a platform pays into the bank is a deposit's interest or a bond's coupon or principal: it comes out of the
+    // holding (booked from the platform's statement or the terms), never out of cash there. A created withdrawal would
+    // take the interest off the money deposited and hide it as income
+    if (!outgoing && IN_KIND_PLATFORM_TYPES.has(to.type)) continue;
     out.push({ leg: t, fromAccount: from, toAccount: to });
   }
   return out;

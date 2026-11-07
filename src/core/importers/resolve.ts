@@ -191,7 +191,9 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
 
   /** Backfill identifiers the match lacked and learn aliases, so the next import is a direct hit. */
   const seenOn = opts.seenOn;
-  const remember = async (hit: Instrument): Promise<Instrument> => {
+  // how the match was made: by symbol or name, two securities could share it (a re-used symbol), so the ISIN moves to the later
+  // one only within the same kind of security (the country and type letters, INE / INF / IN0…)
+  const remember = async (hit: Instrument, how: "exact" | "symbol" | "name" = "exact"): Promise<Instrument> => {
     const patch: Partial<Pick<Instrument, "isin" | "symbol" | "identifiers">> = {};
     const isinSeen = hit.identifiers?.isinSeen;
     if (isin && !hit.isin) {
@@ -200,7 +202,8 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
     } else if (isin && hit.isin && seenOn) {
       if (hit.isin.toUpperCase() === isin) {
         if (isinSeen !== undefined && seenOn > isinSeen) patch.identifiers = { ...hit.identifiers, isinSeen: seenOn };
-      } else if (isinSeen !== undefined && seenOn > isinSeen) {
+      } else if (isinSeen !== undefined && (seenOn > isinSeen || (seenOn === isinSeen && isin > hit.isin.toUpperCase())) && (how === "exact" || hit.isin.slice(0, 3).toUpperCase() === isin.slice(0, 3))) {
+        // the same day on both: the greater ISIN, so the result does not depend on which file came first
         // later evidence prints another ISIN: the security's current one; the earlier is kept as an alias. An instrument
         // with no date for its ISIN (made before this rule) keeps the one it has
         await repo.saveAlias(db, source, hit.isin, hit.id);
@@ -240,7 +243,7 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
   }
   if (symbol) {
     const hit = pickMatch(await bySymbol(db, symbol), defaults);
-    if (hit) return remember(hit);
+    if (hit) return remember(hit, "symbol");
   }
   for (const raw of [isin, symbol, name]) {
     if (!raw) continue;
@@ -253,7 +256,7 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
   }
   if (name) {
     const hit = pickMatch(await byName(db, name), defaults, isin);
-    if (hit) return remember(hit);
+    if (hit) return remember(hit, "name");
   }
   // a listed company's name written out where only its ISIN and name are printed (a depository statement): "SAMPLE MOTORS
   // LIMITED" is the share an import knew as SAMPLEMOTORS without an ISIN. Only a share without an ISIN of its own matches,
@@ -261,7 +264,7 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
   const spelled = isin && /^INE/.test(isin) && isin.slice(7, 9) === "01" && name ? symbolSpelledBy(name) : null;
   if (spelled) {
     const hit = (await bySymbol(db, spelled)).find((i) => (i.kind === "equity" || i.kind === "etf") && !i.isin && i.currency === defaults.currency);
-    if (hit) return remember(hit);
+    if (hit) return remember(hit, "name");
   }
 
   const created = await repo.createInstrument(db, {

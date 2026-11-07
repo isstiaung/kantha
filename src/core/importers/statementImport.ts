@@ -95,12 +95,12 @@ export function closingOf(read: Pick<ReadStatement, "parsed" | "rows">): { date:
 }
 
 /** Why a summary report is not imported now, or the earlier imports it replaces; null when nothing stands in the way. */
-export async function periodConflict(db: Db, read: ReadStatement, accountId: string): Promise<{ skip?: string; covered?: boolean; replaces?: string[] } | null> {
+export async function periodConflict(db: Db, read: ReadStatement, accountId: string): Promise<{ skip?: string; coveredBy?: string; replaces?: string[] } | null> {
   const period = read.parsed?.period;
   if (read.reader.kind !== "parser" || !period || !read.parsed) return null;
   const c = await importConflicts(db, { source: read.source, accountId, period, sha256: read.file.sha256, features: featuresOf(read.parsed) });
   if (c.duplicate) return { skip: `already imported as ${c.duplicate.filename}` };
-  if (c.containing) return { skip: `${c.containing.filename} already covers ${period.from} to ${period.to}`, covered: true };
+  if (c.containing) return { skip: `${c.containing.filename} already covers ${period.from} to ${period.to}`, coveredBy: c.containing.id };
   if (c.partial.length > 0) return { skip: `its period overlaps ${c.partial.map((b) => b.filename).join(", ")} only partly; delete that import first or download a report covering both` };
   if (c.replaces.length > 0) return { replaces: c.replaces.map((b) => b.filename) };
   return null;
@@ -153,8 +153,8 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   const conflict = await periodConflict(db, read, account.id);
   if (conflict?.skip) {
     out.skipped = conflict.skip;
-    // a saved decision waiting for this file need not wait: it is back, covered
-    if (conflict.covered) await noteFileReturned(db, sha);
+    // a saved decision waiting for this file need not wait: it is back, covered, while the covering import is
+    if (conflict.coveredBy) await noteFileReturned(db, sha, [conflict.coveredBy]);
     return out;
   }
 
@@ -253,8 +253,11 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   }
   const newBalance = checkpoint ? !(await repo.hasBalanceCheckpoint(db, account.id, checkpoint.date, checkpoint.balance)) : false;
   if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !newBalance) {
-    // nothing new in it, but it is back for a saved decision waiting for it
-    await noteFileReturned(db, sha);
+    // nothing new in it, but it is back for a saved decision waiting for it, while the imports holding its rows and its
+    // closing balance are
+    const heldBy = await repo.batchesHoldingHashes(db, [...hashes, ...legacy.flat()]);
+    if (checkpoint) for (const c of await repo.allCheckpoints(db)) if (c.accountId === account.id && c.kind === "balance" && c.date === checkpoint.date && c.value?.toFixed() === checkpoint.balance.toFixed() && c.importBatchId) heldBy.add(c.importBatchId);
+    await noteFileReturned(db, sha, heldBy);
     out.skipped = "nothing new: every row is already on the ledger";
     out.nothingNew = true;
     return out;

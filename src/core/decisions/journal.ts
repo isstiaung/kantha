@@ -120,7 +120,9 @@ async function fileNames(db: Db): Promise<Map<string, string>> {
 
 async function replay(db: Db): Promise<ReplayResult> {
   const all = await repo.listDecisions(db);
-  const waiting = all.filter((d) => d.status === "waiting");
+  // a decision that could not apply is tried again, in its place, whenever the replay passes it: what it needed may be
+  // there now (a link the app's steps make, a price, a later statement); one that fails again keeps its newest reason
+  const waiting = all.filter((d) => d.status === "waiting" || d.status === "failed");
   const waived = waivedFiles(all);
   const outcomes: DecisionOutcome[] = [];
   let blocked: ReplayResult["blocked"] = null;
@@ -141,7 +143,7 @@ async function replay(db: Db): Promise<ReplayResult> {
   return {
     applied: outcomes.filter((o) => o.status === "applied").length,
     failed: outcomes.filter((o) => o.status === "failed").length,
-    waiting: waiting.length - done,
+    waiting: waiting.slice(done).filter((d) => d.status === "waiting").length,
     outcomes,
     blocked,
   };

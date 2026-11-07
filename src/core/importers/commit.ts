@@ -75,7 +75,11 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
   // What this commit changes outside its own batch, kept so a failure part-way puts it back: the account's
   // identifiers and its plugs (an adjustment to a statement adopted or removed, an opening plug re-derived).
   const accountBefore = await repo.getAccount(db, p.accountId);
-  const plugsBefore = (await repo.listTransactions(db, { accountId: p.accountId }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => t.type === "OPENING_BALANCE");
+  const accountRowsBefore = (await repo.listTransactions(db, { accountId: p.accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  const plugsBefore = accountRowsBefore.filter((t) => t.type === "OPENING_BALANCE");
+  // and the counterparts created for this account with their links: replacing or dropping them deletes both
+  const mirrorsBefore = accountRowsBefore.filter((t) => !!(t.raw as Record<string, unknown> | null)?.mirrorOf);
+  const mirrorLinksBefore = await repo.listTransferLinksForTransactions(db, mirrorsBefore.map((t) => t.id));
   try {
     const rows = toNewTransactions(fresh, {
       accountId: p.accountId,
@@ -195,8 +199,20 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     await repo.deleteCheckpointsByBatch(db, batch.id).catch(() => 0);
     await repo.deleteTransactionsByBatch(db, batch.id).catch(() => 0);
     await repo.deleteImportBatch(db, batch.id).catch(() => undefined);
+    // the counterparts this commit replaced or dropped come back, with their links
+    await restoreMirrors(db, mirrorsBefore, mirrorLinksBefore).catch(() => undefined);
     throw e;
   }
+}
+
+/** Put back the created counterparts (and their links) a failed commit deleted; a link it handed to a batch row went with that row. */
+async function restoreMirrors(db: Db, mirrors: readonly Transaction[], links: Awaited<ReturnType<typeof repo.listTransferLinksForTransactions>>): Promise<void> {
+  const gone: Transaction[] = [];
+  for (const m of mirrors) if (!(await repo.getTransaction(db, m.id))) gone.push(m);
+  if (gone.length > 0) await repo.insertTransactions(db, gone);
+  // a leg in a link now (the link kept, or one made since) keeps it: one link per row
+  const taken = new Set((await repo.listTransferLinksForTransactions(db, links.flatMap((l) => [l.outTxnId, l.inTxnId]))).flatMap((l) => [l.outTxnId, l.inTxnId]));
+  await repo.restoreTransferLinks(db, links.filter((l) => !taken.has(l.outTxnId) && !taken.has(l.inTxnId)));
 }
 
 /** Put the account's plugs back as a failed commit found them: adopted ones detached, removed ones re-inserted, re-derived ones reverted. */

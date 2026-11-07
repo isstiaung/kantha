@@ -79,18 +79,31 @@ export async function rememberFileInfo(db: Db, files: Readonly<Record<string, St
 
 /**
  * The import page read this file again but committed nothing from it (a larger report already covers it, or every row is on
- * the ledger): for the decisions waiting for it, it is back.
+ * the ledger): for the decisions waiting for it, it is back, while the imports holding what it would have written (`heldBy`)
+ * are all still there. An entry an older version saved (a bare list) has no holders and stays back.
  */
-export async function noteFileReturned(db: Db, sha256: string): Promise<void> {
-  const seen = (await repo.getSetting<string[]>(db, RETURNED)) ?? [];
-  if (!seen.includes(sha256)) await repo.setSetting(db, RETURNED, [...seen, sha256]);
+export async function noteFileReturned(db: Db, sha256: string, heldBy: Iterable<string> = []): Promise<void> {
+  const seen = await returnedFiles(db);
+  const holders = [...new Set(heldBy)].sort();
+  if (JSON.stringify(seen[sha256]) === JSON.stringify(holders)) return;
+  await repo.setSetting(db, RETURNED, { ...seen, [sha256]: holders });
+}
+
+/** The files noted as back, each with the import batches holding its rows. */
+async function returnedFiles(db: Db): Promise<Record<string, string[]>> {
+  const v = await repo.getSetting<string[] | Record<string, string[]>>(db, RETURNED);
+  if (Array.isArray(v)) return Object.fromEntries(v.map((sha) => [sha, []]));
+  return v ?? {};
 }
 
 /** Which required files count as back now (see the head of this file). `waived` are the files the user stopped waiting for. */
 export async function presentFiles(db: Db, waived: ReadonlySet<string>): Promise<(sha: string) => Promise<boolean>> {
-  const batches = (await repo.listImportBatches(db)).filter(isStatementBatch);
+  const all = await repo.listImportBatches(db);
+  const batches = all.filter(isStatementBatch);
   const imported = new Set(batches.map((b) => b.sha256));
-  const returned = new Set((await repo.getSetting<string[]>(db, RETURNED)) ?? []);
+  // a file back because another import holds its rows is back only while that import is (deleted, its rows are gone too)
+  const batchIds = new Set(all.map((b) => b.id));
+  const returned = new Set(Object.entries(await returnedFiles(db)).filter(([, holders]) => holders.every((id) => batchIds.has(id))).map(([sha]) => sha));
   const info = await rememberedFileInfo(db);
   return async (sha) => {
     if (imported.has(sha) || returned.has(sha) || waived.has(sha)) return true;

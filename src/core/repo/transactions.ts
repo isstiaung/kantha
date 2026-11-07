@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
-import { checkpoints, transactions, transferLinks, type Transaction, type NewTransaction } from "@/core/db/schema";
+import { checkpoints, transactions, transferLinks, type Transaction, type NewTransaction, type TransferLink } from "@/core/db/schema";
 import type { TransactionType } from "@/core/model/enums";
 import { nowIso, type IsoDate } from "@/core/model/dates";
 import { newId } from "./ids";
@@ -123,6 +123,19 @@ export async function deleteTransferLinksForTransactions(db: Db, txnIds: readonl
   return links.length;
 }
 
+/** Transfer links touching any of these transactions, as stored (a failed commit puts back what it took). */
+export async function listTransferLinksForTransactions(db: Db, txnIds: readonly string[]): Promise<TransferLink[]> {
+  if (txnIds.length === 0) return [];
+  return db.select().from(transferLinks).where(or(inArray(transferLinks.outTxnId, [...txnIds]), inArray(transferLinks.inTxnId, [...txnIds])));
+}
+
+/** Put stored links back as they were; both legs count as internal again. */
+export async function restoreTransferLinks(db: Db, links: readonly TransferLink[]): Promise<void> {
+  if (links.length === 0) return;
+  await db.insert(transferLinks).values([...links]);
+  await db.update(transactions).set({ flowClass: "internal" }).where(inArray(transactions.id, links.flatMap((l) => [l.outTxnId, l.inTxnId])));
+}
+
 /** Every row of an account (after its transfer links are gone). */
 export async function deleteTransactionsByAccount(db: Db, accountId: string): Promise<number> {
   const [row] = await db.select({ n: count() }).from(transactions).where(eq(transactions.accountId, accountId));
@@ -147,6 +160,17 @@ export async function existingHashes(db: Db, hashes: string[]): Promise<Set<stri
       .from(transactions)
       .where(inArray(transactions.sourceRowHash, hashes.slice(i, i + CHUNK)));
     for (const r of rows) if (r.h) found.add(r.h);
+  }
+  return found;
+}
+
+/** The import batches holding rows with these source hashes (rows the app wrote outside a batch are left out). */
+export async function batchesHoldingHashes(db: Db, hashes: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  const CHUNK = 500;
+  for (let i = 0; i < hashes.length; i += CHUNK) {
+    const rows = await db.select({ b: transactions.importBatchId }).from(transactions).where(inArray(transactions.sourceRowHash, hashes.slice(i, i + CHUNK)));
+    for (const r of rows) if (r.b) found.add(r.b);
   }
   return found;
 }
