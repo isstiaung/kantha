@@ -127,8 +127,14 @@ export async function recordSeen(db: Db, produced: readonly OpenItem[], on: IsoD
     // long settled: forgotten, so the registry does not grow without end
     else if (e.settledAt < addDays(cutoff, -SETTLED_SHOWN_DAYS)) delete registry[id];
   }
-  if (JSON.stringify(registry) !== before) await repo.setSetting(db, REGISTRY_KEY, registry);
   const accepted = await loadAccepted(db);
+  // an acceptance replayed from a setup before its item was ever read is registered now, settled today, so it gets the same
+  // SETTLED_SHOWN_DAYS before it is dropped
+  for (const [id, a] of Object.entries(accepted)) {
+    if (ids.has(id) || registry[id]) continue;
+    registry[id] = { title: a.title, kind: a.kind, amount: a.amount, currency: a.currency, firstSeen: on, lastSeen: on, settledAt: on };
+  }
+  if (JSON.stringify(registry) !== before) await repo.setSetting(db, REGISTRY_KEY, registry);
   // an acceptance outlives a read that does not produce its item (a statement deleted and imported again, a page read mid-import):
   // it goes only once the item has stayed settled for SETTLED_SHOWN_DAYS
   const stale = Object.keys(accepted).filter((id) => {

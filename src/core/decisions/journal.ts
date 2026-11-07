@@ -174,7 +174,25 @@ async function applyOne(db: Db, d: DecisionRow): Promise<DecisionOutcome> {
  * lock: the import page inside its commit, Load setup around it.
  */
 export function replayWaiting(db: Db): Promise<ReplayResult> {
+  if ((deferredRuns.get(db) ?? 0) > 0) return Promise.resolve({ applied: 0, failed: 0, waiting: 0, outcomes: [], blocked: null });
   return exclusive(db, () => replay(db));
+}
+
+const deferredRuns = new WeakMap<Db, number>();
+
+/**
+ * Hold every replay back while work that runs the app's own steps at its end is under way (a folder run): a price fetch
+ * between its files must not replay a decision about a link or other side those steps have not made yet. Returns the release;
+ * the caller replays once after its steps.
+ */
+export function deferReplays(db: Db): () => void {
+  deferredRuns.set(db, (deferredRuns.get(db) ?? 0) + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    deferredRuns.set(db, Math.max(0, (deferredRuns.get(db) ?? 1) - 1));
+  };
 }
 
 /**
@@ -207,6 +225,8 @@ export interface SetupStatus {
   /** The files the waiting decisions need, in the order they are first needed. */
   waitingFor: RequiredFile[];
   failed: { seq: number; what: string; message: string }[];
+  /** Applied with a note: what they were about was no longer there. Shown so nothing goes silently. */
+  notNeeded: { seq: number; what: string; message: string }[];
 }
 
 /** What Settings → Setup shows. */
@@ -225,6 +245,7 @@ export async function setupStatus(db: Db): Promise<SetupStatus> {
     waiting: all.filter((d) => d.status === "waiting").length,
     waitingFor: [...waitingFor.values()],
     failed: all.filter((d) => d.status === "failed").map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload), message: d.message ?? "" })),
+    notNeeded: all.filter((d) => d.status === "applied" && d.message).map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload), message: d.message ?? "" })),
   };
 }
 

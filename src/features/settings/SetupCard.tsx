@@ -173,6 +173,16 @@ export function SetupCard() {
               </ul>
             </div>
           )}
+          {s.notNeeded.length > 0 && (
+            <div className="text-neutral-600 dark:text-neutral-400">
+              <p>{s.notNeeded.length} no longer needed (applied with nothing left to do):</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                {s.notNeeded.map((f) => (
+                  <li key={f.seq}>{f.what}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
       {msg && <div className="mt-3 break-all text-xs text-emerald-700 dark:text-emerald-400">{msg}</div>}

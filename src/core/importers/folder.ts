@@ -43,6 +43,7 @@ import { PdfPasswordError } from "./pdf/extract";
 import { headerSignatures, matchBuiltinPreset, toColumnMapping } from "./presets";
 import { applyMapping } from "./generic/mapping";
 import { afterImportCommitted } from "@/core/decisions";
+import { deferReplays } from "@/core/decisions/journal";
 import { afterImport } from "./afterImport";
 import { afterStatements, changedLedger, closingOf, commitStatement, freshRows, periodConflict, readStatement, type Reader, type StatementFileInput } from "./statementImport";
 
@@ -545,6 +546,9 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
   let changedAny: string | null = null;
   // the data the plan was made against: replaced mid-run, the rest of the plan is not written into what replaced it
   const generation = dataGeneration(db);
+  // saved decisions wait for the end, after the app's own steps
+  const releaseReplays = deferReplays(db);
+  try {
   const todo = [...lines].sort(compareLines).filter((l) => l.status === "new");
   // a pick's files need not follow one another in the plan (another account's statements sort between them): its statement
   // chain is judged after its last line, over all its files, when any of them was written
@@ -626,13 +630,16 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       }
     }
   }
+  } finally {
+    releaseReplays();
+  }
   // the app's own steps once, over everything the run brought in, as the user clicked them after the imports; then the
-  // saved decisions made after those clicks
-  if (changedAny) {
+  // saved decisions made after those clicks (also when nothing changed: a file that came back covered lets decisions through)
+  if (!result.stopped) {
     const unlock = await acquireLedgerLock(db);
     try {
       if (dataGeneration(db) !== generation) throw new Error("the data was replaced while the folder was importing");
-      result.after.push(...(await afterImport(db, { accountId: changedAny })).lines);
+      if (changedAny) result.after.push(...(await afterImport(db, { accountId: changedAny })).lines);
       const replay = await afterImportCommitted(db);
       if (replay.applied > 0) result.after.push(`${replay.applied} saved decision${replay.applied === 1 ? "" : "s"} applied.`);
       for (const o of replay.outcomes) if (o.status === "failed") result.after.push(`Could not apply: ${o.what}. ${o.message ?? ""}`.trim());
