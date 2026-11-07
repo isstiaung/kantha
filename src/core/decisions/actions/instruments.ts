@@ -1,20 +1,49 @@
 // Instruments by hand: create, edit, delete. Defined here; the Instruments page is wired to them in part 2.
 
 import type { Db } from "@/core/db/drizzle";
-import type { Instrument } from "@/core/db/schema";
+import { instrumentAliases, type Instrument } from "@/core/db/schema";
 import { refetchAfterEdit } from "@/core/market/autofetch";
 import { getMarketSettings, MARKET_SETTINGS_KEY } from "@/core/market/refresh";
 import { clearFeedPrices } from "@/core/market/store";
 import * as repo from "@/core/repo";
-import { describeInstrument, instrumentRefOf, need, resolveInstrument, type InstrumentRef } from "../refs";
+import { describeInstrument, instrumentRefOf, instrumentsInCreationOrder, need, resolveInstrument, type InstrumentRef } from "../refs";
 import { defineAction } from "../registry";
 import { changedFields } from "./fields";
 
 export const instrumentCreate = defineAction({
   kind: "instrument.create",
-  apply: (db, p: repo.InstrumentInput): Promise<Instrument> => repo.createInstrument(db, p),
+  async apply(db, p: repo.InstrumentInput, ctx): Promise<Instrument> {
+    // on a replay an import may have made it already, by its ISIN or symbol (a statement read before this decision replays): the
+    // nth replayed creation of an instrument takes the nth alike in creation order and gets the user's fields, as when the import
+    // found the user's instrument, so holdings do not split over two. Two made alike on purpose stay two.
+    if (ctx.replay) {
+      const key = sameInstrument(p);
+      const aliased = p.isin ? new Set((await db.select().from(instrumentAliases)).filter((a) => a.rawIdentifier.trim().toUpperCase() === key).map((a) => a.instrumentId)) : new Set<string>();
+      const alike = (await instrumentsInCreationOrder(db)).filter((i) => sameInstrument(i) === key || aliased.has(i.id));
+      const before = (await repo.listDecisions(db)).filter((d) => d.kind === "instrument.create" && d.status === "applied" && sameInstrument(d.payload as unknown as repo.InstrumentInput) === key).length;
+      const existing = alike[before];
+      if (existing) return repo.updateInstrument(db, existing.id, adoptedFields(p, existing));
+    }
+    return repo.createInstrument(db, p);
+  },
   describe: (p) => `Create instrument ${describeInstrument({ isin: p.isin ?? null, kind: p.kind, symbol: p.symbol ?? null, name: p.name })}`,
 });
+
+// spacing, case and punctuation aside, as accounts are matched
+const spelling = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+/** One security: its ISIN when it has one, else its kind with its symbol (or name when it has none). */
+const sameInstrument = (i: Pick<repo.InstrumentInput, "isin" | "kind" | "symbol" | "name">): string => {
+  const isin = i.isin?.trim().toUpperCase();
+  return isin ? isin : `${i.kind}:${spelling(i.symbol?.trim() || i.name)}`;
+};
+
+/** The user's fields over the import's: what they set wins, what they left empty keeps the import's, identifiers merge. */
+function adoptedFields(p: repo.InstrumentInput, existing: Instrument): Partial<repo.InstrumentInput> {
+  const patch: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(p)) if (v !== null && v !== undefined && k !== "identifiers") patch[k] = v;
+  patch.identifiers = { ...((existing.identifiers as Record<string, unknown> | null) ?? {}), ...((p.identifiers as Record<string, unknown> | null) ?? {}) };
+  return patch as Partial<repo.InstrumentInput>;
+}
 
 type InstrumentUpdate = { instrument: InstrumentRef; patch: Partial<repo.InstrumentInput> };
 

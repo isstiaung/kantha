@@ -5,6 +5,7 @@ import { eq, and, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction, type TransferLink } from "@/core/db/schema";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { rederiveOpeningPlugs } from "@/core/importers/opening";
 import * as repo from "@/core/repo";
 import { autoConfirm, confirmTransfer, declineMirror, declinePair, isKeptLink, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
 import { accountRefOf, describeAccount, describeRow, ledgerRowRefOf, need, resolveAccount, resolveLedgerRow, TargetNotFound, type AccountRef, type LedgerRowRef } from "../refs";
@@ -63,6 +64,12 @@ export const transfersAutoConfirm = defineAction({
 
 const isMirror = (t: Transaction | undefined): boolean => !!(t?.raw as Record<string, unknown> | null | undefined)?.mirrorOf;
 
+/** A created other side goes; its account's statement-gap adjustments and closing write-off are sized again without it. */
+async function deleteMirror(db: Db, mirror: Transaction): Promise<void> {
+  await repo.deleteTransaction(db, mirror.id);
+  await rederiveOpeningPlugs(db, mirror.accountId, mirror.tradeDate);
+}
+
 /**
  * Before a pair chosen by hand is linked: what the app linked by itself after an import (Confirm all, Create all) gives way to
  * it. A leg's link that Confirm all made and nobody kept is undone; a created counterpart it is linked to goes with its link.
@@ -77,7 +84,7 @@ async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promis
     const other = await repo.getTransaction(db, otherId);
     if (isMirror(other)) {
       await unlinkTransfer(db, link.id);
-      await repo.deleteTransaction(db, otherId);
+      await deleteMirror(db, other!);
       // a broker's holdings stand on its cash
       if ((await repo.getAccount(db, other!.accountId))?.type === "broker") await reconstructAfterLedgerChange(db, other!.accountId);
     } else if (link.confidence === "high" && !(await isKeptLink(db, link))) await unlinkTransfer(db, link.id);
@@ -101,7 +108,7 @@ export const transferMirror = defineAction({
       if (isMirror(other) && other!.accountId === toId) return existing;
       if (isMirror(other)) {
         await unlinkTransfer(db, existing.id);
-        await repo.deleteTransaction(db, other!.id);
+        await deleteMirror(db, other!);
         await declineMirror(db, legId, other!.accountId);
       }
     }
@@ -170,7 +177,7 @@ export const transferUnlink = defineAction({
     await unlinkTransfer(db, link.id);
     if (mirror) {
       const leg = mirror.id === link.inTxnId ? link.outTxnId : link.inTxnId;
-      await repo.deleteTransaction(db, mirror.id);
+      await deleteMirror(db, mirror);
       await declineMirror(db, leg, mirror.accountId);
       if ((await repo.getAccount(db, mirror.accountId))?.type === "broker") await reconstructAfterLedgerChange(db, mirror.accountId);
     } else await declinePair(db, link.outTxnId, link.inTxnId);

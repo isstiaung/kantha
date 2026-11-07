@@ -132,6 +132,7 @@ export const accountsInCreationOrder = accountsInOrder;
 async function instrumentsInOrder(db: Db): Promise<Instrument[]> {
   return db.select().from(instruments).orderBy(asc(instruments.createdAt), sql`rowid`);
 }
+export const instrumentsInCreationOrder = instrumentsInOrder;
 
 const ordinal = (n: number): string => {
   const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");

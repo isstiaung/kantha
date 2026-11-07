@@ -7,6 +7,7 @@ import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction } from "@/core/db/schema";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { rederiveOpeningPlugs } from "@/core/importers/opening";
 import { releaseIncomeMatchesOf } from "@/core/income";
 import { declineMirror, replaceMirrorsWithRows, unlinkTransfer } from "@/core/transfers";
 import { D, type Dec } from "@/core/model/decimal";
@@ -105,6 +106,10 @@ const isReconstructed = (t: Transaction | undefined): boolean => !!(t?.raw as Re
  */
 async function followLedger(db: Db, before: Transaction | undefined, after: Transaction | undefined): Promise<void> {
   const accounts = new Set([before?.accountId, after?.accountId].filter((x): x is string => !!x));
+  // a statement gap's adjustment or a closing write-off sized before this row: sized again, so the account still
+  // reaches its statement's balance
+  const from = [before?.tradeDate, after?.tradeDate].filter((x): x is string => !!x).sort()[0]!;
+  for (const id of accounts) await rederiveOpeningPlugs(db, id, from);
   // an account that holds things, not money, keeps no cash: its purchases and sales get their money's other side
   for (const id of accounts) await balanceCashlessAccounts(db, id);
   if (isReconstructed(before) || isReconstructed(after)) return;
