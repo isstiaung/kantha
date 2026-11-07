@@ -118,7 +118,15 @@ async function fileNames(db: Db): Promise<Map<string, string>> {
   return out;
 }
 
-async function replay(db: Db): Promise<ReplayResult> {
+/**
+ * Decisions that shape the accounts themselves: nothing the app's steps make, nothing another decision makes, only the files of
+ * the account they name. They apply as soon as their own files are in, ahead of an earlier decision still waiting, and while a
+ * folder run holds the rest back: an import, Create all and the saved transfers then meet the accounts the user made,
+ * never a second one an import names its own way, and never money filed into the wrong one of two.
+ */
+const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "account.update"]);
+
+async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<ReplayResult> {
   const all = await repo.listDecisions(db);
   // a decision that could not apply is tried again, in its place, whenever the replay passes it: what it needed may be
   // there now (a link the app's steps make, a price, a later statement); one that fails again keeps its newest reason
@@ -130,18 +138,21 @@ async function replay(db: Db): Promise<ReplayResult> {
   let blocked: ReplayResult["blocked"] = null;
   let done = 0;
   for (const d of waiting) {
+    const accountKind = ACCOUNT_KINDS.has(d.kind);
+    if (opts.accountsOnly && !accountKind) continue;
+    // past the first decision still waiting, only the account decisions go on (in their order)
+    if (blocked && !accountKind) continue;
     // read each time: a replayed import.delete takes a file away again
     const present = await presentFiles(db, waived);
     const missing: string[] = [];
     for (const sha of d.requires) if (!(await present(sha))) missing.push(sha);
-    if (missing.length > 0 && d.status === "failed") {
-      done += 1;
-      continue;
-    }
+    if (missing.length > 0 && d.status === "failed") continue;
     if (missing.length > 0) {
-      const names = await fileNames(db);
-      blocked = { seq: d.seq, what: describeDecision(d.kind, d.payload), files: missing.map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) })) };
-      break;
+      if (!blocked && !opts.accountsOnly) {
+        const names = await fileNames(db);
+        blocked = { seq: d.seq, what: describeDecision(d.kind, d.payload), files: missing.map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) })) };
+      }
+      continue;
     }
     outcomes.push(await applyOne(db, d));
     done += 1;
@@ -149,7 +160,7 @@ async function replay(db: Db): Promise<ReplayResult> {
   return {
     applied: outcomes.filter((o) => o.status === "applied").length,
     failed: outcomes.filter((o) => o.status === "failed").length,
-    waiting: waiting.slice(done).filter((d) => d.status === "waiting").length,
+    waiting: (await repo.listDecisions(db)).filter((d) => d.status === "waiting").length,
     outcomes,
     blocked,
   };
@@ -182,7 +193,8 @@ async function applyOne(db: Db, d: DecisionRow): Promise<DecisionOutcome> {
  * lock: the import page inside its commit, Load setup around it.
  */
 export function replayWaiting(db: Db): Promise<ReplayResult> {
-  if ((deferredRuns.get(db) ?? 0) > 0) return Promise.resolve({ applied: 0, failed: 0, waiting: 0, outcomes: [], blocked: null });
+  // held back by a folder run: only the account decisions
+  if ((deferredRuns.get(db) ?? 0) > 0) return exclusive(db, () => replay(db, { accountsOnly: true }));
   return exclusive(db, () => replay(db));
 }
 
@@ -207,8 +219,8 @@ export function deferReplays(db: Db): () => void {
  * After an import commits: the decisions it lets through. The import page calls this once the import and everything that follows
  * it (links, reconstruction) is done, so a decision meets the ledger as it stood when the decision was made.
  */
-export function afterImportCommitted(db: Db): Promise<ReplayResult> {
-  return replayWaiting(db);
+export function afterImportCommitted(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<ReplayResult> {
+  return opts.accountsOnly ? exclusive(db, () => replay(db, { accountsOnly: true })) : replayWaiting(db);
 }
 
 /** Loading a setup: stored as waiting, then replayed as far as the files already imported allow. The caller holds the ledger lock. */

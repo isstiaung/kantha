@@ -390,7 +390,8 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
   }
   // saved decisions this import lets through, in their order; a caller that runs the app's own steps later (the folder
   // run, `auto: false`) replays after them, so a decision about a link or other side those steps make meets it
-  const replay: ReplayResult = input.auto === false ? { applied: 0, failed: 0, waiting: 0, outcomes: [], blocked: null } : await afterImportCommitted(db);
+  // (the account decisions go now all the same: the next file, and the steps, must meet the accounts the user made)
+  const replay: ReplayResult = await afterImportCommitted(db, { accountsOnly: input.auto === false });
   if (replay.applied > 0) lines.push(`${replay.applied} saved decision${replay.applied === 1 ? "" : "s"} applied.`);
   for (const o of replay.outcomes) if (o.status === "failed") lines.push(`Could not apply: ${o.what}. ${o.message ?? ""}`.trim());
   return { lines, ...out, replay };
