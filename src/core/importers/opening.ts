@@ -14,6 +14,7 @@ import type { Account, Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
 import type { IsoDate } from "@/core/model/dates";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
+import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { ledgerBalance, plugToReach } from "@/core/reconcile/balance";
 import { hashRows, legacyHashRows, type HashedRow } from "./hash";
@@ -135,6 +136,36 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
     changes.push({ ...base, after });
   }
   return changes;
+}
+
+/**
+ * A row added or removed on the account outside an import (a created other side, its removal, a row by hand): every statement
+ * adjustment and opening plug from its date is sized again, and a closed account's write-off is taken again for its day, which
+ * may now fall after the row.
+ */
+export async function resizeAdjustments(db: Db, accountId: string, from: IsoDate): Promise<void> {
+  await rederiveOpeningPlugs(db, accountId, from);
+  const account = await repo.getAccount(db, accountId);
+  if (account?.status === "closed" && account.closedAt) {
+    await removeCloseWriteOff(db, accountId);
+    await writeOffOnClose(db, accountId, account.closedAt);
+  }
+}
+
+/**
+ * A cash plug whose amount the user set by hand (entered, or edited): what it implies is rewritten from that amount and the
+ * ledger before it, so a later re-derivation keeps the user's figure instead of sizing it back.
+ */
+export async function pinPlug(db: Db, id: string): Promise<void> {
+  const t = await repo.getTransaction(db, id);
+  if (!t || !isCashPlug(t)) return;
+  const account = await repo.getAccount(db, t.accountId);
+  if (!account) return;
+  const txns = (await repo.listTransactions(db, { accountId: t.accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  const ledger = ledgerOn(txns, account, t.currency, t.tradeDate, t.id);
+  // the inverse of plugToReach: a card's plug is counted as amount owed
+  const implied = LIABILITY_ACCOUNT_TYPES.has(account.type) ? ledger.minus(t.amount) : ledger.plus(t.amount);
+  await repo.updateTransaction(db, t.id, { raw: { ...((t.raw as Record<string, unknown> | null) ?? {}), impliedBalance: implied.toFixed() } });
 }
 
 export interface StatementAdjustment {

@@ -7,7 +7,7 @@ import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction } from "@/core/db/schema";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
-import { rederiveOpeningPlugs } from "@/core/importers/opening";
+import { pinPlug, resizeAdjustments } from "@/core/importers/opening";
 import { releaseIncomeMatchesOf } from "@/core/income";
 import { declineMirror, replaceMirrorsWithRows, unlinkTransfer } from "@/core/transfers";
 import { D, type Dec } from "@/core/model/decimal";
@@ -108,8 +108,10 @@ async function followLedger(db: Db, before: Transaction | undefined, after: Tran
   const accounts = new Set([before?.accountId, after?.accountId].filter((x): x is string => !!x));
   // a statement gap's adjustment or a closing write-off sized before this row: sized again, so the account still
   // reaches its statement's balance
+  // a cash opening row the user entered, or whose amount or day they changed, is theirs: it keeps that figure
+  if (after && (!before || !before.amount.eq(after.amount) || before.tradeDate !== after.tradeDate || before.type !== after.type || before.currency !== after.currency)) await pinPlug(db, after.id);
   const from = [before?.tradeDate, after?.tradeDate].filter((x): x is string => !!x).sort()[0]!;
-  for (const id of accounts) await rederiveOpeningPlugs(db, id, from);
+  for (const id of accounts) await resizeAdjustments(db, id, from);
   // an account that holds things, not money, keeps no cash: its purchases and sales get their money's other side
   for (const id of accounts) await balanceCashlessAccounts(db, id);
   if (isReconstructed(before) || isReconstructed(after)) return;

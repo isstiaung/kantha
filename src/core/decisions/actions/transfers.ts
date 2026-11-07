@@ -5,7 +5,7 @@ import { eq, and, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction, type TransferLink } from "@/core/db/schema";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
-import { rederiveOpeningPlugs } from "@/core/importers/opening";
+import { resizeAdjustments } from "@/core/importers/opening";
 import * as repo from "@/core/repo";
 import { autoConfirm, confirmTransfer, declineMirror, declinePair, isKeptLink, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
 import { accountRefOf, describeAccount, describeRow, ledgerRowRefOf, need, resolveAccount, resolveLedgerRow, TargetNotFound, type AccountRef, type LedgerRowRef } from "../refs";
@@ -67,7 +67,7 @@ const isMirror = (t: Transaction | undefined): boolean => !!(t?.raw as Record<st
 /** A created other side goes; its account's statement-gap adjustments and closing write-off are sized again without it. */
 async function deleteMirror(db: Db, mirror: Transaction): Promise<void> {
   await repo.deleteTransaction(db, mirror.id);
-  await rederiveOpeningPlugs(db, mirror.accountId, mirror.tradeDate);
+  await resizeAdjustments(db, mirror.accountId, mirror.tradeDate);
 }
 
 /**

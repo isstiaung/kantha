@@ -17,12 +17,18 @@ export const instrumentCreate = defineAction({
     // nth replayed creation of an instrument takes the nth alike in creation order and gets the user's fields, as when the import
     // found the user's instrument, so holdings do not split over two. Two made alike on purpose stay two.
     if (ctx.replay) {
-      const key = sameInstrument(p);
-      const aliased = p.isin ? new Set((await db.select().from(instrumentAliases)).filter((a) => a.rawIdentifier.trim().toUpperCase() === key).map((a) => a.instrumentId)) : new Set<string>();
-      const alike = (await instrumentsInCreationOrder(db)).filter((i) => sameInstrument(i) === key || aliased.has(i.id));
-      const before = (await repo.listDecisions(db)).filter((d) => d.kind === "instrument.create" && d.status === "applied" && sameInstrument(d.payload as unknown as repo.InstrumentInput) === key).length;
+      const isin = isinOf(p);
+      const aliased = isin ? new Set((await db.select().from(instrumentAliases)).filter((a) => a.rawIdentifier.trim().toUpperCase() === isin).map((a) => a.instrumentId)) : new Set<string>();
+      const alike = (await instrumentsInCreationOrder(db)).filter((i) => sameInstrument(i, p) || aliased.has(i.id));
+      const before = (await repo.listDecisions(db)).filter((d) => d.kind === "instrument.create" && d.status === "applied" && sameInstrument(d.payload as unknown as repo.InstrumentInput, p)).length;
       const existing = alike[before];
-      if (existing) return repo.updateInstrument(db, existing.id, adoptedFields(p, existing));
+      if (existing) {
+        const after = await repo.updateInstrument(db, existing.id, adoptedFields(p, existing));
+        // the ISIN the import holds is the later evidence: the user's other one is kept as an alias, so it still finds it
+        if (isin && existing.isin && isinOf(existing) !== isin) await repo.saveAlias(db, "hand", isin, existing.id);
+        if (refetchAfterEdit(existing, after)) await forgetFeedPrices(db, after.id);
+        return after;
+      }
     }
     return repo.createInstrument(db, p);
   },
@@ -31,16 +37,22 @@ export const instrumentCreate = defineAction({
 
 // spacing, case and punctuation aside, as accounts are matched
 const spelling = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
-/** One security: its ISIN when it has one, else its kind with its symbol (or name when it has none). */
-const sameInstrument = (i: Pick<repo.InstrumentInput, "isin" | "kind" | "symbol" | "name">): string => {
-  const isin = i.isin?.trim().toUpperCase();
-  return isin ? isin : `${i.kind}:${spelling(i.symbol?.trim() || i.name)}`;
+type Identity = Pick<repo.InstrumentInput, "isin" | "kind" | "symbol" | "name">;
+const isinOf = (i: Identity): string | null => i.isin?.trim().toUpperCase() || null;
+/**
+ * One security, in resolve.ts's order: both with an ISIN, the same ISIN; otherwise (one or neither has one) the same kind and the
+ * same symbol, or name when there is no symbol, spelling aside.
+ */
+const sameInstrument = (a: Identity, b: Identity): boolean => {
+  const [x, y] = [isinOf(a), isinOf(b)];
+  if (x && y) return x === y;
+  return a.kind === b.kind && spelling(a.symbol?.trim() || a.name) === spelling(b.symbol?.trim() || b.name);
 };
 
-/** The user's fields over the import's: what they set wins, what they left empty keeps the import's, identifiers merge. */
+/** The user's fields over the import's: what they set wins, what they left empty keeps the import's, identifiers merge; an ISIN the import holds stays. */
 function adoptedFields(p: repo.InstrumentInput, existing: Instrument): Partial<repo.InstrumentInput> {
   const patch: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(p)) if (v !== null && v !== undefined && k !== "identifiers") patch[k] = v;
+  for (const [k, v] of Object.entries(p)) if (v !== null && v !== undefined && k !== "identifiers" && !(k === "isin" && existing.isin)) patch[k] = v;
   patch.identifiers = { ...((existing.identifiers as Record<string, unknown> | null) ?? {}), ...((p.identifiers as Record<string, unknown> | null) ?? {}) };
   return patch as Partial<repo.InstrumentInput>;
 }

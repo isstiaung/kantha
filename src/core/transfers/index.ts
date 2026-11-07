@@ -12,7 +12,7 @@ import * as repo from "@/core/repo";
 import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
 import { buildPositionBook } from "@/core/engine/positions";
 import { FUND_RAIL_RE, ledgerBalance } from "@/core/reconcile/balance";
-import { rederiveOpeningPlugs } from "@/core/importers/opening";
+import { resizeAdjustments } from "@/core/importers/opening";
 import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, isInflowLeg, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
 
 export * from "./match";
@@ -375,7 +375,7 @@ export async function dropMirrorsDisprovedByStatements(db: Db, accountId?: strin
     const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, m.id), eq(transferLinks.inTxnId, m.id)));
     if (link) await unlinkTransfer(db, link.id);
     await repo.deleteTransaction(db, m.id);
-    await rederiveOpeningPlugs(db, m.accountId, m.tradeDate);
+    await resizeAdjustments(db, m.accountId, m.tradeDate);
     dropped++;
   }
   return dropped;
@@ -424,7 +424,7 @@ export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: re
       await confirmTransfer(db, link.outTxnId === mirror.id ? { fromTxnId: real.id, toTxnId: other } : { fromTxnId: other, toTxnId: real.id });
     }
     await repo.deleteTransaction(db, mirror.id);
-    await rederiveOpeningPlugs(db, accountId, mirror.tradeDate < real.tradeDate ? mirror.tradeDate : real.tradeDate);
+    await resizeAdjustments(db, accountId, mirror.tradeDate < real.tradeDate ? mirror.tradeDate : real.tradeDate);
     replaced++;
   }
   return replaced;
@@ -460,7 +460,7 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string)
   });
   // a statement gap's adjustment or a closing write-off after it was sized without this row: sized again, so the
   // account still reaches its statement's balance
-  await rederiveOpeningPlugs(db, to.id, leg.tradeDate);
+  await resizeAdjustments(db, to.id, leg.tradeDate);
   return confirmTransfer(db, outgoing ? { fromTxnId: leg.id, toTxnId: counterpart.id } : { fromTxnId: counterpart.id, toTxnId: leg.id });
 }
 
