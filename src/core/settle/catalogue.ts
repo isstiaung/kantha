@@ -211,20 +211,6 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
     accountType: "bank",
   },
   {
-    id: "bank-statement-jupiter",
-    institution: "Federal Bank (Jupiter)",
-    title: "Account statement",
-    steps:
-      "Jupiter app → Profile → Account statement → each period the app offers → Download. " +
-      "If the app does not offer it: ask Federal Bank, which holds the account, for a statement through customer care or any branch.",
-    format: "PDF / XLS",
-    range: "Since the account opened.",
-    saveAs: "banks/jupiter/jupiter-federal-statement.pdf",
-    notes: [PDF_PASSWORD],
-    account: "Jupiter · Savings",
-    accountType: "bank",
-  },
-  {
     id: "bank-statement-dbs",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "DBS Bank (Singapore)",
@@ -749,17 +735,6 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
     guides: ["bank-statement-hdfc", "fd-advice-hdfc"],
     importOrder: 5,
   },
-  {
-    id: "jupiter-federal",
-    institution: "Federal Bank (Jupiter)",
-    title: "Jupiter (Federal Bank) savings",
-    group: "banks",
-    accountType: "bank",
-    institutionMatch: named("jupiter|federal"),
-    narrationWords: [], // a bank's name names whoever banks there; "JUPITER" is also a listed company that pays dividends
-    guides: ["bank-statement-jupiter"],
-    importOrder: null,
-  },
 
   // Brokers
   {
@@ -1143,7 +1118,6 @@ const STATEMENT_BY_SOURCE: Readonly<Record<string, string>> = {
   "axis-bank": "bank-statement-axis",
   "canara-bank": "bank-statement-canara",
   "boi-savings": "bank-statement-boi",
-  "jupiter-federal": "bank-statement-jupiter",
   "dbs-singapore": "bank-statement-dbs",
   "hdfc-card": "card-statement-hdfc",
   "axis-card": "card-statement-axis",
