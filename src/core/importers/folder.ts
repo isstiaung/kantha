@@ -27,7 +27,7 @@
 import type { Db } from "@/core/db/drizzle";
 import type { Account, ImportBatch, ImportPreset } from "@/core/db/schema";
 import { resolveAccount, type AccountRef } from "@/core/decisions/refs";
-import { acquireLedgerLock } from "@/core/ledgerLock";
+import { acquireLedgerLock, dataGeneration } from "@/core/ledgerLock";
 import type { IsoDate } from "@/core/model/dates";
 import type { AccountType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
@@ -42,6 +42,8 @@ import { isPdf, loadGrid } from "./loadGrid";
 import { PdfPasswordError } from "./pdf/extract";
 import { headerSignatures, matchBuiltinPreset, toColumnMapping } from "./presets";
 import { applyMapping } from "./generic/mapping";
+import { afterImportCommitted } from "@/core/decisions";
+import { afterImport } from "./afterImport";
 import { afterStatements, changedLedger, closingOf, commitStatement, freshRows, periodConflict, readStatement, type Reader, type StatementFileInput } from "./statementImport";
 
 export type { Reader };
@@ -502,6 +504,10 @@ export interface FolderRunResult {
   skipped: number;
   failed: { lineId: string; filename: string; message: string }[];
   accountsCreated: string[];
+  /** What the app's own steps did once every file was in (Confirm all, Create all, Add all), and decisions they let through. */
+  after: string[];
+  /** Why the run stopped before its last line: the data was replaced under it (Start over, Restore). */
+  stopped?: string;
 }
 
 /** The account a line goes into now: an earlier line may have created the one it would have created. */
@@ -535,7 +541,10 @@ function pickKey(line: PlanLine): string {
  * file (a price fetch's rebuilds run between files, never during one). A failure stops only its line.
  */
 export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: FolderRunIo): Promise<FolderRunResult> {
-  const result: FolderRunResult = { done: 0, skipped: 0, failed: [], accountsCreated: [] };
+  const result: FolderRunResult = { done: 0, skipped: 0, failed: [], accountsCreated: [], after: [] };
+  let changedAny: string | null = null;
+  // the data the plan was made against: replaced mid-run, the rest of the plan is not written into what replaced it
+  const generation = dataGeneration(db);
   const todo = [...lines].sort(compareLines).filter((l) => l.status === "new");
   // a pick's files need not follow one another in the plan (another account's statements sort between them): its statement
   // chain is judged after its last line, over all its files, when any of them was written
@@ -543,8 +552,14 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
   for (const [i, l] of todo.entries()) lastOfPick.set(pickKey(l), i);
   const picks = new Map<string, { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean }>();
   for (const [i, line] of todo.entries()) {
-    io.onLine?.(line.id, "running", "Importing…");
     const unlock = await acquireLedgerLock(db);
+    if (dataGeneration(db) !== generation) {
+      unlock();
+      result.stopped = "The data was replaced while the folder was importing (Start over or Restore): the rest was not imported. Read the folder again.";
+      changedAny = null;
+      break;
+    }
+    io.onLine?.(line.id, "running", "Importing…");
     let madeHere: Account | null = null;
     let state: LineRunState = "failed";
     try {
@@ -570,7 +585,10 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       pick.files.push({ name: input.filename, rows: read.rows });
       const outcome = await commitStatement(db, account, read, { ...(io.archive ? { archive: io.archive } : {}), ...(line.hint ? { accountIdentifiers: identifiersOf(line.hint) } : {}) });
       if (outcome.commit) pick.committed = true;
-      const follow = await afterStatements(db, account, { committed: outcome.commit !== null, changed: changedLedger(outcome), pick: lastOfPick.get(key) === i ? pick : null });
+      if (changedLedger(outcome)) changedAny = account.id;
+      // the app's own steps wait for every file (below): run after one statement they would add a deposit before the later
+      // statements that carry its instalments and maturity are in, or another account's statements reached its own
+      const follow = await afterStatements(db, account, { committed: outcome.commit !== null, auto: false, pick: lastOfPick.get(key) === i ? pick : null });
       state = outcome.commit ? "done" : "skipped";
       if (outcome.commit) {
         result.done += 1;
@@ -606,6 +624,22 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       } catch {
         // what follows a file (a price fetch) never fails the import; Refresh all fetches it again
       }
+    }
+  }
+  // the app's own steps once, over everything the run brought in, as the user clicked them after the imports; then the
+  // saved decisions made after those clicks
+  if (changedAny) {
+    const unlock = await acquireLedgerLock(db);
+    try {
+      if (dataGeneration(db) !== generation) throw new Error("the data was replaced while the folder was importing");
+      result.after.push(...(await afterImport(db, { accountId: changedAny })).lines);
+      const replay = await afterImportCommitted(db);
+      if (replay.applied > 0) result.after.push(`${replay.applied} saved decision${replay.applied === 1 ? "" : "s"} applied.`);
+      for (const o of replay.outcomes) if (o.status === "failed") result.after.push(`Could not apply: ${o.what}. ${o.message ?? ""}`.trim());
+    } catch (e) {
+      result.after.push(`The steps after the imports stopped: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      unlock();
     }
   }
   return result;

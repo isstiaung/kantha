@@ -50,30 +50,55 @@ export interface TransferLinkView {
 
 type RejectedPair = [string, string];
 
-function pairKey(fromTxnId: string, toTxnId: string): string {
-  return `${fromTxnId}|${toTxnId}`;
+export function pairKey(from: string, to: string): string {
+  return `${from}|${to}`;
 }
 
-export async function listRejectedPairs(db: Db): Promise<RejectedPair[]> {
-  const raw = await repo.getSetting<unknown>(db, REJECTED_SETTINGS_KEY);
+/**
+ * A row as the memories beside the links name it (rejected, kept, declined): an imported row by its import hash in its
+ * account, which a statement deleted and imported again gives back; a row without one (a created other side, a row entered by
+ * hand) by its id.
+ */
+export function rowIdentity(t: Pick<Transaction, "id" | "accountId" | "sourceRowHash">): string {
+  return t.sourceRowHash ? `h:${t.accountId}:${t.sourceRowHash}` : t.id;
+}
+
+/** The identity of the row with this id; an entry stored as an id, by an earlier version, is read as its row's identity while the row exists. */
+async function identityOfId(db: Db, idOrIdentity: string): Promise<string> {
+  if (idOrIdentity.startsWith("h:")) return idOrIdentity;
+  const t = await repo.getTransaction(db, idOrIdentity);
+  return t ? rowIdentity(t) : idOrIdentity;
+}
+
+const identityPair = async (db: Db, [a, b]: [string, string]): Promise<[string, string]> => [await identityOfId(db, a), await identityOfId(db, b)];
+
+async function readPairs(db: Db, key: string): Promise<RejectedPair[]> {
+  const raw = await repo.getSetting<unknown>(db, key);
   if (!Array.isArray(raw)) return [];
-  return raw.filter((p): p is RejectedPair => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && typeof p[1] === "string");
+  const pairs = raw.filter((p): p is RejectedPair => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && typeof p[1] === "string");
+  return Promise.all(pairs.map((p) => identityPair(db, p)));
+}
+
+async function changePairs(db: Db, key: string, entry: [string, string], add: boolean): Promise<void> {
+  const current = await readPairs(db, key);
+  const [a, b] = await identityPair(db, entry);
+  const has = current.some(([f, t]) => f === a && t === b);
+  if (has === add) return;
+  await repo.setSetting(db, key, add ? [...current, [a, b]] : current.filter(([f, t]) => !(f === a && t === b)));
+}
+
+/** The rejected pairs, as row identities (`rowIdentity`). */
+export async function listRejectedPairs(db: Db): Promise<RejectedPair[]> {
+  return readPairs(db, REJECTED_SETTINGS_KEY);
 }
 
 /** Remember that these two legs are not a transfer; `suggestTransfers` will not propose them again. */
 export async function rejectSuggestion(db: Db, fromTxnId: string, toTxnId: string): Promise<void> {
-  const current = await listRejectedPairs(db);
-  if (current.some(([f, t]) => f === fromTxnId && t === toTxnId)) return;
-  await repo.setSetting(db, REJECTED_SETTINGS_KEY, [...current, [fromTxnId, toTxnId]]);
+  await changePairs(db, REJECTED_SETTINGS_KEY, [fromTxnId, toTxnId], true);
 }
 
 export async function unrejectSuggestion(db: Db, fromTxnId: string, toTxnId: string): Promise<void> {
-  const current = await listRejectedPairs(db);
-  await repo.setSetting(
-    db,
-    REJECTED_SETTINGS_KEY,
-    current.filter(([f, t]) => !(f === fromTxnId && t === toTxnId)),
-  );
+  await changePairs(db, REJECTED_SETTINGS_KEY, [fromTxnId, toTxnId], false);
 }
 
 /** Settings key holding what the user undid of the app's own linking: pairs unlinked by hand, and other sides deleted by hand. */
@@ -93,14 +118,21 @@ export interface DeclinedTransfers {
 
 const isIdPair = (p: unknown): p is [string, string] => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && typeof p[1] === "string";
 
+/** What the user declined, as row identities (`rowIdentity`): both legs of a pair; a mirror's leg and its account's id. */
 export async function listDeclined(db: Db): Promise<DeclinedTransfers> {
   const raw = await repo.getSetting<unknown>(db, DECLINED_SETTINGS_KEY);
   const r = (raw && typeof raw === "object" ? raw : {}) as { pairs?: unknown; mirrors?: unknown };
-  return { pairs: Array.isArray(r.pairs) ? r.pairs.filter(isIdPair) : [], mirrors: Array.isArray(r.mirrors) ? r.mirrors.filter(isIdPair) : [] };
+  const pairs = Array.isArray(r.pairs) ? r.pairs.filter(isIdPair) : [];
+  const mirrors = Array.isArray(r.mirrors) ? r.mirrors.filter(isIdPair) : [];
+  return {
+    pairs: await Promise.all(pairs.map((p) => identityPair(db, p))),
+    mirrors: await Promise.all(mirrors.map(async ([leg, account]): Promise<[string, string]> => [await identityOfId(db, leg), account])),
+  };
 }
 
-async function changeDeclined(db: Db, list: keyof DeclinedTransfers, entry: [string, string], add: boolean): Promise<void> {
+async function changeDeclined(db: Db, list: keyof DeclinedTransfers, entryIn: [string, string], add: boolean): Promise<void> {
   const cur = await listDeclined(db);
+  const entry: [string, string] = list === "pairs" ? await identityPair(db, entryIn) : [await identityOfId(db, entryIn[0]), entryIn[1]];
   const has = cur[list].some(([a, b]) => a === entry[0] && b === entry[1]);
   if (has === add) return;
   cur[list] = add ? [...cur[list], entry] : cur[list].filter(([a, b]) => !(a === entry[0] && b === entry[1]));
@@ -179,7 +211,7 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
       if (!candidates) continue;
       for (const inn of candidates) {
         if (opts.since !== undefined && out.tradeDate < opts.since && inn.tradeDate < opts.since) continue;
-        if (rejectedKeys.has(pairKey(out.id, inn.id))) continue;
+        if (rejectedKeys.has(pairKey(rowIdentity(out), rowIdentity(inn)))) continue;
         const toAccount = accountById.get(inn.accountId)!;
         const s = scorePair(out, inn, fromAccount, toAccount, fx, { maxDays, fxTolerancePct });
         if (s) suggestions.push(s);
@@ -266,7 +298,7 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
     // would be a figure the account never held, and an account whose statement covers that date already
     // shows its own side (or genuinely does not: then it is an unmatched transfer to look at, not a gap)
     if (to.currency !== t.currency) continue;
-    if (declinedMirrors.has(pairKey(t.id, to.id))) continue;
+    if (declinedMirrors.has(pairKey(rowIdentity(t), to.id))) continue;
     // a broker's trading ledger never shows money paid through the fund rails: it does not cover that side
     if (covered(to.id, t.tradeDate) && !isFundRailLegInto(t.narration, to)) continue;
     const outgoing = isOutflowLeg(t);
@@ -477,16 +509,19 @@ export async function confirmTransfer(db: Db, input: ConfirmTransferInput): Prom
   return (await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, id) }))!;
 }
 
+/** The kept links, as row identities (`rowIdentity`). */
 export async function listKeptPairs(db: Db): Promise<RejectedPair[]> {
-  const raw = await repo.getSetting<unknown>(db, KEPT_SETTINGS_KEY);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((p): p is RejectedPair => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && typeof p[1] === "string");
+  return readPairs(db, KEPT_SETTINGS_KEY);
+}
+
+/** Whether the user kept this link (its legs by identity). */
+export async function isKeptLink(db: Db, link: { outTxnId: string; inTxnId: string }): Promise<boolean> {
+  const [a, b] = await identityPair(db, [link.outTxnId, link.inTxnId]);
+  return (await listKeptPairs(db)).some(([f, t]) => f === a && t === b);
 }
 
 async function rememberKept(db: Db, fromTxnId: string, toTxnId: string): Promise<void> {
-  const current = await listKeptPairs(db);
-  if (current.some(([f, t]) => f === fromTxnId && t === toTxnId)) return;
-  await repo.setSetting(db, KEPT_SETTINGS_KEY, [...current, [fromTxnId, toTxnId]]);
+  await changePairs(db, KEPT_SETTINGS_KEY, [fromTxnId, toTxnId], true);
 }
 
 /** The user has looked at a doubtful link and says it is a transfer between their accounts: it stays and is not listed again. */
@@ -502,9 +537,7 @@ export async function keepTransferLink(db: Db, linkId: string): Promise<void> {
 export async function forgetKeptLink(db: Db, linkId: string): Promise<void> {
   const link = await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, linkId) });
   if (!link) return;
-  const current = await listKeptPairs(db);
-  const next = current.filter(([f, t]) => !(f === link.outTxnId && t === link.inTxnId));
-  if (next.length !== current.length) await repo.setSetting(db, KEPT_SETTINGS_KEY, next);
+  await changePairs(db, KEPT_SETTINGS_KEY, [link.outTxnId, link.inTxnId], false);
 }
 
 /**
@@ -573,7 +606,7 @@ export async function doubtfulTransferLinks(db: Db): Promise<DoubtfulLink[]> {
   for (const link of links) {
     const o = txnById.get(link.outTxnId);
     const i = txnById.get(link.inTxnId);
-    if (!o || !i || keptKeys.has(pairKey(o.id, i.id))) continue;
+    if (!o || !i || keptKeys.has(pairKey(rowIdentity(o), rowIdentity(i)))) continue;
     // a link with a locker's companion is listed when its two legs no longer carry the same money: the purchase was
     // corrected after the link was made, by hand or by the app
     if (isCashlessCompanion(o) || isCashlessCompanion(i)) {
@@ -635,7 +668,7 @@ export async function autoConfirm(db: Db, opts: AutoConfirmOptions = {}): Promis
   const minScore = Math.max(opts.minScore ?? AUTO_CONFIRM_SCORE, AUTO_CONFIRM_SCORE);
   // a pair the user unlinked stays unlinked (suggestTransfers leaves it out too; this holds for any list it is given)
   const declined = new Set((await listDeclined(db)).pairs.map(([f, t]) => pairKey(f, t)));
-  const suggestions = (await suggestTransfers(db, opts)).filter((s) => !declined.has(pairKey(s.from.id, s.to.id)));
+  const suggestions = (await suggestTransfers(db, opts)).filter((s) => !declined.has(pairKey(rowIdentity(s.from), rowIdentity(s.to))));
   const picked = pickDisjoint(suggestions, minScore);
   const aboveBar = suggestions.filter((s) => s.score >= minScore).length;
   const linked: AutoConfirmResult["linked"] = [];

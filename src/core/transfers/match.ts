@@ -119,7 +119,9 @@ export function matchAmount(out: Transaction, inn: Transaction, fx: FxIndex, fxT
 
 // -- Narration hints -----------------------------------------------------------
 
-const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the", "card", "india", "of", "and", "co", "inc", "securities", "broking"]);
+// words many institutions share, never one's name on their own: "Shriram Finance" is named by "shriram", never by the "FINANCE" in
+// another lender's payout
+const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the", "card", "india", "of", "and", "co", "inc", "securities", "broking", "finance", "financial", "money", "wealth", "services", "small", "corporation", "company"]);
 
 /** Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKHDFC"). */
 const GATEWAY_PREFIXES = ["atom", "razorpay", "billdesk", "payu", "ccavenue", "cashfree", "juspay", "instamojo"];

@@ -130,7 +130,7 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
       if (r.skipped) parts.push(`${r.skipped} had nothing to import`);
       if (r.failed.length) parts.push(`${r.failed.length} failed`);
       if (r.accountsCreated.length) parts.push(`created ${r.accountsCreated.join(", ")}`);
-      setSummary(`${parts.join("; ")}.`);
+      setSummary([`${parts.join("; ")}.`, ...r.after, ...(r.stopped ? [r.stopped] : [])].join(" "));
     } catch (e) {
       setError(e);
     } finally {

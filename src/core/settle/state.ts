@@ -129,7 +129,13 @@ export async function recordSeen(db: Db, produced: readonly OpenItem[], on: IsoD
   }
   if (JSON.stringify(registry) !== before) await repo.setSetting(db, REGISTRY_KEY, registry);
   const accepted = await loadAccepted(db);
-  const stale = Object.keys(accepted).filter((id) => !ids.has(id));
+  // an acceptance outlives a read that does not produce its item (a statement deleted and imported again, a page read mid-import):
+  // it goes only once the item has stayed settled for SETTLED_SHOWN_DAYS
+  const stale = Object.keys(accepted).filter((id) => {
+    if (ids.has(id)) return false;
+    const settledAt = registry[id]?.settledAt;
+    return settledAt === undefined || settledAt <= cutoff;
+  });
   if (stale.length > 0) {
     for (const id of stale) delete accepted[id];
     await repo.setSetting(db, ACCEPTED_KEY, accepted);

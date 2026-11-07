@@ -106,6 +106,18 @@ export class TargetNotFound extends Error {
   }
 }
 
+/**
+ * What a decision was made about is no longer there to act on, and that is the decision's end, not a failure: a To settle item
+ * the data no longer raises (a rule now settles it, a statement now covers it). The replay marks the decision applied with
+ * this message, so Setup does not list it as one that could not apply.
+ */
+export class NoLongerNeeded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NoLongerNeeded";
+  }
+}
+
 export function need<T>(r: Resolved<T>): T {
   if ("missing" in r) throw new TargetNotFound(r.missing);
   return r.found;

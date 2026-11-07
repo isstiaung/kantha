@@ -195,6 +195,17 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
 }
 
 /**
+ * The closing write-off taken back: the account was reopened, or closed on another day (the write-off is then taken again
+ * for that day). Returns how many rows went.
+ */
+export async function removeCloseWriteOff(db: Db, accountId: string): Promise<number> {
+  const txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  const plugs = txns.filter((t) => isCashPlug(t) && (t.raw as Record<string, unknown> | null)?.adjustment === "closed");
+  for (const t of plugs) await repo.deleteTransaction(db, t.id);
+  return plugs.length;
+}
+
+/**
  * An account closed on `date` (an expired prepaid card, a shut savings account) ends at zero:
  * whatever cash the ledger still shows on that day is written off with a dated cash plug.
  * Returns the amount written off, or null when the balance was already zero.

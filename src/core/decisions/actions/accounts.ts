@@ -2,7 +2,7 @@
 
 import type { Account } from "@/core/db/schema";
 import { deleteAccountWithData } from "@/core/importers/commit";
-import { writeOffOnClose } from "@/core/importers/opening";
+import { writeOffOnClose, removeCloseWriteOff } from "@/core/importers/opening";
 import * as repo from "@/core/repo";
 import { accountRefOf, accountsInCreationOrder, describeAccount, need, resolveAccount, type AccountRef } from "../refs";
 import { accountsNamedIn, noAccounts, defineAction } from "../registry";
@@ -48,6 +48,8 @@ export const accountUpdate = defineAction({
     // that has passed closes it whatever the status says
     let writtenOff: Awaited<ReturnType<typeof writeOffOnClose>> = null;
     const closedAt = account.closedAt;
+    // reopened, or closed on another day: the old write-off goes; a closed account takes it again below for its day
+    if ("status" in p.patch || "closedAt" in p.patch) await removeCloseWriteOff(db, id);
     if (closedAt && (account.status === "closed" || closedAt <= ctx.today)) {
       if (account.status !== "closed") account = await repo.updateAccount(db, id, { status: "closed" });
       writtenOff = await writeOffOnClose(db, id, closedAt);

@@ -163,16 +163,23 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   if (parsed && read.reader.kind === "parser") {
     const refs = parsed.instrumentsSeen;
     const hints = new Map<string, { segment?: string; exchange?: string }>();
+    // the last day the file shows each instrument on: its ISIN is the one the latest evidence prints
+    const lastSeen = new Map<string, IsoDate>();
+    const fileDay = parsed.rows.reduce<IsoDate | undefined>((m, r) => (m === undefined || r.tradeDate > m ? r.tradeDate : m), undefined) ?? parsed.period?.to ?? undefined;
     for (const r of parsed.rows) {
       if (!r.instrumentRef) continue;
       const key = `${r.instrumentRef.isin ?? ""}|${r.instrumentRef.symbol ?? ""}|${r.instrumentRef.name ?? ""}`;
+      if (!lastSeen.has(key) || r.tradeDate > lastSeen.get(key)!) lastSeen.set(key, r.tradeDate);
       if (hints.has(key)) continue;
       const segment = typeof r.raw.segment === "string" ? r.raw.segment : undefined;
       const exchange = typeof r.raw.exchange === "string" ? r.raw.exchange : undefined;
       if (segment || exchange) hints.set(key, { ...(segment ? { segment } : {}), ...(exchange ? { exchange } : {}) });
     }
     const before = new Set((await repo.listInstruments(db)).map((i) => i.id));
-    const resolved = await resolveInstruments(db, refs, read.source, { hintFor: (ref) => hints.get(`${ref.isin ?? ""}|${ref.symbol ?? ""}|${ref.name ?? ""}`) ?? {} });
+    const resolved = await resolveInstruments(db, refs, read.source, {
+      hintFor: (ref) => hints.get(`${ref.isin ?? ""}|${ref.symbol ?? ""}|${ref.name ?? ""}`) ?? {},
+      seenOnFor: (ref) => lastSeen.get(`${ref.isin ?? ""}|${ref.symbol ?? ""}|${ref.name ?? ""}`) ?? fileDay,
+    });
     for (const inst of resolved.values()) {
       if (before.has(inst.id)) continue;
       out.instrumentsCreated += 1;
@@ -301,6 +308,12 @@ export interface AfterStatementsInput {
   pick?: { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean } | null;
   /** Statement gaps become balance adjustments: the Import page's box; default on. */
   recordGaps?: boolean;
+  /**
+   * Whether the app's own steps (Confirm all, Create all, Add all) run after this file; default on. The folder import runs them
+   * once, after a pick's last file, as the Import page does after its pick: a deposit found in an early statement is added
+   * only once the statements that carry its instalments and its maturity are in.
+   */
+  auto?: boolean;
 }
 
 export interface FollowUps {
@@ -368,7 +381,7 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
   if (account.type === "broker" || account.type === "bank" || account.type === "bond_platform") await priceBondsFromEvidence(db);
   // what the user used to click after each import (Confirm all ≥ 0.9, Create all, Add all that submits unedited): before the
   // saved decisions, so a replayed hand choice meets the state it was made in; not again when the file changed nothing
-  if (changed) {
+  if (changed && input.auto !== false) {
     out.auto = await afterImport(db, { accountId: account.id });
     lines.push(...out.auto.lines);
   }

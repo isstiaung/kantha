@@ -13,7 +13,7 @@ import { adjustToStatementCheckpoints } from "@/core/importers/opening";
 import type { IsoDate } from "@/core/model/dates";
 import { acceptItem, applySuggestion, openItems, reopenItem, type OpenItem } from "@/core/settle";
 import { loadAccepted } from "@/core/settle/state";
-import { accountRefOf, describeAccount, need, resolveAccount, settleKeys, TargetNotFound, type AccountRef, type SettleItemRef } from "../refs";
+import { accountRefOf, describeAccount, need, NoLongerNeeded, resolveAccount, settleKeys, TargetNotFound, type AccountRef, type SettleItemRef } from "../refs";
 import { accountsNamedIn, defineAction } from "../registry";
 
 const itemRefOf = async (db: Db, item: Pick<OpenItem, "id" | "title">): Promise<SettleItemRef> => ({ key: (await settleKeys(db))(item.id), title: item.title });
@@ -29,7 +29,8 @@ async function itemOf(db: Db, ref: SettleItemRef, asOf: IsoDate, today: IsoDate)
   const matches = (i: OpenItem) => key(i.id) === ref.key || key.legacy(i.id) === ref.key;
   const day = listDay(asOf, today);
   const item = (await openItems(db, day)).find(matches) ?? (day !== today ? (await openItems(db, today)).find(matches) : undefined);
-  if (!item) throw new TargetNotFound(`No open item "${ref.title}" on ${day}`);
+  // the data no longer raises it, on the decision's day or today: nothing is left to settle
+  if (!item) throw new NoLongerNeeded(`Not needed any more: the data no longer raises "${ref.title}"`);
   return item;
 }
 

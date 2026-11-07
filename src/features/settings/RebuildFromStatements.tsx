@@ -160,7 +160,7 @@ export function RebuildFromStatements() {
         await qc.invalidateQueries();
         const left = plan.lines.filter((l) => l.status === "unreadable" || l.status === "no_account");
         if (r.failed.length > 0) throw new Error(`${r.failed.length} file${r.failed.length === 1 ? "" : "s"} failed: ${r.failed.map((f) => `${f.filename} (${f.message})`).join("; ")}.`);
-        return { value: null, text: `${r.done} imported${r.skipped ? `, ${r.skipped} with nothing to import` : ""}${left.length ? `; not imported (can't read, or no account): ${left.map((l) => l.file.relPath).join(", ")}` : ""}.` };
+        return { value: null, text: [`${r.done} imported${r.skipped ? `, ${r.skipped} with nothing to import` : ""}${left.length ? `; not imported (can't read, or no account): ${left.map((l) => l.file.relPath).join(", ")}` : ""}.`, ...r.after].join(" ") };
       });
 
       // 6. every price, again while any history is incomplete

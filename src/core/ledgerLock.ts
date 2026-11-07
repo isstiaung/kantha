@@ -9,6 +9,21 @@
 import type { Db } from "@/core/db/drizzle";
 
 const tails = new WeakMap<Db, Promise<void>>();
+const generations = new WeakMap<Db, number>();
+
+/**
+ * Which data the database holds: a count of the times it was replaced (Start over, Restore, a rebuild's wipe). Work that
+ * spans several holds of the lock (a folder import, one file per hold) takes it at the start and stops when it moves, so it never
+ * writes a plan made against data that is gone into the data that replaced it.
+ */
+export function dataGeneration(db: Db): number {
+  return generations.get(db) ?? 0;
+}
+
+/** The data is being replaced: called holding the ledger lock, before the replacement. */
+export function dataReplaced(db: Db): void {
+  generations.set(db, dataGeneration(db) + 1);
+}
 
 /** Waits for the ledger and returns its release; calling the release twice does nothing. */
 export async function acquireLedgerLock(db: Db): Promise<() => void> {

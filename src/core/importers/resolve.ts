@@ -11,6 +11,7 @@
 // skipped when the stored row carries a different ISIN than the reference: same
 // name, different security.
 
+import type { IsoDate } from "@/core/model/dates";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { instruments, type Instrument } from "@/core/db/schema";
@@ -50,6 +51,12 @@ export interface ResolveHint {
 export interface ResolveOptions {
   /** Alias namespace; defaults to the parser family (see `aliasSourceFor`). */
   source?: string;
+  /**
+   * The last day the file shows the reference on. An instrument carries the ISIN its latest-dated evidence prints: a
+   * security re-issued under a new ISIN (an AMC change, a face-value split) ends with the new one whatever order the files come
+   * in; the other is kept as an alias.
+   */
+  seenOn?: IsoDate;
 }
 
 /** Aliases are shared within a source family: a symbol learned from the tradebook serves the ledger's dividend lines. */
@@ -183,9 +190,24 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
   const name = ref.name?.trim() || undefined;
 
   /** Backfill identifiers the match lacked and learn aliases, so the next import is a direct hit. */
+  const seenOn = opts.seenOn;
   const remember = async (hit: Instrument): Promise<Instrument> => {
-    const patch: Partial<Pick<Instrument, "isin" | "symbol">> = {};
-    if (isin && !hit.isin) patch.isin = isin;
+    const patch: Partial<Pick<Instrument, "isin" | "symbol" | "identifiers">> = {};
+    const isinSeen = hit.identifiers?.isinSeen;
+    if (isin && !hit.isin) {
+      patch.isin = isin;
+      if (seenOn) patch.identifiers = { ...hit.identifiers, isinSeen: seenOn };
+    } else if (isin && hit.isin && seenOn) {
+      if (hit.isin.toUpperCase() === isin) {
+        if (isinSeen !== undefined && seenOn > isinSeen) patch.identifiers = { ...hit.identifiers, isinSeen: seenOn };
+      } else if (isinSeen !== undefined && seenOn > isinSeen) {
+        // later evidence prints another ISIN: the security's current one; the earlier is kept as an alias. An instrument
+        // with no date for its ISIN (made before this rule) keeps the one it has
+        await repo.saveAlias(db, source, hit.isin, hit.id);
+        patch.isin = isin;
+        patch.identifiers = { ...hit.identifiers, isinSeen: seenOn };
+      }
+    }
     if (symbol && !hit.symbol) patch.symbol = symbol;
     const updated = Object.keys(patch).length ? await repo.updateInstrument(db, hit.id, patch) : hit;
     for (const raw of [symbol, name]) if (raw) await repo.saveAlias(db, source, raw, hit.id);
@@ -226,7 +248,8 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
     if (!id) continue;
     const hit = await repo.getInstrument(db, id);
     // An alias learned from a name points at the row that name meant last time; a different ISIN now means a different security.
-    if (hit && !isinConflict(hit, isin)) return remember(hit);
+    // an ISIN learned as an alias is that security's earlier (or later) ISIN, never a different security
+    if (hit && (raw === isin || !isinConflict(hit, isin))) return remember(hit);
   }
   if (name) {
     const hit = pickMatch(await byName(db, name), defaults, isin);
@@ -254,7 +277,7 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
     subClass: defaults.subClass ?? null,
     manualValued: defaults.manualValued ?? false,
     priceSource: defaults.priceSource ?? null,
-    identifiers: defaults.identifiers ?? {},
+    identifiers: { ...(defaults.identifiers ?? {}), ...(isin && seenOn ? { isinSeen: seenOn } : {}) },
   });
   return remember(created);
 }
@@ -262,6 +285,8 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
 export interface ResolveAllOptions extends ResolveOptions {
   /** Extra facts per ref (e.g. the Zerodha segment from a row's raw) feeding `defaultsForParser`. */
   hintFor?: (ref: InstrumentRef) => ResolveHint;
+  /** The last day the file shows each ref on (see `ResolveOptions.seenOn`). */
+  seenOnFor?: (ref: InstrumentRef) => IsoDate | undefined;
 }
 
 /** Resolve every ref a parser saw; keys are `refKey(ref)`. Aliases go under the parser's family source. */
@@ -282,7 +307,8 @@ export async function resolveInstruments(db: Db, refs: readonly InstrumentRef[],
       ...(seen.terms ? { terms: seen.terms } : {}),
       ...(opts.hintFor?.(ref) ?? {}),
     };
-    out.set(key, await resolveInstrument(db, ref, defaultsForParser(parserId, hint), { source }));
+    const seenOn = opts.seenOnFor?.(ref) ?? opts.seenOn;
+    out.set(key, await resolveInstrument(db, ref, defaultsForParser(parserId, hint), { source, ...(seenOn ? { seenOn } : {}) }));
   }
   return out;
 }

@@ -3,12 +3,12 @@
 
 import type { Db } from "@/core/db/drizzle";
 import type { DecisionRow } from "@/core/db/schema";
-import { withLedgerLock } from "@/core/ledgerLock";
+import { withLedgerLock, dataReplaced } from "@/core/ledgerLock";
 import { localDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { ACTIONS, isActionKind, type ActionKind, type Actions } from "./actions";
 import type { AnyAction, ApplyContext, InputOf, Payload, ResultOf } from "./registry";
-import { resolveAccount, type AccountRef } from "./refs";
+import { NoLongerNeeded, resolveAccount, type AccountRef } from "./refs";
 import { importedStatementBatches, presentFiles, rememberedFileInfo, rememberFileInfo, statementFilesOf, type StatementFile } from "./statements";
 
 /**
@@ -30,7 +30,8 @@ export function exclusive<T>(db: Db, fn: () => Promise<T>): Promise<T> {
  * takes no ledger lock) runs before the wipe or after it, never during.
  */
 export function withDecisionsHeld<T>(db: Db, fn: () => Promise<T>): Promise<T> {
-  return withLedgerLock(db, () => exclusive(db, fn));
+  // the data is replaced under these locks: work that holds the lock file by file stops at its next file
+  return withLedgerLock(db, () => exclusive(db, () => (dataReplaced(db), fn())));
 }
 
 const contextAt = (recordedAt: IsoTimestamp, replay: boolean): ApplyContext => ({ recordedAt, today: localDate(new Date(recordedAt)), replay });
@@ -151,15 +152,19 @@ async function applyOne(db: Db, d: DecisionRow): Promise<DecisionOutcome> {
   const def = actionOf(d.kind);
   const what = describeDecision(d.kind, d.payload);
   let message: string | null = null;
+  let done = false;
   if (!def) message = `This app does not know the decision "${d.kind}"`;
   else {
     try {
       await def.apply(db, d.payload, contextAt(d.recordedAt, true));
+      done = true;
     } catch (e) {
       message = e instanceof Error ? e.message : String(e);
+      // nothing left to act on is the decision's end, not a failure
+      if (e instanceof NoLongerNeeded) done = true;
     }
   }
-  const status = message === null ? "applied" : "failed";
+  const status = done ? "applied" : "failed";
   await repo.markDecision(db, d.id, { status, message, appliedAt: status === "applied" ? nowIso() : null });
   return { seq: d.seq, kind: d.kind, what, status, message };
 }

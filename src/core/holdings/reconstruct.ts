@@ -197,6 +197,12 @@ export async function accountsAffectedBySplits(db: Db, alsoInstruments: readonly
 const UNITS_IN = new Set<string>(["BUY", "DEPOSIT", "BONUS", "REWARD", "GRANT", "VEST", "EXERCISE", "OPENING_BALANCE"]);
 const UNITS_OUT = new Set<string>(["SELL", "WITHDRAWAL", "MATURITY", "EXPIRE"]);
 
+/** A bond's part-redemption: its own MATURITY row, or a platform's sharing the demat, counted here as a withdrawal. */
+function partialRedemption(t: Transaction): boolean {
+  const raw = t.raw as Record<string, unknown> | null;
+  return (t.type === "MATURITY" || raw?.sharedType === "MATURITY") && raw?.redemption === "partial";
+}
+
 /** After the ledger of an account that shares a demat changed: the brokers' reconstructions that count it are rebuilt. */
 export async function reconstructSharingBrokers(db: Db, accountId: string, asOf: IsoDate = today()): Promise<ReconstructionResult[]> {
   const accounts = await repo.listAccounts(db);
@@ -283,7 +289,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
       // another broker's own reconstruction is its inference, not a holding: counting it would make the result depend on which rebuilt first
       if (t.importBatchId !== null && reconstructionBatches.has(t.importBatchId)) continue;
       const type = UNITS_IN.has(t.type) ? "DEPOSIT" : UNITS_OUT.has(t.type) ? "WITHDRAWAL" : null;
-      if (type) shared.push({ ...t, id: `shared-${t.id}`, accountId, type, quantity: t.quantity.abs(), raw: { sharedDemat: other.id } });
+      if (type) shared.push({ ...t, id: `shared-${t.id}`, accountId, type, quantity: t.quantity.abs(), raw: { sharedDemat: other.id, sharedType: t.type, ...(partialRedemption(t) ? { redemption: "partial" } : {}) } });
     }
   }
   const ledger = [...(await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows, ...shared];
@@ -590,7 +596,8 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     const { inst, r, items } = ev;
     const eve = ev.date;
     // a bond part-redeemed still has its units; only their face is smaller: they count as held for the payment's quantity
-    const partlyRedeemed = ledger.filter((t) => t.instrumentId === inst.id && t.type === "MATURITY" && t.tradeDate < r.date && (t.raw as Record<string, unknown> | null)?.redemption === "partial").reduce((s, t) => s.plus(t.quantity ?? ZERO), ZERO);
+    // (a platform sharing the demat counts too: its part-redemption arrives here as a shared withdrawal)
+    const partlyRedeemed = ledger.filter((t) => t.instrumentId === inst.id && t.tradeDate < r.date && partialRedemption(t)).reduce((s, t) => s.plus(t.quantity ?? ZERO), ZERO);
     const held = heldOn(inst.id, eve).plus(pendingHeld(inst, dayNumber(eve))).plus(partlyRedeemed);
     const shortfall = r.quantity!.minus(held);
     if (shortfall.lte(QTY_TOLERANCE)) continue;

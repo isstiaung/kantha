@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { MAINTENANCE_FAILED_KEY } from "@/core/maintenance";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppSettings, useDbMutation, useImportBatches } from "@/app/queries";
 import * as repo from "@/core/repo";
@@ -28,6 +29,8 @@ export function SettingsPage() {
   const { db } = useDb();
   const showDev = import.meta.env.DEV || !isTauri();
   const qc = useQueryClient();
+  // a maintenance task that failed on open: the open went on; shown here so it is not lost
+  const maintenanceFailed = useQuery({ queryKey: ["settings", MAINTENANCE_FAILED_KEY], queryFn: async () => (await repo.getSetting<Record<string, string>>(db, MAINTENANCE_FAILED_KEY)) ?? {} });
   const [dbPath, setDbPath] = useState<string>("");
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<unknown>(null);
@@ -173,6 +176,18 @@ export function SettingsPage() {
       <div className="mt-4">
         <ExportPanel />
       </div>
+
+      {Object.keys(maintenanceFailed.data ?? {}).length > 0 && (
+        <Card className="mt-4 border-amber-300 p-4">
+          <h2 className="mb-1 text-sm font-semibold">Maintenance that could not run</h2>
+          <p className="mb-2 text-xs text-neutral-500">The app opened without these; each is tried again on the next open. Tell Claude what they say.</p>
+          <ul className="list-disc pl-5 text-xs">
+            {Object.entries(maintenanceFailed.data ?? {}).map(([k, why]) => (
+              <li key={k}>{why}</li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       <SetupCard />
 

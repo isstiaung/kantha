@@ -6,7 +6,7 @@ import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction, type TransferLink } from "@/core/db/schema";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import * as repo from "@/core/repo";
-import { autoConfirm, confirmTransfer, declineMirror, declinePair, keepTransferLink, listKeptPairs, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
+import { autoConfirm, confirmTransfer, declineMirror, declinePair, isKeptLink, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
 import { accountRefOf, describeAccount, describeRow, ledgerRowRefOf, need, resolveAccount, resolveLedgerRow, TargetNotFound, type AccountRef, type LedgerRowRef } from "../refs";
 import { defineAction } from "../registry";
 
@@ -67,7 +67,6 @@ const isMirror = (t: Transaction | undefined): boolean => !!(t?.raw as Record<st
  * A link made or kept by hand stays, and confirming then fails as it always did. Returns the link when it is this very pair.
  */
 async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promise<TransferLink | null> {
-  const kept = new Set((await listKeptPairs(db)).map(([f, t]) => `${f}|${t}`));
   for (const id of [fromTxnId, toTxnId]) {
     const link = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, id), eq(transferLinks.inTxnId, id)) });
     if (!link) continue;
@@ -79,7 +78,7 @@ async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promis
       await repo.deleteTransaction(db, otherId);
       // a broker's holdings stand on its cash
       if ((await repo.getAccount(db, other!.accountId))?.type === "broker") await reconstructAfterLedgerChange(db, other!.accountId);
-    } else if (link.confidence === "high" && !kept.has(`${link.outTxnId}|${link.inTxnId}`)) await unlinkTransfer(db, link.id);
+    } else if (link.confidence === "high" && !(await isKeptLink(db, link))) await unlinkTransfer(db, link.id);
   }
   return null;
 }
@@ -161,8 +160,16 @@ export const transferUnlink = defineAction({
   // undone by hand: the next Confirm all (after every import) does not link the pair again, nor is it suggested again
   async apply(db, p: Pair) {
     const link = await linkOf(db, p);
+    // a created other side stands only on its link: unlinked, it goes, and Create all does not put it back there
+    const [o, i] = await Promise.all([repo.getTransaction(db, link.outTxnId), repo.getTransaction(db, link.inTxnId)]);
+    const mirror = isMirror(i) ? i : isMirror(o) ? o : undefined;
     await unlinkTransfer(db, link.id);
-    await declinePair(db, link.outTxnId, link.inTxnId);
+    if (mirror) {
+      const leg = mirror.id === link.inTxnId ? link.outTxnId : link.inTxnId;
+      await repo.deleteTransaction(db, mirror.id);
+      await declineMirror(db, leg, mirror.accountId);
+      if ((await repo.getAccount(db, mirror.accountId))?.type === "broker") await reconstructAfterLedgerChange(db, mirror.accountId);
+    } else await declinePair(db, link.outTxnId, link.inTxnId);
   },
   describe: (p) => `Transfers: unlink ${describePair(p)}`,
 });

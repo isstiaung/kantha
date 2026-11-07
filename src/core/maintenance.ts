@@ -158,17 +158,31 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
   },
 ];
 
-/** Run the tasks not yet recorded as done; returns the keys that ran. */
+/** The tasks that failed on the last open, with why: shown on Settings; a one-off that failed runs again on the next open. */
+export const MAINTENANCE_FAILED_KEY = "maintenance.failed";
+
+/**
+ * Run the tasks not yet recorded as done; returns the keys that ran. Each task stands alone: one that throws on data it
+ * cannot handle is recorded with its reason and the open goes on, with the tasks after it; a one-off that failed is not marked
+ * done, so the next open tries it again.
+ */
 export async function runMaintenance(db: Db, tasks: readonly MaintenanceTask[] = MAINTENANCE_TASKS): Promise<string[]> {
   const done = new Set((await repo.getSetting<string[]>(db, MAINTENANCE_DONE_KEY)) ?? []);
   const ran: string[] = [];
+  const failed: Record<string, string> = {};
   for (const t of tasks) {
     if (!t.every && done.has(t.key)) continue;
-    await t.run(db);
+    try {
+      await t.run(db);
+    } catch (e) {
+      failed[t.key] = `${t.what}: ${e instanceof Error ? e.message : String(e)}`;
+      continue;
+    }
     if (t.every) continue; // housekeeping every open; not a one-off worth logging
     done.add(t.key);
     await repo.setSetting(db, MAINTENANCE_DONE_KEY, [...done]);
     ran.push(t.key);
   }
+  await repo.setSetting(db, MAINTENANCE_FAILED_KEY, failed);
   return ran;
 }
