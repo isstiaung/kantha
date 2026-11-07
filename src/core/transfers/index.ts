@@ -246,6 +246,8 @@ function dayNumber(iso: IsoDate): number {
 
 /** Platforms whose statements show purchases as the instrument arriving, with no cash leg. */
 const IN_KIND_PLATFORM_TYPES: ReadonlySet<string> = new Set(["bond_platform", "fd_platform"]);
+/** How long after a payment to a deposit or bond platform the same amount coming back is its refund. */
+const REFUND_DAYS = 30;
 /** An instrument arriving in an account: a deposit in kind, a buy, or an opening holding. */
 function arrivesInKind(t: Transaction): boolean {
   return t.instrumentId !== null && (t.type === "DEPOSIT" || t.type === "BUY" || t.type === "OPENING_BALANCE");
@@ -311,7 +313,9 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
     // and what such a platform pays into the bank is a deposit's interest or a bond's coupon or principal: it comes out of the
     // holding (booked from the platform's statement or the terms), never out of cash there. A created withdrawal would
     // take the interest off the money deposited and hide it as income
-    if (!outgoing && IN_KIND_PLATFORM_TYPES.has(to.type)) continue;
+    // A refund is the exception: the same money paid to the platform within REFUND_DAYS before (an order not allotted, a
+    // cancelled booking) comes back from its cash, so its other side is created as before
+    if (!outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && !txns.some((o) => o.accountId === t.accountId && isOutflowLeg(o) && o.amount.eq(t.amount) && o.currency === t.currency && o.tradeDate <= t.tradeDate && dayNumber(t.tradeDate) - dayNumber(o.tradeDate) <= REFUND_DAYS && narrationNamesAccount(o.narration, to))) continue;
     out.push({ leg: t, fromAccount: from, toAccount: to });
   }
   return out;

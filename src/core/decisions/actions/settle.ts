@@ -36,6 +36,7 @@ async function itemOf(db: Db, ref: SettleItemRef, asOf: IsoDate, today: IsoDate)
 
 export const settleApply = defineAction({
   kind: "settle.apply",
+  retry: true,
   ledger: true,
   prepare: async (db, input: { item: OpenItem; asOf: IsoDate }): Promise<{ item: SettleItemRef; asOf: IsoDate }> => ({ item: await itemRefOf(db, input.item), asOf: input.asOf }),
   async apply(db, p: { item: SettleItemRef; asOf: IsoDate }, ctx) {
@@ -50,6 +51,7 @@ type Accept = { item: SettleItemRef; reason: string; asOf: IsoDate };
 
 export const settleAccept = defineAction({
   kind: "settle.accept",
+  retry: true,
   prepare: async (db, input: { item: OpenItem; reason: string; asOf: IsoDate }): Promise<Accept> => ({ item: await itemRefOf(db, input.item), reason: input.reason, asOf: input.asOf }),
   apply: async (db, p: Accept, ctx) => acceptItem(db, await itemOf(db, p.item, p.asOf, ctx.today), p.reason, listDay(p.asOf, ctx.today)),
   describe: (p) => `To settle: accept "${p.item.title}" (${p.reason})`,

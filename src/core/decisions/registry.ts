@@ -36,6 +36,11 @@ export interface ActionDef<K extends string = string, I = unknown, P extends Pay
    * goals, targets, presets).
    */
   accounts?(payload: NoInfer<P>): AccountRef[] | null;
+  /**
+   * Applying it again after a failure cannot double anything (it finds or adopts what it would make, or sets a value): a replay
+   * tries it again once what it needed may be there. Without, a decision that could not apply stays so.
+   */
+  retry?: boolean;
 }
 
 /** Without `prepare`, the input is the payload. */

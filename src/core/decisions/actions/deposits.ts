@@ -76,6 +76,7 @@ const describeDeposit = (ref: DepositRef) => `deposit …${ref.reference.slice(-
 
 export const depositsAddAll = defineAction({
   kind: "deposits.addAll",
+  retry: true,
   ledger: true,
   apply: (db, _p: Record<string, never>, ctx) => adoptAllWithDefaults(db, ctx.today),
   describe: () => "Deposits found: add all with the app's values",
@@ -87,6 +88,7 @@ type DepositAdd = { deposit: DepositRef; partner: string | null; opts: AdoptOpts
 
 export const depositAdd = defineAction({
   kind: "deposit.add",
+  retry: true,
   accounts: accountsNamedIn,
   ledger: true,
   async prepare(db, r: AdoptRequest): Promise<DepositAdd> {

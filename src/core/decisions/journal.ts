@@ -122,7 +122,9 @@ async function replay(db: Db): Promise<ReplayResult> {
   const all = await repo.listDecisions(db);
   // a decision that could not apply is tried again, in its place, whenever the replay passes it: what it needed may be
   // there now (a link the app's steps make, a price, a later statement); one that fails again keeps its newest reason
-  const waiting = all.filter((d) => d.status === "waiting" || d.status === "failed");
+  // only an action that is safe to apply twice (`retry`), and never one whose files are gone: that one stays failed and does not
+  // hold the decisions after it back
+  const waiting = all.filter((d) => d.status === "waiting" || (d.status === "failed" && actionOf(d.kind)?.retry === true));
   const waived = waivedFiles(all);
   const outcomes: DecisionOutcome[] = [];
   let blocked: ReplayResult["blocked"] = null;
@@ -132,6 +134,10 @@ async function replay(db: Db): Promise<ReplayResult> {
     const present = await presentFiles(db, waived);
     const missing: string[] = [];
     for (const sha of d.requires) if (!(await present(sha))) missing.push(sha);
+    if (missing.length > 0 && d.status === "failed") {
+      done += 1;
+      continue;
+    }
     if (missing.length > 0) {
       const names = await fileNames(db);
       blocked = { seq: d.seq, what: describeDecision(d.kind, d.payload), files: missing.map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) })) };

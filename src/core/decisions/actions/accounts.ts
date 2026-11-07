@@ -10,6 +10,7 @@ import { changedFields } from "./fields";
 
 export const accountCreate = defineAction({
   kind: "account.create",
+  retry: true,
   accounts: noAccounts,
   async apply(db, p: repo.AccountInput, ctx): Promise<Account> {
     // on a replay the account may be here already (made again by hand, or by an import's own step): the nth replayed creation
@@ -33,6 +34,7 @@ type AccountUpdate = { account: AccountRef; patch: Partial<repo.AccountInput> };
 
 export const accountUpdate = defineAction({
   kind: "account.update",
+  retry: true,
   accounts: accountsNamedIn,
   // closing writes the balance off: a ledger row
   ledger: true,

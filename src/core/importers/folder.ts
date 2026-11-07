@@ -547,7 +547,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
   // the data the plan was made against: replaced mid-run, the rest of the plan is not written into what replaced it
   const generation = dataGeneration(db);
   // accounts whose file went in but whose follow-ups then failed: they run again at the end, once
-  const followUpsDue = new Map<string, { filename: string; pick: { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean } | null }>();
+  const followUpsDue = new Map<string, { lineId: string; filename: string; pick: { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean } | null }>();
   // saved decisions wait for the end, after the app's own steps
   const releaseReplays = deferReplays(db);
   try {
@@ -624,11 +624,15 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       // the file is in (the next plan lists it as imported) but what follows it is not: reported, and run again at the end
       if (committedTo) {
         const due = followUpsDue.get(committedTo.account.id);
-        followUpsDue.set(committedTo.account.id, { filename: line.file.filename, pick: committedTo.pick ?? due?.pick ?? null });
+        followUpsDue.set(committedTo.account.id, { lineId: line.id, filename: line.file.filename, pick: committedTo.pick ?? due?.pick ?? null });
+        // the file is in: counted as imported; it is a failure only if the steps fail again at the end
+        state = "done";
+        result.done += 1;
+        io.onLine?.(line.id, "done", `Imported, but the steps after it failed: ${message}. They run again once every file is in.`);
+      } else {
+        result.failed.push({ lineId: line.id, filename: line.file.filename, message });
+        io.onLine?.(line.id, "failed", message);
       }
-      const text = committedTo ? `Imported, but the steps after it failed: ${message}. They run again once every file is in.` : message;
-      result.failed.push({ lineId: line.id, filename: line.file.filename, message: text });
-      io.onLine?.(line.id, "failed", text);
     } finally {
       unlock();
     }
@@ -640,8 +644,9 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       }
     }
   }
-  } finally {
+  } catch (e) {
     releaseReplays();
+    throw e;
   }
   // the app's own steps once, over everything the run brought in, as the user clicked them after the imports; then the
   // saved decisions made after those clicks (also when nothing changed: a file that came back covered lets decisions through)
@@ -656,18 +661,24 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
           await afterStatements(db, account, { committed: true, auto: false, pick: due.pick });
           result.after.push(`The steps after ${due.filename} ran.`);
         } catch (e) {
-          result.after.push(`The steps after ${due.filename} failed again: ${e instanceof Error ? e.message : String(e)}. Delete that import and import the file again.`);
+          const message = `The steps after ${due.filename} failed again: ${e instanceof Error ? e.message : String(e)}. Delete that import and import the file again.`;
+          result.after.push(message);
+          result.failed.push({ lineId: due.lineId, filename: due.filename, message });
         }
       }
       if (changedAny) result.after.push(...(await afterImport(db, { accountId: changedAny })).lines);
+      // replays go again from here, under this lock: a price fetch waiting on it replays only after these steps
+      releaseReplays();
       const replay = await afterImportCommitted(db);
       if (replay.applied > 0) result.after.push(`${replay.applied} saved decision${replay.applied === 1 ? "" : "s"} applied.`);
       for (const o of replay.outcomes) if (o.status === "failed") result.after.push(`Could not apply: ${o.what}. ${o.message ?? ""}`.trim());
     } catch (e) {
       result.after.push(`The steps after the imports stopped: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
+      releaseReplays();
       unlock();
     }
   }
+  releaseReplays();
   return result;
 }

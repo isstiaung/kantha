@@ -43,6 +43,7 @@ const describePair = (p: Pair) => `${describeRow(p.from)} → ${describeRow(p.to
 
 export const transfersMirrorAll = defineAction({
   kind: "transfers.mirrorAll",
+  retry: true,
   ledger: true,
   async apply(db, p: Options) {
     const n = await mirrorAll(db, p);
@@ -54,6 +55,7 @@ export const transfersMirrorAll = defineAction({
 
 export const transfersAutoConfirm = defineAction({
   kind: "transfers.autoConfirm",
+  retry: true,
   ledger: true,
   apply: (db, p: Options & { minScore: number }) => autoConfirm(db, p),
   describe: (p) => `Transfers: confirm every pair scoring ${p.minScore} or more`,
@@ -85,6 +87,7 @@ async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promis
 
 export const transferMirror = defineAction({
   kind: "transfer.mirror",
+  retry: true,
   ledger: true,
   prepare: async (db, input: { legId: string; toAccountId: string }): Promise<{ leg: LedgerRowRef; to: AccountRef }> => ({ leg: await ledgerRowRefOf(db, input.legId), to: await accountRefOf(db, input.toAccountId) }),
   async apply(db, p: { leg: LedgerRowRef; to: AccountRef }) {
@@ -140,6 +143,7 @@ export const transferKeep = defineAction({
 
 export const transferReject = defineAction({
   kind: "transfer.reject",
+  retry: true,
   ledger: true,
   prepare: (db, input: { fromTxnId: string; toTxnId: string }): Promise<Pair> => pairOf(db, input.fromTxnId, input.toTxnId),
   async apply(db, p: Pair) {

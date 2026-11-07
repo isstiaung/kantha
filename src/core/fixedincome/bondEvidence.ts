@@ -46,7 +46,14 @@ export function scheduleAnchor(coupons: readonly IsoDate[]): IsoDate {
   const count = new Map<number, number>();
   for (const c of coupons) count.set(Number(c.slice(8, 10)), (count.get(Number(c.slice(8, 10))) ?? 0) + 1);
   const day = [...count.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]![0];
-  const last = [...coupons].sort().at(-1)!;
+  // the last coupon paid on that day, when there is one: a last credit carried across a month end (the 30th a holiday, paid on
+  // the 1st) must not move the schedule a month
+  const sorted = [...coupons].sort();
+  const monthLength = (c: string) => new Date(Date.UTC(Number(c.slice(0, 4)), Number(c.slice(5, 7)), 0)).getUTCDate();
+  // (a month shorter than that day pays on its last day: the 30th of April is the 31st's coupon)
+  const onDay = sorted.filter((c) => Number(c.slice(8, 10)) === Math.min(day, monthLength(c))).at(-1);
+  if (onDay) return onDay;
+  const last = sorted.at(-1)!;
   const [y, m] = [Number(last.slice(0, 4)), Number(last.slice(5, 7))];
   const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return `${last.slice(0, 8)}${String(Math.min(day, days)).padStart(2, "0")}` as IsoDate;
