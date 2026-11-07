@@ -17,6 +17,7 @@ import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { confirmTransfer } from "@/core/transfers";
+import { resizeAdjustments } from "@/core/importers/opening";
 
 export const SETTLEMENT_DAYS = 7;
 /** STT on an equity fund's redemption (0.001%) plus a paisa or two of rounding between the NAV × units and the bank's figure. */
@@ -87,6 +88,8 @@ export async function settleRedemptionsPaidToBank(db: Db): Promise<SettlementRes
       await repo.createTransaction(db, { accountId: sale.accountId, instrumentId: sale.instrumentId, type: "TAX", tradeDate: best.tradeDate, quantity: null, price: null, amount: residual, fees: ZERO, taxes: ZERO, currency: best.currency, narration: residual.gt(0) ? `STT on the redemption of ${name} (${proceeds.toFixed(2)} sold, ${best.amount.toFixed(2)} paid)` : `Rounding on the redemption of ${name} (${proceeds.toFixed(2)} sold, ${best.amount.toFixed(2)} paid)`, raw });
     }
     await confirmTransfer(db, { fromTxnId: wd.id, toTxnId: best.id, confidence: "high", note: "fund redemption paid to the bank" });
+    // rows written outside an import: the account's statement adjustments are sized again
+    await resizeAdjustments(db, sale.accountId, best.tradeDate);
     usedPayout.add(wd.id);
     out.linked++;
     out.lines.push(`${name}: ${best.amount.toFixed(2)} sold ${sale.tradeDate} reached the bank on ${best.tradeDate}`);

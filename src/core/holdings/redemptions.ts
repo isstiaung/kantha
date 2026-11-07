@@ -31,6 +31,7 @@ import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { confirmTransfer, unlinkTransfer } from "@/core/transfers";
+import { resizeAdjustments } from "@/core/importers/opening";
 import { couponFromSymbol } from "./reconstruct";
 
 const NICE_FACES = [100, 1000, 5000, 10000, 100000, 1000000].map((n) => D(n));
@@ -241,6 +242,8 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
         }
         const wd = await repo.createTransaction(db, { accountId, instrumentId: null, type: "WITHDRAWAL", tradeDate: credit.tradeDate, quantity: null, price: null, amount: credit.amount, fees: ZERO, taxes: ZERO, currency: credit.currency, narration: `${name}: principal${coupon.gt(0) ? " and coupon" : ""} paid to the bank`, raw });
         await confirmTransfer(db, { fromTxnId: wd.id, toTxnId: credit.id, confidence: "high", note: "bond principal paid to the bank" });
+        // rows written outside an import: the account's statement adjustments are sized again
+        await resizeAdjustments(db, accountId, credit.tradeDate);
         alreadyRedeemed.add(credit.id);
         linked.add(credit.id);
         txns = await repo.allTransactions(db);
