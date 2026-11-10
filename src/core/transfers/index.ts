@@ -222,6 +222,9 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
   return penaliseAmbiguity(suggestions);
 }
 
+/** Words a bank uses for money returned on a payment that did not go through. */
+const REVERSAL_RE = /\b(REV|REVERSAL|REVERSED|RETURN(ED)?|REFUND(ED)?|FAILED|RET)\b/i;
+
 /** A transfer whose narration names several of the user's accounts (one platform's FD and bond accounts) and no row shows which. */
 export interface UnplacedTransfer {
   leg: Transaction;
@@ -327,8 +330,12 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
       // a bond bought between coupons arrives at its price while the money paid carries the interest accrued since: within 1%.
       // A row vouches for one payment only, and not for one it is already linked to another
       const close = (x: Transaction) => x.amount.eq(t.amount) || (arrivesInKind(x) && x.amount.minus(t.amount).abs().lte(t.amount.times("0.01")));
-      // a payment that came straight back into the same account (a failed UPI reversed within days) moved nothing
-      if (txns.some((x) => x.id !== t.id && x.accountId === t.accountId && !reversals.has(x.id) && x.amount.eq(t.amount) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= 3 && (isOutflowLeg(t) ? isInflowLeg(x) : isOutflowLeg(x)) && (reversals.add(x.id), true))) continue;
+      // a payment that came straight back into the same account (a failed UPI reversed within days) moved nothing: the credit
+      // shares its reference number, names the same place, or says it is a reversal; and is not another transfer's leg
+      const refs = new Set((t.narration ?? "").match(/\d{9,}/g) ?? []);
+      const isReversalOf = (x: Transaction) =>
+        ((x.narration ?? "").match(/\d{9,}/g) ?? []).some((r) => refs.has(r)) || named.some((o) => narrationNamesAccount(x.narration, o)) || REVERSAL_RE.test(x.narration ?? "");
+      if (txns.some((x) => x.id !== t.id && x.accountId === t.accountId && !taken.has(x.id) && !reversals.has(x.id) && x.amount.eq(t.amount) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= 3 && (isOutflowLeg(t) ? isInflowLeg(x) : isOutflowLeg(x)) && isReversalOf(x) && (reversals.add(x.id), true))) continue;
       const voucher = txns.find((x) => !taken.has(x.id) && !vouched.has(x.id) && named.some((o) => o.id === x.accountId) && close(x) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= MIRROR_COUNTERPART_DAYS && (isOutflowLeg(t) ? isInflowLeg(x) || arrivesInKind(x) : isOutflowLeg(x)));
       if (voucher) {
         vouched.add(voucher.id);
