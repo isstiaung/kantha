@@ -10,7 +10,7 @@ import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
 import { attributeReportedIncome } from "@/core/income";
 import { writeOffOnClose } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
-import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { linkMaturitiesPaidToBank, matureTreasuryBills, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { applyFundEvents } from "@/core/fundevents";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
@@ -67,6 +67,9 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       for (const accountId of r.accounts) await reconstructAfterLedgerChange(db, accountId);
       const b = await bookBondRedemptions(db);
       for (const accountId of b.accounts) await reconstructAfterLedgerChange(db, accountId);
+      // a T-bill whose maturity day has passed since the last import has matured
+      await matureTreasuryBills(db);
+      await linkMaturitiesPaidToBank(db);
       // bonds the reconstruction or a redemption changed are priced from their evidence
       await priceBondsFromEvidence(db);
     },

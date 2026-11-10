@@ -101,8 +101,8 @@ export async function settleRedemptionsPaidToBank(db: Db): Promise<SettlementRes
   return out;
 }
 
-/** Who pays a security's face to the bank at maturity: the depository, the RBI, a clearing house. */
-const MATURITY_PAYER_RE = /DEPOSITORY|\bCDSL\b|\bNSDL\b|\bRBI\b|RESERVE BANK|TREASURY|CLEARING/i;
+/** Who pays a security's face to the bank at maturity: the depository or the RBI (not a clearing house: the fund rails pay as one). */
+const MATURITY_PAYER_RE = /DEPOSITORY|\bCDSL\b|\bNSDL\b|\bRBI\b|RESERVE BANK|TREASURY/i;
 
 /**
  * A T-bill held past the day its code says it matures (91T150224: 15 Feb 2024) has matured: its units go at face, ₹100 a
@@ -164,7 +164,7 @@ export async function linkMaturitiesPaidToBank(db: Db): Promise<string[]> {
   for (const w of txns) {
     if (!brokers.has(w.accountId) || w.type !== "WITHDRAWAL" || linked.has(w.id) || (w.raw as Record<string, unknown> | null)?.maturity !== "true") continue;
     const last = addDays(w.tradeDate, 5);
-    // the bank's credit says who paid it: the depository, the RBI or a clearing house, or the security's own code (a round face
+    // the bank's credit says who paid it: the depository or the RBI, or the security's own code (a round face
     // value is too common an amount to go on alone)
     const code = String((w.raw as Record<string, unknown> | null)?.tbill ?? "");
     const payer = (n: string | null) => MATURITY_PAYER_RE.test(n ?? "") || (code !== "" && (n ?? "").toUpperCase().includes(code));
