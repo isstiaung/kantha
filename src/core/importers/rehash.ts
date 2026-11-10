@@ -7,7 +7,7 @@ import { Decimal, type Dec } from "@/core/model/decimal";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { parseAmount } from "./generic/parse";
-import { dedupeSource, hashRow, identityKey, legacyHashRow } from "./hash";
+import { dedupeSource, hashRow, identityKey, legacyHashRow, ZERODHA_ACCOUNT_LINES } from "./hash";
 import type { CanonicalRow } from "./types";
 
 export interface RehashResult {
@@ -15,6 +15,15 @@ export interface RehashResult {
   rehashed: number;
   /** Rows with a hash this could not reproduce (edited since import, or written by other code): left as they are. */
   unrecognised: number;
+}
+
+/** The key and row a stored row hashes under today: Zerodha's account lines under their shared key, a funds-statement row without its balance. */
+function currentIdentity(t: Transaction, source: string, row: CanonicalRow): { source: string; row: CanonicalRow } {
+  const base = source.split(":")[0];
+  const { balance: _balance, ...unbalanced } = row;
+  const fromLedger = base === "zerodha_ledger";
+  const shared = (fromLedger && (t.type === "FEE" || t.type === "TAX")) || (base === "zerodha_taxpnl" && (t.raw as Record<string, unknown> | null)?.sheet === "Other Debits and Credits");
+  return { source: shared ? ZERODHA_ACCOUNT_LINES : source, row: fromLedger || shared ? unbalanced : row };
 }
 
 function asRow(t: Transaction, type: TransactionType, balance: Dec | undefined): CanonicalRow {
@@ -86,7 +95,8 @@ export async function rehashStoredRows(db: Db): Promise<RehashResult> {
             for (const balance of balances)
               for (let k = 0; k < occurrences; k++) {
                 const row = asRow(t, type, balance);
-                if ((await legacyHashRow(source, t.accountId, row, k)) === t.sourceRowHash) return { t, source, row, occurrence: k };
+                // the hash before the direction identity, or the one it brought (a database rehashed once already)
+                if ((await legacyHashRow(source, t.accountId, row, k)) === t.sourceRowHash || (await hashRow(source, t.accountId, row, k)) === t.sourceRowHash) return { t, source, row, occurrence: k };
               }
         return null;
       };
@@ -105,10 +115,12 @@ export async function rehashStoredRows(db: Db): Promise<RehashResult> {
   const taken = new Set(kept);
   const plan: { id: string; hash: string }[] = [];
   for (const m of matched) {
-    const key = JSON.stringify([dedupeSource(m.source), m.t.accountId, identityKey(m.row)]);
+    // a funds-statement row carries no running balance now, and Zerodha's account lines hash under their shared key
+    const { source, row } = currentIdentity(m.t, m.source, m.row);
+    const key = JSON.stringify([dedupeSource(source), m.t.accountId, identityKey(row)]);
     let k = next.get(key) ?? 0;
-    let hash = await hashRow(m.source, m.t.accountId, m.row, k);
-    while (taken.has(hash)) hash = await hashRow(m.source, m.t.accountId, m.row, ++k);
+    let hash = await hashRow(source, m.t.accountId, row, k);
+    while (taken.has(hash)) hash = await hashRow(source, m.t.accountId, row, ++k);
     next.set(key, k + 1);
     taken.add(hash);
     if (hash !== m.t.sourceRowHash) plan.push({ id: m.t.id, hash });

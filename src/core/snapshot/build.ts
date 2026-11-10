@@ -319,6 +319,7 @@ function balancesSection(c: Ctx): SnapshotSection {
   ctx.memo = new ValuationMemo();
   const narration = new Map(c.input.transactions.map((t) => [t.id, t.narration]));
   const isFund = (id: string) => c.instruments.get(id)?.kind === "mf";
+  const inFundOffer = (id: string) => ["mf", "etf"].includes(c.instruments.get(id)?.kind ?? "");
   const sorted = sortTransactions(c.txns);
   const cps = c.checkpoints.filter((cp) => cp.kind === "balance").sort((a, b) => compareKeys(a.date, b.date));
   const book = new PositionBook();
@@ -340,7 +341,7 @@ function balancesSection(c: Ctx): SnapshotSection {
           rows = c.input.transactions.filter((t) => t.accountId === account.id && t.currency === cp.currency);
           brokerRows.set(k, rows);
         }
-        ledger = ledger.minus(fundRailFloat(rows, cp.date, (id) => narration.get(id), isFund));
+        ledger = ledger.minus(fundRailFloat(rows, cp.date, (id) => narration.get(id), isFund, inFundOffer));
       }
     } else {
       ledger = accountValue(book, account.id, cp.date, cp.currency, ctx);

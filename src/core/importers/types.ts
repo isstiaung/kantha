@@ -27,6 +27,12 @@ export interface CanonicalRow {
   instrumentRef?: { symbol?: string; isin?: string; name?: string };
   /** Running balance when the statement has one. */
   balance?: Dec;
+  /**
+   * A line another source lists too, word for word (Zerodha's funds statement and its Tax P&L's "Other Debits and Credits" sheet
+   * carry the same AMC, DP and gateway charges): such rows hash under this key instead of their source, so either file imported
+   * after the other adds the line once.
+   */
+  dedupeAs?: string;
   /** Index into `Grid.rows` (0-based). Sheet row = `grid.headerRow + 1 + rowIndex`. */
   rowIndex: number;
   /** header → cell, as strings, for every column of the source row. */

@@ -35,6 +35,7 @@ import type { CanonicalRow } from "../types";
 import { dec, emptyResult, finishResult, isPdfInput } from "../bespoke/helpers";
 import type { BespokeParser, ParseInput, ReportedIncome, ReportedLot } from "../bespoke/types";
 import { withHints, zerodhaHints } from "../accountHints";
+import { ZERODHA_ACCOUNT_LINES } from "../hash";
 
 const SEGMENT_SHEETS: { name: RegExp; label: string }[] = [
   { name: /^equity( and non equity)?$/i, label: "Equity" },
@@ -187,7 +188,8 @@ export const zerodhaTaxPnl: BespokeParser = {
         if (amount.isZero()) continue;
         const raw: Record<string, string> = { sheet: "Other Debits and Credits", segment, particulars: a, postingDate: cell(row, dateCol), debit: cell(row, debitCol), credit: cell(row, creditCol) };
         if (amount.isNegative()) raw.reversal = "true";
-        push({ tradeDate: date, type: TAX_LINE_RE.test(a) ? "TAX" : "FEE", amount, narration: a, raw });
+        // the funds statement lists the same line: one row, whichever file comes first
+        push({ tradeDate: date, type: TAX_LINE_RE.test(a) ? "TAX" : "FEE", amount, narration: a, raw, dedupeAs: ZERODHA_ACCOUNT_LINES });
       }
     } else {
       result.warnings.push('No "Other Debits and Credits" sheet; demat AMC and DP charges are not in this file');

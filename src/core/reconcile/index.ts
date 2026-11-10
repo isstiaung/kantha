@@ -138,7 +138,7 @@ function reconcileBalance(e: Engine, account: Account, cp: Checkpoint): Reconcil
     // a broker's statement balance is its trading ledger: money in the fund rails on that day is not in it
     if (account.type === "broker" && engine !== null) {
       const byId = new Map(e.txns.map((t) => [t.id, t]));
-      const float = fundRailFloat(e.txns.filter((t) => t.accountId === account.id && t.currency === cp.currency), cp.date, (id) => byId.get(id)?.narration, (id) => e.ctx.instruments.get(id)?.kind === "mf");
+      const float = fundRailFloat(e.txns.filter((t) => t.accountId === account.id && t.currency === cp.currency), cp.date, (id) => byId.get(id)?.narration, (id) => e.ctx.instruments.get(id)?.kind === "mf", (id) => ["mf", "etf"].includes(e.ctx.instruments.get(id)?.kind ?? ""));
       if (!float.isZero()) {
         engine = engine.minus(float);
         note = `${float.toFixed(2)} paid for funds not yet allotted (or redeemed, not yet paid out) is in the fund rails, not the trading ledger`;

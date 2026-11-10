@@ -11,12 +11,15 @@
 // sale, unpaired, is that sale's settlement: the broker gets a WITHDRAWAL of exactly the bank's figure on the credit's date,
 // linked to it as a transfer, and the difference (the tax, or a paisa of rounding) is a TAX row on the broker the same day.
 
+import { eq, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction } from "@/core/db/schema";
+import { buildPositionBook } from "@/core/engine/positions";
+import { tbillMaturity } from "@/core/importers/zerodha/ledger";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
-import { addDays } from "@/core/model/dates";
+import { addDays, today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
-import { confirmTransfer } from "@/core/transfers";
+import { confirmTransfer, unlinkTransfer } from "@/core/transfers";
 import { resizeAdjustments } from "@/core/importers/opening";
 
 export const SETTLEMENT_DAYS = 7;
@@ -96,4 +99,80 @@ export async function settleRedemptionsPaidToBank(db: Db): Promise<SettlementRes
     if (!out.accounts.includes(sale.accountId)) out.accounts.push(sale.accountId);
   }
   return out;
+}
+
+/** Who pays a security's face to the bank at maturity: the depository, the RBI, a clearing house. */
+const MATURITY_PAYER_RE = /DEPOSITORY|\bCDSL\b|\bNSDL\b|\bRBI\b|RESERVE BANK|TREASURY|CLEARING/i;
+
+/**
+ * A T-bill held past the day its code says it matures (91T150224: 15 Feb 2024) has matured: its units go at face, ₹100 a
+ * unit, on that day. The face came back into the account when the funds statement shows it credited there (a line naming the
+ * code); otherwise it went to the bank registered with the depository, and a WITHDRAWAL carries it there (linked to the bank's
+ * credit by `linkMaturitiesPaidToBank`). Written again whenever what is held or the evidence changes; nothing when the bill is no
+ * longer held (its purchase deleted). Returns the lines for the import's done card.
+ */
+export async function matureTreasuryBills(db: Db, asOf: IsoDate = today()): Promise<string[]> {
+  const [accounts, instruments, batches] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.listImportBatches(db)]);
+  const lines: string[] = [];
+  const paidHere = new Set<string>();
+  for (const b of batches) for (const o of (Array.isArray(b.params.orders) ? b.params.orders : []) as Record<string, unknown>[]) if (o.credit === true && typeof o.code === "string") paidHere.add(`${b.accountId}|${o.code}`);
+  const bills = instruments.filter((i) => tbillMaturity(i.symbol ?? "") !== null);
+  if (bills.length === 0) return lines;
+  for (const account of accounts.filter((a) => a.type === "broker")) {
+    const txns = (await repo.listTransactions(db, { accountId: account.id }, { limit: 1_000_000, offset: 0 })).rows;
+    for (const bill of bills) {
+      const code = bill.symbol!.toUpperCase();
+      const maturity = tbillMaturity(code)!;
+      const ours = txns.filter((t) => (t.raw as Record<string, unknown> | null)?.tbill === code);
+      const others = txns.filter((t) => !ours.includes(t));
+      const held = buildPositionBook(others, addDays(maturity, -1)).positions().find((p) => p.accountId === account.id && p.instrumentId === bill.id)?.quantity ?? ZERO;
+      const toBank = !paidHere.has(`${account.id}|${code}`);
+      const due = maturity <= asOf && held.gt(0);
+      const want = due ? [`MATURITY|${held.toFixed()}`, ...(toBank ? [`WITHDRAWAL|${held.times(100).toFixed()}`] : [])] : [];
+      const have = ours.map((t) => `${t.type}|${t.type === "MATURITY" ? t.quantity?.toFixed() : t.amount.toFixed()}`).sort();
+      if (JSON.stringify(have) === JSON.stringify([...want].sort())) continue;
+      for (const t of ours) {
+        const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, t.id), eq(transferLinks.inTxnId, t.id)));
+        if (link) await unlinkTransfer(db, link.id);
+        await repo.deleteTransaction(db, t.id);
+      }
+      if (due) {
+        const face = held.times(100);
+        const name = bill.name;
+        await repo.createTransaction(db, { accountId: account.id, instrumentId: bill.id, type: "MATURITY", tradeDate: maturity, quantity: held, price: D(100), amount: face, fees: ZERO, taxes: ZERO, currency: account.currency, narration: `${name}: ${held.toFixed()} units matured at face`, raw: { tbill: code } });
+        if (toBank) await repo.createTransaction(db, { accountId: account.id, instrumentId: null, type: "WITHDRAWAL", tradeDate: maturity, quantity: null, price: null, amount: face, fees: ZERO, taxes: ZERO, currency: account.currency, narration: `${name}: the face value paid to the bank account registered with the depository`, raw: { tbill: code, maturity: "true" } });
+        lines.push(`${name}: ${held.toFixed()} units matured on ${maturity} for ${face.toFixed(2)}${toBank ? ", paid to the bank" : ""}`);
+      }
+      // rows written outside an import: the account's statement adjustments are sized again
+      await resizeAdjustments(db, account.id, due ? maturity : (ours[0]?.tradeDate ?? maturity));
+    }
+  }
+  return lines;
+}
+
+/**
+ * A security's face paid to the bank at maturity (a T-bill the broker's funds statement shows bought): the broker's
+ * WITHDRAWAL the statement's reader wrote for it is the other side of the bank's credit of exactly that amount, on that day or up
+ * to five days later. Linked only when one credit fits. Returns the lines for the import's done card.
+ */
+export async function linkMaturitiesPaidToBank(db: Db): Promise<string[]> {
+  const [accounts, txns, links] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
+  const brokers = new Set(accounts.filter((a) => a.type === "broker").map((a) => a.id));
+  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const lines: string[] = [];
+  for (const w of txns) {
+    if (!brokers.has(w.accountId) || w.type !== "WITHDRAWAL" || linked.has(w.id) || (w.raw as Record<string, unknown> | null)?.maturity !== "true") continue;
+    const last = addDays(w.tradeDate, 5);
+    // the bank's credit says who paid it: the depository, the RBI or a clearing house, or the security's own code (a round face
+    // value is too common an amount to go on alone)
+    const code = String((w.raw as Record<string, unknown> | null)?.tbill ?? "");
+    const payer = (n: string | null) => MATURITY_PAYER_RE.test(n ?? "") || (code !== "" && (n ?? "").toUpperCase().includes(code));
+    const fits = txns.filter((t) => banks.has(t.accountId) && t.type === "DEPOSIT" && t.instrumentId === null && t.flowClass === null && !linked.has(t.id) && t.currency === w.currency && t.amount.eq(w.amount) && t.tradeDate >= w.tradeDate && t.tradeDate <= last && payer(t.narration));
+    if (fits.length !== 1) continue;
+    await confirmTransfer(db, { fromTxnId: w.id, toTxnId: fits[0]!.id, confidence: "high", note: "matured security's face paid to the bank" });
+    linked.add(w.id).add(fits[0]!.id);
+    lines.push(`${w.narration ?? "A maturity"}: reached the bank on ${fits[0]!.tradeDate}`);
+  }
+  return lines;
 }

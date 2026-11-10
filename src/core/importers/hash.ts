@@ -40,6 +40,9 @@ export function dedupeSource(source: string): string {
   return CASH_STATEMENT_SOURCES.has(base) ? CASH_STATEMENT_KEY + (i < 0 ? "" : source.slice(i)) : source;
 }
 
+/** Rows of Zerodha's account (demat AMC, DP charges, gateway fees) that its funds statement and its Tax P&L both list. */
+export const ZERODHA_ACCOUNT_LINES = "zerodha_account_lines";
+
 /** The fields that make two rows "the same transaction" for dedupe purposes. */
 function identityParts(row: CanonicalRow): [string, string, string, string, string] {
   return [row.tradeDate, identityDirection(row.type), row.amount.toFixed(), row.narration ?? "", row.balance?.toFixed() ?? ""];
@@ -67,7 +70,7 @@ export function legacyHashRow(source: string, accountId: string, row: CanonicalR
   return sha256Hex(JSON.stringify([source, accountId, row.tradeDate, row.type, row.amount.toFixed(), row.narration ?? "", row.balance?.toFixed() ?? "", occurrence]));
 }
 
-/** Hash every row of a file, numbering identical rows by their order of appearance. */
+/** Hash every row of a file, numbering identical rows by their order of appearance; a row another source lists too hashes under its shared key. */
 export function hashRows(source: string, accountId: string, rows: readonly CanonicalRow[]): Promise<string[]> {
   const seen = new Map<string, number>();
   return Promise.all(
@@ -75,7 +78,7 @@ export function hashRows(source: string, accountId: string, rows: readonly Canon
       const key = identityKey(row);
       const k = seen.get(key) ?? 0;
       seen.set(key, k + 1);
-      return hashRow(source, accountId, row, k);
+      return hashRow(row.dedupeAs ?? source, accountId, row, k);
     }),
   );
 }

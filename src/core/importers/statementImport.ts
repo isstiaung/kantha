@@ -15,7 +15,7 @@ import { attributeReportedIncome } from "@/core/income";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange, reconstructHoldings, reconstructSharingBrokers } from "@/core/holdings/reconstruct";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
-import { settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { linkMaturitiesPaidToBank, matureTreasuryBills, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { absentFromSnapshot } from "@/core/holdings/snapshot";
 import type { IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -265,7 +265,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     }
   }
   const newBalance = checkpoint ? !(await repo.hasBalanceCheckpoint(db, account.id, checkpoint.date, checkpoint.balance)) : false;
-  if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !newBalance) {
+  if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !parsed?.orders?.length && !newBalance) {
     // nothing new in it, but it is back for a saved decision waiting for it, while the imports holding its rows and its
     // closing balance are
     const heldBy = await repo.batchesHoldingHashes(db, [...hashes, ...legacy.flat()]);
@@ -285,7 +285,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     sha256: sha,
     storedPath,
     params: parsed
-      ? { parser: read.source, files: opts.filesInPick ?? 1, ...(parsed.period ? { period: parsed.period } : {}), ...spanParam(read.rows), features: featuresOf(parsed) }
+      ? { parser: read.source, files: opts.filesInPick ?? 1, ...(parsed.period ? { period: parsed.period } : {}), ...spanParam(read.rows), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), features: featuresOf(parsed) }
       : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...spanParam(read.rows) },
     fresh,
     opening,
@@ -388,7 +388,8 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
         if (a === account.id && r) out.reconstructed = r.lines;
       }
     }
-    out.settled = [...(settled?.lines ?? []), ...(redeemed?.lines ?? [])];
+    const matured = account.type === "broker" || account.type === "bank" ? [...(await matureTreasuryBills(db)), ...(await linkMaturitiesPaidToBank(db))] : [];
+    out.settled = [...(settled?.lines ?? []), ...(redeemed?.lines ?? []), ...matured];
     lines.push(...out.reconstructed, ...out.settled);
     // an account that holds things, not money, keeps no cash
     await balanceCashlessAccounts(db, account.id);

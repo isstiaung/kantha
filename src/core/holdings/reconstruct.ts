@@ -136,6 +136,64 @@ export function sgbIssueYearFromSymbol(symbol: string | null | undefined): numbe
   return m ? 2000 + Number(m[1]) - 8 : null;
 }
 
+interface StoredOrder {
+  date: IsoDate;
+  code: string;
+  kind: "gsec" | "sgb" | "tbill";
+  amount: Dec;
+  used: boolean;
+}
+
+/**
+ * The G-sec and SGB orders the account's funds statements showed (kept with their imports), oldest first: each order's lines
+ * netted by code (a difference returned in the next year's file lowers the cost), dated by its purchase line.
+ */
+export function brokerOrders(batches: readonly { accountId: string | null; params: Record<string, unknown> }[], accountId: string): StoredOrder[] {
+  const lines = new Map<string, { date: IsoDate; code: string; kind: "gsec" | "sgb"; amount: Dec }>();
+  for (const b of batches) {
+    if (b.accountId !== accountId || !Array.isArray(b.params.orders)) continue;
+    for (const o of b.params.orders as Record<string, unknown>[]) {
+      if (typeof o.date !== "string" || typeof o.code !== "string" || typeof o.amount !== "string" || o.credit === true || (o.kind !== "gsec" && o.kind !== "sgb")) continue;
+      // the same line in two imports of the same file is one line
+      lines.set(`${o.code}|${o.date}|${o.amount}`, { date: o.date, code: o.code, kind: o.kind, amount: D(o.amount) });
+    }
+  }
+  const byCode = new Map<string, StoredOrder>();
+  for (const l of [...lines.values()].sort((a, b) => a.date.localeCompare(b.date))) {
+    const o = byCode.get(l.code);
+    if (!o) byCode.set(l.code, { ...l, used: false });
+    else {
+      o.amount = o.amount.plus(l.amount);
+      if (l.amount.gt(0)) o.date = l.date;
+    }
+  }
+  return [...byCode.values()].filter((o) => o.amount.gt(0)).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+/**
+ * Whether an order is for this security. A G-sec order's code starts with the coupon and the year it matures ("725GS29N22" is
+ * 725GS2029). An SGB order's code names only the issue ("SGB222303"); the exchange symbol names the month it matures, eight years
+ * after it was issued ("SGBDEC30I", issued December 2022): the order's month, or the month after (an issue settled early the next).
+ */
+export function orderIsFor(o: Pick<StoredOrder, "code" | "kind" | "date">, inst: Pick<Instrument, "symbol" | "kind">): boolean {
+  const symbol = (inst.symbol ?? "").toUpperCase();
+  if (o.kind === "gsec") {
+    const m = o.code.toUpperCase().match(/^(\d{3,4})GS(\d{2})/);
+    return m !== null && symbol === `${m[1]}GS20${m[2]}`;
+  }
+  const s = symbol.match(/^SGB([A-Z]{3})(\d{2})/);
+  if (!s) return false;
+  const [y, mo] = o.date.split("-").map(Number) as [number, number];
+  for (const k of [0, 1]) {
+    const month = ((mo - 1 + k) % 12) + 1;
+    const year = y + (mo - 1 + k >= 12 ? 1 : 0);
+    if (MONTHS[month - 1] === s[1] && (year + 8) % 100 === Number(s[2])) return true;
+  }
+  return false;
+}
+
 /** The annual coupon a bond's symbol carries: "1200SFL28" → 12.00, "725GS2029" → 7.25; an SGB pays 2.5. */
 export function couponFromSymbol(symbol: string | null | undefined): Dec | null {
   const s = (symbol ?? "").toUpperCase();
@@ -295,6 +353,8 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
   const ledger = [...(await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows, ...shared];
   // the broker's own year-end cash balances (the Tax P&L's ledger checkpoints) say in which year money left for an unlisted purchase
   const balanceCheckpoints = (await repo.allCheckpoints(db)).filter((c) => c.accountId === accountId && c.kind === "balance" && c.value !== null).sort((a, b) => a.date.localeCompare(b.date));
+  // securities bought outside the exchange whose money the broker's funds statement shows leaving: the day and the cost
+  const orders = brokerOrders(await repo.listImportBatches(db), accountId);
   // the bank legs the account's mirrors stand for: the fund rails' money is not in the trading ledger
   const railLegNarration = new Map<string, string | null>();
   for (const t of ledger) {
@@ -680,6 +740,24 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     let shortfall = p.shortfall;
     for (const row of rows) if (row.type === "BONUS" && row.quantity && idFor.get(`${row.instrumentRef?.isin ?? ""}|${row.instrumentRef?.symbol ?? ""}`) === p.inst.id && Math.abs(dayNumber(row.tradeDate) - eveDay) <= LOT_MATCH_DAYS) shortfall = shortfall.minus(row.quantity);
     if (shortfall.lte(QTY_TOLERANCE)) continue;
+    // the broker's funds statement shows the order this purchase was: its day and what it cost
+    // every order for it (two auctions of one G-sec), its units shared out by what each cost
+    const mine = orders.filter((o) => !o.used && orderIsFor(o, p.inst));
+    if (mine.length > 0) {
+      const total = mine.reduce((s, o) => s.plus(o.amount), ZERO);
+      let left = shortfall;
+      for (const [i, order] of mine.entries()) {
+        order.used = true;
+        const units = i === mine.length - 1 ? left : shortfall.times(order.amount).div(total).toDecimalPlaces(8);
+        left = left.minus(units);
+        const price = order.amount.div(units).toDecimalPlaces(6);
+        const basis = `Zerodha's funds statement: order ${order.code}, ${order.amount.toFixed(2)} paid`;
+        push(p.inst, { tradeDate: order.date, type: "BUY", amount: order.amount, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} bought on ${order.date} for ${order.amount.toFixed(2)} (${r.kind.toLowerCase()} on ${r.date} paid on ${r.quantity!.toFixed()} units; ${basis})`, raw: { reconstructed: "income_quantity", basis, evidenceDate: r.date, dated: "the order in the broker's funds statement", order: order.code } });
+        lines.push(`${name}: ${units.toFixed()} units bought on ${order.date} for ${order.amount.toFixed(2)}, as the ${r.kind.toLowerCase()} on ${r.quantity!.toFixed()} units shows (${basis})`);
+      }
+      fromIncome++;
+      continue;
+    }
     let when: IsoDate | null = null;
     let cost = p.cost;
     let basis = p.basis;
@@ -691,7 +769,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     let previousGap = ZERO;
     for (const c of balanceCheckpoints) {
       if (c.date >= p.eve) break;
-      const gap = ledgerBalance(buildPositionBook(soFar(), c.date), account, account.currency).minus(fundRailFloat(soFar(), c.date, (id) => railLegNarration.get(id), (id) => instById.get(id)?.kind === "mf")).minus(c.value!);
+      const gap = ledgerBalance(buildPositionBook(soFar(), c.date), account, account.currency).minus(fundRailFloat(soFar(), c.date, (id) => railLegNarration.get(id), (id) => instById.get(id)?.kind === "mf", (id) => ["mf", "etf"].includes(instById.get(id)?.kind ?? ""))).minus(c.value!);
       const grewBy = gap.minus(previousGap);
       previousGap = gap;
       if (floor && c.date < floor) continue;
@@ -729,7 +807,14 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     }
     fromIncome++;
   }
-  // a purchase placed at a year-end before a split adds units the split had not seen: every split is re-read from the final ledger
+  // an order no purchase took (no interest yet shows its units, or its code fits no security held): its money still left the
+  // account that day. A withdrawal nobody linked, so Reconcile lists it until its units are known
+  for (const o of orders) {
+    if (o.used) continue;
+    rows.push({ tradeDate: o.date, type: "WITHDRAWAL", amount: o.amount, fees: ZERO, taxes: ZERO, currency: account.currency, narration: `Order ${o.code} in Zerodha's funds statement: ${o.amount.toFixed(2)} paid for a security whose units no statement shows yet`, rowIndex: rows.length, raw: { reconstructed: "order_unplaced", order: o.code } });
+    lines.push(`Order ${o.code}: ${o.amount.toFixed(2)} paid on ${o.date}; no statement shows its units yet, so it stands as money out of the account`);
+  }
+    // a purchase placed at a year-end before a split adds units the split had not seen: every split is re-read from the final ledger
   for (const s of splits) applySplit(s);
 
   if (rows.length === 0) return { batchId: null, created: 0, fromLots, fromIncome, fromSplits, lines };

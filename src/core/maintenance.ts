@@ -156,6 +156,13 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       await rehashStoredRows(db);
     },
   },
+  {
+    key: "rehash-zerodha-account-lines",
+    what: "rewrite the hash of Zerodha's account lines (the Tax P&L's \"Other Debits and Credits\", the funds statement's charges) under the key they now share, and funds-statement rows without their running balance, so a funds statement imported after the Tax P&L adds each charge once",
+    run: async (db) => {
+      await rehashStoredRows(db);
+    },
+  },
 ];
 
 /** The tasks that failed on the last open, with why: shown on Settings; a one-off that failed runs again on the next open. */

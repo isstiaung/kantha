@@ -204,7 +204,7 @@ function ledgerCashAt(ctx: Context, a: Account, own: readonly Transaction[], dat
   const cash = ledgerBalance(buildPositionBook(own, date), a, a.currency);
   if (a.type !== "broker") return cash;
   const byId = new Map(own.map((t) => [t.id, t]));
-  return cash.minus(fundRailFloat(own, date, (id) => byId.get(id)?.narration, (id) => ctx.instruments.get(id)?.kind === "mf"));
+  return cash.minus(fundRailFloat(own, date, (id) => byId.get(id)?.narration, (id) => ctx.instruments.get(id)?.kind === "mf", (id) => ["mf", "etf"].includes(ctx.instruments.get(id)?.kind ?? "")));
 }
 
 // -- Doubts -------------------------------------------------------------------------------------------------------------

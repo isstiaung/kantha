@@ -122,6 +122,24 @@ export interface ParseResult {
   accountIdentifiers?: Record<string, string>;
   /** Every account the statement covers, as it describes them (see AccountHint). */
   accountHints?: AccountHint[];
+  /**
+   * Securities bought outside the exchange (a G-sec auction, an SGB issue) whose money the statement shows leaving, but not their
+   * units: the reconstruction books the purchase on this day at this cost when it finds the units.
+   */
+  orders?: BrokerOrder[];
+}
+
+/** One security bought outside the exchange, as a broker's funds statement shows it: the money blocked, less the difference returned. */
+export interface BrokerOrder {
+  /** The day the purchase price was settled (the difference returned), else the day the money was blocked. */
+  date: IsoDate;
+  /** The order's security code as printed ("717GS28M24", "SGB242502"). */
+  code: string;
+  kind: "gsec" | "sgb" | "tbill";
+  /** What it cost: blocked less returned. A difference returned in a later file than the order is its own line, negative. */
+  amount: Dec;
+  /** A T-bill's face credited back into this account at maturity (the statement names its code), not an order. */
+  credit?: boolean;
 }
 
 export interface ParseOptions {

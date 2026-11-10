@@ -18,7 +18,8 @@ export function plugToReach(account: Pick<Account, "type">, statement: Dec, ledg
 }
 
 /** A bank leg paid to or from the fund rails (BSE StAR MF through the clearing corporation; ICCL also inside a payment handle, "ZERODHA.RZPICCL.BRK"): a fund purchase or redemption that never touches a broker's trading ledger. */
-export const FUND_RAIL_RE = /ICCL|INDIAN CLEARING|BSE ?STAR|BSELIMITED|BSE LIMITED|BSECLEAR|BSE LTD|\bMFSS\b/i;
+// Zerodha moved Coin from ICCL to NSE in 2026: "UPI-NSE ZERODHA COINS-ZERODHA.NSEINVEST.BRK@…"
+export const FUND_RAIL_RE = /ICCL|INDIAN CLEARING|BSE ?STAR|BSELIMITED|BSE LIMITED|BSECLEAR|BSE LTD|\bMFSS\b|NSEINVEST|ZERODHA COINS?\b/i;
 
 /**
  * Money of a broker account that is in the fund rails on `date`: paid from the bank for a fund purchase not yet
@@ -27,7 +28,7 @@ export const FUND_RAIL_RE = /ICCL|INDIAN CLEARING|BSE ?STAR|BSELIMITED|BSE LIMIT
  * is compared with cash less this. Rail deposits (the other side of a bank debit naming the rails) fill it; fund purchases
  * draw on it first; a fund sale whose proceeds left by a rail withdrawal within a week (or one paired with its bank credit) passes through it.
  */
-export function fundRailFloat(rows: readonly Transaction[], date: string, legNarration: (txnId: string) => string | null | undefined, isFund: (instrumentId: string) => boolean): Dec {
+export function fundRailFloat(rows: readonly Transaction[], date: string, legNarration: (txnId: string) => string | null | undefined, isFund: (instrumentId: string) => boolean, inFundOffer: (instrumentId: string) => boolean = () => false): Dec {
   const sorted = [...rows].filter((t) => t.tradeDate <= date).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || (a.type === "DEPOSIT" ? -1 : b.type === "DEPOSIT" ? 1 : 0));
   const raw = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
   const railLeg = (t: Transaction) => {
@@ -50,7 +51,9 @@ export function fundRailFloat(rows: readonly Transaction[], date: string, legNar
   let r = ZERO;
   for (const t of sorted) {
     if (t.type === "DEPOSIT" && t.instrumentId === null && railLeg(t)) r = r.plus(t.amount);
-    else if (t.type === "BUY" && t.instrumentId && isFund(t.instrumentId)) {
+    // a fund bought through Coin is paid from the rails; so is an ETF or fund no exchange tradebook lists, known only from the broker's
+    // sold lot on its own entry day (bought in its new fund offer through Coin): `inFundOffer` says which instruments can be
+    else if (t.type === "BUY" && t.instrumentId && (isFund(t.instrumentId) || (raw(t).reconstructed === "tradewise_exit" && inFundOffer(t.instrumentId)))) {
       const cost = t.amount.plus(t.fees).plus(t.taxes);
       r = r.minus(r.lt(cost) ? r : cost);
     } else if (t.type === "SELL" && saleToRail.has(t.id)) r = r.plus(t.amount.minus(t.fees).minus(t.taxes));

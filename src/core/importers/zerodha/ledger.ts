@@ -11,13 +11,26 @@
 //   TAX                   TDS / stamp duty / STT lines where they appear standalone.
 //   DIVIDEND / INTEREST   when the ledger shows one ("Dividend …"); rare — Indian
 //                         dividends normally go to the bank.
-//   skipped               "Net obligation …" / "Bill for …" settlement lines: they are
-//                         the cash leg of trades the tradebook already carries (plus
-//                         contract-note charges, see known gaps). Emitting them too
-//                         would double-count every trade. "Opening Balance" is skipped
-//                         as well — opening balances are a user decision — but a
-//                         non-zero one is flagged so the cash gap is entered, not discovered
-//                         later as a reconciliation mismatch.
+//   skipped               "Net settlement for Equity …" / "Net obligation …" / "Bill for …": the
+//                         cash leg of trades the tradebook already carries (plus contract-note
+//                         charges, which the Tax P&L books per year). Fund purchases and
+//                         redemptions through Coin ("MF purchase by …", "AMCMF purchase …",
+//                         "Investment in … with settlement no", "MF Redemption for … STT-NO"):
+//                         the cash leg of the fund tradebook's rows. Emitting them too
+//                         would double-count every trade. "Opening Balance" is skipped as well
+//                         (a non-zero one is flagged).
+//   orders                a security bought outside the exchange: "Funds blocked for Government
+//                         Securities / T-Bills / SGB order <code>", less "Difference in … purchase
+//                         price reversed <code>". A T-bill's units are its face value ÷ 100 (the
+//                         money blocked is the face), so it is a BUY, and its maturity (the code
+//                         prints the day) a MATURITY paid to the bank when the statement covers that
+//                         day and shows no credit of it. A G-sec's or an SGB's units the statement
+//                         does not show: it is an order the reconstruction books when it finds
+//                         them.
+//   INTEREST              an overnight liquid fund's return: what came back above what went in.
+// Fee and tax lines carry the shared key of Zerodha's account lines: the Tax P&L lists the same
+// lines in its "Other Debits and Credits" sheet. Rows carry no running balance: it moves
+// with the skipped settlement lines too, so no chain of statements can be judged on it.
 // A balance checkpoint is taken from the latest-dated net_balance, skipped rows included.
 
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -25,8 +38,9 @@ import type { IsoDate } from "@/core/model/dates";
 import { parseDate } from "../generic/parse";
 import type { InstrumentRef } from "../toTransactions";
 import type { CanonicalRow } from "../types";
+import { ZERODHA_ACCOUNT_LINES } from "../hash";
 import { cellAt, dec, emptyResult, finishResult, findColumn, gridFor, isBlankRow, isPdfInput, rawOf } from "../bespoke/helpers";
-import type { BespokeParser, ParseInput } from "../bespoke/types";
+import type { BespokeParser, BrokerOrder, InstrumentSeen, ParseInput } from "../bespoke/types";
 import { withHints, zerodhaHints } from "../accountHints";
 
 interface Cols {
@@ -73,7 +87,14 @@ type Classified =
   | { kind: "skip"; reason: string; warn: boolean }
   | { kind: "row"; type: CanonicalRow["type"]; amount: Dec; instrumentRef?: InstrumentRef };
 
-const SKIP_SETTLEMENT = /net obligation|bill for|contract note|obligation for|settlement of (trades|equity|f&o)/i;
+const SKIP_SETTLEMENT = /net obligation|bill for|contract note|obligation for|settlement of (trades|equity|f&o)|^net settlement\s+for\b/i;
+/** The cash leg of a fund bought or sold through Coin: the fund tradebook carries the trade. */
+/** A contract note's brokerage on a bond or T-bill order: the Tax P&L books it in the year's brokerage and GST. */
+const SKIP_CONTRACT_CHARGE = /^brokerage charges for\b/i;
+const SKIP_FUND_LEG = /^(?:amc)?mf purchase by\b|^investment in .+ with settlement no|^mf redemption for\b/i;
+const ORDER_RE = /^funds blocked for (government securities|t-bills|sgb) order\s*-?\s*([A-Z0-9]+)/i;
+const ORDER_REVERSAL_RE = /^difference in (?:government securities|t-bills|sgb) purchase price reversed\s*-?\s*([A-Z0-9]+)/i;
+const OVERNIGHT_RE = /^overnight liquid fund (investment|redemption)\b/i;
 const DEPOSIT_RE = /funds added|fund transfer from|pay-?in|funds transferred from|received from|transfer in|credited by/i;
 const WITHDRAWAL_RE = /payout|funds withdrawn|withdraw|pay-?out|transferred to bank|transfer to bank/i;
 const DIVIDEND_RE = /dividend/i;
@@ -92,6 +113,8 @@ function classify(particulars: string, voucherType: string, debit: Dec, credit: 
   const vt = voucherType.toLowerCase();
   if (/^opening balance/i.test(p)) return { kind: "skip", reason: "opening balance", warn: false };
   if (debit.isZero() && credit.isZero()) return { kind: "skip", reason: "zero amount", warn: false };
+  if (SKIP_FUND_LEG.test(p)) return { kind: "skip", reason: "fund trade (the fund tradebook carries it)", warn: false };
+  if (SKIP_CONTRACT_CHARGE.test(p)) return { kind: "skip", reason: "contract charge (the Tax P&L books the year's)", warn: false };
 
   // Income credits first: "Dividend received from INFY" contains a transfer phrase ("received from")
   // but is a dividend. An interest credit that is a fee reversal ("reversal of … interest") stays a FEE.
@@ -115,6 +138,18 @@ function classify(particulars: string, voucherType: string, debit: Dec, credit: 
   if (/bank receipt/.test(vt) && credit.gt(0)) return { kind: "row", type: "DEPOSIT", amount: credit };
   if (/bank payment/.test(vt) && debit.gt(0)) return { kind: "row", type: "WITHDRAWAL", amount: debit };
   return { kind: "skip", reason: "unrecognised narration", warn: true };
+}
+
+function orderKind(what: string): BrokerOrder["kind"] {
+  return /t-bills/i.test(what) ? "tbill" : /sgb/i.test(what) ? "sgb" : "gsec";
+}
+
+/** "91T150224" → 2024-02-15: a T-bill's code ends in its maturity day (ddmmyy). */
+export function tbillMaturity(code: string): IsoDate | null {
+  const m = code.match(/^\d{2,3}T(\d{2})(\d{2})(\d{2})$/i);
+  if (!m) return null;
+  const iso = `20${m[3]}-${m[2]}-${m[1]}`;
+  return parseDate(iso, "auto") === iso ? iso : null;
 }
 
 export const zerodhaLedger: BespokeParser = {
@@ -141,6 +176,9 @@ export const zerodhaLedger: BespokeParser = {
     const currency = opts.accountCurrency || "INR";
 
     let latest: { date: IsoDate; balance: Dec } | null = null;
+    const tbills: InstrumentSeen[] = [];
+    const orders = new Map<string, { code: string; kind: BrokerOrder["kind"]; blocked: Dec; returned: Dec; blockedOn: IsoDate; settledOn: IsoDate | null; rowIndex: number }>();
+    const overnightIn: Dec[] = [];
     for (const [rowIndex, row] of grid.rows.entries()) {
       if (isBlankRow(row)) continue;
       const sheetRow = grid.headerRow + 2 + rowIndex;
@@ -150,12 +188,55 @@ export const zerodhaLedger: BespokeParser = {
       const credit = dec(cellAt(row, c.credit)) ?? ZERO;
       const balance = dec(cellAt(row, c.netBalance));
       if (!date) {
-        if (particulars && !/^(total|closing)/i.test(particulars)) result.warnings.push(`Row ${sheetRow}: no posting date ("${particulars}"); skipped`);
+        // the statement opens and closes with undated balance lines (the files join: each opens at the last one's close)
+        if (particulars && !/^(total|closing|opening balance)/i.test(particulars)) result.warnings.push(`Row ${sheetRow}: no posting date ("${particulars}"); skipped`);
         continue;
       }
       // Checkpoint candidate: the statement's last known balance, settlement rows included.
       if (balance !== null && (!latest || date >= latest.date)) latest = { date, balance };
 
+      const order = particulars.match(ORDER_RE);
+      if (order && debit.gt(0)) {
+        const code = order[2]!.toUpperCase();
+        const o = orders.get(code) ?? { code, kind: orderKind(order[1]!), blocked: ZERO, returned: ZERO, blockedOn: date, settledOn: null as IsoDate | null, rowIndex };
+        o.blocked = o.blocked.plus(debit.abs());
+        orders.set(code, o);
+        continue;
+      }
+      const back = particulars.match(ORDER_REVERSAL_RE);
+      if (back && credit.gt(0)) {
+        const code = back[1]!.toUpperCase();
+        const o = orders.get(code);
+        if (o) {
+          o.returned = o.returned.plus(credit.abs());
+          o.settledOn = date;
+        } else if (/t-bills/i.test(particulars)) {
+          // the difference on an order blocked in the previous file: the T-bill was bought there at the money blocked, so what comes
+          // back is part of what it earns (its discount)
+          result.rows.push({ tradeDate: date, type: "INTEREST", amount: credit.abs(), fees: ZERO, taxes: ZERO, currency, narration: particulars, instrumentRef: { symbol: code }, rowIndex, raw: rawOf(grid, row) });
+        } else {
+          // the order is in the previous file: what comes back lowers its cost (brokerOrders nets an order's lines by code)
+          (result.orders ??= []).push({ date, code, kind: orderKind(particulars.match(/government securities|t-bills|sgb/i)?.[0] ?? ""), amount: credit.abs().neg() });
+        }
+        continue;
+      }
+      // a T-bill's face credited back here (the statement names its code): the maturity step books it here, not to the bank
+      const billBack = credit.gt(0) ? particulars.match(/\b(\d{2,3}T\d{6})\b/i) : null;
+      if (billBack && !DEPOSIT_RE.test(particulars)) {
+        (result.orders ??= []).push({ date, code: billBack[1]!.toUpperCase(), kind: "tbill", amount: credit.abs(), credit: true });
+        continue;
+      }
+      const overnight = particulars.match(OVERNIGHT_RE);
+      if (overnight) {
+        if (/investment/i.test(overnight[1]!)) overnightIn.push(debit.abs());
+        else {
+          const put = overnightIn.shift();
+          const gain = put ? credit.abs().minus(put) : null;
+          if (gain === null) result.warnings.push(`Row ${sheetRow}: an overnight fund redemption with no investment before it ("${particulars}"); skipped`);
+          else if (!gain.isZero()) result.rows.push({ tradeDate: date, type: gain.gt(0) ? "INTEREST" : "FEE", amount: gain.abs(), fees: ZERO, taxes: ZERO, currency, narration: `${particulars}: return on ${put!.toFixed(2)}`, rowIndex, raw: rawOf(grid, row) });
+        }
+        continue;
+      }
       const cls = classify(particulars, cellAt(row, c.voucherType), debit.abs(), credit.abs());
       if (cls.kind === "skip") {
         if (cls.warn) result.warnings.push(`Row ${sheetRow}: ${cls.reason}: "${particulars}" (Dr ${debit.toFixed()} / Cr ${credit.toFixed()}); skipped`);
@@ -177,12 +258,31 @@ export const zerodhaLedger: BespokeParser = {
         rowIndex,
         raw,
       };
-      if (balance !== null) canonical.balance = balance;
       if (cls.instrumentRef) canonical.instrumentRef = cls.instrumentRef;
+      // the same charge the Tax P&L lists in its "Other Debits and Credits" sheet: one line, whichever file comes first
+      if (cls.type === "FEE" || cls.type === "TAX") canonical.dedupeAs = ZERODHA_ACCOUNT_LINES;
       result.rows.push(canonical);
     }
 
+    for (const o of orders.values()) {
+      const cost = o.blocked.minus(o.returned);
+      const on = o.settledOn ?? o.blockedOn;
+      (result.orders ??= []).push({ date: on, code: o.code, kind: o.kind, amount: cost });
+      if (o.kind !== "tbill") continue;
+      // a T-bill: the money blocked is its face value, ₹100 a unit; it matures on the day its code prints (91T150224: 15 Feb 2024)
+      const units = o.blocked.div(100);
+      const maturity = tbillMaturity(o.code);
+      const name = `${o.code.match(/^\d+/)?.[0] ?? ""}-day T-bill${maturity ? ` maturing ${maturity}` : ""}`;
+      const ref = { symbol: o.code, name };
+      result.rows.push({ tradeDate: on, type: "BUY", amount: cost, quantity: units, price: cost.div(units).toDecimalPlaces(6), fees: ZERO, taxes: ZERO, currency, narration: `${name}: ${units.toFixed()} units bought for ${cost.toFixed(2)} (${o.blocked.toFixed(2)} blocked, ${o.returned.toFixed(2)} returned)`, instrumentRef: ref, rowIndex: o.rowIndex, raw: { order: o.code } });
+      tbills.push({ ...ref, kind: "bond", terms: { kind: "bond", faceValue: "100", couponRate: "0", couponFrequency: "at_maturity", principal: cost.toFixed(2), startDate: on, ...(maturity ? { maturityDate: maturity } : {}) } });
+      // its maturity is booked after the import (matureTreasuryBills): the statement that shows the purchase may end before it
+    }
+    for (const put of overnightIn) result.warnings.push(`An overnight fund investment of ${put.toFixed(2)} has no redemption in this file`);
     if (latest) result.checkpoints.push({ date: latest.date, kind: "balance", value: latest.balance, currency });
-    return withHints(finishResult(result), zerodhaHints(input));
+    const done = finishResult(result);
+    // a T-bill is known by its terms (face 100, no coupon, the maturity its code prints), kept past finishResult's list of references
+    done.instrumentsSeen = done.instrumentsSeen.map((s) => tbills.find((t) => t.symbol === s.symbol) ?? s);
+    return withHints(done, zerodhaHints(input));
   },
 };

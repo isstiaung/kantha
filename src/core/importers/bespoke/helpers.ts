@@ -35,6 +35,11 @@ function matchesSpec(cells: readonly string[], spec: HeaderSpec): boolean {
   return n >= need;
 }
 
+/** The file's grid with the given row as its header (0: everything from the top, title block included); memoised per file. */
+export function gridAt(input: ParseInput, headerRow: number): Grid | null {
+  return isPdfInput(input) ? null : parseCached(input, headerRow);
+}
+
 function parseCached(input: ParseInput, headerRow: number | undefined): Grid {
   let byRow = gridCache.get(input.bytes);
   if (!byRow) {
