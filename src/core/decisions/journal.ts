@@ -274,5 +274,15 @@ export async function setupStatus(db: Db): Promise<SetupStatus> {
 export async function requiredFileNames(db: Db, shas: Iterable<string>): Promise<RequiredFile[]> {
   const names = await fileNames(db);
   const info = await rememberedFileInfo(db);
-  return [...new Set(shas)].sort().map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12), ...(info[sha] ?? {}) }));
+  // a file whose source, account and period were never remembered (required by decisions loaded from an older setup) but which
+  // is imported now: read from its import, so the setup saved now knows a re-download of it
+  const batches = await importedStatementBatches(db);
+  const out: RequiredFile[] = [];
+  for (const sha of [...new Set(shas)].sort()) {
+    const known = info[sha];
+    const b = batches.get(sha);
+    const fromImport = (!known?.source || !known.account || !known.period) && b ? (await statementFilesOf(db, [b]))[sha] : undefined;
+    out.push({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12), ...(fromImport ?? {}), ...(known ?? {}), ...(fromImport ? { filename: names.get(sha) ?? fromImport.filename } : {}) });
+  }
+  return out;
 }

@@ -68,6 +68,19 @@ export interface ReadStatement {
 }
 
 /** Read a file as it goes into this account: a statement covering several accounts keeps this one's part. */
+
+/** The first and last row dates the file holds, every row counted (not only those new to the ledger): what a file with no printed period covers, so a re-download of it is known as it. */
+function spanParam(rows: readonly { tradeDate: IsoDate }[]): { span?: { from: IsoDate; to: IsoDate } } {
+  if (rows.length === 0) return {};
+  let from = rows[0]!.tradeDate;
+  let to = from;
+  for (const r of rows) {
+    if (r.tradeDate < from) from = r.tradeDate;
+    if (r.tradeDate > to) to = r.tradeDate;
+  }
+  return { span: { from, to } };
+}
+
 export async function readStatement(file: StatementFileInput, reader: Reader, account: Account): Promise<ReadStatement> {
   if (reader.kind === "parser") {
     const parsed = await reader.parser.parse(
@@ -272,8 +285,8 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     sha256: sha,
     storedPath,
     params: parsed
-      ? { parser: read.source, files: opts.filesInPick ?? 1, ...(parsed.period ? { period: parsed.period } : {}), features: featuresOf(parsed) }
-      : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1 },
+      ? { parser: read.source, files: opts.filesInPick ?? 1, ...(parsed.period ? { period: parsed.period } : {}), ...spanParam(read.rows), features: featuresOf(parsed) }
+      : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...spanParam(read.rows) },
     fresh,
     opening,
     checkpoint,

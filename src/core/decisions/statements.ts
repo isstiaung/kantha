@@ -2,12 +2,14 @@
 // replay. Batches the app writes itself have no file behind them.
 //
 // A required file counts as back when its own SHA-256 is imported again, or when an imported file of the same source and
-// account covers its period (a full-year report imported in place of the part-year one), or when the import page saw it
+// account covers its period (a full-year report imported in place of the part-year one; a re-download, whose bytes differ,
+// covering the dates the first one held), or when the import page saw it
 // again but had nothing to commit from it (covered, or every row already on the ledger), or when the user stopped waiting for
 // it (`decision.skipFile`).
 
 import type { Db } from "@/core/db/drizzle";
-import type { ImportBatch } from "@/core/db/schema";
+import { eq, sql } from "drizzle-orm";
+import { transactions, type ImportBatch } from "@/core/db/schema";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
@@ -27,8 +29,24 @@ export interface StatementFile {
 
 /** The period a batch's file covers, when its parser read one. */
 export function periodOfImport(params: Record<string, unknown>): { from: IsoDate; to: IsoDate } | null {
-  const p = params.period as { from?: unknown; to?: unknown } | undefined;
+  return rangeIn(params.period);
+}
+
+function rangeIn(v: unknown): { from: IsoDate; to: IsoDate } | null {
+  const p = v as { from?: unknown; to?: unknown } | undefined;
   return p && typeof p.from === "string" && typeof p.to === "string" ? { from: p.from, to: p.to } : null;
+}
+
+/**
+ * What a batch's file covers: its printed period, else the first and last dates of its rows (kept at import; for an import
+ * made before that, read from the rows it wrote). A tradebook prints no period: a re-download of it, a day or a year later,
+ * covers at least the dates the first download held.
+ */
+export async function coverageOfImport(db: Db, b: Pick<ImportBatch, "id" | "params">): Promise<{ from: IsoDate; to: IsoDate } | null> {
+  const printed = periodOfImport(b.params) ?? rangeIn(b.params.span);
+  if (printed) return printed;
+  const [r] = await db.select({ from: sql<string | null>`min(${transactions.tradeDate})`, to: sql<string | null>`max(${transactions.tradeDate})` }).from(transactions).where(eq(transactions.importBatchId, b.id));
+  return r?.from && r.to ? { from: r.from, to: r.to } : null;
 }
 
 /** Every statement file imported now, with its batch, in SHA order. */
@@ -49,7 +67,7 @@ export async function statementFilesOf(db: Db, batches: Iterable<ImportBatch>): 
   for (const b of batches) {
     const f: StatementFile = { filename: b.filename, source: b.source };
     if (b.accountId && (await repo.getAccount(db, b.accountId))) f.account = await accountRefOf(db, b.accountId);
-    const period = periodOfImport(b.params);
+    const period = await coverageOfImport(db, b);
     if (period) f.period = period;
     out[b.sha256] = f;
   }
@@ -111,10 +129,11 @@ export async function presentFiles(db: Db, waived: ReadonlySet<string>): Promise
     if (!f?.source || !f.account || !f.period) return false;
     const account = await resolveAccount(db, f.account);
     if ("missing" in account) return false;
-    return batches.some((b) => {
-      if (b.source !== f.source || b.accountId !== account.found.id) return false;
-      const p = periodOfImport(b.params);
-      return p !== null && p.from <= f.period!.from && p.to >= f.period!.to;
-    });
+    for (const b of batches) {
+      if (b.source !== f.source || b.accountId !== account.found.id) continue;
+      const p = await coverageOfImport(db, b);
+      if (p !== null && p.from <= f.period.from && p.to >= f.period.to) return true;
+    }
+    return false;
   };
 }
