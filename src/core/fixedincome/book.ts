@@ -61,7 +61,7 @@ export function fixedIncomeSymbol(t: FixedIncomeTerms, isin?: string | null): st
  */
 export async function applyPrintedTerms(db: Db, instrument: Instrument, printed: Record<string, string>): Promise<boolean> {
   const current = termsOf(instrument);
-  const parsed = parseTerms(printed, current?.kind ?? (instrument.kind === "bond" ? "bond" : "fd"));
+  const parsed = parseTerms(printed, current?.kind ?? (instrument.kind === "bond" || instrument.kind === "sdi" ? "bond" : "fd"));
   if (!parsed) return false;
   // known so far without terms (a depository statement names a bond and its units, never its coupon or maturity): it takes
   // the printed ones whole
@@ -69,6 +69,8 @@ export async function applyPrintedTerms(db: Db, instrument: Instrument, printed:
     const next = parsed.convention ? parsed : fitConvention(parsed);
     const updated = await repo.updateInstrument(db, instrument.id, {
       identifiers: withTerms(instrument.identifiers, next),
+      // valued from its terms from now on, as a bond the platform's file creates is (fixedIncomeDefaults)
+      ...(instrument.priceSource ? {} : { priceSource: "accrual", manualValued: true }),
       notes: `${instrument.notes ? `${instrument.notes} ` : ""}Terms from the platform's statement (rate ${next.rate.toFixed()}%, matures ${next.maturityDate}).`,
     });
     await rebuildAccrualPrices(db, updated);
