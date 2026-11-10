@@ -311,6 +311,8 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const out: MirrorSuggestion[] = [];
   const unplaced: UnplacedTransfer[] = [];
+  const vouched = new Set<string>();
+  const reversals = new Set<string>();
   for (const t of txns) {
     if (taken.has(t.id) || t.flowClass !== null || !(isOutflowLeg(t) || isInflowLeg(t))) continue;
     if (opts.since !== undefined && t.tradeDate < opts.since) continue;
@@ -322,10 +324,19 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
       // two of our accounts in one narration: not ours to guess. Unless one of them shows the money already (its own row, a
       // holding arriving for it), the user says which
       const d0 = dayNumber(t.tradeDate);
-      // a bond bought between coupons arrives at its price while the money paid carries the interest accrued since: within 1%
+      // a bond bought between coupons arrives at its price while the money paid carries the interest accrued since: within 1%.
+      // A row vouches for one payment only, and not for one it is already linked to another
       const close = (x: Transaction) => x.amount.eq(t.amount) || (arrivesInKind(x) && x.amount.minus(t.amount).abs().lte(t.amount.times("0.01")));
-      const shown = (o: Account) => txns.some((x) => x.accountId === o.id && close(x) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= MIRROR_COUNTERPART_DAYS && (isOutflowLeg(t) ? isInflowLeg(x) || arrivesInKind(x) : isOutflowLeg(x)));
-      if (!named.some(shown) && !named.some((o) => declinedMirrors.has(pairKey(rowIdentity(t), o.id)))) unplaced.push({ leg: t, fromAccount: from, candidates: named });
+      // a payment that came straight back into the same account (a failed UPI reversed within days) moved nothing
+      if (txns.some((x) => x.id !== t.id && x.accountId === t.accountId && !reversals.has(x.id) && x.amount.eq(t.amount) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= 3 && (isOutflowLeg(t) ? isInflowLeg(x) : isOutflowLeg(x)) && (reversals.add(x.id), true))) continue;
+      const voucher = txns.find((x) => !taken.has(x.id) && !vouched.has(x.id) && named.some((o) => o.id === x.accountId) && close(x) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= MIRROR_COUNTERPART_DAYS && (isOutflowLeg(t) ? isInflowLeg(x) || arrivesInKind(x) : isOutflowLeg(x)));
+      if (voucher) {
+        vouched.add(voucher.id);
+        continue;
+      }
+      // offered: the accounts the user has not declined for it, whose statements do not cover the day (they would show it)
+      const open = named.filter((o) => o.currency === t.currency && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !(covered(o.id, t.tradeDate) && !isFundRailLegInto(t.narration, o)));
+      if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open });
       continue;
     }
     if (named.length !== 1) continue;

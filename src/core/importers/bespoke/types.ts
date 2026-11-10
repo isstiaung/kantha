@@ -108,7 +108,7 @@ export interface ParseResult {
    * The period a summary report covers. A later import whose period overlaps an earlier one of the
    * same source and account supersedes it (a part-year Tax P&L re-downloaded at year end).
    */
-  period?: { from: IsoDate; to: IsoDate };
+  period?: { from: IsoDate; to: IsoDate; scope?: string };
   /**
    * The holding checkpoints are every holding the target account had on this date (a depository statement lists every
    * security in the demat account): an instrument the ledger holds there that is not among them was not held. The import

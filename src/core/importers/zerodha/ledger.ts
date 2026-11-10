@@ -153,11 +153,15 @@ export function tbillMaturity(code: string): IsoDate | null {
 }
 
 /** The period the statement prints above its table ("Ledger for Equity from 2023-04-01 to 2024-03-31"): what it covers. */
-function printedPeriod(input: ParseInput): { from: IsoDate; to: IsoDate } | null {
+function printedPeriod(input: ParseInput): { from: IsoDate; to: IsoDate; scope?: string } | null {
   const top = gridAt(input, 0);
   if (!top) return null;
-  const m = [top.headers, ...top.rows.slice(0, 60)].flat().join(" ").match(/from\s+(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})/i);
-  return m && m[1]! <= m[2]! ? { from: m[1]!, to: m[2]! } : null;
+  const text = [top.headers, ...top.rows.slice(0, 60)].flat().join(" ");
+  const m = text.match(/from\s+(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})/i);
+  if (!m || m[1]! > m[2]!) return null;
+  // the segment it is for ("Ledger for Equity …", "Ledger for Commodity …"): two segments' statements of one year are not one file
+  const segment = text.match(/ledger for\s+(.+?)\s+from\s+\d{4}-/i)?.[1]?.trim();
+  return { from: m[1]!, to: m[2]!, ...(segment ? { scope: segment.toLowerCase() } : {}) };
 }
 
 export const zerodhaLedger: BespokeParser = {

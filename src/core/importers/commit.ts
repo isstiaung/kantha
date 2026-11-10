@@ -298,10 +298,13 @@ export interface SupersededImport {
 }
 
 /** The period a summary report covers, as `commitImport` stores it in the batch params. */
-export function periodOfBatch(params: Record<string, unknown>): { from: IsoDate; to: IsoDate } | null {
-  const p = params.period as { from?: unknown; to?: unknown } | undefined;
-  return p && typeof p.from === "string" && typeof p.to === "string" ? { from: p.from, to: p.to } : null;
+export function periodOfBatch(params: Record<string, unknown>): { from: IsoDate; to: IsoDate; scope?: string } | null {
+  const p = params.period as { from?: unknown; to?: unknown; scope?: unknown } | undefined;
+  return p && typeof p.from === "string" && typeof p.to === "string" ? { from: p.from, to: p.to, ...(typeof p.scope === "string" ? { scope: p.scope } : {}) } : null;
 }
+
+/** Two reports of one source and account are about the same thing only within one scope (a funds statement's segment). */
+const sameScope = (a: { scope?: string }, b: { scope?: string }): boolean => (a.scope ?? null) === (b.scope ?? null);
 
 export interface ImportConflicts {
   /** The same file (sha256) is already imported for this source and account: skip it. */
@@ -320,7 +323,7 @@ export function featuresOf(parsed: { reportedIncome?: readonly unknown[]; lots?:
 }
 
 /** What stands in the way of importing a summary report for this period. */
-export async function importConflicts(db: Db, p: { source: string; accountId: string; period: { from: IsoDate; to: IsoDate }; sha256?: string; features?: readonly string[] }): Promise<ImportConflicts> {
+export async function importConflicts(db: Db, p: { source: string; accountId: string; period: { from: IsoDate; to: IsoDate; scope?: string }; sha256?: string; features?: readonly string[] }): Promise<ImportConflicts> {
   const out: ImportConflicts = { partial: [], replaces: [] };
   for (const b of await repo.listImportBatches(db)) {
     if (b.source !== p.source || b.accountId !== p.accountId) continue;
@@ -334,7 +337,7 @@ export async function importConflicts(db: Db, p: { source: string; accountId: st
       }
     }
     const period = periodOfBatch(b.params);
-    if (!period || period.from > p.period.to || period.to < p.period.from) continue;
+    if (!period || !sameScope(period, p.period) || period.from > p.period.to || period.to < p.period.from) continue;
     const inside = period.from >= p.period.from && period.to <= p.period.to;
     if (inside) {
       out.replaces.push(b);
@@ -355,12 +358,12 @@ export async function importConflicts(db: Db, p: { source: string; accountId: st
  * are detached from the batch before it goes. Returns what was removed; the caller re-checks
  * duplicates afterwards, since the removed rows no longer count as existing.
  */
-export async function supersedeOverlappingImports(db: Db, p: { source: string; accountId: string; period: { from: IsoDate; to: IsoDate } }): Promise<SupersededImport[]> {
+export async function supersedeOverlappingImports(db: Db, p: { source: string; accountId: string; period: { from: IsoDate; to: IsoDate; scope?: string } }): Promise<SupersededImport[]> {
   const out: SupersededImport[] = [];
   for (const b of await repo.listImportBatches(db)) {
     if (b.source !== p.source || b.accountId !== p.accountId) continue;
     const period = periodOfBatch(b.params);
-    if (!period || period.from < p.period.from || period.to > p.period.to) continue;
+    if (!period || !sameScope(period, p.period) || period.from < p.period.from || period.to > p.period.to) continue;
     const rows = (await repo.listTransactions(db, { importBatchId: b.id }, { limit: 1_000_000, offset: 0 })).rows;
     for (const r of rows) {
       if (r.type === "OPENING_BALANCE" && (r.raw as Record<string, unknown> | null)?.adjustment === "statement_gap") await repo.updateTransaction(db, r.id, { importBatchId: null });

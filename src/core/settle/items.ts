@@ -9,7 +9,7 @@
 //   plan      a source still to import, in the suggested order, then the rest
 
 import type { Db } from "@/core/db/drizzle";
-import type { Account, Checkpoint, Instrument, Transaction } from "@/core/db/schema";
+import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
 import { FxIndex } from "@/core/engine/market";
 import { netWorthAt } from "@/core/engine/networth";
@@ -166,7 +166,9 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
         // statements back to back count as one stretch here, joined or not: what each holds is in the ledger
         const ownCovered = mergeAdjacent(spans).some((s) => s.from <= (from ?? line.date) && s.to >= line.date);
         if (!ownCovered) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? `it itemises every movement between the balance that agreed on ${fmtDay(from)} and this one` : "it itemises every movement up to this balance" });
-        for (const o of await staleCounterparts(ctx, a, from ?? addDays(line.date, -90), line.date, await coverageNow())) {
+        // a broker's funds statement covering the days says nothing of a trade its tradebook lacks, which moves cash too
+        else if (statementGuideFor(a) === "zerodha-funds-statement") settlers.push({ guideId: "zerodha-tradebook-equity", ...(from ? { from } : {}), to: line.date, why: "a trade the ledger lacks moves the account's cash as well" });
+        for (const o of await staleCounterparts(db, ctx, a, from ?? addDays(line.date, -90), line.date, await coverageNow())) {
           settlers.push({ guideId: statementGuideFor(o.account), from: o.since, to: line.date, why: `money between ${label(o.account)} and this account after ${fmtDay(o.end)}, where ${label(o.account)}'s statements end, is missing from both` });
         }
         if (settlers.length === 0) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: "it itemises every movement up to this balance" });
@@ -213,21 +215,29 @@ function mergeAdjacent(spans: readonly { from: IsoDate; to: IsoDate }[]): { from
  * The accounts money moved between and `a` in [from, to] (linked transfers and created other sides) whose statements end before
  * `to`: rows between them after that day are missing from both.
  */
-async function staleCounterparts(ctx: Context, a: Account, from: IsoDate, to: IsoDate, coverage: Map<string, { from: IsoDate; to: IsoDate }[]>): Promise<{ account: Account; end: IsoDate; since: IsoDate }[]> {
+async function staleCounterparts(db: Db, ctx: Context, a: Account, from: IsoDate, to: IsoDate, coverage: Map<string, { from: IsoDate; to: IsoDate }[]>): Promise<{ account: Account; end: IsoDate; since: IsoDate }[]> {
   const byId = new Map(ctx.txns.map((t) => [t.id, t]));
   const others = new Set<string>();
+  const inWindow = (t: Transaction | undefined) => t !== undefined && t.accountId === a.id && t.tradeDate >= from && t.tradeDate <= to;
+  // the other account of each created other side here, and of each linked transfer with a leg here
   for (const t of ctx.txns) {
-    if (t.accountId !== a.id || t.tradeDate < from || t.tradeDate > to) continue;
+    if (!inWindow(t)) continue;
     const m = (t.raw as Record<string, unknown> | null)?.mirrorOf;
     const leg = typeof m === "string" ? byId.get(m) : undefined;
     if (leg && leg.accountId !== a.id) others.add(leg.accountId);
   }
+  for (const l of await db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)) {
+    const [o, i] = [byId.get(l.outTxnId), byId.get(l.inTxnId)];
+    if (inWindow(o) && i && i.accountId !== a.id) others.add(i.accountId);
+    if (inWindow(i) && o && o.accountId !== a.id) others.add(o.accountId);
+  }
   const out: { account: Account; end: IsoDate; since: IsoDate }[] = [];
   for (const id of others) {
     const o = ctx.accountById.get(id);
-    if (!o || o.status !== "active") continue;
+    // closed before these days: its statements end where it ended
+    if (!o || (o.closedAt && o.closedAt < from)) continue;
     const end = (coverage.get(id) ?? []).map((s) => s.to).sort().at(-1);
-    if (end && end < to) out.push({ account: o, end, since: addDays(end, 1) });
+    if (end && end < to && !(o.closedAt && end >= o.closedAt)) out.push({ account: o, end, since: addDays(end, 1) });
   }
   return out.sort((x, y) => x.end.localeCompare(y.end));
 }
