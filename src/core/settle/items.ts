@@ -21,7 +21,7 @@ import * as repo from "@/core/repo";
 import { dataHealth, reconcileAccounts, type ReconciliationLine } from "@/core/reconcile";
 import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { loadEngineInput } from "@/core/reconcile/load";
-import { batchesAsOf, doubtfulTransferLinks, loadStatementCoverage, suggestMirrors, suggestTransfers } from "@/core/transfers";
+import { batchesAsOf, doubtfulTransferLinks, loadStatementCoverage, suggestMirrors, suggestTransfers, unplacedTransfers } from "@/core/transfers";
 import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
 import { overdueReportedIncome } from "@/core/income";
 import { termsOf } from "@/core/fixedincome/terms";
@@ -132,6 +132,8 @@ export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
 async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
   const out: OpenItem[] = [];
   const checkpoints = ctx.checkpoints;
+  let coverage: Map<string, { from: IsoDate; to: IsoDate }[]> | null = null;
+  const coverageNow = async () => (coverage ??= ctx.cut ? await loadStatementCoverage(db, ctx.allTxns, ctx.asOf) : await loadStatementCoverage(db, ctx.txns));
   for (const r of await reconcileAccounts(db, ctx.asOf)) {
     const a = r.account;
     for (const line of r.lines) {
@@ -158,7 +160,16 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
         }
       } else {
         const from = await lastAgreed(ctx, a, checkpoints, line);
-        settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? `it itemises every movement between the balance that agreed on ${fmtDay(from)} and this one` : "it itemises every movement up to this balance" });
+        // its own statements already cover those days: what is missing is the other side of money moved between it and an
+        // account whose statements end before this balance (a broker's fund purchases paid from a bank)
+        const spans = (await coverageNow()).get(a.id) ?? [];
+        // statements back to back count as one stretch here, joined or not: what each holds is in the ledger
+        const ownCovered = mergeAdjacent(spans).some((s) => s.from <= (from ?? line.date) && s.to >= line.date);
+        if (!ownCovered) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? `it itemises every movement between the balance that agreed on ${fmtDay(from)} and this one` : "it itemises every movement up to this balance" });
+        for (const o of await staleCounterparts(ctx, a, from ?? addDays(line.date, -90), line.date, await coverageNow())) {
+          settlers.push({ guideId: statementGuideFor(o.account), from: o.since, to: line.date, why: `money between ${label(o.account)} and this account after ${fmtDay(o.end)}, where ${label(o.account)}'s statements end, is missing from both` });
+        }
+        if (settlers.length === 0) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: "it itemises every movement up to this balance" });
       }
       // units off are worth what a unit was last priced at (the statement's own value per unit has no price history)
       let unitsAtStake: AtStake | null = null;
@@ -185,6 +196,40 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
     }
   }
   return out;
+}
+
+/** Spans that touch or overlap (the next starts at most a day after the last ends) as one. */
+function mergeAdjacent(spans: readonly { from: IsoDate; to: IsoDate }[]): { from: IsoDate; to: IsoDate }[] {
+  const out: { from: IsoDate; to: IsoDate }[] = [];
+  for (const s of [...spans].sort((x, y) => x.from.localeCompare(y.from))) {
+    const last = out.at(-1);
+    if (last && s.from <= addDays(last.to, 1)) last.to = s.to > last.to ? s.to : last.to;
+    else out.push({ ...s });
+  }
+  return out;
+}
+
+/**
+ * The accounts money moved between and `a` in [from, to] (linked transfers and created other sides) whose statements end before
+ * `to`: rows between them after that day are missing from both.
+ */
+async function staleCounterparts(ctx: Context, a: Account, from: IsoDate, to: IsoDate, coverage: Map<string, { from: IsoDate; to: IsoDate }[]>): Promise<{ account: Account; end: IsoDate; since: IsoDate }[]> {
+  const byId = new Map(ctx.txns.map((t) => [t.id, t]));
+  const others = new Set<string>();
+  for (const t of ctx.txns) {
+    if (t.accountId !== a.id || t.tradeDate < from || t.tradeDate > to) continue;
+    const m = (t.raw as Record<string, unknown> | null)?.mirrorOf;
+    const leg = typeof m === "string" ? byId.get(m) : undefined;
+    if (leg && leg.accountId !== a.id) others.add(leg.accountId);
+  }
+  const out: { account: Account; end: IsoDate; since: IsoDate }[] = [];
+  for (const id of others) {
+    const o = ctx.accountById.get(id);
+    if (!o || o.status !== "active") continue;
+    const end = (coverage.get(id) ?? []).map((s) => s.to).sort().at(-1);
+    if (end && end < to) out.push({ account: o, end, since: addDays(end, 1) });
+  }
+  return out.sort((x, y) => x.end.localeCompare(y.end));
 }
 
 /** The latest earlier printed balance of the account the ledger reaches to the paisa: where the unexplained money starts. */
@@ -565,6 +610,29 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
       atStake: total.gt(0) ? stake(ctx, total, to.currency, "unrecorded") : null,
       settlers: [{ guideId: statementGuideFor(to), from: dates[0]!, to: dates.at(-1)!, why: "it shows each of these transfers arriving or leaving" }],
       accountId: toId,
+      route: "/transfers",
+    });
+  }
+
+  // transfers naming several of the user's accounts at one platform, none showing the money: the user says which
+  const unplaced = await unplacedTransfers(db, ctx.cut ? { asOf: ctx.asOf } : {});
+  const byCandidates = new Map<string, typeof unplaced>();
+  for (const u of unplaced) {
+    const key = u.candidates.map((c) => c.id).sort().join("|");
+    byCandidates.set(key, [...(byCandidates.get(key) ?? []), u]);
+  }
+  for (const [key, list] of byCandidates) {
+    const names = list[0]!.candidates.map((c) => label(c));
+    const dates = list.map((u) => u.leg.tradeDate).sort();
+    const total = list.filter((u) => u.leg.currency === INR).reduce((s, u) => s.plus(u.leg.amount), ZERO);
+    const out_ = list.filter((u) => isOutflowLeg(u.leg)).length;
+    out.push({
+      id: `gap:unplaced:${key}`,
+      kind: "gap",
+      title: `${fmtMoney(total, INR)} in ${list.length} transfer${list.length === 1 ? "" : "s"} naming ${names.join(" and ")}, without saying which`,
+      detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}${out_ < list.length ? "" : ", all paid out"}. The narration names more than one of your accounts there and no row in either shows the money, so until you say which account each went to, it reads as ${out_ === list.length ? "spent" : "income or spending"}. On Transfers, create each one's other side in its account; the account's own statement replaces it later.`,
+      atStake: total.gt(0) ? stakeInr(total, "unrecorded") : null,
+      settlers: list[0]!.candidates.map((c) => ({ guideId: statementGuideFor(c), from: dates[0]!, to: dates.at(-1)!, why: "its statement shows which of these it received" })),
       route: "/transfers",
     });
   }

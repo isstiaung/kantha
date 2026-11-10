@@ -12,6 +12,7 @@ import {
   listTransferLinks,
   suggestTransfers,
   suggestMirrors,
+  unplacedTransfers,
   type SuggestOptions,
   type TransferSuggestion,
 } from "@/core/transfers";
@@ -66,6 +67,8 @@ export function TransfersPage() {
   const unlink = useDbMutation((db, linkId: string) => perform(db, "transfer.unlink", { linkId }));
   const auto = useDbMutation((db, o: SuggestOptions) => perform(db, "transfers.autoConfirm", { ...o, minScore: AUTO_CONFIRM_SCORE }));
   const mirrors = useQuery({ queryKey: ["transfers", "mirrors", opts] as const, queryFn: () => suggestMirrors(db, opts) });
+  // rows naming more than one of the user's accounts: the user picks which
+  const unplaced = useQuery({ queryKey: ["transfers", "unplaced", opts] as const, queryFn: () => unplacedTransfers(db, opts) });
   // the other sides created here are followed by the broker reconstructions that stand on their cash, inside the action
   const mirror = useDbMutation((db, m: { legId: string; toAccountId: string }) => perform(db, "transfer.mirror", m));
   const mirrorEvery = useDbMutation((db, o: SuggestOptions) => perform(db, "transfers.mirrorAll", o));
@@ -223,6 +226,54 @@ export function TransfersPage() {
             </tbody>
           </Table>
           {mirrors.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">… {mirrors.data!.length - 50} more</div>}
+        </div>
+      )}
+
+      {(unplaced.data?.length ?? 0) > 0 && (
+        <div className="mb-4">
+          <div className="mb-2 flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-semibold">Which account?</h2>
+            <span className="text-xs text-neutral-500">
+              These rows name more than one of your accounts at the same place, and neither shows the money. Until you choose, it reads as spent or earned. Choose the account it went to; that account's statement replaces the row later.
+            </span>
+          </div>
+          <Table>
+            <thead>
+              <tr>
+                <Th>Date</Th>
+                <Th>From</Th>
+                <Th>Narration</Th>
+                <Th right>Amount</Th>
+                <Th right>Other side in</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {unplaced.data!.slice(0, 50).map((u) => (
+                <tr key={u.leg.id}>
+                  <Td className="num whitespace-nowrap">{fmtDate(u.leg.tradeDate)}</Td>
+                  <Td className="text-xs">
+                    {u.fromAccount.institution} · {u.fromAccount.name}
+                  </Td>
+                  <Td className="w-full max-w-0">
+                    <div className="truncate text-xs" title={u.leg.narration ?? ""}>
+                      {u.leg.narration}
+                    </div>
+                  </Td>
+                  <Td right className="whitespace-nowrap">{fmtMoney(u.leg.amount, u.leg.currency)}</Td>
+                  <Td right>
+                    <div className="flex justify-end gap-1">
+                      {u.candidates.map((c) => (
+                        <Button key={c.id} size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: u.leg.id, toAccountId: c.id })}>
+                          {c.name}
+                        </Button>
+                      ))}
+                    </div>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {unplaced.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">… {unplaced.data!.length - 50} more</div>}
         </div>
       )}
 

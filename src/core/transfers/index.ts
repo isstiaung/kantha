@@ -222,6 +222,14 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
   return penaliseAmbiguity(suggestions);
 }
 
+/** A transfer whose narration names several of the user's accounts (one platform's FD and bond accounts) and no row shows which. */
+export interface UnplacedTransfer {
+  leg: Transaction;
+  fromAccount: Account;
+  /** The accounts it names, none of which has a row for it. */
+  candidates: Account[];
+}
+
 export interface MirrorSuggestion {
   /** The leg we have (a bank row naming the other account's institution). */
   leg: Transaction;
@@ -259,6 +267,19 @@ function isFundRailLegInto(narration: string | null | undefined, account: Pick<A
 }
 
 export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
+  return (await mirrorsAndUnplaced(db, opts)).mirrors;
+}
+
+/**
+ * Transfers whose narration names more than one of the user's accounts (one platform's FD and bond accounts both read
+ * the platform's name), none of which shows the money: the app does not guess which, and until the user says it reads as spent, so
+ * To settle lists them.
+ */
+export async function unplacedTransfers(db: Db, opts: SuggestOptions = {}): Promise<UnplacedTransfer[]> {
+  return (await mirrorsAndUnplaced(db, opts)).unplaced;
+}
+
+async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirrors: MirrorSuggestion[]; unplaced: UnplacedTransfer[] }> {
   const [accounts, allTxns, allCheckpoints, allLinks, paired, declined] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
@@ -289,13 +310,25 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
   const covered = (accountId: string, date: IsoDate) => isCovered(coverage, accountId, date) || [...(handDays.get(accountId) ?? [])].some((x) => Math.abs(dayNumber(x) - dayNumber(date)) <= MIRROR_COVERAGE_DAYS);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const out: MirrorSuggestion[] = [];
+  const unplaced: UnplacedTransfer[] = [];
   for (const t of txns) {
     if (taken.has(t.id) || t.flowClass !== null || !(isOutflowLeg(t) || isInflowLeg(t))) continue;
     if (opts.since !== undefined && t.tradeDate < opts.since) continue;
     const from = accountById.get(t.accountId);
     if (!from || from.status === "closed") continue;
     const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
-    if (named.length !== 1) continue; // two of our institutions in one narration: not ours to guess
+    // a bank's penny verification (₹1 to check the account) is not money moved
+    if (named.length > 1 && t.amount.gte(10)) {
+      // two of our accounts in one narration: not ours to guess. Unless one of them shows the money already (its own row, a
+      // holding arriving for it), the user says which
+      const d0 = dayNumber(t.tradeDate);
+      // a bond bought between coupons arrives at its price while the money paid carries the interest accrued since: within 1%
+      const close = (x: Transaction) => x.amount.eq(t.amount) || (arrivesInKind(x) && x.amount.minus(t.amount).abs().lte(t.amount.times("0.01")));
+      const shown = (o: Account) => txns.some((x) => x.accountId === o.id && close(x) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= MIRROR_COUNTERPART_DAYS && (isOutflowLeg(t) ? isInflowLeg(x) || arrivesInKind(x) : isOutflowLeg(x)));
+      if (!named.some(shown) && !named.some((o) => declinedMirrors.has(pairKey(rowIdentity(t), o.id)))) unplaced.push({ leg: t, fromAccount: from, candidates: named });
+      continue;
+    }
+    if (named.length !== 1) continue;
     const to = named[0]!;
     // the money's other side can only be created where no statement shows it: a different currency
     // would be a figure the account never held, and an account whose statement covers that date already
@@ -319,7 +352,7 @@ export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise
     if (!outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && !txns.some((o) => o.accountId === t.accountId && isOutflowLeg(o) && o.amount.eq(t.amount) && o.currency === t.currency && o.tradeDate <= t.tradeDate && dayNumber(t.tradeDate) - dayNumber(o.tradeDate) <= REFUND_DAYS && narrationNamesAccount(o.narration, to))) continue;
     out.push({ leg: t, fromAccount: from, toAccount: to });
   }
-  return out;
+  return { mirrors: out, unplaced };
 }
 
 /**

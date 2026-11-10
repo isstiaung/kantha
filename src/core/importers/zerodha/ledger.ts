@@ -39,7 +39,7 @@ import { parseDate } from "../generic/parse";
 import type { InstrumentRef } from "../toTransactions";
 import type { CanonicalRow } from "../types";
 import { ZERODHA_ACCOUNT_LINES } from "../hash";
-import { cellAt, dec, emptyResult, finishResult, findColumn, gridFor, isBlankRow, isPdfInput, rawOf } from "../bespoke/helpers";
+import { cellAt, dec, emptyResult, finishResult, findColumn, gridAt, gridFor, isBlankRow, isPdfInput, rawOf } from "../bespoke/helpers";
 import type { BespokeParser, BrokerOrder, InstrumentSeen, ParseInput } from "../bespoke/types";
 import { withHints, zerodhaHints } from "../accountHints";
 
@@ -150,6 +150,14 @@ export function tbillMaturity(code: string): IsoDate | null {
   if (!m) return null;
   const iso = `20${m[3]}-${m[2]}-${m[1]}`;
   return parseDate(iso, "auto") === iso ? iso : null;
+}
+
+/** The period the statement prints above its table ("Ledger for Equity from 2023-04-01 to 2024-03-31"): what it covers. */
+function printedPeriod(input: ParseInput): { from: IsoDate; to: IsoDate } | null {
+  const top = gridAt(input, 0);
+  if (!top) return null;
+  const m = [top.headers, ...top.rows.slice(0, 60)].flat().join(" ").match(/from\s+(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})/i);
+  return m && m[1]! <= m[2]! ? { from: m[1]!, to: m[2]! } : null;
 }
 
 export const zerodhaLedger: BespokeParser = {
@@ -280,6 +288,8 @@ export const zerodhaLedger: BespokeParser = {
     }
     for (const put of overnightIn) result.warnings.push(`An overnight fund investment of ${put.toFixed(2)} has no redemption in this file`);
     if (latest) result.checkpoints.push({ date: latest.date, kind: "balance", value: latest.balance, currency });
+    const period = printedPeriod(input);
+    if (period) result.period = period;
     const done = finishResult(result);
     // a T-bill is known by its terms (face 100, no coupon, the maturity its code prints), kept past finishResult's list of references
     done.instrumentsSeen = done.instrumentsSeen.map((s) => tbills.find((t) => t.symbol === s.symbol) ?? s);
