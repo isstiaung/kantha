@@ -265,7 +265,10 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     }
   }
   const newBalance = checkpoint ? !(await repo.hasBalanceCheckpoint(db, account.id, checkpoint.date, checkpoint.balance)) : false;
-  if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !parsed?.orders?.length && !newBalance) {
+  // a report that prints its period, and no import of this source and account covers it yet (the conflict check), is recorded
+  // even when nothing in it is new: it says the account was looked at for those days
+  const recordsPeriod = parsed?.period !== undefined && read.reader.kind === "parser";
+  if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !parsed?.orders?.length && !newBalance && !recordsPeriod) {
     // nothing new in it, but it is back for a saved decision waiting for it, while the imports holding its rows and its
     // closing balance are
     const heldBy = await repo.batchesHoldingHashes(db, [...hashes, ...legacy.flat()]);
