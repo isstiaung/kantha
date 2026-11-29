@@ -18,7 +18,7 @@ import { ONE, ZERO, type Dec, Decimal } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
 import type { AssetClass } from "@/core/model/enums";
 import { defaultAssetClassForAccount, type ValuationContext } from "@/core/engine/valuation";
-import { acquiredOn, costMovedOut, insertByDate, returnsCapital } from "@/core/engine/positions";
+import { acquiredOn, costMovedOut, exchangeTradeDay, insertByDate, returnsCapital } from "@/core/engine/positions";
 import type { AnalyticsContext } from "./context";
 import { addMonths, fyLabel, indianFy } from "./periods";
 
@@ -104,6 +104,8 @@ interface Lot {
   quantity: Dec;
   costNative: Dec;
   costInr: Dec | null;
+  /** Bought on an Indian exchange that day (as engine/positions.ts). */
+  exchangeDay?: IsoDate;
 }
 
 interface Pos {
@@ -125,15 +127,16 @@ function hasInKindLeg(t: Transaction): t is Transaction & { instrumentId: string
   return t.instrumentId !== null && t.quantity !== null && !t.quantity.isZero();
 }
 
-function removeFifo(pos: Pos, qty: Dec): { consumed: Lot[]; oversold: boolean } {
+/** As engine/positions.ts removeFifo: a sale on an Indian exchange takes that day's exchange purchases first, then FIFO. */
+function removeFifo(pos: Pos, qty: Dec, intradayDay: IsoDate | null = null): { consumed: Lot[]; oversold: boolean } {
   let remaining = qty;
   const consumed: Lot[] = [];
-  while (remaining.gt(0) && pos.lots.length > 0) {
-    const lot = pos.lots[0]!;
+  const take = (i: number): void => {
+    const lot = pos.lots[i]!;
     if (lot.quantity.lte(remaining)) {
       consumed.push(lot);
       remaining = remaining.minus(lot.quantity);
-      pos.lots.shift();
+      pos.lots.splice(i, 1);
     } else {
       const partCost = lot.costNative.times(remaining).div(lot.quantity);
       const partInr = lot.costInr === null ? null : lot.costInr.times(remaining).div(lot.quantity);
@@ -143,7 +146,18 @@ function removeFifo(pos: Pos, qty: Dec): { consumed: Lot[]; oversold: boolean } 
       if (lot.costInr !== null && partInr !== null) lot.costInr = lot.costInr.minus(partInr);
       remaining = ZERO;
     }
+  };
+  if (intradayDay !== null) {
+    for (let i = 0; i < pos.lots.length && remaining.gt(0); ) {
+      if (pos.lots[i]!.exchangeDay === intradayDay) {
+        const before = pos.lots.length;
+        take(i);
+        if (pos.lots.length < before) continue;
+      }
+      i++;
+    }
   }
+  while (remaining.gt(0) && pos.lots.length > 0) take(0);
   pos.quantity = pos.quantity.minus(qty);
   return { consumed, oversold: remaining.gt(0) };
 }
@@ -207,7 +221,8 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
       lotCost = costNative.minus(coverCost);
       if (lotQty.isZero()) return;
     }
-    insertByDate(pos.lots, { txnId: t.id, date: acquiredOn(t), quantity: lotQty, costNative: lotCost, costInr: rate === null ? null : lotCost.times(rate) });
+    const day = exchangeTradeDay(t);
+    insertByDate(pos.lots, { txnId: t.id, date: acquiredOn(t), quantity: lotQty, costNative: lotCost, costInr: rate === null ? null : lotCost.times(rate), ...(day ? { exchangeDay: day } : {}) });
     pos.quantity = pos.quantity.plus(lotQty);
   };
   const warnings: string[] = [];
@@ -263,7 +278,7 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
         if (t.quantity !== null) qty = t.quantity.abs();
         else if (pos.quantity.gt(0)) qty = pos.quantity;
         else qty = ZERO;
-        const { consumed, oversold } = removeFifo(pos, qty);
+        const { consumed, oversold } = removeFifo(pos, qty, exchangeTradeDay(t));
         sales.push(buildSale(ctx, t, t.instrumentId, qty, consumed, oversold));
         break;
       }

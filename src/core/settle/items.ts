@@ -380,12 +380,16 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     const confirmed = new Set(checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding" && c.instrumentId && daysBetween(c.date, ctx.asOf) <= HOLDINGS_CONFIRMED_DAYS).map((c) => c.instrumentId!));
     const open = positions.filter((v) => !confirmed.has(v.position.instrumentId!));
     if (open.length === 0) continue;
+    // confirmed before, but not lately: say since when, not "never"
+    const lastConfirmed = checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding" && c.instrumentId && open.some((v) => v.position.instrumentId === c.instrumentId)).map((c) => c.date).sort().at(-1) ?? null;
     const reconstructed = ctx.txns.filter((t) => t.accountId === a.id && (t.raw as Record<string, unknown> | null)?.reconstructed !== undefined).length;
     out.push({
       id: `doubt:holdings:${a.id}`,
       basis: open.map((v) => `${v.position.instrumentId}:${v.position.quantity.toFixed()}`).sort().join(";"),
       kind: "doubt",
-      title: `${label(a)}: ${open.length} holding${open.length === 1 ? "" : "s"} no depository statement has confirmed`,
+      title: lastConfirmed
+        ? `${label(a)}: ${open.length} holding${open.length === 1 ? "" : "s"} not confirmed by a depository statement since ${fmtDay(lastConfirmed)}`
+        : `${label(a)}: ${open.length} holding${open.length === 1 ? "" : "s"} no depository statement has confirmed`,
       detail: `${reconstructed > 0 ? `${reconstructed} rows of this account were reconstructed from the broker's reports, so its holdings rest on that reading. ` : ""}The depository's consolidated statement lists the units actually held; importing it checks every holding against the ledger.`,
       atStake: valueOf(open),
       settlers: [{ guideId: "depository-cas", to: ctx.asOf, why: "it lists every unit held in the demat account at the month's end" }],
@@ -527,6 +531,17 @@ function untrackedMoney(ctx: Context, known: (s: PlanSource) => SourceState): Ma
 
 async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Promise<OpenItem[]> {
   const out: OpenItem[] = [];
+  // the last day each account's imported statements say they cover: a printed period's end, else the last row it held
+  const allBatches = await repo.listImportBatches(db);
+  const statementEnd = new Map<string, IsoDate>();
+  for (const b of ctx.cut ? batchesAsOf(allBatches, ctx.allTxns, ctx.checkpoints, ctx.asOf) : allBatches) {
+    if (!b.accountId || DERIVED_BATCH_SOURCES.has(b.source)) continue;
+    const range = (v: unknown) => (v && typeof (v as { to?: unknown }).to === "string" ? (v as { to: IsoDate }).to : null);
+    let to = range(b.params.period) ?? range(b.params.span);
+    if (!to) continue;
+    if (to > ctx.asOf) to = ctx.asOf;
+    if (!statementEnd.has(b.accountId) || to > statementEnd.get(b.accountId)!) statementEnd.set(b.accountId, to);
+  }
   const coverage = ctx.cut ? await loadStatementCoverage(db, ctx.allTxns, ctx.asOf) : await loadStatementCoverage(db, ctx.txns);
   const checkpoints = ctx.checkpoints;
   const appWritten = (t: Transaction) => {
@@ -575,7 +590,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
     // an active account whose last statement is old, or that has none
     const lastPrinted = checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance").map((c) => c.date).sort().at(-1) ?? null;
     const lastSpan = spans.at(-1)?.to ?? null;
-    const end = [lastPrinted, lastSpan].filter((d): d is IsoDate => d !== null).sort().at(-1) ?? null;
+    // a platform's holdings report or a depository statement checks a holding account too, though it prints no cash balance
+    const lastHolding = checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding").map((c) => c.date).sort().at(-1) ?? null;
+    const lastStatementRow = own.filter((t) => t.importBatchId !== null && broughtIn(t)).map((t) => t.tradeDate).sort().at(-1) ?? null;
+    const end = [lastPrinted, lastSpan, lastHolding, lastStatementRow, statementEnd.get(a.id) ?? null].filter((d): d is IsoDate => d !== null).sort().at(-1) ?? null;
     if (a.status !== "active") continue;
     if (end === null) {
       out.push({

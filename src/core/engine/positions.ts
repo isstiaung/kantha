@@ -19,6 +19,15 @@ export interface Lot {
   costNative: Dec;
   /** Same cost in INR when the FX rate was known at acquisition (INR → identical); else null. */
   costInr: Dec | null;
+  /** Bought on an Indian exchange (NSE, BSE) that day: a sale there the same day takes it first, as an intraday trade. */
+  exchangeDay?: IsoDate;
+}
+
+/** The day of a purchase or sale on an Indian exchange (a tradebook's NSE or BSE row), or null. */
+export function exchangeTradeDay(t: Transaction): IsoDate | null {
+  if (t.type !== "BUY" && t.type !== "SELL") return null;
+  const ex = String((t.raw as Record<string, unknown> | null)?.exchange ?? "").toUpperCase();
+  return ex === "NSE" || ex === "BSE" ? t.tradeDate : null;
 }
 
 export interface Position {
@@ -296,7 +305,7 @@ export class PositionBook {
       this.warn(txn, `${txn.type} without quantity on an empty position; nothing removed`);
       qty = ZERO;
     }
-    const removed = this.removeFifo(txn, pos, qty);
+    const removed = this.removeFifo(txn, pos, qty, exchangeTradeDay(txn));
     pos.realizedNative = pos.realizedNative.plus(net.minus(removed.costNative));
   }
 
@@ -421,12 +430,14 @@ export class PositionBook {
       }
     }
     // first in, first out by acquisition date: a demerged company's units keep the parent's older date
+    const day = exchangeTradeDay(txn);
     insertByDate(pos.lots, {
       txnId: txn.id,
       date: acquiredOn(txn),
       quantity: lotQty,
       costNative: lotCost,
       costInr: costToInr(lotCost, txn),
+      ...(day ? { exchangeDay: day } : {}),
     });
     pos.quantity = pos.quantity.plus(lotQty);
     this.recomputeCost(pos);
@@ -439,20 +450,23 @@ export class PositionBook {
     pos.realizedNative = pos.realizedNative.minus(removed.costNative);
   }
 
-  /** Remove `qty` FIFO. Returns the cost of what was removed. Oversells go negative and are recorded as warnings. */
-  private removeFifo(txn: Transaction, pos: Position, qty: Dec): { costNative: Dec; costInr: Dec | null } {
+  /**
+   * Remove `qty` FIFO. Returns the cost of what was removed. Oversells go negative and are recorded as warnings. A sale on an
+   * Indian exchange (`intradayDay`) first takes the units bought on that exchange the same day: they are an intraday trade, not a
+   * sale of the oldest holding.
+   */
+  private removeFifo(txn: Transaction, pos: Position, qty: Dec, intradayDay: IsoDate | null = null): { costNative: Dec; costInr: Dec | null } {
     let remaining = qty;
     let cost = ZERO;
     let costInr: Dec | null = ZERO;
     const lots = pos.lots;
-    while (remaining.gt(0) && lots.length > 0) {
-      const lot = lots[0];
-      if (!lot) break;
+    const take = (i: number): void => {
+      const lot = lots[i]!;
       if (lot.quantity.lte(remaining)) {
         remaining = remaining.minus(lot.quantity);
         cost = cost.plus(lot.costNative);
         costInr = costInr !== null && lot.costInr !== null ? costInr.plus(lot.costInr) : null;
-        lots.shift();
+        lots.splice(i, 1);
       } else {
         const partCost = lot.costNative.times(remaining).div(lot.quantity);
         const partInr = lot.costInr === null ? null : lot.costInr.times(remaining).div(lot.quantity);
@@ -463,7 +477,18 @@ export class PositionBook {
         costInr = costInr !== null && partInr !== null ? costInr.plus(partInr) : null;
         remaining = ZERO;
       }
+    };
+    if (intradayDay !== null) {
+      for (let i = 0; i < lots.length && remaining.gt(0); ) {
+        if (lots[i]!.exchangeDay === intradayDay) {
+          const before = lots.length;
+          take(i);
+          if (lots.length < before) continue; // the lot is gone: the next one moved into its place
+        }
+        i++;
+      }
     }
+    while (remaining.gt(0) && lots.length > 0) take(0);
     if (remaining.gt(0)) {
       this.warn(txn, `removes ${remaining.toFixed()} more of ${pos.instrumentId} than held; quantity goes negative`);
     }
