@@ -9,7 +9,7 @@ import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader,
 import { fmtDate, titleCase, fmtMoney } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
-import { NewPropertyForm, PropertyUpdateForm } from "./PropertyDialog";
+import { NewPropertyForm, PropertyUpdateForm, propertyHolding as heldProperty } from "./PropertyDialog";
 
 export function AccountsPage() {
   const [note, setNote] = useState<string | null>(null);
@@ -47,8 +47,8 @@ export function AccountsPage() {
   const [addingProperty, setAddingProperty] = useState(false);
   const [propertyFor, setPropertyFor] = useState<Account | null>(null);
   const propertyHolding = (a: Account) => {
-    const row = input.data?.transactions.find((t) => t.accountId === a.id && t.type === "DEPOSIT" && t.instrumentId !== null && t.quantity !== null);
-    return row ? { instrumentId: row.instrumentId!, share: row.quantity!.toFixed() } : null;
+    const h = input.data ? heldProperty(input.data.transactions, a.id) : null;
+    return h ? { instrumentId: h.instrumentId, share: h.share.toFixed() } : null;
   };
   const [balanceDate, setBalanceDate] = useState("");
   const [balanceAmount, setBalanceAmount] = useState("");

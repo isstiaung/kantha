@@ -7,7 +7,7 @@ import { transferLinks, type Transaction, type TransferLink } from "@/core/db/sc
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { resizeAdjustments, trackedFrom } from "@/core/importers/opening";
 import * as repo from "@/core/repo";
-import { autoConfirm, confirmTransfer, declineMirror, declinePair, isKeptLink, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
+import { autoConfirm, classifyReversals, confirmTransfer, declineMirror, linkInKindPurchases, declinePair, isKeptLink, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
 import { accountRefOf, describeAccount, describeRow, ledgerRowRefOf, need, resolveAccount, resolveLedgerRow, TargetNotFound, type AccountRef, type LedgerRowRef } from "../refs";
 import { defineAction } from "../registry";
 
@@ -47,6 +47,9 @@ export const transfersMirrorAll = defineAction({
   retry: true,
   ledger: true,
   async apply(db, p: Options) {
+    // as after an import: reversals and platform purchases are settled before any other side is created
+    await classifyReversals(db);
+    await linkInKindPurchases(db);
     const n = await mirrorAll(db, p);
     if (n > 0) await rebuildBrokers(db);
     return n;
@@ -58,7 +61,10 @@ export const transfersAutoConfirm = defineAction({
   kind: "transfers.autoConfirm",
   retry: true,
   ledger: true,
-  apply: (db, p: Options & { minScore: number }) => autoConfirm(db, p),
+  async apply(db, p: Options & { minScore: number }) {
+    await classifyReversals(db);
+    return autoConfirm(db, p);
+  },
   describe: (p) => `Transfers: confirm every pair scoring ${p.minScore} or more`,
 });
 

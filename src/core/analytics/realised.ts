@@ -93,7 +93,8 @@ export interface RealisedOptions {
 
 /** Months after which a disposal is long-term, by asset class. */
 export function longTermMonths(assetClass: AssetClass): number {
-  return assetClass === "equity" ? 12 : 36;
+  // land and buildings are long-term after 24 months (Income-tax Act s.2(42A))
+  return assetClass === "equity" ? 12 : assetClass === "real_estate" ? 24 : 36;
 }
 
 // -- FIFO replay (mirrors engine/positions.ts) -----------------------------------

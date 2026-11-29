@@ -64,6 +64,9 @@ class Series<T extends { date: IsoDate }> {
     const i = lastIndexLE(this.dates, date);
     return i < 0 ? null : (this.rows[i] ?? null);
   }
+  first(): T | null {
+    return this.rows[0] ?? null;
+  }
 }
 
 function byDate<T extends { date: IsoDate }>(a: T, b: T): number {
@@ -126,6 +129,21 @@ export class PriceIndex {
     if (!row) return null;
     return { price: row.price, currency: row.currency, date: row.date, stale: isStale(row.day, date, staleDays) };
   }
+
+  /** The first price there is, whatever its date. */
+  earliest(instrumentId: string): PricePoint | null {
+    const row = this.series.get(instrumentId)?.first();
+    return row ? { price: row.price, currency: row.currency, date: row.date, stale: false } : null;
+  }
+}
+
+/**
+ * Before a property's first estimate it is worth that estimate: the best figure there is. Valued at what it cost
+ * until then, entering the estimate read as a gain made on the day it was dated, whatever the years before it
+ * had brought.
+ */
+export function estimatesCarryBack(kind: string | undefined): boolean {
+  return kind === "real_estate";
 }
 
 // -- FX ----------------------------------------------------------------------

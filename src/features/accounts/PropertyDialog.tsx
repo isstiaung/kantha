@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { Account, Transaction } from "@/core/db/schema";
 import type { Db } from "@/core/db/drizzle";
 import { perform } from "@/core/decisions";
-import { D, ZERO } from "@/core/model/decimal";
+import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { useDbMutation } from "@/app/queries";
@@ -60,7 +60,62 @@ export async function addProperty(db: Db, f: NewProperty): Promise<void> {
 /** The holding row a property's share was entered with. */
 export async function propertyShareRow(db: Db, accountId: string): Promise<Transaction | null> {
   const rows = (await repo.listTransactions(db, { accountId, type: "DEPOSIT" }, { limit: 50, offset: 0 })).rows;
-  return rows.find((t) => t.instrumentId !== null && t.quantity !== null) ?? null;
+  return rows.filter((t) => t.instrumentId !== null && t.quantity !== null).sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : 0))[0] ?? null;
+}
+
+/** The property held in an account and the user's share of it now: what came in kind less what went. */
+export function propertyHolding(rows: readonly Transaction[], accountId: string): { instrumentId: string; share: Dec } | null {
+  const mine = rows.filter((t) => t.accountId === accountId && t.instrumentId !== null && t.quantity !== null && (t.type === "DEPOSIT" || t.type === "WITHDRAWAL"));
+  if (mine.length === 0) return null;
+  const share = mine.reduce((s, t) => (t.type === "DEPOSIT" ? s.plus(t.quantity!.abs()) : s.minus(t.quantity!.abs())), ZERO);
+  return { instrumentId: mine[0]!.instrumentId!, share };
+}
+
+export interface ShareChange {
+  sharePct: string;
+  /** "changed": the share changed on `date` (a part bought, sold or given); the past keeps the old share.
+   * "correct": the share entered was wrong; it was always this. */
+  how: "changed" | "correct";
+  date: string;
+  /** What was paid for a larger share or received for a smaller one; empty for a gift or an inheritance. */
+  amount: string;
+}
+
+/** A new share, as decisions: a dated in-kind arrival or departure of the difference, or a correction of the first row. */
+export async function changePropertyShare(db: Db, accountId: string, c: ShareChange): Promise<void> {
+  const share = shareUnits(c.sharePct);
+  if (!share.gt(0) || share.gt(1)) throw new Error("Your share is a percentage above 0 and at most 100");
+  const held = propertyHolding(await repo.allTransactions(db), accountId);
+  const first = await propertyShareRow(db, accountId);
+  if (!held || !first) throw new Error("This account holds no property");
+  const diff = share.minus(held.share);
+  if (diff.isZero()) return;
+  if (c.how === "correct") {
+    const q = first.quantity!.plus(diff);
+    if (!q.gt(0)) throw new Error("A correction cannot take the first share to nothing: record the change with its date instead");
+    // the cost moves with the share it is for
+    const cost = first.quantity!.isZero() ? first.amount : first.amount.times(q).div(first.quantity!).toDecimalPlaces(2);
+    await perform(db, "txn.update", { id: first.id, patch: { quantity: q, amount: cost } });
+    return;
+  }
+  if (!c.date) throw new Error("Give the date the share changed");
+  if (c.date < first.tradeDate) throw new Error(`The share came to you on ${first.tradeDate}: a change is after that`);
+  const pct = share.times(100).toDecimalPlaces(4).toFixed();
+  await perform(db, "txn.create", {
+    accountId,
+    instrumentId: held.instrumentId,
+    type: diff.gt(0) ? "DEPOSIT" : "WITHDRAWAL",
+    tradeDate: c.date,
+    quantity: diff.abs(),
+    price: null,
+    amount: c.amount.trim() ? D(c.amount.replace(/,/g, "")) : ZERO,
+    fees: ZERO,
+    taxes: ZERO,
+    currency: "INR",
+    narration: `Share changed to ${pct}%`,
+    notes: null,
+    raw: { property: "share_change" },
+  });
 }
 
 export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
@@ -123,30 +178,24 @@ export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCa
   );
 }
 
-/** A new estimate of a property's value, or a new share (a partition, a gift): each a decision. */
+/** A new estimate of a property's value, or a new share: each a decision. */
 export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone, onCancel }: { account: Account; instrumentId: string; currentShare: string | null; onDone: () => void; onCancel: () => void }) {
   const [value, setValue] = useState("");
   const [valueDate, setValueDate] = useState(today());
-  const [sharePct, setSharePct] = useState(currentShare ? D(currentShare).times(100).toDecimalPlaces(4).toFixed() : "");
-  const save = useDbMutation(async (db, input: { value: string; valueDate: string; sharePct: string }) => {
+  const was = currentShare ? D(currentShare).times(100).toDecimalPlaces(4).toFixed() : "";
+  const [change, setChange] = useState<ShareChange>({ sharePct: was, how: "changed", date: today(), amount: "" });
+  const setC = <K extends keyof ShareChange>(k: K, v: ShareChange[K]) => setChange((x) => ({ ...x, [k]: v }));
+  const shareMoved = change.sharePct.trim() !== "" && change.sharePct.trim() !== was;
+  const save = useDbMutation(async (db, input: { value: string; valueDate: string; change: ShareChange }) => {
     if (input.value.trim()) await perform(db, "price.manual.add", { instrumentId, date: input.valueDate, price: input.value.replace(/,/g, ""), currency: "INR" });
-    const row = await propertyShareRow(db, account.id);
-    if (row && input.sharePct.trim()) {
-      const share = shareUnits(input.sharePct);
-      if (!share.gt(0) || share.gt(1)) throw new Error("Your share is a percentage above 0 and at most 100");
-      if (!share.eq(row.quantity!)) {
-        // the cost moves with the share it is for
-        const cost = row.quantity && !row.quantity.isZero() ? row.amount.times(share).div(row.quantity).toDecimalPlaces(2) : row.amount;
-        await perform(db, "txn.update", { id: row.id, patch: { quantity: share, amount: cost } });
-      }
-    }
+    if (input.change.sharePct.trim() && input.change.sharePct.trim() !== was) await changePropertyShare(db, account.id, input.change);
   });
   return (
     <form
       className="flex flex-col gap-3 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate({ value, valueDate, sharePct }, { onSuccess: onDone });
+        save.mutate({ value, valueDate, change }, { onSuccess: onDone });
       }}
     >
       <div className="grid grid-cols-2 gap-3">
@@ -158,8 +207,28 @@ export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone
         </Field>
       </div>
       <Field label="Your share (%)">
-        <Input inputMode="decimal" value={sharePct} onChange={(e) => setSharePct(e.target.value)} />
+        <Input inputMode="decimal" value={change.sharePct} onChange={(e) => setC("sharePct", e.target.value)} />
       </Field>
+      {shareMoved && (
+        <div className="flex flex-col gap-3 rounded border border-neutral-200 p-2 dark:border-neutral-800">
+          <Field label="What happened">
+            <Select value={change.how} onChange={(e) => setC("how", e.target.value as ShareChange["how"])}>
+              <option value="changed">My share changed on a date (a part bought, sold or given)</option>
+              <option value="correct">I entered it wrong: it was always this</option>
+            </Select>
+          </Field>
+          {change.how === "changed" && (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="On">
+                <Input type="date" value={change.date} onChange={(e) => setC("date", e.target.value)} />
+              </Field>
+              <Field label="Paid or received (₹)" hint="Empty for a gift or an inheritance">
+                <Input inputMode="decimal" value={change.amount} onChange={(e) => setC("amount", e.target.value)} placeholder="0" />
+              </Field>
+            </div>
+          )}
+        </div>
+      )}
       {save.error ? <ErrorText error={save.error} /> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" onClick={onCancel} disabled={save.isPending}>

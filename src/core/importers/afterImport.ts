@@ -60,9 +60,10 @@ export async function afterImport(db: Db, input: AfterImportInput): Promise<Afte
   // a failed payment reversed into its account moved nothing: out of the way before anything pairs it
   await classifyReversals(db);
   const confirmed = await autoConfirm(db, { ...OPTIONS, minScore: AUTO_CONFIRM_SCORE });
-  const created = await mirrorAll(db, OPTIONS);
-  // a payment to a bond or deposit platform whose holding arrived for it is that holding's purchase, not spending
+  // a payment to a bond or deposit platform whose holding arrived for it is that holding's purchase, not spending: linked
+  // before Create all, which would otherwise give it a cash other side on the platform
   const purchases = await linkInKindPurchases(db);
+  const created = await mirrorAll(db, OPTIONS);
   // a broker's holdings are reconstructed against its cash: the other sides created change it
   if (created > 0) for (const a of await repo.listAccounts(db)) if (a.type === "broker") await reconstructAfterLedgerChange(db, a.id);
   const dataDay = await repo.importedDataDay(db);

@@ -222,6 +222,15 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
   return penaliseAmbiguity(suggestions);
 }
 
+/**
+ * A payment's reference numbers: whole runs of 12 or more digits (a UPI or IMPS reference), after the UPI handles are taken out (a
+ * phone number before @ is a person, not a payment).
+ */
+export function paymentRefs(narration: string | null | undefined): string[] {
+  const text = (narration ?? "").replace(/\S+@\S+/g, " ");
+  return (text.match(/\d+/g) ?? []).filter((r) => r.length >= 12);
+}
+
 /** Words a bank uses for money returned on a payment that did not go through. */
 const REVERSAL_RE = /\b(REV|REVERSAL|REVERSED|RETURN(ED)?|REFUND(ED)?|FAILED|RET)\b/i;
 
@@ -336,9 +345,8 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
       const close = (x: Transaction) => x.amount.eq(t.amount) || (arrivesInKind(x) && x.amount.minus(t.amount).abs().lte(t.amount.times("0.01")));
       // a payment that came straight back into the same account (a failed UPI reversed within days) moved nothing: the credit
       // shares its reference number, names the same place, or says it is a reversal; and is not another transfer's leg
-      const refs = new Set((t.narration ?? "").match(/\d{9,}/g) ?? []);
-      const isReversalOf = (x: Transaction) =>
-        ((x.narration ?? "").match(/\d{9,}/g) ?? []).some((r) => refs.has(r)) || named.some((o) => narrationNamesAccount(x.narration, o)) || REVERSAL_RE.test(x.narration ?? "");
+      const refs = new Set(paymentRefs(t.narration));
+      const isReversalOf = (x: Transaction) => paymentRefs(x.narration).some((r) => refs.has(r)) || named.some((o) => narrationNamesAccount(x.narration, o)) || REVERSAL_RE.test(x.narration ?? "");
       if (txns.some((x) => x.id !== t.id && x.accountId === t.accountId && !taken.has(x.id) && !reversals.has(x.id) && x.amount.eq(t.amount) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= 3 && (isOutflowLeg(t) ? isInflowLeg(x) : isOutflowLeg(x)) && isReversalOf(x) && (reversals.add(x.id), true))) continue;
       const voucher = txns.find((x) => !taken.has(x.id) && !vouched.has(x.id) && named.some((o) => o.id === x.accountId) && close(x) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d0) <= MIRROR_COUNTERPART_DAYS && (isOutflowLeg(t) ? isInflowLeg(x) || arrivesInKind(x) : isOutflowLeg(x)));
       if (voucher) {
@@ -366,7 +374,8 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
     const counterpart = txns.some((o) => near(o) && (outgoing ? isInflowLeg(o) : isOutflowLeg(o)));
     if (counterpart) continue;
     // a bond or deposit platform whose purchases arrive in kind: the holding arriving for the money is its other side
-    if (outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && txns.some((o) => near(o) && arrivesInKind(o))) continue;
+    // (at its price, while the payment carries the interest accrued since: within 1%)
+    if (outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && txns.some((o) => o.accountId === to.id && !taken.has(o.id) && arrivesInKind(o) && o.currency === t.currency && Math.abs(dayNumber(o.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS && o.amount.minus(t.amount).abs().lte(t.amount.times("0.01")))) continue;
     // and what such a platform pays into the bank is a deposit's interest or a bond's coupon or principal: it comes out of the
     // holding (booked from the platform's statement or the terms), never out of cash there. A created withdrawal would
     // take the interest off the money deposited and hide it as income
@@ -497,19 +506,40 @@ export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: re
  * Returns how many pairs were marked.
  */
 export async function classifyReversals(db: Db): Promise<number> {
-  const [accounts, txns, links] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
-  const taken = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const [accounts, txns, links] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), db.select({ id: transferLinks.id, outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const linkOf = new Map<string, { id: string; other: string }>();
+  for (const l of links) {
+    linkOf.set(l.outTxnId, { id: l.id, other: l.inTxnId });
+    linkOf.set(l.inTxnId, { id: l.id, other: l.outTxnId });
+  }
+  const byId = new Map(txns.map((t) => [t.id, t]));
   const cashAccounts = new Set(accounts.filter((a) => a.type === "bank" || a.type === "credit_card").map((a) => a.id));
   const used = new Set<string>();
   let marked = 0;
-  const open = (t: Transaction) => cashAccounts.has(t.accountId) && t.instrumentId === null && t.flowClass === null && !taken.has(t.id) && !used.has(t.id);
+  // a payment linked only to an other side the app created for it (Create all ran before its reversal arrived with the next
+  // statement) is still open to this rule: the created side goes with the link
+  const mirrorOnly = (t: Transaction) => {
+    const l = linkOf.get(t.id);
+    return l !== undefined && typeof (byId.get(l.other)?.raw as Record<string, unknown> | null)?.mirrorOf === "string";
+  };
+  const open = (t: Transaction, allowMirror: boolean) =>
+    cashAccounts.has(t.accountId) && t.instrumentId === null && (t.flowClass === null || (allowMirror && mirrorOnly(t))) && (!linkOf.has(t.id) || (allowMirror && mirrorOnly(t))) && !used.has(t.id);
+  const outflow = (t: Transaction) => isOutflowLeg(t) || t.type === "CARD_SPEND";
+  const inflow = (t: Transaction) => isInflowLeg(t);
   for (const t of txns) {
-    if (!open(t) || !isOutflowLeg(t)) continue;
-    const refs = (t.narration ?? "").match(/\d{9,}/g) ?? [];
+    if (!open(t, true) || !outflow(t)) continue;
+    const refs = paymentRefs(t.narration);
     if (refs.length === 0) continue;
     const d = dayNumber(t.tradeDate);
-    const back = txns.find((x) => x.id !== t.id && x.accountId === t.accountId && open(x) && isInflowLeg(x) && x.amount.eq(t.amount) && x.currency === t.currency && dayNumber(x.tradeDate) >= d && dayNumber(x.tradeDate) - d <= 3 && refs.some((r) => (x.narration ?? "").includes(r)));
+    const back = txns.find((x) => x.id !== t.id && x.accountId === t.accountId && open(x, false) && inflow(x) && x.amount.eq(t.amount) && x.currency === t.currency && dayNumber(x.tradeDate) >= d && dayNumber(x.tradeDate) - d <= 3 && paymentRefs(x.narration).some((r) => refs.includes(r)));
     if (!back) continue;
+    if (mirrorOnly(t)) {
+      const l = linkOf.get(t.id)!;
+      const mirror = byId.get(l.other)!;
+      await unlinkTransfer(db, l.id);
+      await repo.deleteTransaction(db, mirror.id);
+      await resizeAdjustments(db, mirror.accountId, mirror.tradeDate);
+    }
     await db.update(transactions).set({ flowClass: "internal" }).where(inArray(transactions.id, [t.id, back.id]));
     used.add(t.id).add(back.id);
     marked++;
@@ -525,25 +555,27 @@ export async function classifyReversals(db: Db): Promise<number> {
  * the nearest in amount, then in time; two equally near are not the app's to choose. Returns how many were linked.
  */
 export async function linkInKindPurchases(db: Db): Promise<number> {
-  const [accounts, txns, links] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const [accounts, txns, links, declined, rejected] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks), listDeclined(db), listRejectedPairs(db)]);
+  // a pair the user unlinked or said is not a transfer is not linked again
+  const refused = new Set([...declined.pairs, ...rejected].map(([a, b]) => pairKey(a, b)));
   const taken = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
   const byId = new Map(accounts.map((a) => [a.id, a]));
   const platforms = accounts.filter((a) => IN_KIND_PLATFORM_TYPES.has(a.type) && a.status !== "closed");
   if (platforms.length === 0) return 0;
   let linked = 0;
   const payments = txns
-    .filter((t) => !taken.has(t.id) && t.flowClass === null && t.instrumentId === null && isOutflowLeg(t) && (byId.get(t.accountId)?.type === "bank" || byId.get(t.accountId)?.type === "credit_card"))
+    .filter((t) => !taken.has(t.id) && t.flowClass === null && t.instrumentId === null && (isOutflowLeg(t) || t.type === "CARD_SPEND") && (byId.get(t.accountId)?.type === "bank" || byId.get(t.accountId)?.type === "credit_card"))
     .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
   for (const t of payments) {
     const named = platforms.filter((o) => o.currency === t.currency && narrationNamesAccount(t.narration, o));
     if (named.length === 0) continue;
     const d = dayNumber(t.tradeDate);
     // a payment that came straight back (a failed UPI reversed: the credit carries its reference, names the place or says so) bought nothing
-    const refs = new Set((t.narration ?? "").match(/\d{9,}/g) ?? []);
-    const reversed = txns.some((x) => x.id !== t.id && x.accountId === t.accountId && !taken.has(x.id) && isInflowLeg(x) && x.amount.eq(t.amount) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d) <= 3 && (((x.narration ?? "").match(/\d{9,}/g) ?? []).some((r) => refs.has(r)) || named.some((o) => narrationNamesAccount(x.narration, o)) || REVERSAL_RE.test(x.narration ?? "")));
+    const refs = new Set(paymentRefs(t.narration));
+    const reversed = txns.some((x) => x.id !== t.id && x.accountId === t.accountId && !taken.has(x.id) && isInflowLeg(x) && x.amount.eq(t.amount) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d) <= 3 && (paymentRefs(x.narration).some((r) => refs.has(r)) || named.some((o) => narrationNamesAccount(x.narration, o)) || REVERSAL_RE.test(x.narration ?? "")));
     if (reversed) continue;
     const fits = txns
-      .filter((x) => !taken.has(x.id) && named.some((o) => o.id === x.accountId) && arrivesInKind(x) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS && x.amount.minus(t.amount).abs().lte(t.amount.times("0.01")))
+      .filter((x) => !taken.has(x.id) && named.some((o) => o.id === x.accountId) && arrivesInKind(x) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS && x.amount.minus(t.amount).abs().lte(t.amount.times("0.01")) && !refused.has(pairKey(rowIdentity(t), rowIdentity(x))))
       .map((x) => ({ x, off: x.amount.minus(t.amount).abs(), gap: Math.abs(dayNumber(x.tradeDate) - d) }))
       .sort((a, b) => a.off.comparedTo(b.off) || a.gap - b.gap);
     const best = fits[0];

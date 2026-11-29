@@ -18,7 +18,8 @@ import { INCOME_WINDOW_DAYS, overdueReportedIncome } from "@/core/income";
 import { fundRailFloat, ledgerBalance } from "./balance";
 import { allDepositChecks, printedValueBasis, termsOf } from "@/core/fixedincome";
 import { loadEngineInput } from "./load";
-import { staleDaysFor } from "@/core/engine/market";
+import { estimatesCarryBack, staleDaysFor } from "@/core/engine/market";
+import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 
 export { loadEngineInput } from "./load";
 export { ledgerBalance, plugToReach } from "./balance";
@@ -498,6 +499,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     if (a.status === "closed") continue;
     const label = `${a.institution} · ${a.name}`;
     const cp = latestCp.get(a.id);
+    // an account that holds things, not money (a locker, a property), has no statement balance to check against
+    if (CASHLESS_ACCOUNT_TYPES.has(a.type)) continue;
     if (cp === undefined) {
       issues.push({ id: `no_checkpoint:${a.id}`, kind: "no_checkpoint", severity: "warn", title: `${label} has no statement checkpoint`, detail: "Import a statement with a closing balance, or add a checkpoint by hand.", route: "/accounts", accountId: a.id });
     } else {
@@ -530,8 +533,10 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       continue;
     }
     if (held) {
-      const p = ctx.prices.latest(inst.id, date, staleDaysFor(inst.kind, staleDays));
-      if (p === null) {
+      const p = ctx.prices.latest(inst.id, date, staleDaysFor(inst.kind, staleDays)) ?? (estimatesCarryBack(inst.kind) ? ctx.prices.earliest(inst.id) : null);
+      if (p === null && inst.kind === "real_estate") {
+        issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: `${inst.name} has no estimate of its value`, detail: "Net worth counts your share of the whole property's value. Add an estimate with Value & share… on the Accounts page: the local rate per sq ft × the area is a fair start.", route: "/accounts", instrumentId: inst.id });
+      } else if (p === null) {
         // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
         const cost = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => (x.costInr ? sum.plus(x.costInr) : sum), ZERO);
         issues.push(cost.gt(0)
@@ -539,6 +544,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
           : { id: `no_price:${inst.id}`, kind: "no_price", severity: "error", title: `${inst.name} has no price at all`, detail: "It is held but cannot be valued.", route: "/market", instrumentId: inst.id });
       } else if (p.stale && inst.priceSource === "accrual") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: `${inst.name}: still held, but its accrual stopped on ${p.date}`, detail: "Past the maturity date it was booked with and no closure in the statement: renewed, or the terms are wrong? Edit its rate and maturity from the deposit advice (or tick 'renews automatically'), or import the bank's deposit summary where it issues one.", route: "/instruments", instrumentId: inst.id });
+      } else if (p.stale && inst.kind === "real_estate") {
+        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "info", title: `${inst.name}: its estimate is from ${p.date}`, detail: "An estimate stands for a year. Add a new one with Value & share… on the Accounts page.", route: "/accounts", instrumentId: inst.id });
       } else if (p.stale) {
         const age = daysBetween(p.date, date);
         // a feed ended only when a refresh of everything ran long after the last price and still found nothing newer; an app left
@@ -559,7 +566,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     if (held && goldPurityAssumed(inst)) {
       issues.push({ id: `assumed_purity:${inst.id}`, kind: "assumed_purity", severity: "info", title: `${inst.name} is valued as 24 carat gold (999): its purity is assumed`, detail: "Coins and bars are usually 24 carat. Jewellery is usually 22 carat (916) or 18 carat (750), worth about 8% or 25% less a gram. Set its purity on the Instruments page; the value follows at the next refresh.", route: "/instruments", instrumentId: inst.id });
     }
-    if (!inst.manualValued && sourceIdsFor(inst).length === 0) {
+    // a property is priced by the estimates entered for it, not by a feed
+    if (!inst.manualValued && inst.priceSource !== "manual" && inst.kind !== "real_estate" && sourceIdsFor(inst).length === 0) {
       issues.push({ id: `no_price_source:${inst.id}`, kind: "no_price_source", severity: held ? "warn" : "info", title: `${inst.name} has no price source`, detail: held ? "No feed can price it from its symbol or identifiers; add one (yahoo / amfi / gold) or mark it manually valued." : "Not currently held.", route: "/instruments", instrumentId: inst.id });
     }
   }

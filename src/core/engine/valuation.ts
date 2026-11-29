@@ -12,7 +12,7 @@ import {
   type Geography,
   type Liquidity,
 } from "@/core/model/enums";
-import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, lastIndexLE, staleDaysFor, type ValuationPoint } from "./market";
+import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, estimatesCarryBack, lastIndexLE, staleDaysFor, type ValuationPoint } from "./market";
 import { buildPositionBook, instrumentKey, type Position } from "./positions";
 
 export interface ValuedPosition {
@@ -324,7 +324,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
     const id = pos.instrumentId;
     const priceStaleDays = staleDaysFor(cls.instrument?.kind, staleDays);
     const fromPrice = (): boolean => {
-      const p = ctx.prices.latest(id, date, priceStaleDays);
+      const p = ctx.prices.latest(id, date, priceStaleDays) ?? (estimatesCarryBack(cls.instrument?.kind) ? (ctx.prices.earliest?.(id) ?? null) : null);
       if (!p) return false;
       priceNative = p.price;
       priceDate = p.date;
