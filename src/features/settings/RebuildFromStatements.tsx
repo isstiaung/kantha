@@ -159,8 +159,10 @@ export function RebuildFromStatements() {
         });
         await qc.invalidateQueries();
         const left = plan.lines.filter((l) => l.status === "unreadable" || l.status === "no_account");
+        // files that look wrong against the others (a second download, the wrong year, a gap): said, not stopped for
+        const doubtful = [...new Map(plan.lines.filter((l) => l.warnings?.length).map((l) => [l.file.sha256, `${l.file.relPath}: ${l.warnings!.join("; ")}`])).values()];
         if (r.failed.length > 0) throw new Error(`${r.failed.length} file${r.failed.length === 1 ? "" : "s"} failed: ${r.failed.map((f) => `${f.filename} (${f.message})`).join("; ")}.`);
-        return { value: null, text: [`${r.done} imported${r.skipped ? `, ${r.skipped} with nothing to import` : ""}${left.length ? `; not imported (can't read, or no account): ${left.map((l) => l.file.relPath).join(", ")}` : ""}.`, ...r.after].join(" ") };
+        return { value: null, text: [`${r.done} imported${r.skipped ? `, ${r.skipped} with nothing to import` : ""}${left.length ? `; not imported (can't read, or no account): ${left.map((l) => l.file.relPath).join(", ")}` : ""}.`, ...r.after, ...(doubtful.length ? [`Check ${doubtful.length} file${doubtful.length === 1 ? "" : "s"}: ${doubtful.join(" | ")}`] : [])].join(" ") };
       });
 
       // 6. every price, again while any history is incomplete
@@ -230,6 +232,11 @@ export function RebuildFromStatements() {
                         <span className="break-all">
                           {l.line.file.relPath}
                           {l.line.hint?.part ? ` (${l.line.hint.part})` : ""}: <span className="text-neutral-500">{l.text}</span>
+                          {l.line.warnings?.map((w) => (
+                            <span key={w} className="block text-amber-700 dark:text-amber-300">
+                              ⚠ {w}
+                            </span>
+                          ))}
                         </span>
                       </li>
                     ))}

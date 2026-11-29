@@ -220,6 +220,12 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
                       <div className="mt-0.5 line-clamp-3 text-neutral-600 dark:text-neutral-400" title={p?.text ?? l.detail}>
                         {p?.text ?? l.detail}
                       </div>
+                      {/* what looks wrong about the file against the others: a second download, the wrong year, a gap */}
+                      {l.warnings?.map((w) => (
+                        <div key={w} className="mt-0.5 text-amber-700 dark:text-amber-300">
+                          ⚠ {w}
+                        </div>
+                      ))}
                     </Td>
                   </tr>
                 );

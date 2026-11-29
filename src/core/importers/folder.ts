@@ -37,6 +37,7 @@ import { detectAll } from "./bespoke/registry";
 import type { AccountHint } from "./bespoke/types";
 import { participantMatches } from "./cas/nsdlCdsl";
 import { sha256HexBytes } from "./commit";
+import { identityKey, sha256Hex } from "./hash";
 import type { ColumnMapping } from "./generic/mapping";
 import { isPdf, loadGrid } from "./loadGrid";
 import { PdfPasswordError } from "./pdf/extract";
@@ -123,6 +124,10 @@ export interface ScannedFile extends FolderEntry {
   period: { from: IsoDate; to: IsoDate } | null;
   /** Why it cannot be imported from the folder, when it cannot. */
   problem: string | null;
+  /** What its rows are, whatever the bytes: two downloads of the same report have the same key. Null without rows. */
+  rowsKey?: string | null;
+  /** The period the file prints, when its reader reads one (a funds statement, a Tax P&L), as against its rows' span. */
+  printed?: { from: IsoDate; to: IsoDate; scope?: string } | null;
 }
 
 /** Whether a saved column mapping fits this table: every column it reads is there. */
@@ -141,6 +146,12 @@ async function gridOf(bytes: Uint8Array, filename: string, password: string | un
   return loaded.grid;
 }
 
+/** A file's rows as one key, whatever its bytes or row order: what two downloads of the same report share. */
+async function rowsKeyOf(rows: readonly CanonicalRow[]): Promise<string | null> {
+  if (rows.length === 0) return null;
+  return sha256Hex(rows.map((r) => identityKey(r)).sort().join("\n"));
+}
+
 function spanOf(rows: readonly CanonicalRow[], dates: readonly IsoDate[] = []): { from: IsoDate; to: IsoDate } | null {
   const all = [...rows.map((r) => r.tradeDate), ...dates].sort();
   return all.length > 0 ? { from: all[0]!, to: all.at(-1)! } : null;
@@ -154,7 +165,7 @@ export interface ReadFile {
 /** Read a file: its reader, its hints and its period (see the head of this file). Never throws for a bad file. */
 export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: readonly ImportPreset[], accounts: readonly Account[] = []): Promise<ReadFile> {
   const filename = entry.relPath.split(/[\\/]/).pop() ?? entry.relPath;
-  const base: ScannedFile = { ...entry, filename, sha256: "", reader: null, hints: [], period: null, problem: null };
+  const base: ScannedFile = { ...entry, filename, sha256: "", reader: null, hints: [], period: null, problem: null, rowsKey: null, printed: null };
   let bytes: Uint8Array;
   try {
     bytes = await io.read(entry.path);
@@ -186,13 +197,17 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       const parsed = await parser.parse({ filename, bytes, ...(grid ? { grid } : {}), ...(input.password !== undefined ? { password: input.password } : {}) }, { accountCurrency: "INR" });
       base.hints = parsed.accountHints ?? [];
       base.period = parsed.period ?? spanOf(parsed.rows, parsed.checkpoints.map((c) => c.date));
+      base.printed = parsed.period ?? null;
+      base.rowsKey = await rowsKeyOf(parsed.rows);
       return { scanned: base, input };
     }
     const preset = grid ? matchBuiltinPreset(grid) : null;
     if (grid && preset) {
       base.reader = { kind: "preset", id: preset.id, label: preset.label, preset };
       base.hints = await presetHints({ filename, bytes, ...(input.password !== undefined ? { password: input.password } : {}) }, preset, grid);
-      base.period = spanOf(applyMapping(grid, toColumnMapping(preset, grid, "INR"), { accountType: preset.accountType }).rows);
+      const rows = applyMapping(grid, toColumnMapping(preset, grid, "INR"), { accountType: preset.accountType }).rows;
+      base.period = spanOf(rows);
+      base.rowsKey = await rowsKeyOf(rows);
       return { scanned: base, input };
     }
     for (const saved of savedPresets) {
@@ -202,7 +217,9 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       if (!g || !mappingFits(g, m) || !owner) continue;
       input.grid = g;
       base.reader = { kind: "saved", id: saved.id, label: `Saved mapping "${saved.name}"`, preset: saved };
-      base.period = spanOf(applyMapping(g, m, { accountType: owner.type }).rows);
+      const rows = applyMapping(g, m, { accountType: owner.type }).rows;
+      base.period = spanOf(rows);
+      base.rowsKey = await rowsKeyOf(rows);
       return { scanned: base, input };
     }
     return { scanned: { ...base, problem: "No reader recognises this file: import it by hand, with the column mapper" }, input };
@@ -391,6 +408,8 @@ export interface PlanLine {
   status: LineStatus;
   /** What the status rests on: "12 new rows", "already imported as …", "replaces …". */
   detail: string;
+  /** What looks wrong about the file against the others in the folder: a second download of one, the wrong year, a gap. */
+  warnings?: string[];
   order: { source: number; rank: number; date: string; path: string; part: number };
 }
 
@@ -484,7 +503,74 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
     lines.push(...(await linesFor(db, read)));
   }
   io.onFile?.(statements.length, statements.length, "");
+  const warnings = folderChecks(files, lines);
+  for (const l of lines) {
+    const w = warnings.get(l.file.sha256);
+    if (w && w.length > 0) l.warnings = w;
+  }
   return { files, lines: lines.sort(compareLines) };
+}
+
+/** "FY2020-21", "2020_2021", "20-21" in a file's name: the financial year it says it is (1 Apr to 31 Mar), or null. */
+export function yearInName(filename: string): { from: IsoDate; to: IsoDate } | null {
+  const name = filename.replace(/\.[a-z0-9]+$/i, "");
+  const candidates: number[] = [];
+  for (const m of name.matchAll(/(?<!\d)(20\d{2})[-_ ]?(20\d{2})(?!\d)/g)) if (Number(m[2]) === Number(m[1]) + 1) candidates.push(Number(m[1]));
+  if (candidates.length === 0) for (const m of name.matchAll(/(?<!\d)(?:FY)?(\d{2})-(\d{2})(?!\d|-\d)/gi)) if (Number(m[2]) === (Number(m[1]) + 1) % 100) candidates.push(2000 + Number(m[1]));
+  const y = candidates.at(-1);
+  return y === undefined ? null : { from: `${y}-04-01`, to: `${y + 1}-03-31` };
+}
+
+/**
+ * What looks wrong about the folder's files, by file (sha256), before any of them goes in:
+ *  - the same rows as another file of the folder under another name: one report downloaded twice, so the one meant is missing;
+ *  - rows, or a printed period, outside the financial year the file's name says: the wrong year saved under that name;
+ *  - days no file covers between two files of one report and account that print their periods: a file missing.
+ */
+export function folderChecks(files: readonly ScannedFile[], lines: readonly PlanLine[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const add = (sha: string, w: string) => out.set(sha, [...(out.get(sha) ?? []), w]);
+  const readable = files.filter((f) => f.reader && f.sha256);
+  const byKey = new Map<string, ScannedFile[]>();
+  for (const f of readable) if (f.rowsKey) byKey.set(f.rowsKey, [...(byKey.get(f.rowsKey) ?? []), f]);
+  for (const same of byKey.values()) {
+    if (same.length < 2) continue;
+    for (const f of same) add(f.sha256, `same rows as ${same.filter((x) => x !== f).map((x) => x.relPath).join(", ")}: one report downloaded twice, so the one meant for this name may be missing`);
+  }
+  for (const f of readable) {
+    const year = yearInName(f.filename);
+    const what = f.printed ?? f.period;
+    if (!year || !what) continue;
+    if (what.to < year.from || what.from > year.to) add(f.sha256, `its name says FY${year.from.slice(0, 4)}-${year.to.slice(2, 4)}, but it ${f.printed ? "prints the period" : "has rows from"} ${what.from} to ${what.to}`);
+  }
+  // gaps between printed periods of one report and account
+  const groups = new Map<string, ScannedFile[]>();
+  for (const l of lines) {
+    const f = l.file;
+    if (!f.reader || !f.printed || (l.target.kind !== "existing" && l.target.kind !== "new")) continue;
+    const accountKey = l.target.kind === "existing" ? l.target.account.id : `${l.target.account.institution}|${l.target.account.name}`;
+    const key = `${f.reader.id}|${accountKey}|${f.printed.scope ?? ""}`;
+    const list = groups.get(key) ?? [];
+    if (!list.includes(f)) list.push(f);
+    groups.set(key, list);
+  }
+  for (const list of groups.values()) {
+    const sorted = [...list].sort((x, y) => x.printed!.from.localeCompare(y.printed!.from));
+    let reach = sorted[0]?.printed!.to ?? null;
+    for (const f of sorted.slice(1)) {
+      const p = f.printed!;
+      const next = new Date(`${reach}T00:00:00Z`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      const dayAfter = next.toISOString().slice(0, 10);
+      if (reach !== null && p.from > dayAfter) {
+        const before = new Date(`${p.from}T00:00:00Z`);
+        before.setUTCDate(before.getUTCDate() - 1);
+        add(f.sha256, `no file of this report covers ${dayAfter} to ${before.toISOString().slice(0, 10)}, just before it: a file missing?`);
+      }
+      if (reach === null || p.to > reach) reach = p.to;
+    }
+  }
+  return out;
 }
 
 // -- Running the plan ---------------------------------------------------------------------------------------------------------
