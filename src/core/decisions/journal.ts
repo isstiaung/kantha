@@ -125,7 +125,7 @@ async function fileNames(db: Db): Promise<Map<string, string>> {
  * never a second one an import names its own way, and never money filed into the wrong one of two.
  */
 // (a delete too: the account decisions stay in their own order among themselves, so a create never jumps the delete before it)
-const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "account.update", "account.delete"]);
+const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "account.update", "account.delete", "account.statementBalance"]);
 
 async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<ReplayResult> {
   const all = await repo.listDecisions(db);

@@ -23,11 +23,16 @@ export interface Lot {
   exchangeDay?: IsoDate;
 }
 
-/** The day of a purchase or sale on an Indian exchange (a tradebook's NSE or BSE row), or null. */
+/**
+ * The day of a trade on an Indian exchange's equity segment (a tradebook's NSE or BSE row, segment EQ), or null. A fund
+ * bought or redeemed through the exchange's fund platform (segment MF) is allotted and redeemed by the fund house, FIFO.
+ */
 export function exchangeTradeDay(t: Transaction): IsoDate | null {
   if (t.type !== "BUY" && t.type !== "SELL") return null;
-  const ex = String((t.raw as Record<string, unknown> | null)?.exchange ?? "").toUpperCase();
-  return ex === "NSE" || ex === "BSE" ? t.tradeDate : null;
+  const raw = (t.raw as Record<string, unknown> | null) ?? {};
+  const ex = String(raw.exchange ?? "").toUpperCase();
+  const segment = String(raw.segment ?? "").toUpperCase();
+  return (ex === "NSE" || ex === "BSE") && segment === "EQ" ? t.tradeDate : null;
 }
 
 export interface Position {

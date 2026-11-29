@@ -15,6 +15,7 @@ import { sourceDue, type SourceDue } from "./due";
 import { batchNamesSource, openItems, sourceState, type SourceState } from "./items";
 import { loadAccepted, movedSinceAccepted } from "./state";
 import type { PlanGroup, PlanSource } from "./types";
+import { HAND_STATEMENT_SOURCE } from "@/core/importers/opening";
 
 // -- Groups ---------------------------------------------------------------------------------------------------------------
 
@@ -236,6 +237,7 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     loadAccepted(db),
   ]);
   const holdingCheckpoints = new Set(checkpoints.filter((c) => c.kind === "holding").map((c) => c.accountId));
+  const handBalances = new Set(checkpoints.filter((c) => c.kind === "balance" && c.source === HAND_STATEMENT_SOURCE).map((c) => c.accountId));
   const accountSource = new Map(accounts.map((a) => [a.id, sourceForAccount(a)]));
   const rowsByAccount = new Map<string, Transaction[]>();
   const rowsByBatch = new Map<string, IsoDate[]>();
@@ -290,7 +292,7 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
   for (const s of ordered) {
     const mine = accounts.filter((a) => accountSource.get(a.id)?.id === s.id);
     const mineIds = new Set(mine.map((a) => a.id));
-    const status = STATUS_OF[sourceState({ accounts, txns }, batches, holdingCheckpoints, s)];
+    const status = STATUS_OF[sourceState({ accounts, txns }, batches, holdingCheckpoints, s, handBalances)];
     const files: SourceFile[] = batches
       .filter((b) => batchIsFor(b, s, accountSource, mineIds))
       .map((b) => {

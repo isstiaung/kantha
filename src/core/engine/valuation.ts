@@ -13,7 +13,7 @@ import {
   type Liquidity,
 } from "@/core/model/enums";
 import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, lastIndexLE, type ValuationPoint } from "./market";
-import type { Position } from "./positions";
+import { buildPositionBook, instrumentKey, type Position } from "./positions";
 
 export interface ValuedPosition {
   position: Position;
@@ -66,6 +66,8 @@ export interface ValuationContext {
   staleDays?: number;
   /** Optional memo shared across calls; pass the same instance through a date sweep to skip repeated Decimal work. */
   memo?: ValuationMemo;
+  /** Units an account held of an instrument at the end of a day, from the ledger: a valuation is of the units held on its date. */
+  unitsOn?: (accountId: string, instrumentId: string, date: IsoDate) => Dec | null;
 }
 
 // -- External cash flows ------------------------------------------------------
@@ -330,7 +332,9 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
       priceDate = v.date;
       stale = v.stale;
       currency = v.currency;
-      valueNative = v.value;
+      // a valuation is of the units held on its date: units sold or bought since change the holding's value with them
+      const then = ctx.unitsOn?.(pos.accountId, id, v.date) ?? null;
+      valueNative = then !== null && then.gt(0) && !then.eq(pos.quantity) ? v.value.times(pos.quantity).div(then) : v.value;
       return true;
     };
     if (cls.instrument?.manualValued) fromValuation() || fromPrice();
@@ -490,5 +494,14 @@ export function buildValuationContext(input: EngineInput): ValuationContext {
     baseCurrency: input.baseCurrency ?? "INR",
   };
   if (input.staleDays !== undefined) ctx.staleDays = input.staleDays;
+  // units held on a valuation's date, from the account's own rows (valuations are few: computed when asked, remembered)
+  const byAccount = new Map<string, Transaction[]>();
+  for (const t of input.transactions) byAccount.set(t.accountId, [...(byAccount.get(t.accountId) ?? []), t]);
+  const units = new Map<string, Dec | null>();
+  ctx.unitsOn = (accountId, instrumentId, date) => {
+    const key = `${accountId}|${instrumentId}|${date}`;
+    if (!units.has(key)) units.set(key, buildPositionBook(byAccount.get(accountId) ?? [], date).get(instrumentKey(accountId, instrumentId))?.quantity ?? null);
+    return units.get(key)!;
+  };
   return ctx;
 }

@@ -12,7 +12,7 @@ import * as repo from "@/core/repo";
 import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
 import { buildPositionBook } from "@/core/engine/positions";
 import { FUND_RAIL_RE, ledgerBalance } from "@/core/reconcile/balance";
-import { resizeAdjustments } from "@/core/importers/opening";
+import { HAND_STATEMENT_SOURCE, resizeAdjustments, trackedFrom } from "@/core/importers/opening";
 import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, isInflowLeg, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
 
 export * from "./match";
@@ -309,7 +309,8 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
   // rows and checkpoints entered by hand (no batch) still show the account on their own day
   const handDays = new Map<string, Set<IsoDate>>();
   for (const t of txns) if (t.importBatchId === null && !writtenByApp(t)) handDays.set(t.accountId, (handDays.get(t.accountId) ?? new Set()).add(t.tradeDate));
-  for (const c of checkpoints) if (c.kind === "balance" && c.importBatchId === null) handDays.set(c.accountId, (handDays.get(c.accountId) ?? new Set()).add(c.date));
+  // a statement balance entered by hand shows the days before it, not after: a payment just after the statement is still its own
+  for (const c of checkpoints) if (c.kind === "balance" && c.importBatchId === null && c.source !== HAND_STATEMENT_SOURCE) handDays.set(c.accountId, (handDays.get(c.accountId) ?? new Set()).add(c.date));
   const covered = (accountId: string, date: IsoDate) => isCovered(coverage, accountId, date) || [...(handDays.get(accountId) ?? [])].some((x) => Math.abs(dayNumber(x) - dayNumber(date)) <= MIRROR_COVERAGE_DAYS);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const out: MirrorSuggestion[] = [];
@@ -321,7 +322,8 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
     if (opts.since !== undefined && t.tradeDate < opts.since) continue;
     const from = accountById.get(t.accountId);
     if (!from || from.status === "closed") continue;
-    const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
+    // an account tracked from a statement balance entered by hand shows nothing of the money that moved before it
+    const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o) && !(trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!));
     // a bank's penny verification (₹1 to check the account) is not money moved
     if (named.length > 1 && t.amount.gte(10)) {
       // two of our accounts in one narration: not ours to guess. Unless one of them shows the money already (its own row, a
@@ -420,9 +422,13 @@ export async function dropMirrorsDisprovedByStatements(db: Db, accountId?: strin
   const accountById = new Map((await repo.listAccounts(db)).map((a) => [a.id, a]));
   for (const m of txns) {
     const mirrorOf = (m.raw as Record<string, unknown> | null)?.mirrorOf;
-    if (!mirrorOf || !isCovered(coverage, m.accountId, m.tradeDate)) continue;
+    if (!mirrorOf) continue;
+    // before the day its account is tracked from (a card started from its latest statement balance): not its money
+    const from = accountById.get(m.accountId) ? trackedFrom(accountById.get(m.accountId)!) : null;
+    const beforeTracked = from !== null && m.tradeDate < from;
+    if (!beforeTracked && !isCovered(coverage, m.accountId, m.tradeDate)) continue;
     const account = accountById.get(m.accountId);
-    if (account && typeof mirrorOf === "string" && isFundRailLegInto(byId.get(mirrorOf)?.narration, account)) continue;
+    if (!beforeTracked && account && typeof mirrorOf === "string" && isFundRailLegInto(byId.get(mirrorOf)?.narration, account)) continue;
     const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, m.id), eq(transferLinks.inTxnId, m.id)));
     if (link) await unlinkTransfer(db, link.id);
     await repo.deleteTransaction(db, m.id);

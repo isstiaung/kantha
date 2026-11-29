@@ -645,8 +645,18 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
           push(g.inst, { tradeDate: arrival, type: "DEPOSIT", amount: cost, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} allotted in a demerger, arriving ${arrival}, held from the parent's purchase on ${g.entryDate}${adjusted}, at apportioned cost ${cost.toFixed(2)} per Zerodha Tax P&L exits (sold ${exits}; ${g.section})`, raw: { reconstructed: "tradewise_exit", section: g.section, exits, inKind: "demerger", acquiredDate: g.entryDate } });
           lines.push(`${name}: ${units.toFixed()} units allotted in a demerger, arriving ${arrival} (held from the parent's purchase ${g.entryDate})${adjusted}, at apportioned cost ${cost.toFixed(2)}, sold ${exits}`);
         } else {
-          push(g.inst, { tradeDate: g.entryDate, type: "BUY", amount: cost, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} bought ${g.entryDate}${adjusted} for ${cost.toFixed(2)} per Zerodha Tax P&L exits (the tradebook has no such buy; sold ${exits}; ${g.section})`, raw: { reconstructed: "tradewise_exit", section: g.section, exits } });
-          lines.push(`${name}: ${units.toFixed()} units bought ${g.entryDate}${adjusted} for ${cost.toFixed(2)} (the tradebook has no buy that day), sold ${exits}`);
+          // a security bought outside the exchange whose order the funds statement shows: the lot is part of that order. Its
+          // money left on the order's day and comes out of the order, whose rest is for the units still held (the income pass)
+          const order = orders.find((o) => !o.used && orderIsFor(o, g.inst) && o.amount.gte(cost.minus(D(1))));
+          if (order) {
+            order.amount = order.amount.minus(cost);
+            if (order.amount.lte(D(1))) order.used = true;
+            push(g.inst, { tradeDate: order.date, type: "BUY", amount: cost, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} bought on ${order.date} for ${cost.toFixed(2)} (order ${order.code} in Zerodha's funds statement; allotted ${g.entryDate}${adjusted}; sold ${exits}; ${g.section})`, raw: { reconstructed: "tradewise_exit", section: g.section, exits, order: order.code, acquiredDate: g.entryDate } });
+            lines.push(`${name}: ${units.toFixed()} units bought on ${order.date} for ${cost.toFixed(2)} (order ${order.code}), sold ${exits}`);
+          } else {
+            push(g.inst, { tradeDate: g.entryDate, type: "BUY", amount: cost, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} bought ${g.entryDate}${adjusted} for ${cost.toFixed(2)} per Zerodha Tax P&L exits (the tradebook has no such buy; sold ${exits}; ${g.section})`, raw: { reconstructed: "tradewise_exit", section: g.section, exits } });
+            lines.push(`${name}: ${units.toFixed()} units bought ${g.entryDate}${adjusted} for ${cost.toFixed(2)} (the tradebook has no buy that day), sold ${exits}`);
+          }
         }
       }
       fromLots++;

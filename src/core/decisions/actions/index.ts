@@ -1,6 +1,6 @@
 // Every action, by kind.
 
-import { accountCreate, accountDelete, accountUpdate } from "./accounts";
+import { accountCreate, accountDelete, accountStatementBalance, accountUpdate } from "./accounts";
 import { depositAdd, depositClosure, depositIgnore, depositInstalments, depositsAddAll, depositUnignore, fixedIncomeCreate, fixedIncomeUpdate } from "./deposits";
 import { fundEventRemove, fundEventSave, fundEventsSaveAll } from "./fundEvents";
 import { goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, settingsSave, targetsReplace } from "./goals";
@@ -15,6 +15,7 @@ export const ACTIONS = {
   "account.create": accountCreate,
   "account.update": accountUpdate,
   "account.delete": accountDelete,
+  "account.statementBalance": accountStatementBalance,
   "instrument.create": instrumentCreate,
   "instrument.update": instrumentUpdate,
   "instrument.delete": instrumentDelete,

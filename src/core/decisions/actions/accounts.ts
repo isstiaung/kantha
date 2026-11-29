@@ -2,7 +2,10 @@
 
 import type { Account } from "@/core/db/schema";
 import { deleteAccountWithData } from "@/core/importers/commit";
-import { writeOffOnClose, removeCloseWriteOff } from "@/core/importers/opening";
+import { recordStatementBalance, writeOffOnClose, removeCloseWriteOff } from "@/core/importers/opening";
+import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
+import { D } from "@/core/model/decimal";
+import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { accountRefOf, accountsInCreationOrder, describeAccount, need, resolveAccount, type AccountRef } from "../refs";
 import { accountsNamedIn, noAccounts, defineAction } from "../registry";
@@ -71,4 +74,31 @@ export const accountDelete = defineAction({
   prepare: async (db, input: { id: string }): Promise<{ account: AccountRef }> => ({ account: await accountRefOf(db, input.id) }),
   apply: async (db, p: { account: AccountRef }) => deleteAccountWithData(db, need(await resolveAccount(db, p.account)).id),
   describe: (p) => `Delete account ${describeAccount(p.account)} and its data`,
+});
+
+type StatementBalance = { account: AccountRef; date: IsoDate; balance: string };
+
+/**
+ * A statement balance entered by hand: a card started from its latest statement's amount owed, or any account brought
+ * up to a balance its statement printed. Replays as entered; the other sides created before the account's first such day go.
+ */
+export const accountStatementBalance = defineAction({
+  kind: "account.statementBalance",
+  retry: true,
+  accounts: accountsNamedIn,
+  ledger: true,
+  async prepare(db, input: { id: string; date: IsoDate; balance: string }): Promise<StatementBalance> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error("Give the statement's date");
+    const balance = D(input.balance);
+    if (!balance.isFinite()) throw new Error("Give the balance the statement prints");
+    return { account: await accountRefOf(db, input.id), date: input.date, balance: balance.toFixed() };
+  },
+  async apply(db, p: StatementBalance) {
+    const id = need(await resolveAccount(db, p.account)).id;
+    const adjusted = await recordStatementBalance(db, id, p.date, D(p.balance));
+    // money that moved before the account is tracked from is not its to show: the other sides the app created there go
+    await dropMirrorsDisprovedByStatements(db, id);
+    return adjusted;
+  },
+  describe: (p) => `Statement balance of ${describeAccount(p.account)} on ${p.date}: ${p.balance}`,
 });

@@ -5,7 +5,7 @@ import type * as repo from "@/core/repo";
 import { useAccounts, useAppSettings, useDbMutation, useEngineInput } from "@/app/queries";
 import { netWorthAt } from "@/core/engine/networth";
 import { today } from "@/core/model/dates";
-import { Badge, Button, Dialog, EmptyState, ErrorText, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, titleCase, fmtMoney } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
@@ -40,6 +40,11 @@ export function AccountsPage() {
   const update = useDbMutation((db, a: { id: string; patch: Partial<repo.AccountInput> }) => perform(db, "account.update", a));
   const remove = useDbMutation((db, id: string) => perform(db, "account.delete", { id }));
   const [removing, setRemoving] = useState<Account | null>(null);
+  // a statement balance entered by hand: a card started from its latest statement, or any account brought to a printed balance
+  const [balanceFor, setBalanceFor] = useState<Account | null>(null);
+  const [balanceDate, setBalanceDate] = useState("");
+  const [balanceAmount, setBalanceAmount] = useState("");
+  const statementBalance = useDbMutation((db, b: { id: string; date: string; balance: string }) => perform(db, "account.statementBalance", b));
 
   type Col = "institution" | "name" | "type" | "currency" | "country" | "status" | "openedAt";
   const [sort, setSort] = useState<SortState<Col>>({ by: "institution", dir: "asc" });
@@ -112,6 +117,17 @@ export function AccountsPage() {
                     <Button size="sm" variant="ghost" onClick={() => setEditing(a)}>
                       Edit
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setBalanceFor(a);
+                        setBalanceDate("");
+                        setBalanceAmount("");
+                      }}
+                    >
+                      Statement balance…
+                    </Button>
                     <Button size="sm" variant="ghost" onClick={() => setRemoving(a)}>
                       Delete
                     </Button>
@@ -150,6 +166,38 @@ export function AccountsPage() {
               </Button>
             </div>
           </div>
+        )}
+      </Dialog>
+      <Dialog open={balanceFor !== null} onClose={() => setBalanceFor(null)} title="Statement balance" width="max-w-md">
+        {balanceFor && (
+          <form
+            className="flex flex-col gap-3 text-sm"
+            onSubmit={(e) => {
+              e.preventDefault();
+              statementBalance.mutate({ id: balanceFor.id, date: balanceDate, balance: balanceAmount.replace(/,/g, "") }, { onSuccess: () => setBalanceFor(null) });
+            }}
+          >
+            <p className="text-neutral-600 dark:text-neutral-400">
+              {balanceFor.type === "credit_card"
+                ? "Enter the amount owed on a statement, usually the latest. The card is tracked from the first statement you enter: payments to it before that day stay spending, and what you owe from then on comes off your net worth."
+                : "Enter a balance a statement of this account printed. The account is brought to it on that day; the first one you enter is the day the account is tracked from."}
+            </p>
+            <Field label="Statement date">
+              <Input type="date" required value={balanceDate} onChange={(e) => setBalanceDate(e.target.value)} />
+            </Field>
+            <Field label={balanceFor.type === "credit_card" ? `Amount owed (${balanceFor.currency})` : `Balance (${balanceFor.currency})`}>
+              <Input inputMode="decimal" required value={balanceAmount} onChange={(e) => setBalanceAmount(e.target.value)} placeholder="0.00" />
+            </Field>
+            {statementBalance.error ? <ErrorText error={statementBalance.error} /> : null}
+            <div className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setBalanceFor(null)} disabled={statementBalance.isPending}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={statementBalance.isPending || !balanceDate || !balanceAmount}>
+                Save
+              </Button>
+            </div>
+          </form>
         )}
       </Dialog>
       <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New account" : "Edit account"}>

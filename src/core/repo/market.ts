@@ -128,6 +128,11 @@ export async function hasBalanceCheckpoint(db: Db, accountId: string, date: IsoD
   return rows.some((r) => r.value !== null && r.value.toFixed() === value.toFixed());
 }
 
+/** Removes an account's balance checkpoints from one source on one day (a statement balance entered again). */
+export async function deleteBalanceCheckpoints(db: Db, accountId: string, date: IsoDate, source: string): Promise<void> {
+  await db.delete(checkpoints).where(and(eq(checkpoints.accountId, accountId), eq(checkpoints.kind, "balance"), eq(checkpoints.date, date), eq(checkpoints.source, source)));
+}
+
 export async function deleteCheckpointsByAccount(db: Db, accountId: string): Promise<void> {
   await db.delete(checkpoints).where(eq(checkpoints.accountId, accountId));
 }

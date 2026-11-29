@@ -34,6 +34,7 @@ import { PLAN_GROUP_LABELS, PLAN_SOURCES, holdingsGuideFor, sourceForAccount, st
 import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure } from "./types";
 import { writtenByApp } from "@/core/transfers/coverage";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
+import { HAND_STATEMENT_SOURCE } from "@/core/importers/opening";
 
 /** Days between two statements that still count as joined (a weekend, a statement cut on a holiday). */
 export const HOLE_DAYS = 3;
@@ -114,7 +115,8 @@ export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
   };
   const batches = cut ? batchesAsOf(allBatches, allTxns, allCheckpoints, asOf) : allBatches;
   const holdingCheckpoints = new Set(checkpoints.filter((c) => c.kind === "holding").map((c) => c.accountId));
-  const known = (s: PlanSource) => sourceState(ctx, batches, holdingCheckpoints, s);
+  const handBalances = new Set(checkpoints.filter((c) => c.kind === "balance" && c.source === HAND_STATEMENT_SOURCE).map((c) => c.accountId));
+  const known = (s: PlanSource) => sourceState(ctx, batches, holdingCheckpoints, s, handBalances);
   const untracked = untrackedMoney(ctx, known);
   const measured = await mismatches(db, ctx);
   // a statement that disagrees about an instrument supersedes a doubt about it (an ended feed, the holding unconfirmed)
@@ -772,7 +774,7 @@ export function batchNamesSource(b: BatchLike, s: PlanSource, sourceOf: (account
  * name names it) exists. Account only: an account exists, but holds only rows the app wrote (the other side of bank transfers
  * created on the Transfers page), so what the money bought is still not in the ledger. None: no account.
  */
-export function sourceState(ctx: Pick<Context, "accounts" | "txns">, batches: readonly BatchLike[], holdingCheckpoints: ReadonlySet<string>, s: PlanSource): SourceState {
+export function sourceState(ctx: Pick<Context, "accounts" | "txns">, batches: readonly BatchLike[], holdingCheckpoints: ReadonlySet<string>, s: PlanSource, handBalances: ReadonlySet<string> = new Set()): SourceState {
   const accountById = new Map(ctx.accounts.map((a) => [a.id, a]));
   const sourceOf = (accountId: string): PlanSource | null => {
     const a = accountById.get(accountId);
@@ -785,7 +787,8 @@ export function sourceState(ctx: Pick<Context, "accounts" | "txns">, batches: re
   for (const a of accounts) {
     const rows = ctx.txns.filter((t) => t.accountId === a.id && broughtIn(t));
     // an account that holds investments is in once one of them is (a row with an instrument, or a printed holding)
-    if (!holds ? rows.length > 0 : rows.some((t) => t.instrumentId !== null) || holdingCheckpoints.has(a.id)) return "done";
+    // a cash account is in once a row of its own is, or a statement balance entered by hand (a card started from its latest one)
+    if (!holds ? rows.length > 0 || handBalances.has(a.id) : rows.some((t) => t.instrumentId !== null) || holdingCheckpoints.has(a.id)) return "done";
     if (rows.length > 0) cash = true;
   }
   return cash ? "cash_only" : accounts.length > 0 ? "account_only" : "none";
