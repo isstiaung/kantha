@@ -12,7 +12,7 @@ import { adoptAllWithDefaults } from "@/core/fixedincome/adoptForm";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
-import { autoConfirm, mirrorAll, suggestTransfers } from "@/core/transfers";
+import { autoConfirm, linkInKindPurchases, mirrorAll, suggestTransfers } from "@/core/transfers";
 import { AUTO_CONFIRM_SCORE, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS } from "@/core/transfers/match";
 
 /** The Transfers page's options, at their defaults. */
@@ -59,6 +59,8 @@ export async function afterImport(db: Db, input: AfterImportInput): Promise<Afte
 
   const confirmed = await autoConfirm(db, { ...OPTIONS, minScore: AUTO_CONFIRM_SCORE });
   const created = await mirrorAll(db, OPTIONS);
+  // a payment to a bond or deposit platform whose holding arrived for it is that holding's purchase, not spending
+  const purchases = await linkInKindPurchases(db);
   // a broker's holdings are reconstructed against its cash: the other sides created change it
   if (created > 0) for (const a of await repo.listAccounts(db)) if (a.type === "broker") await reconstructAfterLedgerChange(db, a.id);
   const dataDay = await repo.importedDataDay(db);
@@ -70,6 +72,7 @@ export async function afterImport(db: Db, input: AfterImportInput): Promise<Afte
   const did: string[] = [];
   if (confirmed.linked.length > 0) did.push(`linked ${plural(confirmed.linked.length, "transfer", "transfers")}`);
   if (created > 0) did.push(`created ${plural(created, "counterpart", "counterparts")}`);
+  if (purchases > 0) did.push(`linked ${plural(purchases, "platform purchase", "platform purchases")} to the holdings they bought`);
   if (added.deposits > 0) did.push(`added ${plural(added.deposits, "deposit", "deposits")}`);
   if (did.length > 0) lines.push(`${did.join(", ").replace(/^./, (c) => c.toUpperCase())}.`);
   if (pairsLeft > 0) lines.push(`${plural(pairsLeft, "possible transfer", "possible transfers")} left to review on Transfers (listed on To settle).`);

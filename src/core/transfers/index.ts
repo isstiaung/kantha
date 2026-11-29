@@ -487,6 +487,46 @@ export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: re
   return replaced;
 }
 
+/**
+ * A payment from a bank or card to a bond or deposit platform whose holding arrived there for it (purchases arrive in kind)
+ * is linked to that arrival, so the money is moved, not spent. The payment names the platform (one of its accounts, or
+ * several: the arrival says which); the holding arrives within MIRROR_COUNTERPART_DAYS, for the amount or within 1% of it (a bond
+ * bought between coupons arrives at its price, the payment carries the interest accrued since). Each arrival takes one payment:
+ * the nearest in amount, then in time; two equally near are not the app's to choose. Returns how many were linked.
+ */
+export async function linkInKindPurchases(db: Db): Promise<number> {
+  const [accounts, txns, links] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const taken = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const platforms = accounts.filter((a) => IN_KIND_PLATFORM_TYPES.has(a.type) && a.status !== "closed");
+  if (platforms.length === 0) return 0;
+  let linked = 0;
+  const payments = txns
+    .filter((t) => !taken.has(t.id) && t.flowClass === null && t.instrumentId === null && isOutflowLeg(t) && (byId.get(t.accountId)?.type === "bank" || byId.get(t.accountId)?.type === "credit_card"))
+    .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
+  for (const t of payments) {
+    const named = platforms.filter((o) => o.currency === t.currency && narrationNamesAccount(t.narration, o));
+    if (named.length === 0) continue;
+    const d = dayNumber(t.tradeDate);
+    // a payment that came straight back (a failed UPI reversed: the credit carries its reference, names the place or says so) bought nothing
+    const refs = new Set((t.narration ?? "").match(/\d{9,}/g) ?? []);
+    const reversed = txns.some((x) => x.id !== t.id && x.accountId === t.accountId && !taken.has(x.id) && isInflowLeg(x) && x.amount.eq(t.amount) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d) <= 3 && (((x.narration ?? "").match(/\d{9,}/g) ?? []).some((r) => refs.has(r)) || named.some((o) => narrationNamesAccount(x.narration, o)) || REVERSAL_RE.test(x.narration ?? "")));
+    if (reversed) continue;
+    const fits = txns
+      .filter((x) => !taken.has(x.id) && named.some((o) => o.id === x.accountId) && arrivesInKind(x) && x.currency === t.currency && Math.abs(dayNumber(x.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS && x.amount.minus(t.amount).abs().lte(t.amount.times("0.01")))
+      .map((x) => ({ x, off: x.amount.minus(t.amount).abs(), gap: Math.abs(dayNumber(x.tradeDate) - d) }))
+      .sort((a, b) => a.off.comparedTo(b.off) || a.gap - b.gap);
+    const best = fits[0];
+    if (!best) continue;
+    const second = fits[1];
+    if (second && second.off.eq(best.off) && second.gap === best.gap) continue;
+    await confirmTransfer(db, { fromTxnId: t.id, toTxnId: best.x.id, confidence: "high", note: "bought on the platform: the holding arrived for this payment" });
+    taken.add(t.id).add(best.x.id);
+    linked++;
+  }
+  return linked;
+}
+
 /** Write the counterpart leg in `toAccountId` and link the pair; the new row says what it mirrors. */
 export async function mirrorTransfer(db: Db, legId: string, toAccountId: string): Promise<TransferLink> {
   const leg = await repo.getTransaction(db, legId);
