@@ -324,7 +324,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
     const id = pos.instrumentId;
     const priceStaleDays = staleDaysFor(cls.instrument?.kind, staleDays);
     const fromPrice = (): boolean => {
-      const p = ctx.prices.latest(id, date, priceStaleDays) ?? (estimatesCarryBack(cls.instrument?.kind) ? (ctx.prices.earliest?.(id) ?? null) : null);
+      const p = estimatesCarryBack(cls.instrument?.kind) ? ctx.prices.estimate(id, date, priceStaleDays) : ctx.prices.latest(id, date, priceStaleDays);
       if (!p) return false;
       priceNative = p.price;
       priceDate = p.date;

@@ -67,6 +67,10 @@ class Series<T extends { date: IsoDate }> {
   first(): T | null {
     return this.rows[0] ?? null;
   }
+  /** The first row after `date`. */
+  after(date: IsoDate): T | null {
+    return this.rows[lastIndexLE(this.dates, date) + 1] ?? null;
+  }
 }
 
 function byDate<T extends { date: IsoDate }>(a: T, b: T): number {
@@ -134,6 +138,23 @@ export class PriceIndex {
   earliest(instrumentId: string): PricePoint | null {
     const row = this.series.get(instrumentId)?.first();
     return row ? { price: row.price, currency: row.currency, date: row.date, stale: false } : null;
+  }
+
+  /**
+   * A property's value on `date` from its estimates: between two it grows (or falls) at the steady yearly rate that joins them;
+   * before the first it is the first; after the last, the last until a new one is entered. Held flat between
+   * estimates years apart, the value jumped on the later estimate's date.
+   */
+  estimate(instrumentId: string, date: IsoDate, staleDays: number = this.staleDays): PricePoint | null {
+    const s = this.series.get(instrumentId);
+    if (!s) return null;
+    const before = s.latest(date);
+    if (!before) return this.earliest(instrumentId);
+    const next = s.after(date);
+    const point = { price: before.price, currency: before.currency, date: before.date, stale: isStale(before.day, date, staleDays) };
+    if (!next || next.currency !== before.currency || before.price.lte(0) || next.price.lte(0) || next.day === before.day) return point;
+    const t = (dayNumber(date) - before.day) / (next.day - before.day);
+    return { ...point, price: before.price.times(next.price.div(before.price).pow(t)).toDecimalPlaces(2), stale: false };
   }
 }
 

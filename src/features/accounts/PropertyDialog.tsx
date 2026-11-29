@@ -24,6 +24,8 @@ export interface NewProperty {
   cameOn: string;
   originalDate: string;
   originalPrice: string;
+  /** What the whole property was worth when it came to the user: the start of its history in net worth. */
+  valueThen: string;
 }
 
 /** The share as units of the holding: a half is 0.5. */
@@ -55,6 +57,8 @@ export async function addProperty(db: Db, f: NewProperty): Promise<void> {
     raw: { property: f.how, ...(f.originalDate ? { acquiredDate: f.originalDate } : {}) },
   });
   if (f.value.trim() && f.valueDate) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: f.valueDate, price: f.value.replace(/,/g, ""), currency: "INR" });
+  // without it, the years before the first estimate are counted at that estimate
+  if (f.valueThen.trim() && f.cameOn && f.cameOn !== f.valueDate) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: f.cameOn, price: f.valueThen.replace(/,/g, ""), currency: "INR" });
 }
 
 /** The holding row a property's share was entered with. */
@@ -119,7 +123,7 @@ export async function changePropertyShare(db: Db, accountId: string, c: ShareCha
 }
 
 export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
-  const [f, setF] = useState<NewProperty>({ name: "", sharePct: "", value: "", valueDate: today(), how: "bought", cameOn: "", originalDate: "", originalPrice: "" });
+  const [f, setF] = useState<NewProperty>({ name: "", sharePct: "", value: "", valueDate: today(), how: "bought", cameOn: "", originalDate: "", originalPrice: "", valueThen: "" });
   const set = <K extends keyof NewProperty>(k: K, v: NewProperty[K]) => setF((x) => ({ ...x, [k]: v }));
   const save = useDbMutation((db, input: NewProperty) => addProperty(db, input));
   return (
@@ -157,6 +161,10 @@ export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCa
           <Field label="When">
             <Input type="date" value={f.cameOn} onChange={(e) => set("cameOn", e.target.value)} />
           </Field>
+          <Field label="Worth then (₹, whole property)" hint="A rough figure is fine. Without it, past years count it at today's value">
+            <Input inputMode="decimal" value={f.valueThen} onChange={(e) => set("valueThen", e.target.value)} placeholder="0" disabled={!f.cameOn} />
+          </Field>
+          <div />
           <Field label={f.how === "inherited" ? "Originally bought on" : "Bought on"} hint={f.how === "inherited" ? "By the previous owner" : undefined}>
             <Input type="date" value={f.originalDate} onChange={(e) => set("originalDate", e.target.value)} />
           </Field>
