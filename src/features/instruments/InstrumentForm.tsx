@@ -17,6 +17,7 @@ const KIND_DEFAULTS: Record<InstrumentKind, Partial<InstrumentInput>> = {
   fd: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "locked", manualValued: true },
   option_grant: { assetClass: "projected", geography: "us", currency: "USD", liquidity: "illiquid", manualValued: false },
   gold_physical: { assetClass: "gold", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: false },
+  real_estate: { assetClass: "real_estate", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: false, priceSource: "manual" },
   nps_scheme: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "locked", manualValued: false },
   cash: { assetClass: "cash", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
   index: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },

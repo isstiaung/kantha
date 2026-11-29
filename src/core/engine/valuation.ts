@@ -12,7 +12,7 @@ import {
   type Geography,
   type Liquidity,
 } from "@/core/model/enums";
-import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, lastIndexLE, type ValuationPoint } from "./market";
+import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, lastIndexLE, staleDaysFor, type ValuationPoint } from "./market";
 import { buildPositionBook, instrumentKey, type Position } from "./positions";
 
 export interface ValuedPosition {
@@ -157,6 +157,8 @@ export function defaultAssetClassForAccount(type: AccountType): AssetClass {
       return "cash";
     case "physical":
       return "gold";
+    case "property":
+      return "real_estate";
     case "epf":
     case "ppf":
     case "nps":
@@ -180,6 +182,7 @@ function liquidityForAccount(type: AccountType): Liquidity {
     case "esop_plan":
       return "locked";
     case "physical":
+    case "property":
       return "illiquid";
     default:
       return "liquid";
@@ -319,8 +322,9 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
     valueNative = pos.quantity;
   } else {
     const id = pos.instrumentId;
+    const priceStaleDays = staleDaysFor(cls.instrument?.kind, staleDays);
     const fromPrice = (): boolean => {
-      const p = ctx.prices.latest(id, date, staleDays);
+      const p = ctx.prices.latest(id, date, priceStaleDays);
       if (!p) return false;
       priceNative = p.price;
       priceDate = p.date;

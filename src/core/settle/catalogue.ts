@@ -1086,6 +1086,7 @@ const TYPE_WORD: Record<AccountType, string> = {
   nps: "NPS",
   credit_card: "credit card",
   physical: "physical",
+  property: "property",
 };
 
 /**

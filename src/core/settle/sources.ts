@@ -19,7 +19,7 @@ import { HAND_STATEMENT_SOURCE } from "@/core/importers/opening";
 
 // -- Groups ---------------------------------------------------------------------------------------------------------------
 
-export type SourceGroupId = "banks" | "indian" | "bonds" | "fds" | "retirement" | "cards" | "us" | "gold";
+export type SourceGroupId = "banks" | "indian" | "bonds" | "fds" | "retirement" | "cards" | "us" | "gold" | "property";
 
 export const SOURCE_GROUPS: readonly { id: SourceGroupId; label: string }[] = [
   { id: "banks", label: "Banks" },
@@ -30,6 +30,7 @@ export const SOURCE_GROUPS: readonly { id: SourceGroupId; label: string }[] = [
   { id: "cards", label: "Credit cards" },
   { id: "us", label: "US stocks & ESOPs" },
   { id: "gold", label: "Gold" },
+  { id: "property", label: "Property" },
 ];
 
 const PLAN_GROUP_TO_SOURCE_GROUP: Record<Exclude<PlanGroup, "fixed_income">, SourceGroupId> = {
@@ -70,6 +71,8 @@ function groupOfAccountType(t: AccountType): SourceGroupId {
       return "us";
     case "physical":
       return "gold";
+    case "property":
+      return "property";
   }
 }
 

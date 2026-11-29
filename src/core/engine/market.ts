@@ -7,6 +7,13 @@ import { ONE, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 
 export const DEFAULT_STALE_DAYS = 7;
+/** A property is valued from estimates entered now and then: one stands for a year before it is old. */
+export const ESTIMATE_STALE_DAYS = 365;
+
+/** How old an instrument's latest price may be before it is stale: a property's estimate, a year; anything else, `fallback`. */
+export function staleDaysFor(kind: string | undefined, fallback: number): number {
+  return kind === "real_estate" ? Math.max(ESTIMATE_STALE_DAYS, fallback) : fallback;
+}
 
 /** Index of the last element of `sorted` that is ≤ `value`, or -1 when none. */
 export function lastIndexLE(sorted: readonly string[], value: string): number {

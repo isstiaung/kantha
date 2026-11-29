@@ -24,7 +24,7 @@ import { transferLinks } from "@/core/db/schema";
 import { eq, or } from "drizzle-orm";
 
 /** Account types that hold things, never cash. */
-export const CASHLESS_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["physical"]);
+export const CASHLESS_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["physical", "property"]);
 /** Account types whose purchases are paid from outside and whose sales' proceeds leave: the cashless ones, and bond and FD platforms. */
 export const TRADES_SETTLED_OUTSIDE_TYPES: ReadonlySet<AccountType> = new Set([...CASHLESS_ACCOUNT_TYPES, "bond_platform", "fd_platform"]);
 

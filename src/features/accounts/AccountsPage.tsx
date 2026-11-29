@@ -9,6 +9,7 @@ import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader,
 import { fmtDate, titleCase, fmtMoney } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
+import { NewPropertyForm, PropertyUpdateForm } from "./PropertyDialog";
 
 export function AccountsPage() {
   const [note, setNote] = useState<string | null>(null);
@@ -42,6 +43,13 @@ export function AccountsPage() {
   const [removing, setRemoving] = useState<Account | null>(null);
   // a statement balance entered by hand: a card started from its latest statement, or any account brought to a printed balance
   const [balanceFor, setBalanceFor] = useState<Account | null>(null);
+  // a property owned in whole or part
+  const [addingProperty, setAddingProperty] = useState(false);
+  const [propertyFor, setPropertyFor] = useState<Account | null>(null);
+  const propertyHolding = (a: Account) => {
+    const row = input.data?.transactions.find((t) => t.accountId === a.id && t.type === "DEPOSIT" && t.instrumentId !== null && t.quantity !== null);
+    return row ? { instrumentId: row.instrumentId!, share: row.quantity!.toFixed() } : null;
+  };
   const [balanceDate, setBalanceDate] = useState("");
   const [balanceAmount, setBalanceAmount] = useState("");
   const [balanceStarts, setBalanceStarts] = useState(false);
@@ -57,9 +65,12 @@ export function AccountsPage() {
         title="Accounts"
         subtitle="Where things are held — one per institution account, folio set or card."
         actions={
-          <Button variant="primary" onClick={() => setEditing("new")}>
-            + Account
-          </Button>
+          <div className="flex gap-2">
+            <Button onClick={() => setAddingProperty(true)}>+ Property</Button>
+            <Button variant="primary" onClick={() => setEditing("new")}>
+              + Account
+            </Button>
+          </div>
         }
       />
       {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
@@ -118,6 +129,11 @@ export function AccountsPage() {
                     <Button size="sm" variant="ghost" onClick={() => setEditing(a)}>
                       Edit
                     </Button>
+                    {a.type === "property" && propertyHolding(a) && (
+                      <Button size="sm" variant="ghost" onClick={() => setPropertyFor(a)}>
+                        Value & share…
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="ghost"
@@ -169,6 +185,14 @@ export function AccountsPage() {
               </Button>
             </div>
           </div>
+        )}
+      </Dialog>
+      <Dialog open={addingProperty} onClose={() => setAddingProperty(false)} title="Add a property" width="max-w-lg">
+        {addingProperty && <NewPropertyForm onDone={() => setAddingProperty(false)} onCancel={() => setAddingProperty(false)} />}
+      </Dialog>
+      <Dialog open={propertyFor !== null} onClose={() => setPropertyFor(null)} title={propertyFor ? propertyFor.name : "Property"} width="max-w-md">
+        {propertyFor && propertyHolding(propertyFor) && (
+          <PropertyUpdateForm account={propertyFor} instrumentId={propertyHolding(propertyFor)!.instrumentId} currentShare={propertyHolding(propertyFor)!.share} onDone={() => setPropertyFor(null)} onCancel={() => setPropertyFor(null)} />
         )}
       </Dialog>
       <Dialog open={balanceFor !== null} onClose={() => setBalanceFor(null)} title="Statement balance" width="max-w-md">

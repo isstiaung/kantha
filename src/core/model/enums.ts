@@ -12,6 +12,7 @@ export const ACCOUNT_TYPES = [
   "nps",
   "credit_card",
   "physical",
+  "property",
 ] as const;
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
 
@@ -28,13 +29,14 @@ export const INSTRUMENT_KINDS = [
   "fd",
   "option_grant",
   "gold_physical",
+  "real_estate",
   "nps_scheme",
   "cash",
   "index",
 ] as const;
 export type InstrumentKind = (typeof INSTRUMENT_KINDS)[number];
 
-export const ASSET_CLASSES = ["equity", "debt", "gold", "cash", "liability", "projected"] as const;
+export const ASSET_CLASSES = ["equity", "debt", "gold", "real_estate", "cash", "liability", "projected"] as const;
 export type AssetClass = (typeof ASSET_CLASSES)[number];
 
 export const GEOGRAPHIES = ["india", "us", "singapore", "global"] as const;

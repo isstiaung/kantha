@@ -18,6 +18,7 @@ import { INCOME_WINDOW_DAYS, overdueReportedIncome } from "@/core/income";
 import { fundRailFloat, ledgerBalance } from "./balance";
 import { allDepositChecks, printedValueBasis, termsOf } from "@/core/fixedincome";
 import { loadEngineInput } from "./load";
+import { staleDaysFor } from "@/core/engine/market";
 
 export { loadEngineInput } from "./load";
 export { ledgerBalance, plugToReach } from "./balance";
@@ -529,7 +530,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       continue;
     }
     if (held) {
-      const p = ctx.prices.latest(inst.id, date, staleDays);
+      const p = ctx.prices.latest(inst.id, date, staleDaysFor(inst.kind, staleDays));
       if (p === null) {
         // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
         const cost = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => (x.costInr ? sum.plus(x.costInr) : sum), ZERO);
