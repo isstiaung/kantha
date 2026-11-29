@@ -322,8 +322,10 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
     if (opts.since !== undefined && t.tradeDate < opts.since) continue;
     const from = accountById.get(t.accountId);
     if (!from || from.status === "closed") continue;
-    // an account tracked from a statement balance entered by hand shows nothing of the money that moved before it
-    const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o) && !(trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!));
+    const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
+    // an account tracked from a statement balance entered by hand shows nothing of the money that moved before it; it
+    // still counts as named, so a payment naming it and another account is no less ambiguous
+    const beforeTracked = (o: Account) => trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!;
     // a bank's penny verification (₹1 to check the account) is not money moved
     if (named.length > 1 && t.amount.gte(10)) {
       // two of our accounts in one narration: not ours to guess. Unless one of them shows the money already (its own row, a
@@ -344,12 +346,13 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
         continue;
       }
       // offered: the accounts the user has not declined for it, whose statements do not cover the day (they would show it)
-      const open = named.filter((o) => o.currency === t.currency && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !(covered(o.id, t.tradeDate) && !isFundRailLegInto(t.narration, o)));
+      const open = named.filter((o) => o.currency === t.currency && !beforeTracked(o) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !(covered(o.id, t.tradeDate) && !isFundRailLegInto(t.narration, o)));
       if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open });
       continue;
     }
     if (named.length !== 1) continue;
     const to = named[0]!;
+    if (beforeTracked(to)) continue;
     // the money's other side can only be created where no statement shows it: a different currency
     // would be a figure the account never held, and an account whose statement covers that date already
     // shows its own side (or genuinely does not: then it is an unmatched transfer to look at, not a gap)

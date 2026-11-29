@@ -5,7 +5,7 @@ import { eq, and, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction, type TransferLink } from "@/core/db/schema";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
-import { resizeAdjustments } from "@/core/importers/opening";
+import { resizeAdjustments, trackedFrom } from "@/core/importers/opening";
 import * as repo from "@/core/repo";
 import { autoConfirm, confirmTransfer, declineMirror, declinePair, isKeptLink, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
 import { accountRefOf, describeAccount, describeRow, ledgerRowRefOf, need, resolveAccount, resolveLedgerRow, TargetNotFound, type AccountRef, type LedgerRowRef } from "../refs";
@@ -98,8 +98,13 @@ export const transferMirror = defineAction({
   ledger: true,
   prepare: async (db, input: { legId: string; toAccountId: string }): Promise<{ leg: LedgerRowRef; to: AccountRef }> => ({ leg: await ledgerRowRefOf(db, input.legId), to: await accountRefOf(db, input.toAccountId) }),
   async apply(db, p: { leg: LedgerRowRef; to: AccountRef }) {
-    const legId = need(await resolveLedgerRow(db, p.leg)).id;
-    const toId = need(await resolveAccount(db, p.to)).id;
+    const leg = need(await resolveLedgerRow(db, p.leg));
+    const legId = leg.id;
+    const to = need(await resolveAccount(db, p.to));
+    const toId = to.id;
+    // an account started from a statement balance shows nothing of the money that moved before that day: said, not undone later
+    const from = trackedFrom(to);
+    if (from !== null && leg.tradeDate < from) throw new Error(`${to.institution} · ${to.name} starts on ${from}, from its first statement balance entered here; money that moved before that day is not counted in it`);
     // created already (Create all runs after each import): the same other side, not a second one; created in another account
     // (the app's guess from the narration), it gives way to the account chosen here, and Create all does not put it back there
     const existing = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, legId), eq(transferLinks.inTxnId, legId)) });

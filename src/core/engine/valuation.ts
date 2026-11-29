@@ -66,8 +66,11 @@ export interface ValuationContext {
   staleDays?: number;
   /** Optional memo shared across calls; pass the same instance through a date sweep to skip repeated Decimal work. */
   memo?: ValuationMemo;
-  /** Units an account held of an instrument at the end of a day, from the ledger: a valuation is of the units held on its date. */
-  unitsOn?: (accountId: string, instrumentId: string, date: IsoDate) => Dec | null;
+  /**
+   * Units an account held of an instrument at the end of a valuation's day, carried through the splits, bonuses and corporate
+   * actions up to `asOf` (units those add are not money in): a valuation is of the units held on its date.
+   */
+  unitsOn?: (accountId: string, instrumentId: string, date: IsoDate, asOf: IsoDate) => Dec | null;
 }
 
 // -- External cash flows ------------------------------------------------------
@@ -333,7 +336,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
       stale = v.stale;
       currency = v.currency;
       // a valuation is of the units held on its date: units sold or bought since change the holding's value with them
-      const then = ctx.unitsOn?.(pos.accountId, id, v.date) ?? null;
+      const then = ctx.unitsOn?.(pos.accountId, id, v.date, date) ?? null;
       valueNative = then !== null && then.gt(0) && !then.eq(pos.quantity) ? v.value.times(pos.quantity).div(then) : v.value;
       return true;
     };
@@ -483,6 +486,9 @@ export function valuePositions(positions: readonly Position[], date: IsoDate, ct
 }
 
 /** Build indexes and lookup maps once from raw rows. */
+/** Rows that change units without money moving: what a valuation's units are carried through. */
+const CORPORATE_TYPES: ReadonlySet<string> = new Set(["SPLIT", "BONUS", "CORP_ACTION"]);
+
 export function buildValuationContext(input: EngineInput): ValuationContext {
   const ctx: ValuationContext = {
     instruments: new Map(input.instruments.map((i) => [i.id, i])),
@@ -498,9 +504,13 @@ export function buildValuationContext(input: EngineInput): ValuationContext {
   const byAccount = new Map<string, Transaction[]>();
   for (const t of input.transactions) byAccount.set(t.accountId, [...(byAccount.get(t.accountId) ?? []), t]);
   const units = new Map<string, Dec | null>();
-  ctx.unitsOn = (accountId, instrumentId, date) => {
-    const key = `${accountId}|${instrumentId}|${date}`;
-    if (!units.has(key)) units.set(key, buildPositionBook(byAccount.get(accountId) ?? [], date).get(instrumentKey(accountId, instrumentId))?.quantity ?? null);
+  ctx.unitsOn = (accountId, instrumentId, date, asOf) => {
+    // the valuation day's holding, and after it only what changes units without money: a split, a bonus, a corporate action
+    const key = `${accountId}|${instrumentId}|${date}|${asOf}`;
+    if (!units.has(key)) {
+      const rows = (byAccount.get(accountId) ?? []).filter((t) => t.tradeDate <= date || (t.instrumentId === instrumentId && CORPORATE_TYPES.has(t.type)));
+      units.set(key, buildPositionBook(rows, asOf).get(instrumentKey(accountId, instrumentId))?.quantity ?? null);
+    }
     return units.get(key)!;
   };
   return ctx;

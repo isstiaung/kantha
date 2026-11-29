@@ -76,7 +76,7 @@ export const accountDelete = defineAction({
   describe: (p) => `Delete account ${describeAccount(p.account)} and its data`,
 });
 
-type StatementBalance = { account: AccountRef; date: IsoDate; balance: string };
+type StatementBalance = { account: AccountRef; date: IsoDate; balance: string; trackFrom?: boolean };
 
 /**
  * A statement balance entered by hand: a card started from its latest statement's amount owed, or any account brought
@@ -87,18 +87,18 @@ export const accountStatementBalance = defineAction({
   retry: true,
   accounts: accountsNamedIn,
   ledger: true,
-  async prepare(db, input: { id: string; date: IsoDate; balance: string }): Promise<StatementBalance> {
+  async prepare(db, input: { id: string; date: IsoDate; balance: string; trackFrom?: boolean }): Promise<StatementBalance> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error("Give the statement's date");
     const balance = D(input.balance);
     if (!balance.isFinite()) throw new Error("Give the balance the statement prints");
-    return { account: await accountRefOf(db, input.id), date: input.date, balance: balance.toFixed() };
+    return { account: await accountRefOf(db, input.id), date: input.date, balance: balance.toFixed(), ...(input.trackFrom ? { trackFrom: true } : {}) };
   },
   async apply(db, p: StatementBalance) {
     const id = need(await resolveAccount(db, p.account)).id;
-    const adjusted = await recordStatementBalance(db, id, p.date, D(p.balance));
+    const adjusted = await recordStatementBalance(db, id, p.date, D(p.balance), { trackFrom: p.trackFrom === true });
     // money that moved before the account is tracked from is not its to show: the other sides the app created there go
     await dropMirrorsDisprovedByStatements(db, id);
     return adjusted;
   },
-  describe: (p) => `Statement balance of ${describeAccount(p.account)} on ${p.date}: ${p.balance}`,
+  describe: (p) => `Statement balance of ${describeAccount(p.account)} on ${p.date}: ${p.balance}${p.trackFrom ? " (the account starts here)" : ""}`,
 });

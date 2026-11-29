@@ -70,8 +70,12 @@ export function statementCoverage(
     const rows = rowsOf.get(id);
     const closing = closingOf.get(id);
     const from = period?.from ?? (rows ? shift(rows.first, -EDGE_DAYS) : closing ?? null);
-    const to = period?.to ?? closing ?? (rows ? shift(rows.last, EDGE_DAYS) : null);
+    let to = period?.to ?? closing ?? (rows ? shift(rows.last, EDGE_DAYS) : null);
     if (!from || !to) continue;
+    // a period printed past the day the file was imported (a year's report downloaded mid-year) covers no day after that one:
+    // the days after it are not looked at yet
+    const importedOn = typeof b.importedAt === "string" ? b.importedAt.slice(0, 10) : null;
+    if (period && importedOn && to > importedOn) to = importedOn < from ? from : importedOn;
     spans.set(b.accountId!, [...(spans.get(b.accountId!) ?? []), { from, to, closing: closing ?? null } as CoveredSpan]);
   }
   // exact joins: the opening a later statement printed (its plug's impliedBalance, whatever amount the plug was re-derived to)

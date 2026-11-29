@@ -447,8 +447,10 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
   const extras = holdings || (r.parsed?.instrumentsSeen ?? []).some((s) => s.terms) || (r.parsed?.reportedIncome?.length ?? 0) > 0 || (r.parsed?.lots?.length ?? 0) > 0;
   const closing = closingOf(r);
   const newBalance = closing ? !(await repo.hasBalanceCheckpoint(db, account.id, closing.date, closing.balance)) : false;
-  if (fresh.length === 0 && !extras && !newBalance) return { status: "nothing_new", detail: r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : "nothing in it for this account" };
-  const parts = [fresh.length > 0 ? `${fresh.length} new row${fresh.length === 1 ? "" : "s"}` : holdings ? "holdings" : "what it reports"];
+  // a report printing a period no import of it covers yet is recorded even with nothing new in it: it goes in
+  const recordsPeriod = r.parsed?.period !== undefined && r.reader.kind === "parser";
+  if (fresh.length === 0 && !extras && !newBalance && !recordsPeriod) return { status: "nothing_new", detail: r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : "nothing in it for this account" };
+  const parts = [fresh.length > 0 ? `${fresh.length} new row${fresh.length === 1 ? "" : "s"}` : holdings ? "holdings" : extras || newBalance ? "what it reports" : `nothing new; records ${r.parsed!.period!.from} to ${r.parsed!.period!.to} as looked at`];
   if (conflict?.replaces) parts.push(`replaces ${conflict.replaces.join(", ")}`);
   return { status: "new", detail: parts.join("; ") };
 }
@@ -503,7 +505,12 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
     lines.push(...(await linesFor(db, read)));
   }
   io.onFile?.(statements.length, statements.length, "");
-  const warnings = folderChecks(files, lines);
+  // the periods already imported count as covered: a folder of this year's files says nothing of last year's, imported before
+  const existing = (await repo.listImportBatches(db)).flatMap((b) => {
+    const p = b.params.period as { from?: unknown; to?: unknown; scope?: unknown } | undefined;
+    return b.accountId && p && typeof p.from === "string" && typeof p.to === "string" ? [{ source: b.source, accountId: b.accountId, period: { from: p.from, to: p.to, ...(typeof p.scope === "string" ? { scope: p.scope } : {}) } }] : [];
+  });
+  const warnings = folderChecks(files, lines, existing);
   for (const l of lines) {
     const w = warnings.get(l.file.sha256);
     if (w && w.length > 0) l.warnings = w;
@@ -515,8 +522,12 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
 export function yearInName(filename: string): { from: IsoDate; to: IsoDate } | null {
   const name = filename.replace(/\.[a-z0-9]+$/i, "");
   const candidates: number[] = [];
+  // "2020_2021", "2020-2021"
   for (const m of name.matchAll(/(?<!\d)(20\d{2})[-_ ]?(20\d{2})(?!\d)/g)) if (Number(m[2]) === Number(m[1]) + 1) candidates.push(Number(m[1]));
-  if (candidates.length === 0) for (const m of name.matchAll(/(?<!\d)(?:FY)?(\d{2})-(\d{2})(?!\d|-\d)/gi)) if (Number(m[2]) === (Number(m[1]) + 1) % 100) candidates.push(2000 + Number(m[1]));
+  // "FY2020-21", "2020-21" (never the tail of a date: 2025-11-12)
+  if (candidates.length === 0) for (const m of name.matchAll(/(?<!\d)(20\d{2})[-_](\d{2})(?!\d|[-_.]\d)/g)) if (Number(m[2]) === (Number(m[1]) + 1) % 100) candidates.push(Number(m[1]));
+  // "FY20-21", "20-21" (never inside a date: the month and day after a year, 2026-01-02; a day and month before one, 30-10-2026)
+  if (candidates.length === 0) for (const m of name.matchAll(/(?<!\d|(?:19|20)\d{2}[-_.])(?:FY)?(\d{2})-(\d{2})(?!\d|-\d)/gi)) if (Number(m[2]) === (Number(m[1]) + 1) % 100) candidates.push(2000 + Number(m[1]));
   const y = candidates.at(-1);
   return y === undefined ? null : { from: `${y}-04-01`, to: `${y + 1}-03-31` };
 }
@@ -527,7 +538,7 @@ export function yearInName(filename: string): { from: IsoDate; to: IsoDate } | n
  *  - rows, or a printed period, outside the financial year the file's name says: the wrong year saved under that name;
  *  - days no file covers between two files of one report and account that print their periods: a file missing.
  */
-export function folderChecks(files: readonly ScannedFile[], lines: readonly PlanLine[]): Map<string, string[]> {
+export function folderChecks(files: readonly ScannedFile[], lines: readonly PlanLine[], existing: readonly { source: string; accountId: string; period: { from: IsoDate; to: IsoDate; scope?: string } }[] = []): Map<string, string[]> {
   const out = new Map<string, string[]>();
   const add = (sha: string, w: string) => out.set(sha, [...(out.get(sha) ?? []), w]);
   const readable = files.filter((f) => f.reader && f.sha256);
@@ -554,11 +565,20 @@ export function folderChecks(files: readonly ScannedFile[], lines: readonly Plan
     if (!list.includes(f)) list.push(f);
     groups.set(key, list);
   }
-  for (const list of groups.values()) {
-    const sorted = [...list].sort((x, y) => x.printed!.from.localeCompare(y.printed!.from));
-    let reach = sorted[0]?.printed!.to ?? null;
-    for (const f of sorted.slice(1)) {
-      const p = f.printed!;
+  for (const [key, list] of groups) {
+    // what is imported already for this report and account fills its days too (no warning of its own)
+    const [source, accountKey, scope] = key.split("|");
+    type Entry = { printed: { from: IsoDate; to: IsoDate }; f: ScannedFile | null };
+    const known: Entry[] = existing.filter((e) => e.source === source && e.accountId === accountKey && (e.period.scope ?? "") === scope).map((e) => ({ printed: e.period, f: null }));
+    const sorted: Entry[] = [...list.map((f) => ({ printed: f.printed!, f })), ...known].sort((x, y) => x.printed.from.localeCompare(y.printed.from));
+    let reach = sorted[0]?.printed.to ?? null;
+    for (const entry of sorted.slice(1)) {
+      const p = entry.printed;
+      const f = entry.f;
+      if (f === null) {
+        if (reach === null || p.to > reach) reach = p.to;
+        continue;
+      }
       const next = new Date(`${reach}T00:00:00Z`);
       next.setUTCDate(next.getUTCDate() + 1);
       const dayAfter = next.toISOString().slice(0, 10);

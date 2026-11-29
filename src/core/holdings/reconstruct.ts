@@ -136,6 +136,9 @@ export function sgbIssueYearFromSymbol(symbol: string | null | undefined): numbe
   return m ? 2000 + Number(m[1]) - 8 : null;
 }
 
+/** How long after the money is blocked for an SGB or G-sec order its units are allotted, at most. */
+const ORDER_ALLOTMENT_DAYS = 45;
+
 interface StoredOrder {
   date: IsoDate;
   code: string;
@@ -647,7 +650,10 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
         } else {
           // a security bought outside the exchange whose order the funds statement shows: the lot is part of that order. Its
           // money left on the order's day and comes out of the order, whose rest is for the units still held (the income pass)
-          const order = orders.find((o) => !o.used && orderIsFor(o, g.inst) && o.amount.gte(cost.minus(D(1))));
+          // its own order: placed on or before the allotment the lot is entered on, within weeks of it (a re-auction of the same
+          // coupon and year, years later, is another order)
+          const allottedAfter = (o: StoredOrder) => (Date.parse(`${g.entryDate}T00:00:00Z`) - Date.parse(`${o.date}T00:00:00Z`)) / 86_400_000;
+          const order = orders.find((o) => !o.used && orderIsFor(o, g.inst) && o.amount.gte(cost.minus(D(1))) && allottedAfter(o) >= 0 && allottedAfter(o) <= ORDER_ALLOTMENT_DAYS);
           if (order) {
             order.amount = order.amount.minus(cost);
             if (order.amount.lte(D(1))) order.used = true;

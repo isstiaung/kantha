@@ -44,7 +44,8 @@ export function AccountsPage() {
   const [balanceFor, setBalanceFor] = useState<Account | null>(null);
   const [balanceDate, setBalanceDate] = useState("");
   const [balanceAmount, setBalanceAmount] = useState("");
-  const statementBalance = useDbMutation((db, b: { id: string; date: string; balance: string }) => perform(db, "account.statementBalance", b));
+  const [balanceStarts, setBalanceStarts] = useState(false);
+  const statementBalance = useDbMutation((db, b: { id: string; date: string; balance: string; trackFrom: boolean }) => perform(db, "account.statementBalance", b));
 
   type Col = "institution" | "name" | "type" | "currency" | "country" | "status" | "openedAt";
   const [sort, setSort] = useState<SortState<Col>>({ by: "institution", dir: "asc" });
@@ -124,6 +125,8 @@ export function AccountsPage() {
                         setBalanceFor(a);
                         setBalanceDate("");
                         setBalanceAmount("");
+                        // a card is usually started from its latest statement; any other account usually has its history in
+                        setBalanceStarts(a.type === "credit_card");
                       }}
                     >
                       Statement balance…
@@ -174,13 +177,11 @@ export function AccountsPage() {
             className="flex flex-col gap-3 text-sm"
             onSubmit={(e) => {
               e.preventDefault();
-              statementBalance.mutate({ id: balanceFor.id, date: balanceDate, balance: balanceAmount.replace(/,/g, "") }, { onSuccess: () => setBalanceFor(null) });
+              statementBalance.mutate({ id: balanceFor.id, date: balanceDate, balance: balanceAmount.replace(/,/g, ""), trackFrom: balanceStarts }, { onSuccess: () => setBalanceFor(null) });
             }}
           >
             <p className="text-neutral-600 dark:text-neutral-400">
-              {balanceFor.type === "credit_card"
-                ? "Enter the amount owed on a statement, usually the latest. The card is tracked from the first statement you enter: payments to it before that day stay spending, and what you owe from then on comes off your net worth."
-                : "Enter a balance a statement of this account printed. The account is brought to it on that day; the first one you enter is the day the account is tracked from."}
+              {balanceFor.type === "credit_card" ? "Enter the amount owed on a statement, usually the latest. What you owe from then on comes off your net worth." : "Enter a balance a statement of this account printed. The account is brought to it on that day."}
             </p>
             <Field label="Statement date">
               <Input type="date" required value={balanceDate} onChange={(e) => setBalanceDate(e.target.value)} />
@@ -188,6 +189,13 @@ export function AccountsPage() {
             <Field label={balanceFor.type === "credit_card" ? `Amount owed (${balanceFor.currency})` : `Balance (${balanceFor.currency})`}>
               <Input inputMode="decimal" required value={balanceAmount} onChange={(e) => setBalanceAmount(e.target.value)} placeholder="0.00" />
             </Field>
+            <label className="flex items-start gap-2">
+              <input type="checkbox" className="mt-0.5" checked={balanceStarts} onChange={(e) => setBalanceStarts(e.target.checked)} />
+              <span>
+                Start the account from this statement
+                <span className="block text-xs text-neutral-500">Money moved to or from it before this day is not counted in it: payments to a card before its first statement here stay spending. Leave it off when the account's earlier transfers were real money in or out.</span>
+              </span>
+            </label>
             {statementBalance.error ? <ErrorText error={statementBalance.error} /> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setBalanceFor(null)} disabled={statementBalance.isPending}>

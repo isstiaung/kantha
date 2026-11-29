@@ -289,15 +289,18 @@ export function trackedFrom(account: Pick<Account, "identifiers">): IsoDate | nu
 /**
  * A statement balance the user enters by hand (a card's amount owed on its latest statement). It is a balance checkpoint of
  * the account, and the account is brought to it on that day by a statement adjustment, sized again whenever rows change.
- * The earliest such day is the day the account is tracked from: money that moved before it is not the account's to show
- * (a card paid off for years before its first balance here: those payments stay spending), so no other side is created there.
+ * Entered as where the account starts (`trackFrom`), the earliest such day is the day it is tracked from: money that
+ * moved before it is not the account's to show (a card paid off for years before its first balance here: those payments stay
+ * spending), so no other side is created there.
  * The same day entered again replaces the balance. For a card the balance is the amount owed, as its statement prints it.
  */
-export async function recordStatementBalance(db: Db, accountId: string, date: IsoDate, balance: Dec): Promise<StatementAdjustment[]> {
+export async function recordStatementBalance(db: Db, accountId: string, date: IsoDate, balance: Dec, opts: { trackFrom?: boolean } = {}): Promise<StatementAdjustment[]> {
   const account = await repo.getAccount(db, accountId);
   if (!account) throw new Error("Account not found");
+  // the account starts here only when the user says so: a card paid off for years before it (those payments paid spending the app
+  // does not track), not an account whose earlier transfers into it were real money
   const from = trackedFrom(account);
-  if (from === null || date < from) await repo.updateAccount(db, accountId, { identifiers: { ...((account.identifiers as Record<string, string> | null) ?? {}), trackedFrom: date } });
+  if (opts.trackFrom && (from === null || date < from)) await repo.updateAccount(db, accountId, { identifiers: { ...((account.identifiers as Record<string, string> | null) ?? {}), trackedFrom: date } });
   await repo.deleteBalanceCheckpoints(db, accountId, date, HAND_STATEMENT_SOURCE);
   // the adjustment an earlier entry for that day wrote goes with it, and is written again for the new balance
   const { rows } = await repo.listTransactions(db, { accountId, type: "OPENING_BALANCE", from: date, to: date }, { limit: 100, offset: 0 });
