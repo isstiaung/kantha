@@ -12,7 +12,7 @@ import { adoptAllWithDefaults } from "@/core/fixedincome/adoptForm";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
-import { autoConfirm, linkInKindPurchases, mirrorAll, suggestTransfers } from "@/core/transfers";
+import { autoConfirm, classifyReversals, linkInKindPurchases, mirrorAll, suggestTransfers } from "@/core/transfers";
 import { AUTO_CONFIRM_SCORE, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS } from "@/core/transfers/match";
 
 /** The Transfers page's options, at their defaults. */
@@ -57,6 +57,8 @@ export async function afterImport(db: Db, input: AfterImportInput): Promise<Afte
   if (!(await repo.getAppSettings(db)).autoAfterImport) return off;
   if (!(await repo.getAccount(db, input.accountId))) return off;
 
+  // a failed payment reversed into its account moved nothing: out of the way before anything pairs it
+  await classifyReversals(db);
   const confirmed = await autoConfirm(db, { ...OPTIONS, minScore: AUTO_CONFIRM_SCORE });
   const created = await mirrorAll(db, OPTIONS);
   // a payment to a bond or deposit platform whose holding arrived for it is that holding's purchase, not spending

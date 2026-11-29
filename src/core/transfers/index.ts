@@ -488,6 +488,33 @@ export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: re
 }
 
 /**
+ * A payment that came straight back into the same account (a failed UPI or IMPS reversed within three days, the credit carrying
+ * the payment's reference number) moved no money: both rows are internal, neither spending nor income. Only the
+ * reference number is evidence enough here; a refund days later from the same merchant is income or a transfer, not this.
+ * Returns how many pairs were marked.
+ */
+export async function classifyReversals(db: Db): Promise<number> {
+  const [accounts, txns, links] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const taken = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const cashAccounts = new Set(accounts.filter((a) => a.type === "bank" || a.type === "credit_card").map((a) => a.id));
+  const used = new Set<string>();
+  let marked = 0;
+  const open = (t: Transaction) => cashAccounts.has(t.accountId) && t.instrumentId === null && t.flowClass === null && !taken.has(t.id) && !used.has(t.id);
+  for (const t of txns) {
+    if (!open(t) || !isOutflowLeg(t)) continue;
+    const refs = (t.narration ?? "").match(/\d{9,}/g) ?? [];
+    if (refs.length === 0) continue;
+    const d = dayNumber(t.tradeDate);
+    const back = txns.find((x) => x.id !== t.id && x.accountId === t.accountId && open(x) && isInflowLeg(x) && x.amount.eq(t.amount) && x.currency === t.currency && dayNumber(x.tradeDate) >= d && dayNumber(x.tradeDate) - d <= 3 && refs.some((r) => (x.narration ?? "").includes(r)));
+    if (!back) continue;
+    await db.update(transactions).set({ flowClass: "internal" }).where(inArray(transactions.id, [t.id, back.id]));
+    used.add(t.id).add(back.id);
+    marked++;
+  }
+  return marked;
+}
+
+/**
  * A payment from a bank or card to a bond or deposit platform whose holding arrived there for it (purchases arrive in kind)
  * is linked to that arrival, so the money is moved, not spent. The payment names the platform (one of its accounts, or
  * several: the arrival says which); the holding arrives within MIRROR_COUNTERPART_DAYS, for the amount or within 1% of it (a bond
