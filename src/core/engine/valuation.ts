@@ -307,6 +307,12 @@ function toBase(valueNative: Dec, currency: string, date: IsoDate, ctx: Valuatio
 
 // -- Valuation ---------------------------------------------------------------
 
+/**
+ * `instruments.identifiers` key of a broker's cash sweep (its overnight fund): money parked a rupee a unit and held outside
+ * the demat account. What was put in is its value, exactly, so it is priced, never a holding carried at cost for want of a price.
+ */
+export const CASH_SWEEP = "sweep";
+
 function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPosition {
   const cls = classification(pos, ctx);
   const m = ctx.memo ? ctx.memo.value(pos.key) : null;
@@ -354,7 +360,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
   if (valueNative === null && pos.instrumentId !== null && pos.quantity.gt(0) && pos.costNative.gt(0)) {
     valueNative = pos.costNative;
     currency = pos.currency;
-    atCost = true;
+    atCost = cls.instrument?.identifiers?.[CASH_SWEEP] === undefined;
   }
 
   const valueInr = valueNative === null ? null : toBase(valueNative, currency, date, ctx, m);

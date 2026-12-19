@@ -10,10 +10,12 @@ import type { IsoDate } from "@/core/model/dates";
 /** Trades settle the next day (T+1): a depository statement "as on" a date has not seen that date's buys and sells. */
 export const unsettledOn = (t: Transaction, date: IsoDate): boolean => t.tradeDate === date && (t.type === "BUY" || t.type === "SELL");
 
-/** The instruments an account holds, settled, on `date` that a complete statement of that day does not list. */
+/** The instruments an account holds in demat, settled, on `date` that a complete statement of that day does not list. */
 export function absentFromSnapshot(txns: readonly Transaction[], accountId: string, date: IsoDate, listed: ReadonlySet<string>): { instrumentId: string; quantity: Dec }[] {
+  // money in the broker's overnight fund is not in the demat account: a statement of the demat says nothing about it
+  const outsideDemat = new Set(txns.filter((t) => t.accountId === accountId && (t.raw as Record<string, unknown> | null)?.overnight !== undefined).map((t) => t.instrumentId));
   return buildPositionBook(txns.filter((t) => t.accountId === accountId && !unsettledOn(t, date)), date)
     .positions()
-    .filter((p) => p.instrumentId !== null && p.quantity.gt(0) && !listed.has(p.instrumentId))
+    .filter((p) => p.instrumentId !== null && p.quantity.gt(0) && !listed.has(p.instrumentId) && !outsideDemat.has(p.instrumentId))
     .map((p) => ({ instrumentId: p.instrumentId!, quantity: p.quantity }));
 }

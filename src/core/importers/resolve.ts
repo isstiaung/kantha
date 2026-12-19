@@ -18,6 +18,7 @@ import { instruments, type Instrument } from "@/core/db/schema";
 import type { AssetClass, Geography, InstrumentKind, Liquidity } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { refKey } from "./bespoke/helpers";
+import { CASH_SWEEP } from "@/core/engine/valuation";
 import type { InstrumentRef } from "./toTransactions";
 import type { InstrumentSeen } from "./bespoke/types";
 import { referenceMatches } from "@/core/fixedincome/terms";
@@ -124,7 +125,7 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
     }
     case "zerodha_ledger":
       // money parked in the broker's overnight fund between two files: debt, a rupee a unit, priced by no feed
-      if (hint.kind === "mf") return { kind: "mf", currency: "INR", assetClass: "debt", geography: "india", subClass: "Liquid", priceSource: "manual" };
+      if (hint.kind === "mf") return { kind: "mf", currency: "INR", assetClass: "debt", geography: "india", subClass: "Liquid", priceSource: "manual", identifiers: { [CASH_SWEEP]: "overnight" } };
       return { kind: "equity", currency: "INR", assetClass: "equity", geography: "india", exchange: hint.exchange ?? "NSE" };
     case "zerodha_coin":
     case "cams_cas":

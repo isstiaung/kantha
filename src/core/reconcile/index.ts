@@ -7,7 +7,7 @@ import { sourceIdsFor } from "@/core/market";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook, instrumentKey, type PositionBook } from "@/core/engine/positions";
-import { buildValuationContext, valuePositions, type ValuationContext } from "@/core/engine/valuation";
+import { buildValuationContext, CASH_SWEEP, valuePositions, type ValuationContext } from "@/core/engine/valuation";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
@@ -403,7 +403,8 @@ export type HealthKind =
   | "doubtful_transfers"
   | "deposit_check"
   | "assumed_purity"
-  | "counted_twice";
+  | "counted_twice"
+  | "sweep_out";
 
 /** A listed price older than this is not a quiet market but a feed that ended: the instrument was wound up, merged or delisted. */
 export const FEED_ENDED_DAYS = 90;
@@ -535,7 +536,30 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     }
     if (held) {
       const p = ctx.prices.latest(inst.id, date, staleDaysFor(inst.kind, staleDays)) ?? (estimatesCarryBack(inst.kind) ? ctx.prices.earliest(inst.id) : null);
-      if (p === null && inst.kind === "real_estate") {
+      if (p === null && inst.identifiers?.[CASH_SWEEP] !== undefined) {
+        // money in the broker's overnight fund when its last funds statement ends: worth what was put in; the next statement shows
+        // it back. A warning only when a later funds statement is already in and it is still out: a statement between
+        // them is missing
+        const holders = new Set(heldIn.get(inst.id) ?? []);
+        const puts = input.transactions.filter((t) => t.instrumentId === inst.id && t.type === "BUY" && t.tradeDate <= date).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
+        const since = puts[puts.length - 1]?.tradeDate ?? date;
+        const out = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => sum.plus(x.quantity), ZERO);
+        // "later rows": of a funds statement, the kind of import that showed the money going in (a tradebook says nothing of it)
+        const sourceOf = new Map((await repo.listImportBatches(db)).map((b) => [b.id, b.source]));
+        const fundsStatement = sourceOf.get(puts[puts.length - 1]?.importBatchId ?? "");
+        const laterIn = fundsStatement !== undefined && input.transactions.some((t) => holders.has(t.accountId) && t.importBatchId !== null && sourceOf.get(t.importBatchId) === fundsStatement && t.tradeDate <= date && t.tradeDate > addDaysIso(since, 7));
+        issues.push({
+          id: `sweep_out:${inst.id}`,
+          kind: "sweep_out",
+          severity: laterIn ? "warn" : "info",
+          title: `${out.toFixed(2)} has been in the broker's overnight fund since ${since}`,
+          detail: laterIn
+            ? "A later funds statement is in, and none shows this money back within a week of going in: a funds statement between them is missing. It is counted at what was put in until that statement is imported."
+            : "The funds statement that shows it going in ends before it comes back. It is counted at what was put in. The next funds statement (a download that runs to today) shows it back, and its return is booked as interest then.",
+          route: "/accounts",
+          instrumentId: inst.id,
+        });
+      } else if (p === null && inst.kind === "real_estate") {
         issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: `${inst.name} has no estimate of its value`, detail: "Net worth counts your share of the whole property's value. Add an estimate with Value & share… on the Accounts page: the local rate per sq ft × the area is a fair start.", route: "/accounts", instrumentId: inst.id });
       } else if (p === null) {
         // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
