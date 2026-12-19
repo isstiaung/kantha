@@ -10,7 +10,7 @@ import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
 import { attributeReportedIncome } from "@/core/income";
 import { writeOffOnClose } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
-import { linkMaturitiesPaidToBank, matureTreasuryBills, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { linkMaturitiesPaidToBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { applyFundEvents } from "@/core/fundevents";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
@@ -63,8 +63,10 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     every: true,
     what: "pair each fund redemption with the bare bank credit that paid it, retire bonds whose principal reached the bank, and rebuild the broker's reconstruction when its cash changed",
     run: async (db) => {
+      // money back from the overnight fund in a later file than it went in; an import deleted since takes its return with it
+      const o = await settleOvernight(db);
       const r = await settleRedemptionsPaidToBank(db);
-      for (const accountId of r.accounts) await reconstructAfterLedgerChange(db, accountId);
+      for (const accountId of new Set([...o.accounts, ...r.accounts])) await reconstructAfterLedgerChange(db, accountId);
       const b = await bookBondRedemptions(db);
       for (const accountId of b.accounts) await reconstructAfterLedgerChange(db, accountId);
       // a T-bill whose maturity day has passed since the last import has matured

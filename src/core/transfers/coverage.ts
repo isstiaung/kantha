@@ -36,7 +36,7 @@ const dayNumber = (iso: IsoDate): number => Math.round(Date.parse(`${iso}T00:00:
 /** A row the app wrote (a created counterpart, a plug, a settlement, a reconstruction, a fund event's row): never a statement or a hand entry. */
 export function writtenByApp(t: Transaction): boolean {
   const raw = (t.raw as Record<string, unknown> | null) ?? {};
-  return ["mirrorOf", "standsOn", "settles", "redeems", "reconstructed", "impliedBalance", "adjustment", "fundEvent"].some((k) => raw[k] !== undefined);
+  return ["mirrorOf", "standsOn", "settles", "redeems", "reconstructed", "impliedBalance", "adjustment", "fundEvent", "overnightOf"].some((k) => raw[k] !== undefined);
 }
 
 /** Per account, the merged spans its cash-listing statements cover. */

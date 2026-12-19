@@ -402,7 +402,8 @@ export type HealthKind =
   | "missing_counterparts"
   | "doubtful_transfers"
   | "deposit_check"
-  | "assumed_purity";
+  | "assumed_purity"
+  | "counted_twice";
 
 /** A listed price older than this is not a quiet market but a feed that ended: the instrument was wound up, merged or delisted. */
 export const FEED_ENDED_DAYS = 90;
@@ -569,6 +570,39 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     // a property is priced by the estimates entered for it, not by a feed
     if (!inst.manualValued && inst.priceSource !== "manual" && inst.kind !== "real_estate" && sourceIdsFor(inst).length === 0) {
       issues.push({ id: `no_price_source:${inst.id}`, kind: "no_price_source", severity: held ? "warn" : "info", title: `${inst.name} has no price source`, detail: held ? "No feed can price it from its symbol or identifiers; add one (yahoo / amfi / gold) or mark it manually valued." : "Not currently held.", route: "/instruments", instrumentId: inst.id });
+    }
+  }
+
+  // A fund bought through a broker's platform sits in its demat and is in the broker's account; a fund-folio statement that lists
+  // the same purchases (same fund, same units, within three days) counts it again.
+  {
+    const typeOf = new Map(input.accounts.map((a) => [a.id, a]));
+    const instOf = new Map(input.instruments.map((i) => [i.id, i]));
+    const buys = input.transactions.filter((t) => t.type === "BUY" && t.instrumentId && t.quantity && t.tradeDate <= date);
+    const brokerBuys = buys.filter((t) => typeOf.get(t.accountId)?.type === "broker");
+    const taken = new Set<string>();
+    const twice = new Map<string, { folio: string; broker: string; instrumentId: string; n: number; units: Dec }>();
+    for (const f of buys.filter((t) => typeOf.get(t.accountId)?.type === "mf_folio_set")) {
+      const b = brokerBuys.find((x) => !taken.has(x.id) && x.instrumentId === f.instrumentId && x.quantity!.eq(f.quantity!) && x.tradeDate >= addDaysIso(f.tradeDate, -3) && x.tradeDate <= addDaysIso(f.tradeDate, 3));
+      if (!b) continue;
+      taken.add(b.id);
+      const k = `${f.accountId}|${b.accountId}|${f.instrumentId}`;
+      const e = twice.get(k) ?? { folio: f.accountId, broker: b.accountId, instrumentId: f.instrumentId!, n: 0, units: ZERO };
+      e.n++;
+      e.units = e.units.plus(f.quantity!);
+      twice.set(k, e);
+    }
+    const label = (id: string) => `${typeOf.get(id)?.institution} · ${typeOf.get(id)?.name}`;
+    for (const e of twice.values()) {
+      issues.push({
+        id: `counted_twice:${e.folio}:${e.instrumentId}`,
+        kind: "counted_twice",
+        severity: "error",
+        title: `${instOf.get(e.instrumentId)?.name ?? "A fund"} is counted twice: ${e.n} purchase${e.n === 1 ? "" : "s"} (${e.units.toFixed()} units) are in both ${label(e.folio)} and ${label(e.broker)}`,
+        detail: `A fund bought through the broker sits in its demat and is already in ${label(e.broker)}. The fund statement imported into ${label(e.folio)} lists the same purchases. Delete that import in Settings, and ask for a statement without demat holdings.`,
+        route: "/accounts",
+        instrumentId: e.instrumentId,
+      });
     }
   }
 

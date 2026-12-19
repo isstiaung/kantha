@@ -3,6 +3,7 @@
 
 import { reconstructHoldings, RECONSTRUCTION_SOURCE } from "@/core/holdings/reconstruct";
 import { deleteImport } from "@/core/importers/commit";
+import { settleOvernightFunds } from "@/core/holdings/settlement";
 import * as repo from "@/core/repo";
 import { describeAccount, describeImport, importRefFor, need, resolveImport, type AccountRef, type ImportRef } from "../refs";
 import { defineAction, noAccounts } from "../registry";
@@ -19,6 +20,8 @@ export const importDelete = defineAction({
   async apply(db, p: { import: ImportRef }) {
     const batch = need(await resolveImport(db, p.import));
     const result = await deleteImport(db, batch.id);
+    // an overnight fund's return stood on two imports: without either it is gone, before the holdings are rebuilt on the cash
+    await settleOvernightFunds(db);
     // the account's reconstructed holdings were dropped with the import; what the remaining evidence supports comes back
     if (batch.accountId && batch.source !== RECONSTRUCTION_SOURCE) await reconstructHoldings(db, batch.accountId);
     return result;

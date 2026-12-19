@@ -38,7 +38,9 @@ export function fundRailFloat(rows: readonly Transaction[], date: string, legNar
   const railOut = rows.filter((t) => t.type === "WITHDRAWAL" && t.instrumentId === null && (railLeg(t) || raw(t).settlement === "redemption_to_bank"));
   const usedOut = new Set<string>();
   const saleToRail = new Set<string>();
-  for (const s of rows.filter((t) => t.type === "SELL" && t.instrumentId && isFund(t.instrumentId)).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))) {
+  // the broker's overnight fund is bought from and redeemed into the trading ledger, never through the fund rails
+  const overnight = (t: Transaction) => raw(t).overnight !== undefined || raw(t).overnightOf !== undefined;
+  for (const s of rows.filter((t) => t.type === "SELL" && t.instrumentId && isFund(t.instrumentId) && !overnight(t)).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))) {
     const p = s.amount.minus(s.fees).minus(s.taxes);
     const tol = p.times("0.00002").plus("0.03").gt("0.05") ? p.times("0.00002").plus("0.03") : ZERO.plus("0.05");
     const last = new Date(Date.parse(`${s.tradeDate}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -53,6 +55,7 @@ export function fundRailFloat(rows: readonly Transaction[], date: string, legNar
     if (t.type === "DEPOSIT" && t.instrumentId === null && railLeg(t)) r = r.plus(t.amount);
     // a fund bought through Coin is paid from the rails; so is an ETF or fund no exchange tradebook lists, known only from the broker's
     // sold lot on its own entry day (bought in its new fund offer through Coin): `inFundOffer` says which instruments can be
+    else if (overnight(t)) continue;
     else if (t.type === "BUY" && t.instrumentId && (isFund(t.instrumentId) || (raw(t).reconstructed === "tradewise_exit" && inFundOffer(t.instrumentId)))) {
       const cost = t.amount.plus(t.fees).plus(t.taxes);
       r = r.minus(r.lt(cost) ? r : cost);

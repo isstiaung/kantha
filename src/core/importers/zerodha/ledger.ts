@@ -33,7 +33,7 @@
 // with the skipped settlement lines too, so no chain of statements can be judged on it.
 // A balance checkpoint is taken from the latest-dated net_balance, skipped rows included.
 
-import { ZERO, type Dec } from "@/core/model/decimal";
+import { D, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import { parseDate } from "../generic/parse";
 import type { InstrumentRef } from "../toTransactions";
@@ -95,6 +95,19 @@ const SKIP_FUND_LEG = /^(?:amc)?mf purchase by\b|^investment in .+ with settleme
 const ORDER_RE = /^funds blocked for (government securities|t-bills|sgb) order\s*-?\s*([A-Z0-9]+)/i;
 const ORDER_REVERSAL_RE = /^difference in (?:government securities|t-bills|sgb) purchase price reversed\s*-?\s*([A-Z0-9]+)/i;
 const OVERNIGHT_RE = /^overnight liquid fund (investment|redemption)\b/i;
+/**
+ * Whether money back from the overnight fund is this investment's: put in on an earlier day (the fund is redeemed each morning and
+ * bought again each evening, so a day's own investment is the next one), within a week (a weekend and holidays), and back within
+ * 1% of what went in. Anything else is some other investment's money, one a missing file holds.
+ */
+export function overnightReturns(put: { date: IsoDate; amount: Dec }, back: { date: IsoDate; amount: Dec }): boolean {
+  if (put.date >= back.date) return false;
+  const days = (Date.parse(`${back.date}T00:00:00Z`) - Date.parse(`${put.date}T00:00:00Z`)) / 86_400_000;
+  return days <= 7 && back.amount.minus(put.amount).abs().lte(put.amount.times("0.01"));
+}
+
+/** What money swept into the overnight fund is held as while the file that shows it back is not in: a rupee a unit, at cost. */
+export const OVERNIGHT_FUND = { symbol: "OVERNIGHT", name: "Overnight liquid fund" } as const;
 const DEPOSIT_RE = /funds added|fund transfer from|pay-?in|funds transferred from|received from|transfer in|credited by/i;
 const WITHDRAWAL_RE = /payout|funds withdrawn|withdraw|pay-?out|transferred to bank|transfer to bank/i;
 const DIVIDEND_RE = /dividend/i;
@@ -190,7 +203,7 @@ export const zerodhaLedger: BespokeParser = {
     let latest: { date: IsoDate; balance: Dec } | null = null;
     const tbills: InstrumentSeen[] = [];
     const orders = new Map<string, { code: string; kind: BrokerOrder["kind"]; blocked: Dec; returned: Dec; blockedOn: IsoDate; settledOn: IsoDate | null; rowIndex: number }>();
-    const overnightIn: Dec[] = [];
+    const overnightIn: { amount: Dec; date: IsoDate; particulars: string; rowIndex: number; raw: Record<string, string> }[] = [];
     for (const [rowIndex, row] of grid.rows.entries()) {
       if (isBlankRow(row)) continue;
       const sheetRow = grid.headerRow + 2 + rowIndex;
@@ -240,12 +253,17 @@ export const zerodhaLedger: BespokeParser = {
       }
       const overnight = particulars.match(OVERNIGHT_RE);
       if (overnight) {
-        if (/investment/i.test(overnight[1]!)) overnightIn.push(debit.abs());
+        if (/investment/i.test(overnight[1]!)) overnightIn.push({ amount: debit.abs(), date, particulars, rowIndex, raw: rawOf(grid, row) });
         else {
-          const put = overnightIn.shift();
+          // the oldest investment this can be the return of (overnightReturns): never one of its own day
+          const at = overnightIn.findIndex((p) => overnightReturns(p, { date, amount: credit.abs() }));
+          const put = at >= 0 ? overnightIn.splice(at, 1)[0]!.amount : null;
           const gain = put ? credit.abs().minus(put) : null;
-          if (gain === null) result.warnings.push(`Row ${sheetRow}: an overnight fund redemption with no investment before it ("${particulars}"); skipped`);
-          else if (!gain.isZero()) result.rows.push({ tradeDate: date, type: gain.gt(0) ? "INTEREST" : "FEE", amount: gain.abs(), fees: ZERO, taxes: ZERO, currency, narration: `${particulars}: return on ${put!.toFixed(2)}`, rowIndex, raw: rawOf(grid, row) });
+          if (gain === null) {
+            // its investment is in the previous file: kept with the import, and booked against that investment once both are in
+            (result.overnight ??= []).push({ date, amount: credit.abs() });
+            result.warnings.push(`Row ${sheetRow}: an overnight fund redemption of ${credit.abs().toFixed(2)} whose investment is not in this file; its return is booked when the file that shows the investment is in`);
+          } else if (!gain.isZero()) result.rows.push({ tradeDate: date, type: gain.gt(0) ? "INTEREST" : "FEE", amount: gain.abs(), fees: ZERO, taxes: ZERO, currency, narration: `${particulars}: return on ${put!.toFixed(2)}`, rowIndex, raw: rawOf(grid, row) });
         }
         continue;
       }
@@ -290,13 +308,18 @@ export const zerodhaLedger: BespokeParser = {
       tbills.push({ ...ref, kind: "bond", terms: { kind: "bond", faceValue: "100", couponRate: "0", couponFrequency: "at_maturity", principal: cost.toFixed(2), startDate: on, ...(maturity ? { maturityDate: maturity } : {}) } });
       // its maturity is booked after the import (matureTreasuryBills): the statement that shows the purchase may end before it
     }
-    for (const put of overnightIn) result.warnings.push(`An overnight fund investment of ${put.toFixed(2)} has no redemption in this file`);
+    // money still in the overnight fund when the file ends: out of the cash (the closing balance is printed without it) and held
+    // at cost, a rupee a unit, until the next file shows it back (settleOvernightFunds)
+    for (const put of overnightIn) {
+      result.rows.push({ tradeDate: put.date, type: "BUY", amount: put.amount, quantity: put.amount, price: D(1), fees: ZERO, taxes: ZERO, currency, narration: put.particulars, instrumentRef: { ...OVERNIGHT_FUND }, rowIndex: put.rowIndex, raw: { ...put.raw, overnight: "investment" } });
+      result.warnings.push(`An overnight fund investment of ${put.amount.toFixed(2)} on ${put.date} comes back after this file ends: held at cost until the next file is in`);
+    }
     if (latest) result.checkpoints.push({ date: latest.date, kind: "balance", value: latest.balance, currency });
     const period = printedPeriod(input);
     if (period) result.period = period;
     const done = finishResult(result);
     // a T-bill is known by its terms (face 100, no coupon, the maturity its code prints), kept past finishResult's list of references
-    done.instrumentsSeen = done.instrumentsSeen.map((s) => tbills.find((t) => t.symbol === s.symbol) ?? s);
+    done.instrumentsSeen = done.instrumentsSeen.map((s) => tbills.find((t) => t.symbol === s.symbol) ?? (s.symbol === OVERNIGHT_FUND.symbol ? { ...s, kind: "mf" as const } : s));
     return withHints(done, zerodhaHints(input));
   },
 };

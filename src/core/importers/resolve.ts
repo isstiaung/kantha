@@ -123,6 +123,8 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
       return d;
     }
     case "zerodha_ledger":
+      // money parked in the broker's overnight fund between two files: debt, a rupee a unit, priced by no feed
+      if (hint.kind === "mf") return { kind: "mf", currency: "INR", assetClass: "debt", geography: "india", subClass: "Liquid", priceSource: "manual" };
       return { kind: "equity", currency: "INR", assetClass: "equity", geography: "india", exchange: hint.exchange ?? "NSE" };
     case "zerodha_coin":
     case "cams_cas":

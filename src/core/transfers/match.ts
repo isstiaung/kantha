@@ -562,9 +562,13 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
  *   bank account of ours at another bank, it is somebody else's;
  * - two narrations that name two different parties are two movements.
  */
+/** A card's credit the issuer gives, not one paid in: cashback, a fee waiver, a credit adjustment, reward points encashed. */
+const CARD_OWN_CREDIT_RE = /CASH\s*BACK|\bWAIVER\b|\bWAIVED\b|CREDIT\s+ADJUSTMENT|\bREWARDS?\b/i;
+
 export function pairContradiction(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account): string | null {
   if (isReversal(inn.narration) && !narrationNamesAccount(inn.narration, fromAccount)) return "the inflow is a reversal or refund, not money from the other account";
   if (isReversal(out.narration) && !narrationNamesAccount(out.narration, toAccount)) return "the outflow is a reversal, not money to the other account";
+  if (toAccount.type === "credit_card" && CARD_OWN_CREDIT_RE.test(inn.narration ?? "") && !narrationNamesAccount(inn.narration, fromAccount)) return "the card's credit is a cashback, waiver or adjustment from the card itself, not a payment from the other account";
   if (toAccount.type === "bank" && paysMerchant(out.narration)) return "the outflow pays a merchant (card, POS, gateway or UPI merchant payment)";
   if (fromAccount.type === "bank" && paysMerchant(inn.narration)) return "the inflow comes from a merchant (card, POS, gateway or UPI merchant payment)";
   // the same payment reference on both legs is one payment: a bank code or a name read off either narration does not undo that

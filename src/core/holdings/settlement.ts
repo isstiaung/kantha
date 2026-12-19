@@ -15,7 +15,7 @@ import { eq, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
-import { tbillMaturity } from "@/core/importers/zerodha/ledger";
+import { OVERNIGHT_FUND, overnightReturns, tbillMaturity } from "@/core/importers/zerodha/ledger";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
@@ -59,7 +59,7 @@ export async function settleRedemptionsPaidToBank(db: Db): Promise<SettlementRes
   const usedPayout = new Set<string>();
   const out: SettlementResult = { linked: 0, lines: [], accounts: [] };
   // a fund event's payout says itself where its money went
-  const sales = txns.filter((t) => brokers.has(t.accountId) && t.type === "SELL" && t.instrumentId && fundIds.has(t.instrumentId) && !settledSale.has(t.id) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
+  const sales = txns.filter((t) => brokers.has(t.accountId) && t.type === "SELL" && t.instrumentId && fundIds.has(t.instrumentId) && !settledSale.has(t.id) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined && (t.raw as Record<string, unknown> | null)?.overnightOf === undefined).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
   for (const sale of sales) {
     const proceeds = sale.amount.minus(sale.fees).minus(sale.taxes);
     const last = addDays(sale.tradeDate, SETTLEMENT_DAYS);
@@ -173,6 +173,86 @@ export async function linkMaturitiesPaidToBank(db: Db): Promise<string[]> {
     await confirmTransfer(db, { fromTxnId: w.id, toTxnId: fits[0]!.id, confidence: "high", note: "matured security's face paid to the bank" });
     linked.add(w.id).add(fits[0]!.id);
     lines.push(`${w.narration ?? "A maturity"}: reached the bank on ${fits[0]!.tradeDate}`);
+  }
+  return lines;
+}
+
+/**
+ * Money swept into a broker's overnight fund in one funds statement and back in the next. The file that shows it going in
+ * books it as units held at cost, a rupee each; the file that shows it back keeps what came back with its import. Once both are
+ * in, each redemption takes the oldest investment still out on its day: (put in on an earlier day, within a week, back within 1% of it): the units are sold at what was put in, and the rest is
+ * the fund's return, INTEREST as within one file (a FEE when less came back). Written again whenever either side changes, and
+ * gone when either import is. Returns the lines for the import's done card.
+ */
+export async function settleOvernightFunds(db: Db): Promise<string[]> {
+  return (await settleOvernight(db)).lines;
+}
+
+/** `settleOvernightFunds`, with the accounts whose cash it changed (a broker's reconstruction stands on its cash). */
+export async function settleOvernight(db: Db): Promise<{ lines: string[]; accounts: string[] }> {
+  const changed: string[] = [];
+  const lines = await settleOvernightInto(db, changed);
+  return { lines, accounts: changed };
+}
+
+async function settleOvernightInto(db: Db, changed: string[]): Promise<string[]> {
+  const fund = (await repo.listInstruments(db)).find((i) => i.symbol === OVERNIGHT_FUND.symbol && i.kind === "mf");
+  if (!fund) return [];
+  const [accounts, batches] = await Promise.all([repo.listAccounts(db), repo.listImportBatches(db)]);
+  const lines: string[] = [];
+  const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
+  for (const account of accounts.filter((a) => a.type === "broker")) {
+    const txns = (await repo.listTransactions(db, { accountId: account.id }, { limit: 1_000_000, offset: 0 })).rows;
+    const ours = txns.filter((t) => rawOf(t).overnightOf !== undefined);
+    const puts = txns.filter((t) => t.type === "BUY" && t.instrumentId === fund.id && rawOf(t).overnight === "investment" && t.quantity !== null).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.amount.comparedTo(b.amount));
+    if (ours.length === 0 && puts.length === 0) continue;
+    // the same line in two imports of one file is one line
+    const backs = new Map<string, { date: IsoDate; amount: Dec }>();
+    for (const b of batches) {
+      if (b.accountId !== account.id || !Array.isArray(b.params.overnight)) continue;
+      for (const o of b.params.overnight as Record<string, unknown>[]) if (typeof o.date === "string" && typeof o.amount === "string") backs.set(`${o.date}|${o.amount}`, { date: o.date, amount: D(o.amount) });
+    }
+    const taken = new Set<string>();
+    const pairs: { put: Transaction; back: { date: IsoDate; amount: Dec } }[] = [];
+    for (const back of [...backs.values()].sort((a, b) => a.date.localeCompare(b.date) || a.amount.comparedTo(b.amount))) {
+      // never an investment of its own day, nor one a missing file's redemption belongs to (overnightReturns)
+      const put = puts.find((p) => !taken.has(p.id) && overnightReturns({ date: p.tradeDate, amount: p.amount }, back));
+      if (!put) continue;
+      taken.add(put.id);
+      pairs.push({ put, back });
+    }
+    const want: { type: "SELL" | "INTEREST" | "FEE"; date: IsoDate; amount: Dec; put: Transaction }[] = [];
+    for (const { put, back } of pairs) {
+      want.push({ type: "SELL", date: back.date, amount: put.amount, put });
+      const gain = back.amount.minus(put.amount);
+      if (!gain.isZero()) want.push({ type: gain.gt(0) ? "INTEREST" : "FEE", date: back.date, amount: gain.abs(), put });
+    }
+    const key = (type: string, date: string, amount: Dec, putId: unknown) => `${type}|${date}|${amount.toFixed()}|${String(putId)}`;
+    const have = ours.map((t) => key(t.type, t.tradeDate, t.amount, rawOf(t).overnightOf)).sort();
+    if (JSON.stringify(have) === JSON.stringify(want.map((w) => key(w.type, w.date, w.amount, w.put.id)).sort())) continue;
+    changed.push(account.id);
+    for (const t of ours) await repo.deleteTransaction(db, t.id);
+    for (const w of want) {
+      const sell = w.type === "SELL";
+      await repo.createTransaction(db, {
+        accountId: account.id,
+        instrumentId: sell ? fund.id : null,
+        type: w.type,
+        tradeDate: w.date,
+        quantity: sell ? w.put.quantity : null,
+        price: sell ? D(1) : null,
+        amount: w.amount,
+        fees: ZERO,
+        taxes: ZERO,
+        currency: account.currency,
+        narration: sell ? `Overnight liquid fund redemption: the ${w.put.amount.toFixed(2)} put in on ${w.put.tradeDate}` : `Overnight liquid fund redemption: return on ${w.put.amount.toFixed(2)} put in on ${w.put.tradeDate}`,
+        raw: { overnightOf: w.put.id },
+      });
+    }
+    for (const { put, back } of pairs) lines.push(`Overnight fund: ${put.amount.toFixed(2)} put in on ${put.tradeDate} came back as ${back.amount.toFixed(2)} on ${back.date}`);
+    // rows written outside an import: the account's statement adjustments are sized again
+    const first = [...ours.map((t) => t.tradeDate), ...want.map((w) => w.date)].sort()[0];
+    if (first) await resizeAdjustments(db, account.id, first);
   }
   return lines;
 }

@@ -355,7 +355,7 @@ function balancesSection(c: Ctx): SnapshotSection {
   return uniqueLines(entries);
 }
 
-/** The account's valued positions on `date` in `currency` (INR by value in INR, else native values in it); null when one could not be valued. */
+/** The account's valued positions on `date` in `currency` (INR by value in INR, else native values in it); null when one could not be valued in it. */
 function accountValue(book: PositionBook, accountId: string, date: IsoDate, currency: string, ctx: ValuationContext): Dec | null {
   const valued = valuePositions(
     book.positions().filter((p) => p.accountId === accountId),
@@ -367,8 +367,10 @@ function accountValue(book: PositionBook, accountId: string, date: IsoDate, curr
     if (currency === INR) {
       if (v.valueInr === null) return null;
       total = total.plus(v.valueInr);
-    } else if (v.currency === currency && v.valueNative !== null) total = total.plus(v.valueNative);
-    else if (v.valueNative === null) return null;
+    } else if (v.position.quantity.isZero()) continue;
+    // a position valued in another currency has no figure in this one: the whole is not known, never the rest passed off as it
+    else if (v.currency !== currency || v.valueNative === null) return null;
+    else total = total.plus(v.valueNative);
   }
   return total;
 }

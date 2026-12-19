@@ -127,6 +127,11 @@ export interface ParseResult {
    * units: the reconstruction books the purchase on this day at this cost when it finds the units.
    */
   orders?: BrokerOrder[];
+  /**
+   * Money that came back from a broker's overnight fund with its investment in an earlier file: what came back and when. Kept with
+   * the import; its return is booked against that investment once both files are in (settleOvernightFunds).
+   */
+  overnight?: { date: IsoDate; amount: Dec }[];
 }
 
 /** One security bought outside the exchange, as a broker's funds statement shows it: the money blocked, less the difference returned. */
