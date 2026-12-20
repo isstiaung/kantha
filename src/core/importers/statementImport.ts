@@ -16,7 +16,7 @@ import { attributeReportedIncome } from "@/core/income";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange, reconstructHoldings, reconstructSharingBrokers } from "@/core/holdings/reconstruct";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
-import { linkMaturitiesPaidToBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { absentFromSnapshot } from "@/core/holdings/snapshot";
 import type { IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -411,6 +411,8 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
     lines.push(...out.reconstructed, ...out.settled);
     // an account that holds things, not money, keeps no cash
     await balanceCashlessAccounts(db, account.id);
+    // a folio's purchases and redemptions are the bank's own debits and credits
+    if (account.type === "bank" || account.type === "mf_folio_set") lines.push(...(await linkFolioMoneyWithBank(db)));
   }
   // bonds the reconstruction or a redemption changed are priced from their evidence
   if (account.type === "broker" || account.type === "bank" || account.type === "bond_platform") await priceBondsFromEvidence(db);

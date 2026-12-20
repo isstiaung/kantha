@@ -32,8 +32,13 @@ import { eq, or } from "drizzle-orm";
 
 /** Account types that hold things, never cash. */
 export const CASHLESS_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["physical", "property"]);
-/** Account types whose purchases are paid from outside and whose sales' proceeds leave: the cashless ones, and bond and FD platforms. */
-export const TRADES_SETTLED_OUTSIDE_TYPES: ReadonlySet<AccountType> = new Set([...CASHLESS_ACCOUNT_TYPES, "bond_platform", "fd_platform"]);
+/** Account types whose purchases are paid from outside and whose sales' proceeds leave: the cashless ones, bond and FD platforms, fund folios. */
+/**
+ * A set of fund folios is one of the last: a purchase is paid by the bank and a redemption paid to it, so a BUY gets the
+ * money arriving and a SELL its proceeds leaving, each pairing with the bank's own row. A reinvested payout buys its units with
+ * the payout the account holds that day.
+ */
+export const TRADES_SETTLED_OUTSIDE_TYPES: ReadonlySet<AccountType> = new Set([...CASHLESS_ACCOUNT_TYPES, "bond_platform", "fd_platform", "mf_folio_set"]);
 
 const companionOf = (t: Transaction): string | null => {
   const v = (t.raw as Record<string, unknown> | null)?.cashless;

@@ -69,6 +69,8 @@ const CANDIDATE_TYPES = new Set<Transaction["type"]>(["DEPOSIT", "DIVIDEND", "IN
 const BANK_WORDS = new Set(["pnb", "iob", "idbi", "idfc", "idfcfirstb", "hdfc", "hdfcbank", "icici", "icicibank", "sbi", "sbin", "axis", "axisbank", "kotak", "kotakbank", "yes", "yesbank", "rbl", "rblbank", "boi", "bob", "bankbaroda", "canara", "canbk", "ubi", "unionbank", "uco", "ucobank", "indusind", "indusindbk", "federal", "federalbnk", "au", "aubank", "dcb", "dcbbank", "csb", "csbbank", "kvb", "karurvysya", "sib", "southbank", "tmb", "bandhan", "bandhanbnk", "equitas", "ujjivan", "esaf", "karnataka", "ktkbank", "j&k", "jkbank", "cub", "indianb", "centralbk", "maharashtra", "mahabank", "psb"]);
 const MANDATE_RE = /\bN?ACH\b/i;
 /** A credit from a company: its name carries a company form ("ACME FINSERV LIMITED", "… LTD", "… LLP"). */
+/** A credit that says a fund house paid it: a company's name before these words is the fund house's. */
+const FUND_HOUSE_RE = /\bMF(?![A-Za-z])|\bMUTUAL\s+FUND/i;
 const COMPANY_CREDIT_RE = /\b(?:LIMITED|LTD|LLP|CORPORATION|CORP)\b/i;
 /** Words naming a company's legal form, which a narration may print or drop: left out of a name compared whole. */
 const COMPANY_FORM_WORDS = new Set(["limited", "ltd", "the", "pvt", "private", "co", "company", "corporation", "corp", "inc", "llp", "plc"]);
@@ -269,15 +271,17 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
   const FIT_RANK: Record<Fit, number> = { exact: 0, rounded: 1, tds: 2 };
   type Pair = { lines: ReportedIncomeRow[]; txn: Transaction; gross: Dec; taxes: Dec; fit: Fit; namesInstrument: boolean; payerNamed: boolean; days: number };
   const pairs: Pair[] = [];
-  const fitOf = (lines: readonly ReportedIncomeRow[], gross: Dec, t: Transaction, payerNamed: boolean): { fit: Fit; taxes: Dec } | null => {
+  const fitOf = (lines: readonly ReportedIncomeRow[], gross: Dec, t: Transaction, payerNamed: boolean): { fit: Fit; taxes: Dec; paid?: Dec } | null => {
     if (t.amount.minus(gross).abs().lt("0.005")) return { fit: "exact", taxes: ZERO };
     const kind = lines[0]!.kind;
     // a weaker reading (rounding, TDS) needs a payer's credit: one that names the instrument or reads like a payer's, or
     // for interest a company's own credit (an issuer pays its coupon by NEFT under its name, which the report does not carry);
     // a person's NEFT of a near amount is not a coupon net of tax
     if (!payerNamed && !(kind === "INTEREST" && COMPANY_CREDIT_RE.test(t.narration ?? ""))) return null;
-    if (!t.amount.lt(gross)) return null;
     const whole = t.amount.isInteger();
+    // paid to the nearest rupee, the half rupee upwards (386.65 as 387): the bank's figure is what was paid
+    if (whole && t.amount.gt(gross) && t.amount.minus(gross).lte("0.5")) return { fit: "rounded", taxes: ZERO, paid: t.amount };
+    if (!t.amount.lt(gross)) return null;
     if (whole && gross.minus(t.amount).lt(1)) return { fit: "rounded", taxes: gross.minus(t.amount) };
     // TDS is deducted from the payment as a whole: the threshold is the company's year to date including every line paid
     const last = lines[lines.length - 1]!;
@@ -312,7 +316,9 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
     // (ACH / NACH) is never such a transfer, which is how a bank's own dividend reaches its customer
     if (ownAccount && !mandate) return;
     // a credit that names another company we hold pays that company, not this one (alone or as a sum of lines)
-    if (!namesInstrument && namesAnother(t, r.instrumentId!)) return;
+    // (a fund's payout comes from its fund house: "DIV-RELIANCE MF" pays a Reliance fund's line, not the company's)
+    const fromFundHouse = inst?.kind === "mf" && FUND_HOUSE_RE.test(t.narration ?? "");
+    if (!namesInstrument && !fromFundHouse && namesAnother(t, r.instrumentId!)) return;
     const payerNamed = namesInstrument || PAYER_STYLE_RE.test(t.narration ?? "");
     // several lines paid as one credit: only a payer's credit (or an issuer's interest), and never on a guess of TDS or rounding
     if (lines.length > 1 && r.kind !== "INTEREST" && !payerNamed) return;
@@ -320,7 +326,7 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
     const fit = fitOf(lines, gross, t, payerNamed);
     if (!fit || (lines.length > 1 && fit.fit === "rounded")) return;
     const days = Math.min(...lines.map((l) => daysBetween(l.date, t.tradeDate)));
-    pairs.push({ lines, txn: t, gross, taxes: fit.taxes, fit: fit.fit, namesInstrument, payerNamed, days });
+    pairs.push({ lines, txn: t, gross: fit.paid ?? gross, taxes: fit.taxes, fit: fit.fit, namesInstrument, payerNamed, days });
   };
   // lines of one instrument, kind and currency, by date: a credit may pay any of them on its own or several together
   const groups = new Map<string, ReportedIncomeRow[]>();

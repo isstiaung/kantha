@@ -10,7 +10,7 @@ import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
 import { attributeReportedIncome } from "@/core/income";
 import { writeOffOnClose } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
-import { linkMaturitiesPaidToBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { applyFundEvents } from "@/core/fundevents";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
@@ -99,6 +99,8 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     what: "an account that holds things, not money (gold in a locker), keeps no cash: each purchase gets the money arriving from outside, each sale the proceeds leaving",
     run: async (db) => {
       await balanceCashlessAccounts(db);
+      // a folio's purchases and redemptions are the bank's own debits and credits
+      await linkFolioMoneyWithBank(db);
     },
   },
   {

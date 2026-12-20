@@ -177,6 +177,78 @@ export async function linkMaturitiesPaidToBank(db: Db): Promise<string[]> {
   return lines;
 }
 
+/** A bank narration that says a mutual fund is on the other end ("O/MF-AXIS MF", "RELIANCE MUTUAL FUND", "UTI REDN GROWTH"). */
+const FUND_WORDS_RE = /\bMF(?![A-Za-z])|\bMUTUAL\b|\bFUNDS?\b|\bREDN\b|\bREDEMPTION\b/i;
+/** Days a bank's debit runs ahead of the allotment it pays for, and a redemption's credit behind the sale. */
+export const FOLIO_PURCHASE_DAYS = 5;
+
+/**
+ * A fund folio's money is the bank's: the money a purchase needed (its companion row) is the bank's debit of
+ * exactly what it cost, made up to five days before the allotment (or the day after), and a redemption's proceeds are the
+ * bank's credit of exactly that figure within a week after. The bank's row has to say a fund is on the other end. Rows that
+ * name the scheme's own fund house (the first word of its name) are paired first, the nearest in time; then a purchase or
+ * redemption left with exactly one such bank row, which no other folio row could take, is paired with it (a fund house that
+ * has since changed its name). Anything less certain stays a suggestion on Transfers. Returns the lines for the import's done card.
+ */
+export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
+  const [accounts, instruments, txns, links] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const folios = new Set(accounts.filter((a) => a.type === "mf_folio_set").map((a) => a.id));
+  if (folios.size === 0) return [];
+  const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
+  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const byId = new Map(txns.map((t) => [t.id, t]));
+  const nameOf = new Map(instruments.map((i) => [i.id, i.name]));
+  const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
+  interface Want {
+    row: Transaction;
+    trade: Transaction;
+    house: RegExp | null;
+    fits: Transaction[];
+  }
+  const bankRows = txns.filter((t) => banks.has(t.accountId) && t.instrumentId === null && !linked.has(t.id) && (t.type === "WITHDRAWAL" || t.type === "DEPOSIT") && FUND_WORDS_RE.test(t.narration ?? ""));
+  const wants: Want[] = [];
+  for (const row of txns) {
+    if (!folios.has(row.accountId) || linked.has(row.id) || typeof rawOf(row).cashless !== "string") continue;
+    const trade = byId.get(rawOf(row).cashless as string);
+    if (!trade || (trade.type !== "BUY" && trade.type !== "SELL")) continue;
+    const buy = row.type === "DEPOSIT";
+    const [from, to] = buy ? [addDays(trade.tradeDate, -FOLIO_PURCHASE_DAYS), addDays(trade.tradeDate, 1)] : [trade.tradeDate, addDays(trade.tradeDate, SETTLEMENT_DAYS)];
+    const word = (nameOf.get(trade.instrumentId ?? "") ?? "").match(/[A-Za-z]{3,}/)?.[0];
+    const fits = bankRows.filter((t) => t.type === (buy ? "WITHDRAWAL" : "DEPOSIT") && t.currency === row.currency && t.amount.eq(row.amount) && t.tradeDate >= from && t.tradeDate <= to);
+    if (fits.length > 0) wants.push({ row, trade, house: word ? new RegExp(`\\b${word}\\b`, "i") : null, fits });
+  }
+  const lines: string[] = [];
+  const taken = new Set<string>();
+  const days = (a: IsoDate, b: IsoDate) => Math.abs((Date.parse(a) - Date.parse(b)) / 86_400_000);
+  const pair = async (w: Want, bank: Transaction) => {
+    const buy = w.row.type === "DEPOSIT";
+    await confirmTransfer(db, { fromTxnId: buy ? bank.id : w.row.id, toTxnId: buy ? w.row.id : bank.id, confidence: "high", note: buy ? "fund purchase paid by the bank" : "fund redemption paid to the bank" });
+    taken.add(bank.id).add(w.row.id);
+    const name = nameOf.get(w.trade.instrumentId ?? "") ?? "A fund";
+    lines.push(buy ? `${name}: the ${w.row.amount.toFixed(2)} bought on ${w.trade.tradeDate} left the bank on ${bank.tradeDate}` : `${name}: ${w.row.amount.toFixed(2)} redeemed on ${w.trade.tradeDate} reached the bank on ${bank.tradeDate}`);
+  };
+  wants.sort((a, b) => a.trade.tradeDate.localeCompare(b.trade.tradeDate) || a.row.id.localeCompare(b.row.id));
+  // the rows that name the scheme's own fund house: the nearest in time, never one of two equally near
+  for (const w of wants) {
+    const named = w.fits.filter((t) => !taken.has(t.id) && w.house?.test(t.narration ?? "")).sort((a, b) => days(a.tradeDate, w.trade.tradeDate) - days(b.tradeDate, w.trade.tradeDate) || a.id.localeCompare(b.id));
+    if (named.length === 0) continue;
+    // two rows as near as each other are the same payment made twice only when two purchases wait for them; either will do then
+    const rivals = wants.filter((o) => o !== w && !taken.has(o.row.id) && o.fits.some((t) => t.id === named[0]!.id) && o.house?.source === w.house?.source);
+    if (named.length > 1 && days(named[1]!.tradeDate, w.trade.tradeDate) === days(named[0]!.tradeDate, w.trade.tradeDate) && rivals.length === 0) continue;
+    await pair(w, named[0]!);
+  }
+  // then the one fund payment left for the one purchase left
+  for (const w of wants) {
+    if (taken.has(w.row.id)) continue;
+    const left = w.fits.filter((t) => !taken.has(t.id));
+    if (left.length !== 1) continue;
+    const others = wants.filter((o) => o !== w && !taken.has(o.row.id) && o.fits.some((t) => t.id === left[0]!.id));
+    if (others.length > 0) continue;
+    await pair(w, left[0]!);
+  }
+  return lines;
+}
+
 /**
  * Money swept into a broker's overnight fund in one funds statement and back in the next. The file that shows it going in
  * books it as units held at cost, a rupee each; the file that shows it back keeps what came back with its import. Once both are

@@ -123,7 +123,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
     notes: [
       "It lists every folio at every fund house, closed ones included, from inception.",
       "Import it into its own account, never into a broker's. It is for the folios held outside demat (a depository statement lists them under \"mutual fund folios\").",
-      "Before importing, check that no Zerodha Coin fund appears in it with transactions. If one does, stop: Coin funds are already in the Zerodha account and would count twice.",
+      "It also lists the funds held in demat (Zerodha Coin). The app leaves those out and says how many: they are already in the Zerodha account.",
       "A segregated portfolio held in demat is settled with the fund's Events, using the depository statements as evidence.",
       "You choose the PDF's password in the form; the app asks for it at import and never stores it.",
     ],
