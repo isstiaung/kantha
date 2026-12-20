@@ -194,7 +194,10 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   const settings = await getMarketSettings(db);
   const memo: RefreshMemo = { backfilled: { ...(settings.backfilled ?? {}) }, eventsFrom: { ...(settings.eventsFrom ?? {}) }, incomplete: { ...(settings.incompleteHistory ?? {}) } };
   const instruments: InstrumentRefreshResult[] = [];
-  for (const instr of wanted) instruments.push(await refreshInstrument(ctx, instr, sources, memo));
+  for (const instr of wanted) {
+    instruments.push(await refreshInstrument(ctx, instr, sources, memo));
+    await fillEarlyNav(ctx, instr, memo);
+  }
   // a feed that served only its latest price (the mirror stalled on the history) is asked once more, after all the others: it
   // is often fine minutes later. A plain error (a symbol the feed does not list) is not retried
   for (const [i, instr] of wanted.entries()) {
@@ -288,6 +291,37 @@ async function navOfListedFund(ctx: RunContext, instr: Instrument): Promise<{ re
   await ctx.pace();
   const result = await mfapiSource.fetchDaily({ ...instr, identifiers: { ...instr.identifiers, amfi: scheme.schemeCode } }, from, ctx.asOf, ctx.http);
   return { result, from, scheme };
+}
+
+/**
+ * A listed fund whose exchange feed begins after the units were first held: the feed answers for the whole range asked
+ * and its first close is months later (a ticker listed, renamed or re-keyed since). Until that first close the fund is priced
+ * at its NAV, which AMFI has published for every day of its life under the same ISIN; from the first close on, the traded
+ * price stands as before. Without this the days before the first close are valued at what was paid, and a period that starts
+ * in them counts the whole rise since the purchase as its own gain. A fund already priced at its NAV, one with a price source
+ * set by hand, and one valued by hand are left alone. An ISIN AMFI does not list is remembered and not asked again.
+ */
+async function fillEarlyNav(ctx: RunContext, instr: Instrument, memo: RefreshMemo): Promise<void> {
+  if (!listedFund(instr) || instr.manualValued || instr.identifiers["amfi"] !== undefined || instr.priceSource?.trim()) return;
+  const wanted = await wantedHistoryStart(ctx.db, instr.id);
+  const first = await earliestFeedPriceDate(ctx.db, instr.id);
+  if (!first || first <= addDays(wanted, FEED_ENDED_DAYS)) return;
+  const key = `${instr.id}|nav`;
+  const asked = `${wanted}|${first}`;
+  if (memo.backfilled[key] === asked) return;
+  try {
+    const nav = await navOfListedFund(ctx, instr);
+    const manual = await manualPriceDates(ctx.db, instr.id);
+    const rows: Price[] = (nav?.result.points ?? []).filter((p) => p.date < first && !manual.has(p.date)).map((p) => ({ instrumentId: instr.id, date: p.date, price: p.price, currency: p.currency, source: MFAPI_SOURCE_ID }));
+    if (rows.length > 0) {
+      await repo.upsertPrices(ctx.db, rows);
+      const from = rows.reduce((m, r) => (r.date < m ? r.date : m), rows[0]!.date);
+      ctx.note(`${instr.name}: priced at its fund NAV (${nav!.scheme.schemeName}, AMFI scheme ${nav!.scheme.schemeCode}) from ${from} until its exchange feed's first close on ${first}`);
+    } else if (!nav || !nav.result.partial) memo.backfilled[key] = asked;
+  } catch (e) {
+    // asked again at the next refresh
+    ctx.note(`${instr.name}: its fund NAV before ${first} could not be fetched (${errorMessage(e)})`);
+  }
 }
 
 interface RefreshMemo {
