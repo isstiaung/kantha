@@ -953,10 +953,20 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
   /** Prefix lines waiting for their data row, already joined with each other. */
   let pending: { cells: string[]; src: string[] } | null = null;
   const dateCol = columns.map((c) => DATE_HEADER_RE.test(c.header));
+  // How much of the bank's fixed-width piece the lines since its start add up to. A cell narrower than the piece wraps it
+  // again at a space ("MITED-SAMPLE NAME" / "SURNAMEWITHOUTEN" / "D-REF"): the two lines and their space are the 40
+  // characters, so the line after them begins mid-word although the line before it is short.
+  let pieceLen: number[] = columns.map(() => 0);
   const join = (cur: string, c: string, j: number, leading: boolean): string => {
+    if (cur === "") {
+      pieceLen[j] = c.length;
+      return c;
+    }
     // a date wrapped over two lines ("14 Feb" / "2031") is always a soft wrap; only text columns are cut mid-word
-    const hardWrap = !leading && !dateCol[j] && trusted[j]! && lastSrc[j]!.length >= wrapLen[j]!;
-    return cur === "" ? c : hardWrap ? cur + c : `${cur} ${c}`;
+    const cuts = !leading && !dateCol[j] && trusted[j]!;
+    const hardWrap = cuts && (lastSrc[j]!.length >= wrapLen[j]! || pieceLen[j] === wrapLen[j]);
+    pieceLen[j] = hardWrap ? c.length : pieceLen[j]! + 1 + c.length;
+    return hardWrap ? cur + c : `${cur} ${c}`;
   };
   rows.forEach((r, idx) => {
     const prev = folded[folded.length - 1];
@@ -964,6 +974,7 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
       if (!pending) {
         pending = { cells: [...r.cells], src: [...r.cells] };
         lastSrc = [...r.cells];
+        pieceLen = r.cells.map((c) => c.length);
       } else {
         r.cells.forEach((c, j) => {
           if (c === "") return;
@@ -1000,6 +1011,7 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
     if (!r.isData && lastOnPage && folded.length > 0) return;
     folded.push({ ...r, cells: [...r.cells] });
     lastSrc = [...r.cells];
+    pieceLen = r.cells.map((c) => c.length);
   });
 
   const headerCells = columns.map((c) => c.header);
