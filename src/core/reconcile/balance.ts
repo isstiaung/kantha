@@ -19,7 +19,8 @@ export function plugToReach(account: Pick<Account, "type">, statement: Dec, ledg
 
 /** A bank leg paid to or from the fund rails (BSE StAR MF through the clearing corporation; ICCL also inside a payment handle, "ZERODHA.RZPICCL.BRK"): a fund purchase or redemption that never touches a broker's trading ledger. */
 // Zerodha moved Coin from ICCL to NSE in 2026: "UPI-NSE ZERODHA COINS-ZERODHA.NSEINVEST.BRK@…"
-export const FUND_RAIL_RE = /ICCL|INDIAN CLEARING|BSE ?STAR|BSELIMITED|BSE LIMITED|BSECLEAR|BSE LTD|\bMFSS\b|NSEINVEST|ZERODHA COINS?\b/i;
+// A fund order paid by netbanking goes to BSE's own page through a gateway: "<ref>/RAZPBSEINDIACOM"
+export const FUND_RAIL_RE = /ICCL|INDIAN CLEARING|BSE ?STAR|BSELIMITED|BSE LIMITED|BSECLEAR|BSE LTD|BSE ?INDIA|\bMFSS\b|NSEINVEST|ZERODHA COINS?\b/i;
 
 /**
  * Money of a broker account that is in the fund rails on `date`: paid from the bank for a fund purchase not yet
@@ -33,7 +34,8 @@ export function fundRailFloat(rows: readonly Transaction[], date: string, legNar
   const raw = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
   const railLeg = (t: Transaction) => {
     const m = raw(t).mirrorOf;
-    return typeof m === "string" && FUND_RAIL_RE.test(legNarration(m) ?? "");
+    // by its narration, or by the fund units it paid for where the bank's narration names no rail
+    return typeof m === "string" && (raw(t).paysForFunds === true || FUND_RAIL_RE.test(legNarration(m) ?? ""));
   };
   const railOut = rows.filter((t) => t.type === "WITHDRAWAL" && t.instrumentId === null && (railLeg(t) || raw(t).settlement === "redemption_to_bank"));
   const usedOut = new Set<string>();

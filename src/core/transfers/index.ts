@@ -248,6 +248,8 @@ export interface MirrorSuggestion {
   fromAccount: Account;
   /** The account the money went to or came from, which has no row for it. */
   toAccount: Account;
+  /** The payment is for fund units bought through the broker, known from the purchases and not from its narration. */
+  paysForFunds?: true;
 }
 
 /**
@@ -278,6 +280,82 @@ function isFundRailLegInto(narration: string | null | undefined, account: Pick<A
   return account.type === "broker" && FUND_RAIL_RE.test(narration ?? "");
 }
 
+/** Days from a payment for fund units to the day the tradebook dates them: Coin allots the same day to two days on. */
+export const FUND_ALLOT_DAYS = 5;
+
+/** What paid for funds costs against the money sent: at most that, and short of it by stamp duty (0.005%) and the rounding of units. */
+function costsWhatWasPaid(cost: Dec, paid: Dec): boolean {
+  return cost.lte(paid.plus("0.05")) && paid.minus(cost).lte(paid.times("0.0001").plus(1));
+}
+
+/**
+ * Payments into a broker that fund purchases there account for, as `legId|accountId`. A bank that masks UPI handles
+ * ("UPI-ZERODHA BROKING LIMI-********************.BRK@…") or prints only the payee's name leaves nothing in the narration
+ * to tell money paid for fund units from money added to the trading ledger. The purchases tell: the funds bought on one day
+ * within FUND_ALLOT_DAYS after the payment (or one purchase of that day) cost what was paid. A day's purchases answer for one
+ * payment; payments whose narration already names the rails take theirs first, so a neighbour's purchases are not counted twice.
+ * A payment linked to a row of the broker's own ledger (money added to trade with) is never one.
+ */
+export function paymentsIntoFunds(
+  txns: readonly Transaction[],
+  accounts: readonly Account[],
+  isFund: (instrumentId: string) => boolean,
+  links: readonly { outTxnId: string; inTxnId: string }[],
+): Set<string> {
+  const out = new Set<string>();
+  const brokers = accounts.filter((a) => a.type === "broker");
+  if (brokers.length === 0) return out;
+  const byId = new Map(txns.map((t) => [t.id, t]));
+  const partner = new Map<string, Transaction | undefined>();
+  for (const l of links) {
+    partner.set(l.outTxnId, byId.get(l.inTxnId));
+    partner.set(l.inTxnId, byId.get(l.outTxnId));
+  }
+  const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
+  for (const b of brokers) {
+    const days = new Map<IsoDate, { row: Transaction; cost: Dec; used: boolean }[]>();
+    for (const t of txns) {
+      if (t.accountId !== b.id || t.type !== "BUY" || !t.instrumentId || !isFund(t.instrumentId)) continue;
+      // the broker's overnight fund is bought from the trading ledger
+      if (rawOf(t).overnight !== undefined || rawOf(t).overnightOf !== undefined) continue;
+      days.set(t.tradeDate, [...(days.get(t.tradeDate) ?? []), { row: t, cost: t.amount.plus(t.fees).plus(t.taxes), used: false }]);
+    }
+    if (days.size === 0) continue;
+    const order = [...days.keys()].sort();
+    const legs = txns
+      .filter((t) => {
+        if (t.accountId === b.id || t.currency !== b.currency || !isOutflowLeg(t) || !narrationNamesAccount(t.narration, b)) return false;
+        if (!partner.has(t.id)) return true;
+        const p = partner.get(t.id);
+        // its other side is one the app created in this broker: still only the bank's word for it
+        return !!p && p.accountId === b.id && rawOf(p).mirrorOf === t.id;
+      })
+      .sort((x, y) => x.tradeDate.localeCompare(y.tradeDate));
+    const claim = (t: Transaction): boolean => {
+      const last = addDays(t.tradeDate, FUND_ALLOT_DAYS);
+      for (const day of order) {
+        if (day < t.tradeDate) continue;
+        if (day > last) break;
+        const buys = days.get(day)!;
+        if (buys.every((x) => !x.used) && costsWhatWasPaid(buys.reduce((a, x) => a.plus(x.cost), ZERO), t.amount)) {
+          for (const x of buys) x.used = true;
+          return true;
+        }
+        const one = buys.find((x) => !x.used && costsWhatWasPaid(x.cost, t.amount));
+        if (one) {
+          one.used = true;
+          return true;
+        }
+      }
+      return false;
+    };
+    const named = legs.filter((t) => FUND_RAIL_RE.test(t.narration ?? ""));
+    for (const t of named) claim(t);
+    for (const t of legs) if (!named.includes(t) && claim(t)) out.add(`${t.id}|${b.id}`);
+  }
+  return out;
+}
+
 export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
   return (await mirrorsAndUnplaced(db, opts)).mirrors;
 }
@@ -292,13 +370,14 @@ export async function unplacedTransfers(db: Db, opts: SuggestOptions = {}): Prom
 }
 
 async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirrors: MirrorSuggestion[]; unplaced: UnplacedTransfer[] }> {
-  const [accounts, allTxns, allCheckpoints, allLinks, paired, declined] = await Promise.all([
+  const [accounts, allTxns, allCheckpoints, allLinks, paired, declined, instruments] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allCheckpoints(db),
     db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
     suggestTransfers(db, opts),
     listDeclined(db),
+    repo.listInstruments(db),
   ]);
   // an other side the user deleted is not created in that account again
   const declinedMirrors = new Set(declined.mirrors.map(([leg, account]) => pairKey(leg, account)));
@@ -322,6 +401,10 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
   for (const c of checkpoints) if (c.kind === "balance" && c.importBatchId === null && c.source !== HAND_STATEMENT_SOURCE) handDays.set(c.accountId, (handDays.get(c.accountId) ?? new Set()).add(c.date));
   const covered = (accountId: string, date: IsoDate) => isCovered(coverage, accountId, date) || [...(handDays.get(accountId) ?? [])].some((x) => Math.abs(dayNumber(x) - dayNumber(date)) <= MIRROR_COVERAGE_DAYS);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
+  // money a broker's ledger never shows: paid through the fund rails by its narration or by what it bought
+  const fundKinds = new Map(instruments.map((i) => [i.id, i.kind]));
+  const forFunds = paymentsIntoFunds(txns, accounts, (id) => fundKinds.get(id) === "mf", links);
+  const outsideLedger = (t: Transaction, o: Account) => isFundRailLegInto(t.narration, o) || forFunds.has(`${t.id}|${o.id}`);
   const out: MirrorSuggestion[] = [];
   const unplaced: UnplacedTransfer[] = [];
   const vouched = new Set<string>();
@@ -354,7 +437,7 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
         continue;
       }
       // offered: the accounts the user has not declined for it, whose statements do not cover the day (they would show it)
-      const open = named.filter((o) => o.currency === t.currency && !beforeTracked(o) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !(covered(o.id, t.tradeDate) && !isFundRailLegInto(t.narration, o)));
+      const open = named.filter((o) => o.currency === t.currency && !beforeTracked(o) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !(covered(o.id, t.tradeDate) && !outsideLedger(t, o)));
       if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open });
       continue;
     }
@@ -367,7 +450,7 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
     if (to.currency !== t.currency) continue;
     if (declinedMirrors.has(pairKey(rowIdentity(t), to.id))) continue;
     // a broker's trading ledger never shows money paid through the fund rails: it does not cover that side
-    if (covered(to.id, t.tradeDate) && !isFundRailLegInto(t.narration, to)) continue;
+    if (covered(to.id, t.tradeDate) && !outsideLedger(t, to)) continue;
     const outgoing = isOutflowLeg(t);
     const d = dayNumber(t.tradeDate);
     const near = (o: Transaction) => o.accountId === to.id && !taken.has(o.id) && o.amount.eq(t.amount) && o.currency === t.currency && Math.abs(dayNumber(o.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS;
@@ -382,7 +465,7 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
     // A refund is the exception: the same money paid to the platform within REFUND_DAYS before (an order not allotted, a
     // cancelled booking) comes back from its cash, so its other side is created as before
     if (!outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && !txns.some((o) => o.accountId === t.accountId && isOutflowLeg(o) && o.amount.eq(t.amount) && o.currency === t.currency && o.tradeDate <= t.tradeDate && dayNumber(t.tradeDate) - dayNumber(o.tradeDate) <= REFUND_DAYS && narrationNamesAccount(o.narration, to))) continue;
-    out.push({ leg: t, fromAccount: from, toAccount: to });
+    out.push({ leg: t, fromAccount: from, toAccount: to, ...(forFunds.has(`${t.id}|${to.id}`) ? { paysForFunds: true as const } : {}) });
   }
   return { mirrors: out, unplaced };
 }
@@ -431,10 +514,22 @@ export async function dropMirrorsDisprovedByStatements(db: Db, accountId?: strin
   const txns = accountId ? all.filter((t) => t.accountId === accountId) : all;
   let dropped = 0;
   const byId = new Map(all.map((t) => [t.id, t]));
-  const accountById = new Map((await repo.listAccounts(db)).map((a) => [a.id, a]));
+  const accounts = await repo.listAccounts(db);
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const fundKinds = new Map((await repo.listInstruments(db)).map((i) => [i.id, i.kind]));
+  const forFunds = paymentsIntoFunds(all, accounts, (id) => fundKinds.get(id) === "mf", await db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks));
   for (const m of txns) {
     const mirrorOf = (m.raw as Record<string, unknown> | null)?.mirrorOf;
     if (!mirrorOf) continue;
+    // a payment the purchases show was for fund units is rail money like one its narration names: marked so, whichever
+    // of the bank statement, the ledger and the tradebook came last, and the ledger that never shows it does not disprove it
+    const paysForFunds = typeof mirrorOf === "string" && forFunds.has(`${mirrorOf}|${m.accountId}`);
+    const marked = (m.raw as Record<string, unknown>).paysForFunds === true;
+    if (paysForFunds !== marked) {
+      const { paysForFunds: _was, ...rest } = m.raw as Record<string, unknown>;
+      await repo.updateTransaction(db, m.id, { raw: paysForFunds ? { ...rest, paysForFunds: true } : rest });
+    }
+    if (paysForFunds) continue;
     // before the day its account is tracked from (a card started from its latest statement balance): not its money
     const from = accountById.get(m.accountId) ? trackedFrom(accountById.get(m.accountId)!) : null;
     const beforeTracked = from !== null && m.tradeDate < from;
@@ -590,7 +685,7 @@ export async function linkInKindPurchases(db: Db): Promise<number> {
 }
 
 /** Write the counterpart leg in `toAccountId` and link the pair; the new row says what it mirrors. */
-export async function mirrorTransfer(db: Db, legId: string, toAccountId: string): Promise<TransferLink> {
+export async function mirrorTransfer(db: Db, legId: string, toAccountId: string, extra: { paysForFunds?: boolean } = {}): Promise<TransferLink> {
   const leg = await repo.getTransaction(db, legId);
   if (!leg) throw new Error("Transaction not found");
   const to = (await repo.listAccounts(db)).find((a) => a.id === toAccountId);
@@ -615,7 +710,7 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string)
     currency: leg.currency,
     narration: `Other side of: ${leg.narration ?? leg.type}`,
     notes: "Created from the other account's statement; the counterpart statement was not imported.",
-    raw: { mirrorOf: leg.id },
+    raw: { mirrorOf: leg.id, ...(extra.paysForFunds ? { paysForFunds: true } : {}) },
   });
   // a statement gap's adjustment or a closing write-off after it was sized without this row: sized again, so the
   // account still reaches its statement's balance
@@ -630,7 +725,7 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string)
  */
 export async function mirrorAll(db: Db, opts: SuggestOptions = {}): Promise<number> {
   const ms = await suggestMirrors(db, opts);
-  for (const m of ms) await mirrorTransfer(db, m.leg.id, m.toAccount.id);
+  for (const m of ms) await mirrorTransfer(db, m.leg.id, m.toAccount.id, { paysForFunds: m.paysForFunds });
   return ms.length;
 }
 

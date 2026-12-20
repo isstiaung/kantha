@@ -124,7 +124,8 @@ export function matchAmount(out: Transaction, inn: Transaction, fx: FxIndex, fxT
 const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the", "card", "india", "of", "and", "co", "inc", "securities", "broking", "finance", "financial", "money", "wealth", "services", "small", "corporation", "company"]);
 
 /** Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKHDFC"). */
-const GATEWAY_PREFIXES = ["atom", "razorpay", "billdesk", "payu", "ccavenue", "cashfree", "juspay", "instamojo"];
+// "razp" is Razorpay as a netbanking debit prints it: "<ref>/RAZPBSEINDIACOM", "<ref>/RAZPSWIGGY"
+const GATEWAY_PREFIXES = ["atom", "razorpay", "razp", "billdesk", "payu", "ccavenue", "cashfree", "juspay", "instamojo"];
 const GATEWAY_RE = new RegExp(`\\b(?:${GATEWAY_PREFIXES.join("|")})(?=[a-z]{3,})`, "g");
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -198,7 +199,8 @@ function groupCompanyAfter(rest: string, own: ReadonlySet<string>, cardIsOwn = t
  * pays for mutual funds through BSE StAR MF, so the bank shows Indian Clearing Corporation.
  */
 export const BUILTIN_NARRATION_NAMES: Readonly<Record<string, readonly string[]>> = {
-  zerodha: ["Indian Clearing Corp", "BSE StAR MF", "ICCL"],
+  // "BSE India": a fund order paid by netbanking goes to BSE's own page ("<ref>/RAZPBSEINDIACOM")
+  zerodha: ["Indian Clearing Corp", "BSE StAR MF", "ICCL", "BSE India"],
 };
 
 export function accountNarrationNames(account: Pick<Account, "institution" | "identifiers">): string[] {
@@ -242,10 +244,14 @@ export function narrationNamesAccount(narration: string | null | undefined, acco
   if (extra.length === 0) return false;
   const handles: string[] = [];
   const merchant = p2mMerchant(narration ?? "");
-  const text = (merchant ?? narration ?? "").toLowerCase().replace(/(\S+)@\S+/g, (_, local: string) => {
-    handles.push(local.replace(/^[^a-z0-9]+/, ""));
-    return " ";
-  });
+  const text = (merchant ?? narration ?? "")
+    .toLowerCase()
+    .replace(/(\S+)@\S+/g, (_, local: string) => {
+      handles.push(local.replace(/^[^a-z0-9]+/, ""));
+      return " ";
+    })
+    // a gateway's name glued in front is peeled off here too ("RAZPBSEINDIACOM")
+    .replace(GATEWAY_RE, "$& ");
   return extra.some(({ n, trusted }) => {
     const re = phraseRe(n, trusted);
     return re !== null && (re.test(text) || handles.some((h) => re.test(h)));

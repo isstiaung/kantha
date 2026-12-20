@@ -639,7 +639,7 @@ const named = (core: string): RegExp => new RegExp(String.raw`(?<![a-z])(?:${cor
  * Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKSBICARD"), as the transfer matching reads them (match.ts).
  * Peeled off in front of a narration word; nothing else may run into its start.
  */
-const GLUED_GATEWAY = "(?:atom|billdesk|razorpay|payu|ccavenue|cashfree|juspay|instamojo)?";
+const GLUED_GATEWAY = "(?:atom|billdesk|razorpay|razp|payu|ccavenue|cashfree|juspay|instamojo)?";
 
 /**
  * A word or phrase in a bank or card narration, whole: a word boundary on each side, a gateway's name allowed glued in
@@ -757,7 +757,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
     institutionMatch: named("zerodha"),
     // ICCL, Indian Clearing Corporation and BSE StAR MF are the rails Coin pays funds through. Other platforms use
     // them too (bond purchases settle through the clearing corporations), so they only count while Zerodha has no account.
-    narrationWords: [said("(?:iccl)?zerodha"), said("iccl"), said(String.raw`indian\s*clearing\s*corp[a-z]*`), said(String.raw`bse\s*star\s*mf[a-z]*`)],
+    narrationWords: [said("(?:iccl)?zerodha"), said("iccl"), said(String.raw`indian\s*clearing\s*corp[a-z]*`), said(String.raw`bse\s*star\s*mf[a-z]*`), said(String.raw`bse\s*india(?:com)?`)],
     guides: ["zerodha-tradebook-equity", "zerodha-tradebook-mf", "zerodha-taxpnl", "zerodha-funds-statement"],
     importOrder: 7,
   },
