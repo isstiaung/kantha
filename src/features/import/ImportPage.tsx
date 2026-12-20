@@ -39,7 +39,7 @@ import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useImportPresets, useInstruments } from "@/app/queries";
-import { ensureImportsDir, pickFiles, readBytes, writeBytes } from "@/platform";
+import { ensureImportsDir, pickFiles, pickFolder, readBytes, statementsDir, writeBytes } from "@/platform";
 import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { GridPreview, MappingEditor } from "./MappingEditor";
@@ -130,6 +130,15 @@ export function ImportPage() {
   const [step, setStep] = useState<Step>("pick");
   // Import a folder (or files dropped on the page): the paths to plan, null for Documents/statements, false when not open
   const [folder, setFolder] = useState<string[] | null | false>(false);
+  /** "Import a folder…": the folder is chosen first (the dialog opens at Documents/statements); nothing is read until it is. */
+  async function chooseFolder() {
+    try {
+      const dir = await pickFolder({ title: "Choose the folder of statements", defaultPath: await statementsDir() });
+      if (dir) setFolder([dir]);
+    } catch (e) {
+      setError(e);
+    }
+  }
   useEffect(() => {
     if (step !== "pick") return;
     let stop: (() => void) | undefined;
@@ -697,10 +706,13 @@ export function ImportPage() {
             <span className="text-xs text-neutral-500">CSV, XLS, XLSX or PDF. Statement PDFs are read as tables; a protected PDF asks for its password, which is never stored.</span>
           </div>
           <div className="mt-4 flex items-center gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
-            <Button disabled={busy} onClick={() => setFolder(null)}>
+            <Button disabled={busy} onClick={() => void chooseFolder()}>
               Import a folder…
             </Button>
-            <span className="text-xs text-neutral-500">Every statement in Documents/statements (or files and folders dropped here), each matched to its account, in one plan.</span>
+            <Button disabled={busy} onClick={() => setFolder(null)}>
+              Import Documents/statements
+            </Button>
+            <span className="text-xs text-neutral-500">Choose a folder, or read every statement in Documents/statements (or drop files and folders here): each file matched to its account, in one plan.</span>
           </div>
           {(accounts.data?.length ?? 0) === 0 && <div className="mt-3 text-xs text-amber-700">Create the account first under Accounts.</div>}
         </Card>

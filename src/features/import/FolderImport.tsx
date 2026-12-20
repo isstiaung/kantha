@@ -54,20 +54,38 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
   const [summary, setSummary] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
 
+  // the folder (or dropped paths) on screen: what "Read again" reads, whichever folder was chosen last
+  const [source, setSource] = useState<string[] | null>(paths);
+  // one reading at a time counts: choosing another folder while one is being read leaves that reading behind
+  const reading = useRef(0);
+
   async function scan(from: string[] | null) {
+    const mine = ++reading.current;
+    const current = () => reading.current === mine;
+    setSource(from);
     setError(null);
     setSummary(null);
     setProgress({});
     setPlan(null);
+    setRoot(null);
     try {
       const { root: r, entries } = await folderEntries(from ?? undefined);
+      if (!current()) return;
       setRoot(r);
-      const p = await planFolder(db, entries, { read: readBytes, passwords: passwords.current, onFile: (i, n, name) => setScanning(name ? `Reading ${i + 1} of ${n}: ${name}` : null) });
-      setPlan(p);
+      const p = await planFolder(db, entries, {
+        read: readBytes,
+        passwords: passwords.current,
+        onFile: (i, n, name) => {
+          // another folder was chosen meanwhile: this reading stops at its next file
+          if (!current()) throw new Error("another folder was chosen");
+          setScanning(name ? `Reading ${i + 1} of ${n}: ${name}` : null);
+        },
+      });
+      if (current()) setPlan(p);
     } catch (e) {
-      setError(e);
+      if (current()) setError(e);
     } finally {
-      setScanning(null);
+      if (current()) setScanning(null);
     }
   }
 
@@ -170,10 +188,11 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
       {passwordDialog}
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span className="font-medium break-all">{root ?? "Statements folder"}</span>
-        <Button size="sm" disabled={running || scanning !== null} onClick={() => void chooseFolder()}>
+        {/* never held back by a reading in progress: choosing a folder leaves that reading behind */}
+        <Button size="sm" disabled={running} onClick={() => void chooseFolder()}>
           Choose another folder…
         </Button>
-        <Button size="sm" disabled={running || scanning !== null} onClick={() => void scan(paths)}>
+        <Button size="sm" disabled={running || scanning !== null} onClick={() => void scan(source)}>
           Read again
         </Button>
         <Button size="sm" variant="ghost" disabled={running} onClick={onClose}>

@@ -56,6 +56,19 @@ const MIN_CONFIDENCE = 0.5;
 export const STATEMENT_EXTENSIONS = ["csv", "txt", "xls", "xlsx", "pdf"] as const;
 
 /** Whether a path under the folder is a statement file to read (see the head of this file). */
+/**
+ * A chosen folder's place under the statements folder ("banks/jupiter"), or null when it is not inside it (or is the folder
+ * itself, or there is no statements folder). Either path separator. A file under it keeps the place it has from the
+ * statements folder, so it reads the same whichever folder was opened.
+ */
+export function placeUnder(statementsFolder: string | undefined, chosen: string): string | null {
+  if (!statementsFolder || !/[\\/]statements[\\/]*$/.test(statementsFolder)) return null;
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const base = norm(statementsFolder);
+  const c = norm(chosen);
+  return c.startsWith(`${base}/`) ? c.slice(base.length + 1) : null;
+}
+
 export function isStatementPath(relPath: string): boolean {
   const parts = relPath.split(/[\\/]/);
   if (parts.some((p) => p.startsWith(".") || p.toLowerCase() === "dumps")) return false;
@@ -448,9 +461,22 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
   const extras = holdings || (r.parsed?.instrumentsSeen ?? []).some((s) => s.terms) || (r.parsed?.reportedIncome?.length ?? 0) > 0 || (r.parsed?.lots?.length ?? 0) > 0;
   const closing = closingOf(r);
   const newBalance = closing ? !(await repo.hasBalanceCheckpoint(db, account.id, closing.date, closing.balance)) : false;
-  // a report printing a period no import of it covers yet is recorded even with nothing new in it: it goes in
-  const recordsPeriod = r.parsed?.period !== undefined && r.reader.kind === "parser";
-  if (fresh.length === 0 && !extras && !newBalance && !recordsPeriod) return { status: "nothing_new", detail: r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : "nothing in it for this account" };
+  // a report printing a period no import of it covers yet is recorded even with nothing new in it: it goes in. One
+  // whose very period an import already records has nothing to add: a second download of an empty year kept in the folder
+  // would otherwise replace the first, and the first replace it back, at every reading of the folder
+  const period = r.parsed?.period;
+  const recorded =
+    period !== undefined
+      ? batches.find((b) => {
+          const p = b.params.period as { from?: unknown; to?: unknown; scope?: unknown } | undefined;
+          return b.source === r.source && b.accountId === account.id && p?.from === period.from && p?.to === period.to && (p?.scope ?? "") === (period.scope ?? "");
+        })
+      : undefined;
+  const recordsPeriod = period !== undefined && r.reader.kind === "parser" && !recorded;
+  if (fresh.length === 0 && !extras && !newBalance && !recordsPeriod) {
+    const detail = r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to}, and nothing in this file is new` : "nothing in it for this account";
+    return { status: "nothing_new", detail };
+  }
   const parts = [fresh.length > 0 ? `${fresh.length} new row${fresh.length === 1 ? "" : "s"}` : holdings ? "holdings" : extras || newBalance ? "what it reports" : `nothing new; records ${r.parsed!.period!.from} to ${r.parsed!.period!.to} as looked at`];
   if (conflict?.replaces) parts.push(`replaces ${conflict.replaces.join(", ")}`);
   return { status: "new", detail: parts.join("; ") };
