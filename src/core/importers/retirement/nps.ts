@@ -48,7 +48,9 @@ export function npsSchemeSymbol(name: string): string {
   const scheme = n.match(/SCHEME\s*-?\s*([ECGA])\b/)?.[1] ?? (/TAX\s*SAVER/.test(n) ? "TS" : undefined);
   const tierM = n.match(/TIER\s*-?\s*(II|I|1|2)\b/);
   const tier = tierM ? (tierM[1] === "II" || tierM[1] === "2" ? "T2" : "T1") : undefined;
-  if (pfm && scheme) return `NPS-${pfm}-${scheme}-${tier ?? "T1"}`;
+  // the same scheme bought without a point of presence is its own scheme, with its own NAV ("… TIER II DIRECT")
+  const direct = /\bDIRECT$/.test(n) ? "-DIRECT" : "";
+  if (pfm && scheme) return `NPS-${pfm}-${scheme}-${tier ?? "T1"}${direct}`;
   const slug = n.replace(/PENSION FUND|SCHEME|LIMITED|LTD|PRIVATE|PVT/g, "").replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24);
   return `NPS-${slug || "SCHEME"}`;
 }

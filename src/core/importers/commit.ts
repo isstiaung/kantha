@@ -258,7 +258,9 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   // rows the app wrote that stand on one of these (a redemption's payout: raw.standsOn) say nothing once it is gone
   const goneIds = new Set(rows.map((r) => r.id));
   for (const t of await repo.allTransactions(db)) {
-    const on = (t.raw as Record<string, unknown> | null)?.standsOn;
+    // so does the other side created for one of them (raw.mirrorOf): it goes with the row it was created from
+    const raw = t.raw as Record<string, unknown> | null;
+    const on = typeof raw?.standsOn === "string" ? raw.standsOn : raw?.mirrorOf;
     if (typeof on !== "string" || !goneIds.has(on) || t.importBatchId === batchId) continue;
     await repo.deleteTransferLinksForTransactions(db, [t.id]);
     await repo.deleteTransaction(db, t.id);

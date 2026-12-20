@@ -12,6 +12,8 @@
 //     persistency charges to POP") is a SELL of those units and a FEE of the same money, grouped;
 //   - a rebalancing between schemes is a SELL in the scheme it leaves ("To Switch out to …") and a BUY in the one it enters
 //     ("By Switch In From …"), which the CRA dates a few days apart;
+//   - a holding moved to the scheme's direct variant ("… TIER II DIRECT", its own scheme with its own NAV) is the same: a SELL
+//     of all the units ("Scheme change …") and a BUY ("Credit of units in Direct scheme");
 //   - any other line that takes units out is a SELL, and the reader says it has not met it: its money stays in the account
 //     for the user to see.
 // Each scheme's closing balance is a holding checkpoint, valued as the summary values it; the lines read are checked against
@@ -29,7 +31,9 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const DATE_RE = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/;
 const SCHEME_RE = /\bSCHEME\s+(?:[ECGA]|TAX\s*SAVER)\b.*\bTIER\b/i;
 const CHARGE_RE = /\bbilling\b|\bcharges?\b/i;
-const SWITCH_RE = /\bswitch\b/i;
+// units moving between the subscriber's own schemes: a rebalancing, or a holding moved to the scheme's direct variant
+// ("Scheme change …" out, "Credit of units in Direct scheme …" in)
+const SWITCH_RE = /\bswitch\b|\bscheme change\b|\bcredit of units\b/i;
 const CONTRIBUTION_RE = /\bcontributions?\b/i;
 
 /** "13-Dec-2021" → "2021-12-13". */

@@ -502,6 +502,33 @@ export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[
 }
 
 /**
+ * A counterpart whose row is gone (its import deleted). Read again, that row has a new identity: the counterpart the
+ * transfer matching paired with it is its other side still, and follows it. Paired with nothing, it stands on nothing and goes.
+ * Returns how many were deleted.
+ */
+async function healMirrorsWithoutSource(db: Db, accountId?: string): Promise<number> {
+  const all = await repo.allTransactions(db);
+  const byId = new Map(all.map((t) => [t.id, t]));
+  let dropped = 0;
+  for (const m of all) {
+    if (accountId && m.accountId !== accountId) continue;
+    const mirrorOf = (m.raw as Record<string, unknown> | null)?.mirrorOf;
+    if (typeof mirrorOf !== "string" || byId.has(mirrorOf)) continue;
+    const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, m.id), eq(transferLinks.inTxnId, m.id)));
+    const other = link ? byId.get(link.outTxnId === m.id ? link.inTxnId : link.outTxnId) : undefined;
+    if (other && other.accountId !== m.accountId && !(other.raw as Record<string, unknown> | null)?.mirrorOf) {
+      await repo.updateTransaction(db, m.id, { raw: { ...(m.raw as Record<string, unknown>), mirrorOf: other.id } });
+      continue;
+    }
+    if (link) await unlinkTransfer(db, link.id);
+    await repo.deleteTransaction(db, m.id);
+    await resizeAdjustments(db, m.accountId, m.tradeDate);
+    dropped++;
+  }
+  return dropped;
+}
+
+/**
  * A created counterpart that an account's own statement then fails to show is not a movement of that account's money
  * (a third party paying from their Canara account reads "…/CANARA BANK/"): once a statement of the account covers the date
  * (its whole period) and no row replaced the mirror, the mirror and its link go, and the other side is an unmatched leg
@@ -509,10 +536,11 @@ export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[
  * mirror created after the statement that disproves it). Returns how many were dropped.
  */
 export async function dropMirrorsDisprovedByStatements(db: Db, accountId?: string): Promise<number> {
+  // first, so that what follows judges each counterpart by the row it now stands on
+  let dropped = await healMirrorsWithoutSource(db, accountId);
   const all = await repo.allTransactions(db);
   const coverage = await loadStatementCoverage(db, all);
   const txns = accountId ? all.filter((t) => t.accountId === accountId) : all;
-  let dropped = 0;
   const byId = new Map(all.map((t) => [t.id, t]));
   const accounts = await repo.listAccounts(db);
   const accountById = new Map(accounts.map((a) => [a.id, a]));
