@@ -16,7 +16,7 @@ import { attributeReportedIncome } from "@/core/income";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange, reconstructHoldings, reconstructSharingBrokers } from "@/core/holdings/reconstruct";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
-import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkPensionContributionsWithBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { absentFromSnapshot } from "@/core/holdings/snapshot";
 import type { IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -411,6 +411,12 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
     lines.push(...out.reconstructed, ...out.settled);
     // an account that holds things, not money, keeps no cash
     await balanceCashlessAccounts(db, account.id);
+    // a broker's overnight parking the registrar lists as a folio is one thing, its return counted once
+    if (account.type === "broker" || account.type === "mf_folio_set") {
+      const parked = await linkOvernightFoliosWithBroker(db);
+      lines.push(...parked.lines);
+      for (const brokerId of parked.accounts) await reconstructAfterLedgerChange(db, brokerId);
+    }
     // a folio's purchases and redemptions are the bank's own debits and credits
     if (account.type === "bank" || account.type === "mf_folio_set") lines.push(...(await linkFolioMoneyWithBank(db)));
     // a pension contribution is the bank's debit that paid it, charges and all

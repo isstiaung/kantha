@@ -249,6 +249,111 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
   return lines;
 }
 
+/** A broker's ledger line for money back from its overnight fund, as its reader writes it: "…: return on <what went in>". */
+const OVERNIGHT_RETURN_RE = /^overnight liquid fund redemption\b.*: return on (\d+(?:\.\d+)?)$/i;
+/** How long before the broker's ledger shows the money back the registrar may date the redemption. */
+export const OVERNIGHT_FOLIO_DAYS = 3;
+export const OVERNIGHT_FOLIO_NOTE = "broker's overnight fund, as the registrar lists it";
+
+/**
+ * A broker's overnight parking that the registrar's statement lists too. The broker's ledger shows the money going into
+ * its overnight fund and coming back, and its reader keeps the return as INTEREST (a FEE when less came back). The registrar
+ * shows the same money as a folio of the investor's own under the broker's code: a purchase of exactly what went in and, a
+ * day on, a redemption of exactly what came back. With both imported the return would count twice, and the folio's money
+ * would come from and go to nowhere. So where a folio shows exactly one such purchase and redemption, the folio keeps the
+ * fund and its return, and the broker's side becomes the two movements the ledger printed: what went in leaves the broker
+ * for the folio (a row written here), and the line for the money back reads as all of it arriving (`raw.overnightFolio`
+ * keeps what it was). Each is linked with the folio's own money row. The row written here is dated the day the money
+ * is back, so the broker's cash is what it was on every day: the registrar dates the redemption a day before the ledger
+ * shows it, and dated as the registrar dates it the money would be in neither account that night. A pairing whose other
+ * side is gone is undone: the line is the return again. Returns the lines for the import's done card and the brokers whose cash rows changed.
+ */
+export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: string[]; accounts: string[] }> {
+  const accounts = await repo.listAccounts(db);
+  const brokers = new Set(accounts.filter((a) => a.type === "broker").map((a) => a.id));
+  const folios = new Set(accounts.filter((a) => a.type === "mf_folio_set").map((a) => a.id));
+  const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
+  const wasOf = (t: Transaction): { type: "INTEREST" | "FEE"; amount: string } | null => {
+    const w = rawOf(t).overnightFolio as { type?: unknown; amount?: unknown } | undefined;
+    return w && (w.type === "INTEREST" || w.type === "FEE") && typeof w.amount === "string" ? { type: w.type, amount: w.amount } : null;
+  };
+  const changed = new Set<string>();
+  let txns = await repo.allTransactions(db);
+  let links = await db.select().from(transferLinks);
+  const linkOf = (id: string) => links.find((l) => l.outTxnId === id || l.inTxnId === id);
+  // a pairing one side of which is gone is undone
+  const outs = txns.filter((t) => typeof rawOf(t).overnightPut === "string");
+  const standing = new Set<string>();
+  for (const r of txns) {
+    const was = wasOf(r);
+    if (!was) continue;
+    const out = outs.find((o) => rawOf(o).overnightPut === r.id);
+    if (out && linkOf(out.id) && linkOf(r.id)) {
+      standing.add(out.id);
+      continue;
+    }
+    const link = linkOf(r.id);
+    if (link) await unlinkTransfer(db, link.id);
+    const { overnightFolio: _gone, ...raw } = rawOf(r);
+    await repo.updateTransaction(db, r.id, { type: was.type, amount: D(was.amount), raw });
+    changed.add(r.accountId);
+  }
+  for (const o of outs) {
+    if (standing.has(o.id)) continue;
+    const link = linkOf(o.id);
+    if (link) await unlinkTransfer(db, link.id);
+    await repo.deleteTransaction(db, o.id);
+    changed.add(o.accountId);
+  }
+  if (folios.size === 0 || brokers.size === 0) return { lines: [], accounts: [...changed] };
+  if (changed.size > 0) {
+    txns = await repo.allTransactions(db);
+    links = await db.select().from(transferLinks);
+  }
+  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  /** The money row the folio keeps for a trade, while nothing else has taken it. */
+  const moneyOf = (trade: Transaction) => txns.find((t) => t.accountId === trade.accountId && rawOf(t).cashless === trade.id && !linked.has(t.id));
+  const taken = new Set<string>();
+  const lines: string[] = [];
+  const returns = txns
+    .filter((t) => brokers.has(t.accountId) && (t.type === "INTEREST" || t.type === "FEE") && t.instrumentId === null && !linked.has(t.id) && OVERNIGHT_RETURN_RE.test(t.narration ?? ""))
+    .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
+  for (const r of returns) {
+    const put = D((r.narration ?? "").match(OVERNIGHT_RETURN_RE)![1]!);
+    const back = r.type === "INTEREST" ? put.plus(r.amount) : put.minus(r.amount);
+    const found: { buy: Transaction; moneyIn: Transaction; moneyOut: Transaction }[] = [];
+    for (const sale of txns) {
+      if (!folios.has(sale.accountId) || sale.type !== "SELL" || !sale.instrumentId || taken.has(sale.id) || sale.currency !== r.currency) continue;
+      if (sale.tradeDate > r.tradeDate || sale.tradeDate < addDays(r.tradeDate, -OVERNIGHT_FOLIO_DAYS)) continue;
+      if (!sale.amount.minus(sale.fees).minus(sale.taxes).eq(back)) continue;
+      const moneyOut = moneyOf(sale);
+      if (!moneyOut || !moneyOut.amount.eq(back)) continue;
+      for (const buy of txns) {
+        if (buy.accountId !== sale.accountId || buy.type !== "BUY" || buy.instrumentId !== sale.instrumentId || taken.has(buy.id) || rawOf(buy).folio !== rawOf(sale).folio) continue;
+        if (buy.tradeDate > sale.tradeDate || buy.tradeDate < addDays(sale.tradeDate, -SETTLEMENT_DAYS) || !buy.amount.plus(buy.fees).plus(buy.taxes).eq(put)) continue;
+        const moneyIn = moneyOf(buy);
+        if (moneyIn && moneyIn.amount.eq(put)) found.push({ buy, moneyIn, moneyOut });
+      }
+    }
+    // two folios that fit are not chosen between
+    if (found.length !== 1) continue;
+    const { buy, moneyIn, moneyOut } = found[0]!;
+    await repo.updateTransaction(db, r.id, { type: "DEPOSIT", amount: back, raw: { ...rawOf(r), overnightFolio: { type: r.type, amount: r.amount.toFixed() } } });
+    const out = await repo.createTransaction(db, {
+      accountId: r.accountId, instrumentId: null, type: "WITHDRAWAL", tradeDate: r.tradeDate, quantity: null, price: null, amount: put, fees: ZERO, taxes: ZERO, currency: r.currency,
+      narration: `Overnight liquid fund investment of ${put.toFixed(2)}: into the folio the registrar lists it in`,
+      raw: { overnightPut: r.id, standsOn: r.id },
+    });
+    await confirmTransfer(db, { fromTxnId: out.id, toTxnId: moneyIn.id, confidence: "high", note: OVERNIGHT_FOLIO_NOTE });
+    await confirmTransfer(db, { fromTxnId: moneyOut.id, toTxnId: r.id, confidence: "high", note: OVERNIGHT_FOLIO_NOTE });
+    for (const id of [r.id, buy.id, moneyIn.id, moneyOut.id]) taken.add(id);
+    for (const id of [r.id, moneyIn.id, moneyOut.id]) linked.add(id);
+    changed.add(r.accountId);
+    lines.push(`Overnight fund: the ${put.toFixed(2)} the broker parked is the folio's purchase of ${buy.tradeDate}, and the ${back.toFixed(2)} back on ${r.tradeDate} its redemption; the return is counted once, in the folio`);
+  }
+  return { lines, accounts: [...changed] };
+}
+
 /** A bank narration that says the pension system is on the other end ("…-NPS CONTRIBUTION", "NATIONAL PENSION SYS-ENPS", "NPS TRUST", "…-PROTEAN …"). */
 const PENSION_WORDS_RE = /\bE?NPS\b|NPS\s*TRUST|NPSTRUST|NATIONAL\s+PENSION|\bPROTEAN\b/i;
 /** A standing instruction collected from the account: how a monthly contribution is taken when no narration names the scheme. */
