@@ -6,6 +6,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { allLines, pdfPagesFor } from "@/core/importers/bespoke/helpers";
+import { loadGrid } from "@/core/importers/loadGrid";
+import { headerSignatures } from "@/core/importers/presets";
 
 const file = process.env.STATEMENT_FILE;
 const out = process.env.DUMP_OUT;
@@ -34,6 +36,16 @@ describe.skipIf(!file || !out)("statement dump (masked)", () => {
       text.push(`p${l.page} y=${Math.round(l.y)} ${items}`);
     }
     writeFileSync(out!, text.join("\n") + "\n");
+    // The table as the import reads it (same call as the folder import), masked the same way, beside the lines: lets a
+    // reader fix be checked on the real file before anything is imported.
+    const rowsOut = out!.replace(/\.txt$/, "") + ".rows.txt";
+    try {
+      const { grid, warnings } = await loadGrid(bytes, file!, { pdf: { preferHeaders: headerSignatures() }, ...(process.env.STATEMENT_PASSWORD ? { password: process.env.STATEMENT_PASSWORD } : {}) });
+      const table = [`rows ${grid.rows.length}`, ...warnings.map((w) => `warning: ${w}`), grid.headers.join(" | "), ...grid.rows.map((r) => r.map((c) => maskText(c)).join(" | "))];
+      writeFileSync(rowsOut, table.join("\n") + "\n");
+    } catch (e) {
+      writeFileSync(rowsOut, `no table: ${e instanceof Error ? e.message : String(e)}\n`);
+    }
     expect(lines.length).toBeGreaterThan(0);
   }, 120_000);
 });

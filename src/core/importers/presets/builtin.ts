@@ -117,7 +117,7 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
     institution: "HDFC Bank",
     label: "HDFC Bank savings statement (Amt. headers)",
     accountType: "bank",
-    confidence: "guess",
+    confidence: "known",
     headerSignature: ["Date", "Narration", "Withdrawal Amt.", "Deposit Amt.", "Closing Balance"],
     mapping: {
       version: 1,
@@ -129,7 +129,7 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
       typeRules: BANK_TYPE_RULES,
       skipRowPattern: BANK_SKIP_ROW,
     },
-    notes: "Abbreviated headers, two-digit years: the XLS export, and NetBanking's PDF as downloaded in December 2026 (handles masked with asterisks, narrations cut every 40 characters). Layout of the PDF fitted from a masked dump; not yet confirmed on an import.",
+    notes: "Abbreviated headers, two-digit years: the XLS export, and NetBanking's PDF with handles masked by asterisks and narrations cut every 40 characters.",
   },
   {
     id: "axis_savings",

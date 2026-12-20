@@ -551,10 +551,10 @@ function refineColumns(columns: readonly Column[], lines: readonly Line[]): Colu
  * 67 and the narration begins at 68 while the headers sit at 40 and 144. The midpoint between the header words then leaves
  * a short wrapped tail ("RED", "PI") wholly inside the date column. Learn where the text column right of a date column
  * really begins from the lines that carry a date: the boundary goes between the dates' right edge and the text's left edge.
- * Returns the boundary per date-column index; nothing for a pair with no evidence.
+ * Returns the boundary and the text's left edge per date-column index; nothing for a pair with no evidence.
  */
-function textEdges(columns: readonly Column[], lines: readonly Line[]): Map<number, number> {
-  const out = new Map<number, number>();
+function textEdges(columns: readonly Column[], lines: readonly Line[]): Map<number, { edge: number; left: number }> {
+  const out = new Map<number, { edge: number; left: number }>();
   for (let i = 0; i + 1 < columns.length; i++) {
     const date = columns[i]!;
     const text = columns[i + 1]!;
@@ -573,7 +573,7 @@ function textEdges(columns: readonly Column[], lines: readonly Line[]): Map<numb
       em = Math.max(em, line.fontSize);
     }
     if (!Number.isFinite(textLeft) || dateRight - textLeft > em) continue;
-    out.set(i, dateRight < textLeft ? (dateRight + textLeft) / 2 : textLeft - 0.01);
+    out.set(i, { edge: dateRight < textLeft ? (dateRight + textLeft) / 2 : textLeft - 0.01, left: textLeft });
   }
   return out;
 }
@@ -621,6 +621,8 @@ interface RowRecord {
   pitch: number;
   /** All text of the line, for the stop pattern. */
   text: string;
+  /** Left edge of the line's first piece of text. */
+  x: number;
   /** True for rows carrying a date (or an amount in a money column). */
   isData: boolean;
   /** True when a date sits in a date column and an amount in a money column: a plausible transaction. */
@@ -675,7 +677,7 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
   let sawWrap = false;
   let sawCentred = false;
   /** Where the text column right of a date column begins, learned from the rows (`textEdges`); kept for a page with no row of its own. */
-  const textEdge = new Map<number, number>();
+  const textEdge = new Map<number, { edge: number; left: number }>();
   let headerText: string | null = null;
   let rawHeaderText: string | null = null;
   const preamble: string[][] = [];
@@ -697,6 +699,15 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
   };
 
   const pageLines = pages.map((page) => groupLines(page.items).filter((l) => !noiseRe.test(l.text)));
+  // A line printed at the same place with the same words on most pages (only its numbers changing) is the page's own
+  // furniture: a footer that sits one line under a full page's last row is not that row's wrapped text.
+  const placeKey = (text: string, x: number, y: number): string => `${unnumbered(text)}|${Math.round(x)}|${Math.round(y)}`;
+  const placeCount = new Map<string, number>();
+  for (const lines of pageLines) for (const key of new Set(lines.map((l) => placeKey(l.text, Math.min(...l.items.map((it) => it.x)), l.y)))) placeCount.set(key, (placeCount.get(key) ?? 0) + 1);
+  const repeatsOnPages = (r: { text: string; x: number; y: number }): boolean => {
+    const n = placeCount.get(placeKey(r.text, r.x, r.y)) ?? 0;
+    return n >= 2 && n * 2 > pages.length;
+  };
   // With preferences given and a matching header somewhere in the file, only a matching header may
   // establish the layout: a Forex card table on page 4 is wanted over the savings table on page 2.
   // header candidates per page, computed once: who is preferred anywhere, and which labels appear on later pages
@@ -778,13 +789,15 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
     const bodyLines = lines.filter((_, li) => li > hi && !skip.has(li));
     const pageColumns = refineColumns(columns, bodyLines);
     for (const [i, x] of textEdges(columns, bodyLines)) textEdge.set(i, x);
-    for (const [i, x] of textEdge) {
+    for (const [i, { edge }] of textEdge) {
       // only ever moves the boundary left, and never onto the date header's own word
-      if (x < pageColumns[i]!.x1 && x > pageColumns[i]!.hx0) {
-        pageColumns[i]!.x1 = x;
-        pageColumns[i + 1]!.x0 = x;
+      if (edge < pageColumns[i]!.x1 && edge > pageColumns[i]!.hx0) {
+        pageColumns[i]!.x1 = edge;
+        pageColumns[i + 1]!.x0 = edge;
       }
     }
+    /** Starts where a wrapped narration starts: looks like table text whatever else is true of it. */
+    const atTextEdge = (x: number): boolean => [...textEdge.values()].some((t) => Math.abs(x - t.left) <= 1.5);
     const pageRows: RowRecord[] = [];
     lines.forEach((line, li) => {
       if (li >= cutAt) return;
@@ -797,7 +810,7 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
       const { cells, leading, right } = lineToCells(line, pageColumns);
       const hasDate = dateCols.length ? dateCols.some((i) => isDateLike(cells[i]!)) : cells.some(isDateLike);
       const hasMoney = moneyCols.length ? moneyCols.some((i) => isAmountLike(cells[i]!)) : cells.some(isAmountLike);
-      pageRows.push({ cells, leading, right, em: line.fontSize, page: page.pageNumber, y: line.y, pitch, text: line.text, isData: hasDate || hasMoney, isTransaction: hasDate && hasMoney, wrap: false, isHeader: candidateSet.has(li) });
+      pageRows.push({ cells, leading, right, em: line.fontSize, page: page.pageNumber, y: line.y, pitch, text: line.text, x: Math.min(...line.items.map((it) => it.x)), isData: hasDate || hasMoney, isTransaction: hasDate && hasMoney, wrap: false, isHeader: candidateSet.has(li) });
     });
 
     if (cutAt < lines.length) {
@@ -811,7 +824,8 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
       const lastData = pageRows.map((r) => r.isData).lastIndexOf(true);
       if (lastData >= 0) {
         let keep = lastData;
-        while (keep + 1 < pageRows.length && pageRows[keep + 1]!.y - pageRows[keep]!.y <= pageRows[keep]!.pitch * 1.6 && !stops(pageRows[keep + 1]!.text)) keep++;
+        const footer = (r: RowRecord): boolean => !r.isData && repeatsOnPages(r) && !atTextEdge(r.x);
+        while (keep + 1 < pageRows.length && pageRows[keep + 1]!.y - pageRows[keep]!.y <= pageRows[keep]!.pitch * 1.6 && !stops(pageRows[keep + 1]!.text) && !footer(pageRows[keep + 1]!)) keep++;
         pageRows.splice(keep + 1);
       }
     }

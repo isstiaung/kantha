@@ -16,6 +16,7 @@ STATEMENT_FILE="$file" STATEMENT_PASSWORD="$pw" DUMP_OUT="$out" npx vitest run s
 unset pw
 if [[ -s "$out" ]]; then
   echo "Written: $out"
+  [[ -s "${out:r}.rows.txt" ]] && echo "Written: ${out:r}.rows.txt"
 else
   echo "Could not read the PDF (a wrong password?). Nothing was written."
   exit 1
