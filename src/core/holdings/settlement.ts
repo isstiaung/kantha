@@ -21,6 +21,7 @@ import { addDays, today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { confirmTransfer, declinePair, isKeptLink, listDeclined, listRejectedPairs, pairKey, PENSION_LINK_NOTE, rowIdentity, unlinkTransfer } from "@/core/transfers";
 import { resizeAdjustments } from "@/core/importers/opening";
+import { fundHouseNames, narrationNamesHouse } from "./fundHouse";
 
 export const SETTLEMENT_DAYS = 7;
 /** STT on an equity fund's redemption (0.001%) plus a paisa or two of rounding between the NAV × units and the bank's figure. */
@@ -193,7 +194,7 @@ export const FOLIO_PURCHASE_NOTE = "fund purchase paid by the bank";
 export const FOLIO_REDEMPTION_NOTE = "fund redemption paid to the bank";
 
 /** A bank narration that says a mutual fund is on the other end ("O/MF-AXIS MF", "RELIANCE MUTUAL FUND", "UTI REDN GROWTH"). */
-const FUND_WORDS_RE = /\bMF(?![A-Za-z])|\bMUTUAL\b|\bFUNDS?\b|\bREDN\b|\bREDEMPTION\b/i;
+const FUND_WORDS_RE = /\bMF(?![A-Za-z])|MUTUAL|\bREDN\b|REDEMPTION/i;
 /** Days a bank's debit runs ahead of the allotment it pays for, and a redemption's credit behind the sale. */
 export const FOLIO_PURCHASE_DAYS = 5;
 
@@ -206,19 +207,27 @@ export const FOLIO_PURCHASE_DAYS = 5;
  * has since changed its name). Anything less certain stays a suggestion on Transfers. Returns the lines for the import's done card.
  */
 export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
-  const [accounts, instruments, txns, links] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const [accounts, instruments, txns, links] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), db.select().from(transferLinks)]);
   const folios = new Set(accounts.filter((a) => a.type === "mf_folio_set").map((a) => a.id));
   if (folios.size === 0) return [];
   const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
-  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  // the links this rule made, and the user has not kept, are worked out again from the rows as they are now: a purchase
+  // paired with the one fund payment that fitted takes the payment that names its house when that statement comes in later,
+  // so the result does not depend on the order of the imports
+  const mine: (typeof links)[number][] = [];
+  for (const l of links) if ((l.note === FOLIO_PURCHASE_NOTE || l.note === FOLIO_REDEMPTION_NOTE) && !(await isKeptLink(db, l))) mine.push(l);
+  const remade = new Set(mine.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]).filter((id) => !remade.has(id)));
   const refused = await refusedPairs(db);
   const byId = new Map(txns.map((t) => [t.id, t]));
   const nameOf = new Map(instruments.map((i) => [i.id, i.name]));
   const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
+  // every fund the investor has, here or in a demat account: a payment that names another of their houses is that fund's
+  const funds = instruments.filter((i) => i.kind === "mf").map((i) => fundHouseNames(i.name));
   interface Want {
     row: Transaction;
     trade: Transaction;
-    house: RegExp | null;
+    house: string[];
     fits: Transaction[];
   }
   const bankRows = txns.filter((t) => banks.has(t.accountId) && t.instrumentId === null && !linked.has(t.id) && (t.type === "WITHDRAWAL" || t.type === "DEPOSIT") && FUND_WORDS_RE.test(t.narration ?? ""));
@@ -229,38 +238,53 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
     if (!trade || (trade.type !== "BUY" && trade.type !== "SELL")) continue;
     const buy = row.type === "DEPOSIT";
     const [from, to] = buy ? [addDays(trade.tradeDate, -FOLIO_PURCHASE_DAYS), addDays(trade.tradeDate, 1)] : [trade.tradeDate, addDays(trade.tradeDate, SETTLEMENT_DAYS)];
-    const word = (nameOf.get(trade.instrumentId ?? "") ?? "").match(/[A-Za-z]{3,}/)?.[0];
     const fits = bankRows.filter((t) => t.type === (buy ? "WITHDRAWAL" : "DEPOSIT") && t.currency === row.currency && t.amount.eq(row.amount) && t.tradeDate >= from && t.tradeDate <= to && !(buy ? refused(t, row) : refused(row, t)));
-    if (fits.length > 0) wants.push({ row, trade, house: word ? new RegExp(`\\b${word}\\b`, "i") : null, fits });
+    if (fits.length > 0) wants.push({ row, trade, house: fundHouseNames(nameOf.get(trade.instrumentId ?? "") ?? ""), fits });
   }
-  const lines: string[] = [];
+  const pairs: { from: string; to: string; note: string; line: string }[] = [];
   const taken = new Set<string>();
   const days = (a: IsoDate, b: IsoDate) => Math.abs((Date.parse(a) - Date.parse(b)) / 86_400_000);
-  const pair = async (w: Want, bank: Transaction) => {
+  const pair = (w: Want, bank: Transaction) => {
     const buy = w.row.type === "DEPOSIT";
-    await confirmTransfer(db, { fromTxnId: buy ? bank.id : w.row.id, toTxnId: buy ? w.row.id : bank.id, confidence: "high", note: buy ? FOLIO_PURCHASE_NOTE : FOLIO_REDEMPTION_NOTE });
     taken.add(bank.id).add(w.row.id);
     const name = nameOf.get(w.trade.instrumentId ?? "") ?? "A fund";
-    lines.push(buy ? `${name}: the ${w.row.amount.toFixed(2)} bought on ${w.trade.tradeDate} left the bank on ${bank.tradeDate}` : `${name}: ${w.row.amount.toFixed(2)} redeemed on ${w.trade.tradeDate} reached the bank on ${bank.tradeDate}`);
+    pairs.push({
+      from: buy ? bank.id : w.row.id,
+      to: buy ? w.row.id : bank.id,
+      note: buy ? FOLIO_PURCHASE_NOTE : FOLIO_REDEMPTION_NOTE,
+      line: buy ? `${name}: the ${w.row.amount.toFixed(2)} bought on ${w.trade.tradeDate} left the bank on ${bank.tradeDate}` : `${name}: ${w.row.amount.toFixed(2)} redeemed on ${w.trade.tradeDate} reached the bank on ${bank.tradeDate}`,
+    });
   };
+  const names = (w: Want, t: Transaction) => w.house.length > 0 && narrationNamesHouse(t.narration, w.house);
+  const sameHouse = (a: Want, b: Want) => a.house.some((h) => b.house.includes(h));
   wants.sort((a, b) => a.trade.tradeDate.localeCompare(b.trade.tradeDate) || a.row.id.localeCompare(b.row.id));
-  // the rows that name the scheme's own fund house: the nearest in time, never one of two equally near
+  // the rows that name the scheme's own fund house, by the name it has now or had then: the nearest in time, never one of two equally near
   for (const w of wants) {
-    const named = w.fits.filter((t) => !taken.has(t.id) && w.house?.test(t.narration ?? "")).sort((a, b) => days(a.tradeDate, w.trade.tradeDate) - days(b.tradeDate, w.trade.tradeDate) || a.id.localeCompare(b.id));
+    const named = w.fits.filter((t) => !taken.has(t.id) && names(w, t)).sort((a, b) => days(a.tradeDate, w.trade.tradeDate) - days(b.tradeDate, w.trade.tradeDate) || a.id.localeCompare(b.id));
     if (named.length === 0) continue;
     // two rows as near as each other are the same payment made twice only when two purchases wait for them; either will do then
-    const rivals = wants.filter((o) => o !== w && !taken.has(o.row.id) && o.fits.some((t) => t.id === named[0]!.id) && o.house?.source === w.house?.source);
+    const rivals = wants.filter((o) => o !== w && !taken.has(o.row.id) && o.fits.some((t) => t.id === named[0]!.id) && sameHouse(o, w));
     if (named.length > 1 && days(named[1]!.tradeDate, w.trade.tradeDate) === days(named[0]!.tradeDate, w.trade.tradeDate) && rivals.length === 0) continue;
-    await pair(w, named[0]!);
+    pair(w, named[0]!);
   }
-  // then the one fund payment left for the one purchase left
+  // then the one fund payment left for the one purchase left (a house renamed since, by a name not known here): never a
+  // payment that names the house of another fund the investor has
   for (const w of wants) {
     if (taken.has(w.row.id)) continue;
-    const left = w.fits.filter((t) => !taken.has(t.id));
+    const left = w.fits.filter((t) => !taken.has(t.id) && !funds.some((other) => !other.some((h) => w.house.includes(h)) && narrationNamesHouse(t.narration, other)));
     if (left.length !== 1) continue;
     const others = wants.filter((o) => o !== w && !taken.has(o.row.id) && o.fits.some((t) => t.id === left[0]!.id));
     if (others.length > 0) continue;
-    await pair(w, left[0]!);
+    pair(w, left[0]!);
+  }
+  const lines: string[] = [];
+  const stands = new Set(pairs.map((p) => pairKey(p.from, p.to)));
+  for (const l of mine) if (!stands.has(pairKey(l.outTxnId, l.inTxnId))) await unlinkTransfer(db, l.id);
+  const made = new Set(mine.map((l) => pairKey(l.outTxnId, l.inTxnId)));
+  for (const p of pairs) {
+    if (made.has(pairKey(p.from, p.to))) continue;
+    await confirmTransfer(db, { fromTxnId: p.from, toTxnId: p.to, confidence: "high", note: p.note });
+    lines.push(p.line);
   }
   return lines;
 }
@@ -397,6 +421,8 @@ export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: st
 
 /** A bank narration that says the pension system is on the other end ("…-NPS CONTRIBUTION", "NATIONAL PENSION SYS-ENPS", "NPS TRUST", "…-PROTEAN …"). */
 const PENSION_WORDS_RE = /\bE?NPS\b|NPS\s*TRUST|NPSTRUST|NATIONAL\s+PENSION|\bPROTEAN\b/i;
+/** A narration that says NPS and means a school of those initials, or its fees. */
+const NOT_PENSION_RE = /\bSCHOOL\b|NATIONAL\s+PUBLIC/i;
 /** A standing instruction collected from the account: how a monthly contribution is taken when no narration names the scheme. */
 const MANDATE_DEBIT_RE = /\bN?ACH\b|\bECS\b|\bSI\b/i;
 /** Days a bank's debit runs ahead of the contribution it pays for. */
@@ -418,27 +444,29 @@ export function contributionCharges(contribution: Dec): Dec {
  * pairing is gone (an import deleted, the link removed) gets its figure back. Returns the lines for the import's done card.
  */
 export async function linkPensionContributionsWithBank(db: Db): Promise<string[]> {
-  const [accounts, links] = await Promise.all([repo.listAccounts(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const [accounts, links] = await Promise.all([repo.listAccounts(db), db.select().from(transferLinks)]);
   const pensions = new Set(accounts.filter((a) => a.type === "nps").map((a) => a.id));
   const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
-  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  // the links this rule made, and the user has not kept, are worked out again from the rows as they are now: a contribution
+  // paired with a mandate collection takes the debit that says the pension system when that statement comes in later
+  const mine: (typeof links)[number][] = [];
+  for (const l of links) if (l.note === PENSION_LINK_NOTE && !(await isKeptLink(db, l))) mine.push(l);
+  const remade = new Set(mine.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]).filter((id) => !remade.has(id)));
   const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
-  let txns = await repo.allTransactions(db);
-  // a payment split for a pairing that is gone is whole again
-  for (const t of txns) {
-    if (typeof rawOf(t).contributionCharge !== "string" || linked.has(t.id)) continue;
-    const { contributionCharge: _gone, ...raw } = rawOf(t);
-    await repo.updateTransaction(db, t.id, { amount: t.amount.plus(t.fees), fees: ZERO, raw });
-  }
-  if (pensions.size === 0) return [];
-  txns = await repo.allTransactions(db);
+  const txns = await repo.allTransactions(db);
   const refused = await refusedPairs(db);
+  // what the subscriber paid in themselves: a share the statement says the employer paid never left the subscriber's bank
+  const ownMoney = (t: Transaction) => {
+    const employer = rawOf(t).employer;
+    return typeof employer !== "string" || employer.trim() === "" || !/[1-9]/.test(employer);
+  };
   const debits = txns.filter((t) => banks.has(t.accountId) && t.type === "WITHDRAWAL" && t.instrumentId === null && !linked.has(t.id));
   const contributions = txns
-    .filter((t) => pensions.has(t.accountId) && t.type === "DEPOSIT" && t.instrumentId === null && !linked.has(t.id) && rawOf(t).mirrorOf === undefined && rawOf(t).cashless === undefined)
+    .filter((t) => pensions.has(t.accountId) && t.type === "DEPOSIT" && t.instrumentId === null && !linked.has(t.id) && rawOf(t).mirrorOf === undefined && rawOf(t).cashless === undefined && ownMoney(t))
     .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
   const taken = new Set<string>();
-  const lines: string[] = [];
+  const pairs: { b: Transaction; c: Transaction; charge: Dec }[] = [];
   const fitsOf = (c: Transaction) =>
     debits
       .filter((b) => {
@@ -447,28 +475,51 @@ export async function linkPensionContributionsWithBank(db: Db): Promise<string[]
         return paid.gte(c.amount) && paid.minus(c.amount).lte(contributionCharges(c.amount));
       })
       .sort((a, b) => b.tradeDate.localeCompare(a.tradeDate) || a.id.localeCompare(b.id));
-  const pair = async (c: Transaction, b: Transaction) => {
-    const paid = b.amount.plus(b.fees);
-    const charge = paid.minus(c.amount);
-    if (!charge.isZero() || !b.fees.isZero()) await repo.updateTransaction(db, b.id, { amount: c.amount, fees: charge, raw: { ...rawOf(b), contributionCharge: charge.toFixed() } });
-    await confirmTransfer(db, { fromTxnId: b.id, toTxnId: c.id, confidence: "high", note: PENSION_LINK_NOTE });
+  const pair = (c: Transaction, b: Transaction) => {
+    pairs.push({ b, c, charge: b.amount.plus(b.fees).minus(c.amount) });
     taken.add(b.id).add(c.id);
-    lines.push(`Pension contribution of ${c.amount.toFixed(2)} on ${c.tradeDate}: left the bank on ${b.tradeDate}${charge.gt(0) ? `, with ${charge.toFixed(2)} of charges` : ""}`);
   };
+  const saysPension = (b: Transaction) => PENSION_WORDS_RE.test(b.narration ?? "") && !NOT_PENSION_RE.test(b.narration ?? "");
   // the debits that say the pension system: the nearest before the contribution; two as near as each other are not chosen between
   for (const c of contributions) {
-    const named = fitsOf(c).filter((b) => PENSION_WORDS_RE.test(b.narration ?? ""));
+    const named = fitsOf(c).filter(saysPension);
     if (named.length === 0 || (named.length > 1 && named[1]!.tradeDate === named[0]!.tradeDate && !named[1]!.amount.plus(named[1]!.fees).eq(named[0]!.amount.plus(named[0]!.fees)))) continue;
-    await pair(c, named[0]!);
+    pair(c, named[0]!);
   }
-  // then the one mandate collection that fits a contribution nothing named
+  // then, for a contribution nothing names, the one mandate collection that fits and no other contribution could take: only
+  // a mandate that paid at least two contributions this way (one that fits once is as likely a premium or an instalment)
+  const once: { c: Transaction; b: Transaction }[] = [];
   for (const c of contributions) {
     if (taken.has(c.id)) continue;
     const mandates = fitsOf(c).filter((b) => MANDATE_DEBIT_RE.test(b.narration ?? "") && !FUND_WORDS_RE.test(b.narration ?? ""));
     if (mandates.length !== 1) continue;
     const others = contributions.filter((o) => o !== c && !taken.has(o.id) && fitsOf(o).some((b) => b.id === mandates[0]!.id));
     if (others.length > 0) continue;
-    await pair(c, mandates[0]!);
+    once.push({ c, b: mandates[0]! });
+  }
+  const collector = (b: Transaction) => `${b.accountId}|${(b.narration ?? "").toUpperCase().split(/[^A-Z0-9]+/).filter((w) => /^[A-Z]+$/.test(w)).join(" ")}`;
+  const times = new Map<string, number>();
+  for (const { b } of once) times.set(collector(b), (times.get(collector(b)) ?? 0) + 1);
+  for (const { c, b } of once) if ((times.get(collector(b)) ?? 0) >= 2 && !taken.has(b.id) && !taken.has(c.id)) pair(c, b);
+
+  const stands = new Set(pairs.map((p) => pairKey(p.b.id, p.c.id)));
+  for (const l of mine) if (!stands.has(pairKey(l.outTxnId, l.inTxnId))) await unlinkTransfer(db, l.id);
+  // a payment split for a pairing that is gone is whole again
+  const split = new Set(pairs.map((p) => p.b.id));
+  for (const t of txns) {
+    if (typeof rawOf(t).contributionCharge !== "string" || split.has(t.id)) continue;
+    // one the user kept linked keeps its figure
+    if (linked.has(t.id)) continue;
+    const { contributionCharge: _gone, ...raw } = rawOf(t);
+    await repo.updateTransaction(db, t.id, { amount: t.amount.plus(t.fees), fees: ZERO, raw });
+  }
+  const lines: string[] = [];
+  const made = new Set(mine.map((l) => pairKey(l.outTxnId, l.inTxnId)));
+  for (const { b, c, charge } of pairs) {
+    if (!b.amount.eq(c.amount) || !b.fees.eq(charge)) await repo.updateTransaction(db, b.id, { amount: c.amount, fees: charge, raw: { ...rawOf(b), contributionCharge: charge.toFixed() } });
+    if (made.has(pairKey(b.id, c.id))) continue;
+    await confirmTransfer(db, { fromTxnId: b.id, toTxnId: c.id, confidence: "high", note: PENSION_LINK_NOTE });
+    lines.push(`Pension contribution of ${c.amount.toFixed(2)} on ${c.tradeDate}: left the bank on ${b.tradeDate}${charge.gt(0) ? `, with ${charge.toFixed(2)} of charges` : ""}`);
   }
   return lines;
 }

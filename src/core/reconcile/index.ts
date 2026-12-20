@@ -1,6 +1,7 @@
 // Reconciliation (statement checkpoints vs the engine) and data-health checks.
 // Pure TS over the drizzle `Db`; no Tauri/DOM.
 
+import { fundHouseWords } from "@/core/holdings/fundHouse";
 import { sharingDemat } from "@/core/holdings/demat";
 import type { Db } from "@/core/db/drizzle";
 import { sourceIdsFor } from "@/core/market";
@@ -67,8 +68,14 @@ export interface AccountReconciliation {
   transactionsAfter: Transaction[];
 }
 
-/** How long after a bond's redemption a depository statement may still list its units; no limit once the principal is seen in the bank. */
+/** How long after a bond's redemption a depository statement may still list its units. */
 export const REDEMPTION_LAG_DAYS = 45;
+/**
+ * The same, once the whole principal is seen in the bank: the money is back, and the depository removes the units
+ * only when the issuer has them extinguished, which takes months. Not for ever: a credit wrongly taken for the principal is
+ * contradicted by a statement that still lists the units half a year on.
+ */
+export const REDEMPTION_PAID_LAG_DAYS = 180;
 
 /** Account types whose "balance" checkpoint is the cash ledger rather than the whole account's value. */
 const CASH_BASIS_TYPES: ReadonlySet<AccountType> = new Set(["bank", "credit_card", "broker"]);
@@ -215,10 +222,10 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     }
     // a bond redeemed shortly before the statement date, against the issuer's payment: depositories extinguish redeemed
     // units some days after the money is paid, so the statement can still list them. The ledger is right
-    // (one whose whole principal reached the bank is over, and
+    // (one whose whole principal reached the bank is given longer, REDEMPTION_PAID_LAG_DAYS, as a repaid debenture
     // can stay on the statement for weeks)
     if (instrument && (instrument.kind === "bond" || instrument.kind === "sdi") && engine.isZero() && cp.quantity.gt(0)) {
-      const redeemed = e.txns.find((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && (t.tradeDate >= addDaysIso(cp.date, -REDEMPTION_LAG_DAYS) || typeof (t.raw as Record<string, unknown> | null)?.redeems === "string") && (t.raw as Record<string, unknown> | null)?.redemption === "full" && (cp.quantity !== null && (t.quantity?.eq(cp.quantity) ?? false)));
+      const redeemed = e.txns.find((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && t.tradeDate >= addDaysIso(cp.date, typeof (t.raw as Record<string, unknown> | null)?.redeems === "string" ? -REDEMPTION_PAID_LAG_DAYS : -REDEMPTION_LAG_DAYS) && (t.raw as Record<string, unknown> | null)?.redemption === "full" && (cp.quantity !== null && (t.quantity?.eq(cp.quantity) ?? false)));
       if (redeemed) {
         return { ...base, measure: "quantity", statement: cp.quantity, engine, diff: ZERO, tolerance: HOLDING_QTY_TOLERANCE, status: "ok", note: `redeemed on ${redeemed.tradeDate} for ${redeemed.amount.toFixed(2)}; the depository had not yet removed the units by the statement date, and its next statement should not list them` };
       }
@@ -411,12 +418,7 @@ export type HealthKind =
 /** A listed price older than this is not a quiet market but a feed that ended: the instrument was wound up, merged or delisted. */
 export const FEED_ENDED_DAYS = 90;
 
-/** Words a fund house's bank credits carry, from the scheme's name: its first word and the house's usual abbreviations. */
-const FUND_HOUSE_ALIASES: Record<string, string[]> = { FRANKLIN: ["FTMF", "TEMPLETON"], NIPPON: ["NIMF"], ADITYA: ["ABSLMF", "BIRLA"], ICICI: ["IPRU", "ICICIPRU"], KOTAK: ["KMAMC", "KOTAKMF"], AXIS: ["AXISMF"], HDFC: ["HDFCMF"], SBI: ["SBIMF"], UTI: ["UTIMF"], MIRAE: ["MIRAEMF"], DSP: ["DSPMF"], TATA: ["TATAMF"] };
-export function fundHouseWords(name: string): string[] {
-  const first = name.trim().split(/\s+/)[0]?.toUpperCase().replace(/[^A-Z]/g, "") ?? "";
-  return first.length >= 3 ? [first, ...(FUND_HOUSE_ALIASES[first] ?? [])] : [];
-}
+export { fundHouseWords };
 const addDaysIso = (iso: IsoDate, days: number): IsoDate => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 export type HealthSeverity = "info" | "warn" | "error";

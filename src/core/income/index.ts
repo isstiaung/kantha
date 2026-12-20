@@ -30,6 +30,7 @@ import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Instrument, type ReportedIncomeRow, type Transaction } from "@/core/db/schema";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
+import { fundHouseNames, narrationNamesHouse } from "@/core/holdings/fundHouse";
 import * as repo from "@/core/repo";
 import { suggestTransfers } from "@/core/transfers";
 import { AUTO_CONFIRM_SCORE, institutionTokens, narrationNamesAccount } from "@/core/transfers/match";
@@ -306,6 +307,9 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
     }
     return false;
   };
+  /** The houses of the other funds held, each by its names, but those of this fund's own house. */
+  const otherHouses = (instrumentId: string, own: readonly string[]): string[][] =>
+    [...instById.entries()].filter(([id, i]) => id !== instrumentId && i.kind === "mf").map(([, i]) => fundHouseNames(i.name)).filter((names) => names.length > 0 && !names.some((n) => own.includes(n)));
   const consider = (lines: ReportedIncomeRow[], t: Transaction, ownAccount: boolean) => {
     if (lines.some((l) => released.has(`${l.id}|${t.id}`))) return;
     const r = lines[0]!;
@@ -316,9 +320,15 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
     // (ACH / NACH) is never such a transfer, which is how a bank's own dividend reaches its customer
     if (ownAccount && !mandate) return;
     // a credit that names another company we hold pays that company, not this one (alone or as a sum of lines)
-    // (a fund's payout comes from its fund house: "DIV-RELIANCE MF" pays a Reliance fund's line, not the company's)
+    // (a fund's payout comes from a fund house: "DIV-RELIANCE MF" pays a fund's line, not the company of that name; so
+    // for it the other names that count are the houses of the other funds held: a credit that says one of those is that
+    // fund's payout, whatever the amount)
     const fromFundHouse = inst?.kind === "mf" && FUND_HOUSE_RE.test(t.narration ?? "");
-    if (!namesInstrument && !fromFundHouse && namesAnother(t, r.instrumentId!)) return;
+    const ownHouse = fromFundHouse ? fundHouseNames(inst!.name) : [];
+    const namesOther = fromFundHouse
+      ? !narrationNamesHouse(t.narration, ownHouse) && otherHouses(r.instrumentId!, ownHouse).some((names) => narrationNamesHouse(t.narration, names))
+      : namesAnother(t, r.instrumentId!);
+    if (!namesInstrument && namesOther) return;
     const payerNamed = namesInstrument || PAYER_STYLE_RE.test(t.narration ?? "");
     // several lines paid as one credit: only a payer's credit (or an issuer's interest), and never on a guess of TDS or rounding
     if (lines.length > 1 && r.kind !== "INTEREST" && !payerNamed) return;
@@ -392,6 +402,12 @@ export async function unattributeReportedIncome(db: Db, rows: readonly ReportedI
     if (!r.matchedTxnId) continue;
     const t = await repo.getTransaction(db, r.matchedTxnId);
     // only a row still as the match left it is restored; one the user re-typed or re-linked since is theirs
+    // a row a bond's redemption booked and the line was matched to afterwards is the redemption's own, not a bank
+    // credit the match re-typed: it stays what it is, and only the match goes
+    if (t && (t.raw as Record<string, unknown> | null)?.redeems !== undefined) {
+      await repo.setReportedIncomeMatch(db, r.id, null);
+      continue;
+    }
     if (t && t.type === r.kind && t.instrumentId === r.instrumentId) {
       await repo.updateTransaction(db, t.id, { type: r.matchedPriorType ?? "DEPOSIT", instrumentId: null, amount: t.amount.minus(t.taxes), taxes: ZERO });
       n += 1;

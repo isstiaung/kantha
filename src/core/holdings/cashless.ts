@@ -91,10 +91,23 @@ export async function balanceCashlessAccounts(db: Db, accountId?: string): Promi
       if (of) companions.set(of, t);
     }
     // a fund event's payout writes its own money leaving
-    // a fee or tax charged here (locker rent) is paid from outside too, like a purchase
-    // (a platform's own charges are not: only an account that holds no money at all has its charges paid from outside)
-    const charges = CASHLESS_ACCOUNT_TYPES.has(a.type);
+    // a fee or tax charged here (locker rent, a duty the registrar prints on its own) is paid from outside too, like a purchase
+    // (a platform's own charges are not: only an account that holds no money at all has its charges paid from outside; a set
+    // of fund folios is one)
+    const charges = CASHLESS_ACCOUNT_TYPES.has(a.type) || a.type === "mf_folio_set";
     let sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL" || (charges && (t.type === "FEE" || t.type === "TAX") && (t.quantity === null || t.quantity.isZero()))) && !companionOf(t) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined);
+    sources = sources.filter((t) => !((t.type === "FEE" || t.type === "TAX") && t.amount.isZero()));
+    // a switch between two schemes of the account moves no money in or out of it: what the one side brought paid for the other
+    // (only when the two sides carry the same money; else each is settled outside as before)
+    const switched = new Map<string, Transaction[]>();
+    for (const t of sources) if ((t.type === "BUY" || t.type === "SELL") && t.groupId?.startsWith("switch:")) switched.set(t.groupId, [...(switched.get(t.groupId) ?? []), t]);
+    const within = new Set<string>();
+    for (const legs of switched.values()) {
+      if (!legs.some((t) => t.type === "BUY") || !legs.some((t) => t.type === "SELL")) continue;
+      const net = legs.reduce((sum, t) => (t.type === "SELL" ? sum.plus(t.amount).minus(t.fees).minus(t.taxes) : sum.minus(t.amount).minus(t.fees).minus(t.taxes)), ZERO);
+      if (net.abs().lte(COVER_TOLERANCE)) for (const t of legs) within.add(t.id);
+    }
+    if (within.size > 0) sources = sources.filter((t) => !within.has(t.id));
     // a platform's purchase its own cash covers needs no money from outside
     if (!CASHLESS_ACCOUNT_TYPES.has(a.type)) {
       const covered = await purchasesPaidFromOwnCash(db, rows, sources, companions);
@@ -111,15 +124,22 @@ export async function balanceCashlessAccounts(db: Db, accountId?: string): Promi
     }
     for (const s of sources) {
       const charge = s.type === "FEE" || s.type === "TAX";
-      const buy = s.type === "BUY" || charge;
-      const amount = charge ? s.amount : buy ? s.amount.plus(s.fees).plus(s.taxes) : s.amount.minus(s.fees).minus(s.taxes);
+      // a charge given back (a reversed duty is printed negative) leaves as a sale's proceeds do
+      const buy = s.type === "BUY" || (charge && s.amount.gt(0));
+      const amount = charge ? s.amount.abs() : buy ? s.amount.plus(s.fees).plus(s.taxes) : s.amount.minus(s.fees).minus(s.taxes);
       const type = buy ? "DEPOSIT" : "WITHDRAWAL";
-      const narration = charge ? `Paid from outside this account for the charge on ${s.tradeDate}` : buy ? `Paid from outside this account for the purchase on ${s.tradeDate}` : `Proceeds of the sale on ${s.tradeDate} leave this account`;
+      // the money row is named after its trade's own import hash, so what the user decided about it (a pair unlinked)
+      // holds when the statement is deleted and imported again
+      const identity = s.sourceRowHash ? `cashless:${s.sourceRowHash}` : null;
+      const narration = charge ? (buy ? `Paid from outside this account for the charge on ${s.tradeDate}` : `A charge given back on ${s.tradeDate} leaves this account`) : buy ? `Paid from outside this account for the purchase on ${s.tradeDate}` : `Proceeds of the sale on ${s.tradeDate} leave this account`;
       const c = companions.get(s.id);
       if (!c) {
-        await repo.createTransaction(db, { accountId: a.id, instrumentId: null, type, tradeDate: s.tradeDate, quantity: null, price: null, amount, fees: ZERO, taxes: ZERO, currency: s.currency, narration, raw: { cashless: s.id } });
+        await repo.createTransaction(db, { accountId: a.id, instrumentId: null, type, tradeDate: s.tradeDate, quantity: null, price: null, amount, fees: ZERO, taxes: ZERO, currency: s.currency, narration, raw: { cashless: s.id }, sourceRowHash: identity });
         changed++;
-      } else if (c.type !== type || !c.amount.eq(amount) || c.tradeDate !== s.tradeDate || c.currency !== s.currency) {
+        continue;
+      }
+      if (identity && c.sourceRowHash !== identity) await repo.updateTransaction(db, c.id, { sourceRowHash: identity });
+      if (c.type !== type || !c.amount.eq(amount) || c.tradeDate !== s.tradeDate || c.currency !== s.currency) {
         // a link to the bank's payment stays: when the money changed (not a date alone), a link the user kept is looked at again,
         // and Transfers and Reconcile list it as doubtful while its two legs carry different money, so the difference is
         // the user's to settle rather than lost inside an internal movement or dropped with their link

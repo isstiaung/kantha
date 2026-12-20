@@ -68,37 +68,57 @@ interface Scheme {
 /** "CODE-Name (Non Demat) - ISIN: INF…[ - Reinvest](Advisor: …)": the heading since the V3 template. */
 const V3_SCHEME_RE = /^([A-Z0-9]{2,12})-(.+?)\s*\((Non\s+Demat|Demat)\)\s*-\s*ISIN\s*:\s*([A-Z0-9]*)/i;
 
+const DEMAT_MARK_RE = /\((Non\s+Demat|Demat)\)/i;
+const REGISTRAR_TAIL_RE = /\s*Registrar\s*:.*$/i;
+
 /**
- * The V3 heading, with the line under it when the heading ran over (the ISIN's last characters and the advisor), or null when
- * the line is not one. `used` says whether the next line was taken.
+ * The V3 heading, with the lines under it when the heading ran over, or null when the line is not one. A long name runs over
+ * anywhere: before "(Demat)", inside "ISIN:", inside the ISIN's own characters, or before the advisor. `used` is how many of
+ * the next lines were taken.
  */
-function parseV3SchemeLine(text: string, nextText: string | undefined): { scheme: Scheme; used: boolean } | null {
-  const registrarAt = text.search(/\s*Registrar\s*:/i);
-  let head = (registrarAt >= 0 ? text.slice(0, registrarAt) : text).trim();
-  let registrar = registrarAt >= 0 ? text.slice(registrarAt).match(/Registrar\s*:\s*([A-Za-z]+)/i)?.[1] : undefined;
-  if (!V3_SCHEME_RE.test(head)) return null;
-  let used = false;
+function parseV3SchemeLine(text: string, nextText: string | undefined, afterText?: string): { scheme: Scheme; used: number } | null {
+  let registrar = text.match(/Registrar\s*:\s*([A-Za-z]+)/i)?.[1];
+  let head = text.replace(REGISTRAR_TAIL_RE, "").trim();
   const next = (nextText ?? "").trim();
-  // the heading ran over: "…ISIN: INF456B01BB" / "9(Advisor: X)", or "…ISIN: INF123A01AB1" / "(Advisor: X) KFINTECH"
-  const over = next.match(/^([A-Z0-9]{0,11})(\(Advisor\s*:[^)]*\))\s*(.*)$/i);
-  if (over && !/\(Advisor/i.test(head)) {
-    head = `${head}${over[1]}${over[2]}`;
-    if (!registrar && /^[A-Za-z]+$/.test(over[3]!.trim())) registrar = over[3]!.trim();
-    used = true;
+  if (!V3_SCHEME_RE.test(head)) {
+    // the heading's first line ends inside the name: "CODE-Some Long Name (formerly …)" / "(Demat) - ISIN: …"
+    if (!/^[A-Z0-9]{2,12}-\S/.test(head) || DMY.test(head) || !next || DMY.test(next) || !DEMAT_MARK_RE.test(next) || DEMAT_MARK_RE.test(head)) return null;
+    const joined = parseV3SchemeLine(`${head} ${next}`, afterText);
+    return joined ? { scheme: joined.scheme, used: joined.used + 1 } : null;
+  }
+  let used = 0;
+  const isinOf = (h: string) => h.match(V3_SCHEME_RE)![4]!.toUpperCase();
+  const whole = (isin: string) => /^IN[A-Z0-9]{10}$/.test(isin);
+  if (!whole(isinOf(head))) {
+    // the ISIN, or its last characters, are on the next line: "…ISIN:" / "INF123A01AA2(Advisor: X)", "…ISIN: INF456B01BB" / "9(Advisor: X)"
+    const more = next.replace(REGISTRAR_TAIL_RE, "").match(/^([A-Z0-9]{1,12})(.*)$/);
+    if (more && whole(`${isinOf(head)}${more[1]!}`.toUpperCase())) {
+      registrar ??= next.match(/Registrar\s*:\s*([A-Za-z]+)/i)?.[1] ?? (/^[A-Za-z]+$/.test(more[2]!.replace(/\(Advisor\s*:[^)]*\)/i, "").trim()) ? more[2]!.replace(/\(Advisor\s*:[^)]*\)/i, "").trim() : undefined);
+      head = `${head}${/ISIN\s*:\s*$/i.test(head) ? " " : ""}${more[1]}${more[2]}`;
+      used = 1;
+    }
+  } else if (!/\(Advisor/i.test(head) && /^\(Advisor\s*:[^)]*\)/i.test(next)) {
+    // "…ISIN: INF123A01AB1" / "(Advisor: X) KFINTECH"
+    const tail = next.replace(REGISTRAR_TAIL_RE, "").replace(/^\(Advisor\s*:[^)]*\)/i, "").trim();
+    registrar ??= next.match(/Registrar\s*:\s*([A-Za-z]+)/i)?.[1] ?? (/^[A-Za-z]+$/.test(tail) ? tail : undefined);
+    head = `${head}${next.match(/^\(Advisor\s*:[^)]*\)/i)![0]}`;
+    used = 1;
   } else if (!registrar && /^[A-Za-z]{3,10}$/.test(next) && /^(CAMS|KFIN|KARVY)/i.test(next)) {
     registrar = next; // "Registrar :" with the registrar's name under it
-    used = true;
+    used = 1;
   }
   const m = head.match(V3_SCHEME_RE)!;
   const isin = m[4]!.toUpperCase();
-  if (!/^IN[A-Z0-9]{10}$/.test(isin)) return null;
+  const demat = /^demat$/i.test(m[3]!);
   // a run of digits printed inside a name is not part of it
   const name = m[2]!.replace(/\s\d{6,}(?=\s|$)/g, "").replace(/\s+/g, " ").trim();
-  const scheme: Scheme = { isin, name, amfi: m[1]!.toUpperCase() };
+  // a scheme held in demat is left out whether or not its ISIN could be read; a folio's scheme needs it
+  if (!whole(isin) && !demat) return null;
+  const scheme: Scheme = { isin: whole(isin) ? isin : "", name, amfi: m[1]!.toUpperCase() };
   const advisor = head.match(/\(Advisor\s*:\s*([^)]*)\)/i)?.[1]?.trim();
   if (advisor) scheme.advisor = advisor;
   if (registrar) scheme.registrar = registrar.toUpperCase();
-  if (/^demat$/i.test(m[3]!)) scheme.demat = true;
+  if (demat) scheme.demat = true;
   return { scheme, used };
 }
 
@@ -124,6 +144,8 @@ interface TxnLine {
   description: string;
   /** Up to four numeric columns, left to right: amount, units, price, unit balance. */
   nums: Dec[];
+  /** The line prints units and the balance only, no amount and no price (units created for a segregated portfolio). */
+  unitsOnly: boolean;
 }
 
 function parseTxnLine(text: string): TxnLine | null {
@@ -133,15 +155,19 @@ function parseTxnLine(text: string): TxnLine | null {
   if (!date) return null;
   const tokens = text.slice(m[0].length).trim().split(/\s+/).filter(Boolean);
   const nums: Dec[] = [];
+  let first = "";
   while (tokens.length > 0 && nums.length < 4) {
     const t = tokens[tokens.length - 1]!;
     if (!NUM_TOKEN.test(t)) break;
     const v = parseAmount(t);
     if (v === null) break;
     nums.unshift(v);
+    first = t;
     tokens.pop();
   }
-  return { date, description: tokens.join(" "), nums };
+  // an amount is printed to the paisa, units to three places or more: one or two figures starting with units carry no amount
+  const unitsOnly = nums.length > 0 && nums.length <= 2 && /\.\d{3,}\)?$/.test(first);
+  return { date, description: tokens.join(" "), nums, unitsOnly };
 }
 
 type Kind = "BUY" | "SELL" | "DIVIDEND" | "DIVIDEND_REINVEST" | "SWITCH_OUT" | "SWITCH_IN" | "TAX" | "FEE" | "UNKNOWN";
@@ -250,14 +276,30 @@ export function parseLines(lines: readonly TextLine[], currency: string, result:
     }
 
     // the V3 heading comes first: its name may hold words the lines below would take for something else
-    const v3 = parseV3SchemeLine(text, lines[i + 1]?.text);
+    const v3 = parseV3SchemeLine(text, lines[i + 1]?.text, lines[i + 2]?.text);
     if (v3) {
       scheme = v3.scheme;
       openingUnits = null;
       running = ZERO;
       lastRow = undefined;
-      if (scheme.demat) inDemat.push(`${scheme.name} [${scheme.isin}]`);
-      if (v3.used) i++;
+      if (scheme.demat) inDemat.push(scheme.isin ? `${scheme.name} [${scheme.isin}]` : scheme.name);
+      i += v3.used;
+      continue;
+    }
+    // a heading of this layout that could not be read is never read as the older layout's (which knows no demat): a demat
+    // scheme is left out all the same, and a folio's is said, with nothing under it booked to the scheme above
+    const mark = !DMY.test(text) ? text.match(DEMAT_MARK_RE) : null;
+    if (mark) {
+      lastRow = undefined;
+      openingUnits = null;
+      running = ZERO;
+      if (/^demat$/i.test(mark[1]!)) {
+        scheme = { isin: "", name: text.replace(REGISTRAR_TAIL_RE, "").trim().slice(0, 80), demat: true };
+        inDemat.push(scheme.name);
+      } else {
+        scheme = undefined;
+        result.warnings.push(`A scheme's heading could not be read; the lines under it are skipped: "${text.slice(0, 120)}"`);
+      }
       continue;
     }
     // a scheme held in demat form is its demat account's: nothing of its block is read
@@ -308,7 +350,8 @@ export function parseLines(lines: readonly TextLine[], currency: string, result:
         result.warnings.push(`Transaction before any folio/scheme header, skipped: "${text}"`);
         continue;
       }
-      const [amount, units, price] = [txn.nums[0]!, txn.nums[1] ?? null, txn.nums[2] ?? null];
+      const [amount, units, price] = txn.unitsOnly ? [ZERO, txn.nums[0]!, null] : [txn.nums[0]!, txn.nums[1] ?? null, txn.nums[2] ?? null];
+      if (txn.unitsOnly) result.warnings.push(`${schemeLabel()}: "${txn.description}" on ${txn.date} prints ${units!.toFixed()} units and no amount; booked at no cost`);
       const keyword = classify(txn.description, units);
       const kind = legForSign(keyword, units);
       if (kind !== keyword) {
@@ -430,21 +473,42 @@ const sameHolding = (a: CanonicalRow, b: CanonicalRow) => a.raw.folio === b.raw.
  *   - "*** STT Paid ***" under a redemption is its tax: the amount printed is already net of it, so the sale is booked at the
  *     gross with the tax, and what it brings is the amount printed;
  *   - an IDCW paid out is income the fund reports and the bank receives: reported, to be matched to the bank's credit,
- *     never money in this account. A reinvested one stays here, with the units it bought.
+ *     never money in this account. A reinvested one stays here, with the units it bought: it is booked at what it paid for,
+ *     the purchase and its stamp duty, so the purchase needs nothing from outside.
+ *   - "*** TDS on Above ***" under a payout is tax taken out of it before it left: under one paid out it is the bank's to
+ *     show (its credit is the payout less the tax), under a reinvested one it is the payout's own tax.
  * A charge with no trade above it (a reversal on its own) stays the row it was.
  */
 function settledOutside(result: ParseResult, currency: string): void {
   const rows = result.rows;
   const kept: CanonicalRow[] = [];
   const reported: NonNullable<ParseResult["reportedIncome"]> = [];
+  /** The payout the last line was, while the lines under it may still be its own: paid out (reported) or reinvested (kept). */
+  let paidOut: CanonicalRow | null = null;
+  const payoutOf = (buy: CanonicalRow) => (buy.raw.groupId?.startsWith("idcw:") ? kept.find((k) => k.type === "DIVIDEND" && k.raw.groupId === buy.raw.groupId) : undefined);
   for (const row of rows) {
     const prev = kept[kept.length - 1];
     const description = String(row.raw.description ?? "");
     const loose = (row.type === "TAX" || row.type === "FEE") && row.quantity === undefined && row.amount.gt(0);
+    if (loose && /\btds\b/i.test(description)) {
+      // under a payout that left for the bank: nothing of it is this account's
+      if (paidOut && sameHolding(paidOut, row)) continue;
+      const payout = prev && sameHolding(prev, row) && prev.type === "BUY" ? payoutOf(prev) : undefined;
+      if (payout) {
+        payout.amount = payout.amount.plus(row.amount);
+        payout.taxes = payout.taxes.plus(row.amount);
+        payout.raw.tds = row.amount.toFixed();
+        continue;
+      }
+    }
+    if (!loose) paidOut = null;
     if (loose && prev && sameHolding(prev, row)) {
       if (prev.type === "BUY" && /stamp\s*duty/i.test(description)) {
         prev.taxes = prev.taxes.plus(row.amount);
         prev.raw.stampDuty = row.amount.toFixed();
+        // a reinvested payout paid the duty too
+        const payout = payoutOf(prev);
+        if (payout) payout.amount = payout.amount.plus(row.amount);
         continue;
       }
       if (prev.type === "BUY" && /transaction charges?/i.test(description)) {
@@ -461,6 +525,7 @@ function settledOutside(result: ParseResult, currency: string): void {
     }
     if (row.type === "DIVIDEND" && !row.raw.groupId && row.instrumentRef) {
       reported.push({ kind: "DIVIDEND", date: row.tradeDate, instrumentRef: row.instrumentRef, amount: row.amount, currency });
+      paidOut = row;
       continue;
     }
     kept.push(row);
