@@ -217,8 +217,88 @@ export function returnsCapital(t: Transaction): boolean {
   return (t.type === "SELL" || t.type === "MATURITY") && (t.quantity === null || t.quantity.isZero()) && (t.raw as Record<string, unknown> | null)?.returnOfCapital === true;
 }
 
+/**
+ * Units moved in kind between two of the user's accounts keep their lots: an in-kind WITHDRAWAL from one account and an
+ * in-kind DEPOSIT into another of the same instrument, the same units, the same currency and the same day are one move. The
+ * deposit is booked first (a day's inflows come first) as a lot at its own amount; when the withdrawal takes its units
+ * out, FIFO, that lot is replaced by what was taken: each piece's cost and acquisition date. Several alike on one day pair in
+ * ledger order, which is by content, so no import order or row id decides. A deposit whose lot was already sold from
+ * that day, or a withdrawal the account could not cover, keeps the deposit's own amount (as before), with a warning.
+ * Moves on different days are not paired: shares sent on a Friday may arrive on the Monday, and that is left for a rule of its own.
+ * Carved rows (a demerger, a side pocket, a merger: raw.inKind) are moves inside one account with their own cost rule.
+ */
+export interface InKindArrival {
+  accountId: string;
+  txnId: string;
+  quantity: Dec;
+}
+
+const CARVED_KINDS: ReadonlySet<unknown> = new Set(["demerger", "side_pocket", "merger"]);
+
+/** The key a same-day in-kind move is paired on, or null for a row that is not one. */
+export function inKindMoveKey(t: Transaction): string | null {
+  if ((t.type !== "DEPOSIT" && t.type !== "WITHDRAWAL") || !hasInKindLeg(t)) return null;
+  if (CARVED_KINDS.has((t.raw as Record<string, unknown> | null)?.inKind)) return null;
+  return `${t.tradeDate}|${t.instrumentId}|${t.currency}|${t.quantity.abs().toFixed()}`;
+}
+
+/** Same-day in-kind arrivals waiting for the withdrawal they came from. Rows must be fed in ledger order. */
+export class InKindMoves {
+  private day = "";
+  private readonly waiting = new Map<string, InKindArrival[]>();
+
+  clone(): InKindMoves {
+    const copy = new InKindMoves();
+    copy.day = this.day;
+    for (const [k, list] of this.waiting) copy.waiting.set(k, [...list]);
+    return copy;
+  }
+
+  private roll(date: IsoDate): void {
+    if (date !== this.day) {
+      this.waiting.clear();
+      this.day = date;
+    }
+  }
+
+  /** An in-kind deposit booked: it may be the other side of a withdrawal later the same day. */
+  arrived(t: Transaction): void {
+    const key = inKindMoveKey(t);
+    if (key === null || t.type !== "DEPOSIT") return;
+    this.roll(t.tradeDate);
+    const list = this.waiting.get(key) ?? [];
+    list.push({ accountId: t.accountId, txnId: t.id, quantity: t.quantity!.abs() });
+    this.waiting.set(key, list);
+  }
+
+  /** The first arrival in another account this withdrawal pairs with, taken off the list; null when none. */
+  take(t: Transaction): InKindArrival | null {
+    const key = inKindMoveKey(t);
+    if (key === null || t.type !== "WITHDRAWAL") return null;
+    this.roll(t.tradeDate);
+    const list = this.waiting.get(key);
+    const i = list ? list.findIndex((a) => a.accountId !== t.accountId) : -1;
+    if (!list || i < 0) return null;
+    return list.splice(i, 1)[0]!;
+  }
+}
+
+/**
+ * Replace the lot `arrival` booked at its own amount by the pieces the withdrawal took (cost and acquisition date kept).
+ * False, and nothing changed, when that lot is no longer whole (sold from the same day) or the pieces do not cover it.
+ */
+export function carryLots<L extends { txnId: string; date: string; quantity: Dec }>(lots: L[], arrival: InKindArrival, taken: readonly L[]): boolean {
+  const i = lots.findIndex((l) => l.txnId === arrival.txnId);
+  if (i < 0 || !lots[i]!.quantity.eq(arrival.quantity)) return false;
+  if (!taken.reduce((acc, l) => acc.plus(l.quantity), ZERO).eq(arrival.quantity)) return false;
+  lots.splice(i, 1);
+  for (const piece of taken) insertByDate(lots, { ...piece });
+  return true;
+}
+
 export class PositionBook {
   private readonly book = new Map<string, Position>();
+  private moves = new InKindMoves();
   readonly warnings: string[] = [];
 
   get size(): number {
@@ -229,6 +309,7 @@ export class PositionBook {
   clone(): PositionBook {
     const copy = new PositionBook();
     for (const [key, pos] of this.book) copy.book.set(key, { ...pos, lots: pos.lots.map((l) => ({ ...l })) });
+    copy.moves = this.moves.clone();
     return copy;
   }
 
@@ -324,15 +405,24 @@ export class PositionBook {
   }
 
   private applyDeposit(txn: Transaction): void {
-    // TODO: carry lots across linked in-kind transfers via transfer_links instead of cost = amount.
-    if (hasInKindLeg(txn)) this.addLot(txn, txn.instrumentId, txn.quantity.abs(), txn.amount);
-    else this.cash(txn, txn.amount);
+    if (hasInKindLeg(txn)) {
+      // booked at its own amount; a withdrawal of the same units from another account the same day replaces it with its lots
+      this.addLot(txn, txn.instrumentId, txn.quantity.abs(), txn.amount);
+      this.moves.arrived(txn);
+    } else this.cash(txn, txn.amount);
   }
 
   private applyWithdrawal(txn: Transaction): void {
     if (hasInKindLeg(txn)) {
       const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
-      this.removeFifo(txn, pos, txn.quantity.abs()); // transfer out: no P&L
+      const taken: Lot[] = [];
+      this.removeFifo(txn, pos, txn.quantity.abs(), null, taken); // transfer out: no P&L
+      const arrival = this.moves.take(txn);
+      if (arrival) {
+        const into = this.book.get(instrumentKey(arrival.accountId, txn.instrumentId));
+        if (into && carryLots(into.lots, arrival, taken)) this.recomputeCost(into);
+        else this.warn(txn, `its units arrived in ${arrival.accountId} the same day, but their lots could not be carried there; that side keeps its own amount as cost`);
+      }
     } else {
       this.cash(txn, txn.amount.plus(txn.fees).neg());
     }
@@ -460,7 +550,7 @@ export class PositionBook {
    * Indian exchange (`intradayDay`) first takes the units bought on that exchange the same day: they are an intraday trade, not a
    * sale of the oldest holding.
    */
-  private removeFifo(txn: Transaction, pos: Position, qty: Dec, intradayDay: IsoDate | null = null): { costNative: Dec; costInr: Dec | null } {
+  private removeFifo(txn: Transaction, pos: Position, qty: Dec, intradayDay: IsoDate | null = null, taken?: Lot[]): { costNative: Dec; costInr: Dec | null } {
     let remaining = qty;
     let cost = ZERO;
     let costInr: Dec | null = ZERO;
@@ -472,9 +562,11 @@ export class PositionBook {
         cost = cost.plus(lot.costNative);
         costInr = costInr !== null && lot.costInr !== null ? costInr.plus(lot.costInr) : null;
         lots.splice(i, 1);
+        taken?.push({ txnId: lot.txnId, date: lot.date, quantity: lot.quantity, costNative: lot.costNative, costInr: lot.costInr });
       } else {
         const partCost = lot.costNative.times(remaining).div(lot.quantity);
         const partInr = lot.costInr === null ? null : lot.costInr.times(remaining).div(lot.quantity);
+        taken?.push({ txnId: lot.txnId, date: lot.date, quantity: remaining, costNative: partCost, costInr: partInr });
         lot.quantity = lot.quantity.minus(remaining);
         lot.costNative = lot.costNative.minus(partCost);
         if (lot.costInr !== null && partInr !== null) lot.costInr = lot.costInr.minus(partInr);

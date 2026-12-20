@@ -32,7 +32,7 @@ function bothWays(text: string): { dayFirst: IsoDate | null; monthFirst: IsoDate
  * The period printed above the table, when it is one the rows bear out: every row falls inside it. Only a line that says it
  * is the statement's ("period", or "from" opening the line or after "statement" or "transactions"): "limit valid from … to …"
  * is some other pair of dates. Dates in figures are read in the order the table's own dates are (`dateFormat`, from the
- * mapping); with no order known, a pair that reads two ways is taken only when the rows fit one of them alone. Of several
+ * mapping; "auto" is day first, as `parseDate` reads it); with no order known, a pair that reads two ways is taken only when the rows fit one of them alone. Of several
  * that hold, the shortest. Null when none is printed, when it does not read as two dates in order, or when a row lies outside it.
  */
 export function printedPeriod(grid: Pick<Grid, "preamble">, rows: readonly Pick<CanonicalRow, "tradeDate">[], dateFormat?: DateFormat): Span | null {
@@ -47,7 +47,10 @@ export function printedPeriod(grid: Pick<Grid, "preamble">, rows: readonly Pick<
       // both dates in the same order, day first or month first: the table's own order when the mapping gives one
       const spans: Span[] = [];
       if (!dateFormat?.startsWith("MM/") && from.dayFirst && to.dayFirst) spans.push({ from: from.dayFirst, to: to.dayFirst });
-      if (!dateFormat?.startsWith("DD") && from.monthFirst && to.monthFirst && !spans.some((x) => x.from === from.monthFirst && x.to === to.monthFirst)) spans.push({ from: from.monthFirst, to: to.monthFirst });
+      // "auto" reads a figures-only date day first, month first only where day first is no date (parse.ts parseDate): the
+      // rows were read that way, so the period is too
+      const monthFirstToo = dateFormat === "auto" ? spans.length === 0 : !dateFormat?.startsWith("DD");
+      if (monthFirstToo && from.monthFirst && to.monthFirst && !spans.some((x) => x.from === from.monthFirst && x.to === to.monthFirst)) spans.push({ from: from.monthFirst, to: to.monthFirst });
       // two readings the rows both fit (or no rows to tell them apart) are not chosen between
       const fitting = spans.filter(holds);
       if (fitting.length === 1) found.push(fitting[0]!);

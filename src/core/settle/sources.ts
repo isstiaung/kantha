@@ -9,6 +9,8 @@ import * as repo from "@/core/repo";
 import { PARSERS } from "@/core/importers/bespoke/registry";
 import { BUILTIN_PRESETS, type PresetConfidence } from "@/core/importers/presets";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
+import { printedSpan } from "@/core/importers/fileCovers";
+import { READER_GUIDES } from "@/core/importers/readerGuides";
 import { writtenByApp } from "@/core/transfers/coverage";
 import { PLAN_SOURCES, guideById, sourceForAccount } from "./catalogue";
 import { sourceDue, type SourceDue } from "./due";
@@ -213,11 +215,6 @@ export function emptyMonthSpans(dates: readonly IsoDate[]): SourceGap[] {
   return out;
 }
 
-function periodOf(params: Record<string, unknown>): { from: IsoDate; to: IsoDate } | null {
-  const p = params.period as { from?: unknown; to?: unknown } | undefined;
-  return p && typeof p.from === "string" && typeof p.to === "string" ? { from: p.from, to: p.to } : null;
-}
-
 /** Whether a batch is this source's: its account is the source's, or its parser id or file name names the source and its own account's source does not. */
 function batchIsFor(b: ImportBatch, s: PlanSource, accountSource: Map<string, PlanSource | null>, mine: ReadonlySet<string>): boolean {
   if (DERIVED_BATCH_SOURCES.has(b.source)) return false;
@@ -299,8 +296,10 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     const files: SourceFile[] = batches
       .filter((b) => batchIsFor(b, s, accountSource, mineIds))
       .map((b) => {
-        const period = periodOf(b.params);
+        // what the file says it covers (a statement printing "to 21 December" is covered to then, though its last row is
+        // in May), ending no later than the day the file is from
         const dates = [...(rowsByBatch.get(b.id) ?? []), ...(checkpointsByBatch.get(b.id) ?? [])].sort();
+        const period = printedSpan(b, dates.at(-1) ?? null);
         return { batchId: b.id, filename: b.filename, parser: b.source, accountId: b.accountId, importedAt: b.importedAt, from: period?.from ?? dates[0] ?? null, to: period?.to ?? dates.at(-1) ?? null };
       })
       .sort((x, y) => (x.from ?? "").localeCompare(y.from ?? "") || x.filename.localeCompare(y.filename));
@@ -312,9 +311,27 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
       const g = s.guides.map(guideById).find((x) => x.account);
       intendedAccount = g ? { label: g.account!, type: g.accountType ?? s.accountType } : null;
     }
-    const fileEnds = files.map((f) => f.to).filter((d): d is IsoDate => d !== null).sort();
+    // each document by its own files (a tradebook downloaded yesterday says nothing of the tax report): a file counts for
+    // the guide its reader belongs to; a file no guide's reader read (a mapped table) counts for every guide; a file another
+    // source's document is read by (a depository statement kept in the broker's account) counts for none of this source's
+    const ownGuide = (f: SourceFile): string | null | undefined => {
+      const g = READER_GUIDES[f.parser];
+      return g === undefined ? null : s.guides.includes(g) ? g : undefined;
+    };
+    const fileEnds = files.filter((f) => ownGuide(f) !== undefined).map((f) => f.to).filter((d): d is IsoDate => d !== null).sort();
+    const endsOf = new Map<string, IsoDate>();
+    let unplaced: IsoDate | null = null;
+    for (const f of files) {
+      const g = ownGuide(f);
+      if (f.to === null || g === undefined) continue;
+      if (g !== null) {
+        if (!endsOf.has(g) || f.to > endsOf.get(g)!) endsOf.set(g, f.to);
+      } else if (unplaced === null || f.to > unplaced) unplaced = f.to;
+    }
+    const coveredByGuide: Record<string, IsoDate> = {};
+    for (const [g, to] of endsOf) coveredByGuide[g] = unplaced !== null && unplaced > to ? unplaced : to;
     const due = sourceDue(
-      { guides: s.guides.map(guideById), lastCovered: fileEnds.at(-1) ?? tos.at(-1) ?? null, closed: mine.length > 0 && mine.every((a) => a.status === "closed") },
+      { guides: s.guides.map(guideById), lastCovered: fileEnds.at(-1) ?? tos.at(-1) ?? null, coveredByGuide, closed: mine.length > 0 && mine.every((a) => a.status === "closed") },
       asOf,
     );
     const row: SourceRow = {

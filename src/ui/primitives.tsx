@@ -108,6 +108,23 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
   );
 }
 
+/** What a page shows in place of its content while its figures load or when they failed to load: never an empty state, which would
+ * read as "you have nothing". Null when every query has its data. */
+export function loadGate(queries: readonly { isPending: boolean; error: unknown }[], what = "this page"): ReactNode {
+  const failed = queries.find((q) => q.error);
+  if (failed) {
+    return (
+      <div className="flex flex-col gap-2">
+        <div className="text-sm font-medium">Could not load {what}</div>
+        <ErrorText error={failed.error} />
+        <div className="text-xs text-neutral-500">Nothing was changed. Open the page again, or restart the app if it keeps failing.</div>
+      </div>
+    );
+  }
+  if (queries.some((q) => q.isPending)) return <div className="text-sm text-neutral-500">Loading…</div>;
+  return null;
+}
+
 export function Table({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
     <div className={`overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800 ${className}`}>

@@ -17,6 +17,7 @@ import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import type { Price } from "@/core/db/schema";
 import { addMonths, bondValueOn, monthsPerPeriod, periodEnds, yearFraction } from "./accrual";
 import { markAssumed, termsOf, type CouponFrequency, type FixedIncomeTerms } from "./terms";
+import { isPayoutRow } from "./paidToBank";
 
 /** Face values bonds are issued at in India. */
 const ISSUE_FACES = [100, 1000, 5000, 10000, 100000, 1000000].map((n) => D(n));
@@ -114,7 +115,9 @@ export function deriveBondTerms(instrument: Pick<Instrument, "kind" | "symbol" |
   // a redemption that returned only part of the units, or a sale: the face outstanding per unit is not the face any more
   const exits = own.filter((t) => t.type === "SELL" || t.type === "MATURITY");
   if (exits.some((t) => t.type === "SELL" || (t.quantity !== null && t.quantity.lt(units)))) return null;
-  const couponRows = own.filter((t) => t.type === "INTEREST" || t.type === "COUPON");
+  // a coupon the bank-credit rule typed from these very terms is not evidence of them: read back, it would move the
+  // frequency and the assumed maturity, which move the coupon dates that rule reads, and the two would undo each other at every run
+  const couponRows = own.filter((t) => (t.type === "INTEREST" || t.type === "COUPON") && !isPayoutRow(t));
   const coupons = couponRows.map((t) => t.tradeDate).sort();
   const couponFrequency = couponFrequencyOf(coupons, instrument.isin);
   const frequencyAssumed = new Set(coupons).size < 2;

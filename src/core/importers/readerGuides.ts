@@ -1,0 +1,33 @@
+// Which guide each reader's file is downloaded by. Its own module: the import planner and the Sources page both read it.
+
+/** The guide each reader's file is downloaded by: its account to create, and its place in the plan. */
+export const READER_GUIDES: Readonly<Record<string, string>> = {
+  zerodha_tradebook: "zerodha-tradebook-equity",
+  zerodha_coin: "zerodha-tradebook-mf",
+  zerodha_taxpnl: "zerodha-taxpnl",
+  zerodha_ledger: "zerodha-funds-statement",
+  nsdl_cdsl_cas: "depository-cas",
+  cams_cas: "cams-cas",
+  axis_relationship: "bank-statement-axis",
+  hdfc_fd_summary: "fd-advice-hdfc",
+  stable_bonds_report: "stable-bonds-report",
+  indmoney_us_stocks: "indmoney-us-statement",
+  equitylist_grants: "equitylist-grants",
+  epfo_passbook: "epf-passbook",
+  nps_protean_statement: "nps-transactions",
+  nps_cra_statement: "nps-transactions",
+  hdfc_savings_pdf: "bank-statement-hdfc",
+  hdfc_savings: "bank-statement-hdfc",
+  axis_savings: "bank-statement-axis",
+  axis_savings_pdf: "bank-statement-axis",
+  axis_savings_typed: "bank-statement-axis",
+  canara_savings: "bank-statement-canara",
+  boi_savings: "bank-statement-boi",
+  jupiter_federal: "bank-statement-jupiter",
+  dbs_sg: "bank-statement-dbs",
+  hdfc_card: "card-statement-hdfc",
+  axis_card: "card-statement-axis",
+  icici_amazon_card: "card-statement-icici",
+  sbi_card: "card-statement-sbi",
+  amex_card: "card-statement-amex",
+};

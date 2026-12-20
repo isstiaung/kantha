@@ -613,7 +613,7 @@ export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: re
     if (link) {
       const other = link.outTxnId === mirror.id ? link.inTxnId : link.outTxnId;
       await unlinkTransfer(db, link.id);
-      await confirmTransfer(db, link.outTxnId === mirror.id ? { fromTxnId: real.id, toTxnId: other } : { fromTxnId: other, toTxnId: real.id });
+      await confirmTransfer(db, { ...(link.outTxnId === mirror.id ? { fromTxnId: real.id, toTxnId: other } : { fromTxnId: other, toTxnId: real.id }), note: HANDOVER_LINK_NOTE });
     }
     await repo.deleteTransaction(db, mirror.id);
     await resizeAdjustments(db, accountId, mirror.tradeDate < real.tradeDate ? mirror.tradeDate : real.tradeDate);
@@ -705,7 +705,7 @@ export async function linkInKindPurchases(db: Db): Promise<number> {
     if (!best) continue;
     const second = fits[1];
     if (second && second.off.eq(best.off) && second.gap === best.gap) continue;
-    await confirmTransfer(db, { fromTxnId: t.id, toTxnId: best.x.id, confidence: "high", note: "bought on the platform: the holding arrived for this payment" });
+    await confirmTransfer(db, { fromTxnId: t.id, toTxnId: best.x.id, confidence: "high", note: IN_KIND_LINK_NOTE });
     taken.add(t.id).add(best.x.id);
     linked++;
   }
@@ -850,6 +850,33 @@ const legsFaceEachOther = (o: Transaction, i: Transaction): boolean => isOutflow
  */
 export const PENSION_LINK_NOTE = "pension contribution paid by the bank";
 const EVIDENCE_LINK_NOTES: ReadonlySet<string> = new Set([PENSION_LINK_NOTE]);
+/** The note of a payment linked to the holding that arrived on a platform for it; links already made carry this text. */
+export const IN_KIND_LINK_NOTE = "bought on the platform: the holding arrived for this payment";
+/** The note of a link an account's own row took over from the other side the app had created for it. */
+export const HANDOVER_LINK_NOTE = "the account's own statement row took over the other side the app had created";
+
+/** Why a payment's link to the holding that arrived for it no longer fits the rule that made it, or nothing when it does. */
+function inKindLinkMismatch(o: Transaction, i: Transaction, toAccount: Account): string[] {
+  const reasons: string[] = [];
+  if (!(isOutflowLeg(o) || o.type === "CARD_SPEND") || !arrivesInKind(i)) return ["the payment no longer pays out, or the holding no longer arrives"];
+  if (o.currency !== i.currency) return [`the legs are in different currencies (${o.currency} out, ${i.currency} in)`];
+  if (!narrationNamesAccount(o.narration, toAccount)) reasons.push(`the payment does not name ${toAccount.institution}`);
+  const gap = Math.abs(dayNumber(i.tradeDate) - dayNumber(o.tradeDate));
+  if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(`${gap} days apart (more than ${MIRROR_COUNTERPART_DAYS})`);
+  if (i.amount.minus(o.amount).abs().gt(o.amount.times("0.01"))) reasons.push(`${o.amount.toFixed(2)} paid and the holding arrived at ${i.amount.toFixed(2)}: more than 1% apart`);
+  return reasons;
+}
+
+/** Why a link an account's own row took over no longer fits the rule for created other sides, or nothing when it does. */
+function handoverLinkMismatch(o: Transaction, i: Transaction): string[] {
+  if (!(isOutflowLeg(o) || o.type === "CARD_SPEND") || !isInflowLeg(i)) return ["both rows now move money the same way"];
+  if (o.currency !== i.currency) return [`the legs are in different currencies (${o.currency} out, ${i.currency} in)`];
+  const reasons: string[] = [];
+  if (!o.amount.eq(i.amount)) reasons.push(`${o.amount.toFixed(2)} left and ${i.amount.toFixed(2)} arrived`);
+  const gap = Math.abs(dayNumber(i.tradeDate) - dayNumber(o.tradeDate));
+  if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(`${gap} days apart (more than ${MIRROR_COUNTERPART_DAYS})`);
+  return reasons;
+}
 
 export function companionLinkMismatch(o: Transaction, i: Transaction): string[] {
   const reasons: string[] = [];
@@ -925,6 +952,17 @@ export async function doubtfulTransferLinks(db: Db): Promise<DoubtfulLink[]> {
       const toAccount = accountById.get(i.accountId);
       const reasons = o.currency === i.currency && !o.amount.eq(i.amount) ? [`${o.amount.toFixed(2)} left and ${i.amount.toFixed(2)} arrived: while they stay linked, the ${o.amount.minus(i.amount).abs().toFixed(2)} between them counts as neither spending nor income`] : [];
       if (reasons.length > 0 && fromAccount && toAccount) out.push({ link, out: o, in: i, fromAccount, toAccount, score: 0, reasons, better: null, keepable: legsFaceEachOther(o, i) });
+      continue;
+    }
+    // a link the app made by a rule of its own (a holding bought on a platform; an account's own row taking over a
+    // created other side) is judged by that rule, not by the general score whose three days it was never meant to meet
+    if (link.note === IN_KIND_LINK_NOTE || link.note === HANDOVER_LINK_NOTE) {
+      const fromAccount = accountById.get(o.accountId);
+      const toAccount = accountById.get(i.accountId);
+      if (!fromAccount || !toAccount) continue;
+      const reasons = link.note === IN_KIND_LINK_NOTE ? inKindLinkMismatch(o, i, toAccount) : handoverLinkMismatch(o, i);
+      const faces = (isOutflowLeg(o) || o.type === "CARD_SPEND") && (link.note === IN_KIND_LINK_NOTE ? arrivesInKind(i) : isInflowLeg(i));
+      if (reasons.length > 0) out.push({ link, out: o, in: i, fromAccount, toAccount, score: 0, reasons, better: null, keepable: faces });
       continue;
     }
     if (!fromStatement(o) || !fromStatement(i)) continue;

@@ -20,8 +20,11 @@ import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { zerodhaTradebook, tradebookTradeAtFromRaw } from "@/core/importers/zerodha/tradebook";
 import { rehashStoredRows } from "@/core/importers/rehash";
+import { refreshFromStoredCopies } from "@/core/importers/recorded";
 import { rebuildAllStatementPrices } from "@/core/market/statementPrices";
 import * as repo from "@/core/repo";
+import { resolveInstrument, type InstrumentRef } from "@/core/decisions/refs";
+import { withTerms } from "@/core/fixedincome/terms";
 
 export const MAINTENANCE_DONE_KEY = "maintenance.done";
 
@@ -143,6 +146,28 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     },
   },
   {
+    key: "saved-terms-confirmed",
+    what: "take the (assumed) marks off the terms of each deposit or bond the user has saved through the form: what was saved is confirmed, changed or not",
+    run: async (db) => {
+      for (const d of await repo.listDecisions(db)) {
+        if (d.kind !== "fixedIncome.update" || d.status !== "applied") continue;
+        const found = await resolveInstrument(db, (d.payload as { instrument: InstrumentRef }).instrument);
+        const instrument = "found" in found ? found.found : null;
+        const terms = instrument ? termsOf(instrument) : null;
+        if (!instrument || !terms?.assumed) continue;
+        const { assumed: _marks, ...confirmed } = terms;
+        await rebuildAccrualPrices(db, await repo.updateInstrument(db, instrument.id, { identifiers: withTerms(instrument.identifiers, confirmed) }));
+      }
+    },
+  },
+  {
+    key: "accrual-before-term",
+    what: "value each deposit known only by its current term on the path from what was paid in to the term's principal for the days before the term, where it stood at its old cost",
+    run: async (db) => {
+      for (const i of await repo.listInstruments(db)) if (isFixedIncomeKind(i.kind)) await rebuildAccrualPrices(db, i);
+    },
+  },
+  {
     key: "deposit-payouts",
     every: true,
     what: "type the bank credits that are a payout deposit's interest, and undo those that no longer follow from the deposits and their terms",
@@ -207,6 +232,14 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
         const to = closes && closes > span.to ? closes : span.to;
         await db.update(importBatches).set({ params: { ...b.params, covers: { from: `${year}-04-01`, to } } }).where(eq(importBatches.id, b.id));
       }
+    },
+  },
+  {
+    key: "recorded-coverage-from-stored-copies",
+    every: true,
+    what: "read each import's kept copy of its file once (again whenever a reader learns to record more) and record what its reader records today of the days the file covers (its printed period, the period above its rows, its first and last days), its rows untouched, so a file imported before its reader read its period is not shown as a gap",
+    run: async (db) => {
+      await refreshFromStoredCopies(db);
     },
   },
 ];

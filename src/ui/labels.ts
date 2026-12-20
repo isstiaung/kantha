@@ -1,4 +1,33 @@
-import type { AccountType, AssetClass, Geography, InstrumentKind, Liquidity } from "@/core/model/enums";
+import type { AccountType, AssetClass, Geography, InstrumentKind, Liquidity, TransactionType } from "@/core/model/enums";
+
+/** A ledger row's type as the pages name it: never the stored code. */
+export const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
+  BUY: "Buy",
+  SELL: "Sell",
+  DIVIDEND: "Dividend",
+  INTEREST: "Interest",
+  COUPON: "Coupon",
+  REWARD: "Reward",
+  DEPOSIT: "Deposit",
+  WITHDRAWAL: "Withdrawal",
+  FEE: "Fee",
+  TAX: "Tax",
+  SPLIT: "Split",
+  BONUS: "Bonus",
+  CORP_ACTION: "Corporate action",
+  CARD_SPEND: "Card spend",
+  CARD_PAYMENT: "Card payment",
+  MATURITY: "Maturity",
+  OPENING_BALANCE: "Opening balance",
+  GRANT: "Grant",
+  VEST: "Vest",
+  EXERCISE: "Exercise",
+  EXPIRE: "Expiry",
+};
+
+/** A type read from a file or stored before a label existed: the label when known, else the code in plain words. */
+export const txnTypeLabel = (t: string): string =>
+  Object.hasOwn(TRANSACTION_TYPE_LABELS, t) ? TRANSACTION_TYPE_LABELS[t as TransactionType] : t.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 export const KIND_LABELS: Record<InstrumentKind, string> = {
   equity: "Equity",

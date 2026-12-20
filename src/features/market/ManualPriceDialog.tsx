@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { Instrument } from "@/core/db/schema";
 import { today } from "@/core/model/dates";
 import { Button, Dialog, ErrorText, Field, Input, Select } from "@/ui/primitives";
-import { useAddManualPrice } from "./hooks";
+import { useConfirm } from "@/ui/confirm";
+import { fmtDate, fmtMoney } from "@/ui/format";
+import { useAddManualPrice, useManualPrices, useRemoveManualPrice } from "./hooks";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 
 export function ManualPriceDialog({
@@ -68,6 +70,7 @@ export function ManualPriceDialog({
           </Field>
         </div>
         <p className="text-[11px] text-neutral-500">A manual price replaces the fetched price for that day and is never overwritten by a refresh.</p>
+        <ManualPriceList instrumentId={instrumentId} />
         <ErrorText error={add.error} />
         <div className="flex justify-end gap-2 pt-1">
           <Button onClick={onClose}>Cancel</Button>
@@ -77,5 +80,41 @@ export function ManualPriceDialog({
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** The prices typed by hand for one instrument, each with a way to take it back (after the app's own confirmation). */
+export function ManualPriceList({ instrumentId, what = "price" }: { instrumentId: string; what?: string }) {
+  const list = useManualPrices(instrumentId);
+  const remove = useRemoveManualPrice();
+  const [ask, confirmDialog] = useConfirm();
+  const rows = list.data ?? [];
+  if (list.error) return <ErrorText error={list.error} />;
+  if (rows.length === 0) return null;
+  return (
+    <div className="text-xs">
+      {confirmDialog}
+      <div className="mb-1 font-medium text-neutral-600 dark:text-neutral-400">Entered by hand</div>
+      <ul className="max-h-40 divide-y divide-neutral-100 overflow-auto rounded border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+        {rows.map((p) => (
+          <li key={p.date} className="flex items-center justify-between gap-2 px-2 py-1">
+            <span className="num">{fmtDate(p.date)}</span>
+            <span className="num flex-1 text-right">{fmtMoney(p.price, p.currency)}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={remove.isPending}
+              aria-label={`Remove the ${what} of ${fmtDate(p.date)}`}
+              onClick={async () => {
+                if (await ask(`Remove the ${what} of ${fmtDate(p.date)} (${fmtMoney(p.price, p.currency)})?`, "Remove")) remove.mutate({ instrumentId, date: p.date });
+              }}
+            >
+              Remove
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <ErrorText error={remove.error} />
+    </div>
   );
 }

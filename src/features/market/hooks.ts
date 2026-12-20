@@ -9,12 +9,14 @@ import {
   instrumentsNeedingPrices,
   latestFxRates,
   latestPrices,
+  MANUAL_SOURCE,
   refetchAfterEdit,
   type ManualPriceInput,
   type PricesNeeded,
   type RefreshOptions,
   type RefreshReport,
 } from "@/core/market";
+import * as repo from "@/core/repo";
 import { marketRunner } from "./runner";
 
 export const marketKeys = {
@@ -142,6 +144,26 @@ export function useAutoPrices() {
   );
 
   return { status, fetchNew, refetchEdited };
+}
+
+/** The prices typed by hand for one instrument, newest first. */
+export function useManualPrices(instrumentId: string) {
+  const { db } = useDb();
+  return useQuery({
+    queryKey: ["manualPrices", instrumentId],
+    queryFn: async () => (await repo.pricesFor(db, instrumentId)).filter((p) => p.source === MANUAL_SOURCE),
+    enabled: instrumentId !== "",
+  });
+}
+
+/** Takes a manual price back, as a decision: the day is left for the feed to fill at the next refresh. */
+export function useRemoveManualPrice() {
+  const { db } = useDb();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { instrumentId: string; date: string }) => perform(db, "price.manual.remove", input),
+    onSuccess: () => qc.invalidateQueries(),
+  });
 }
 
 export function useAddManualPrice() {

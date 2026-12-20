@@ -9,6 +9,7 @@ import { dueNow, guideById, sourcesOverview, whatTheAppReads, DUE_STATUS_LABELS,
 import { Badge, Button, Card, ErrorText, PageHeader } from "@/ui/primitives";
 import { fmtDate } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
+import { readerLabel } from "@/ui/readerLabel";
 import { GuideDetails } from "@/features/reconcile/GuideDetails";
 
 const STATUS_TONE: Record<SourceStatus, "green" | "amber" | "blue" | "neutral"> = { imported: "green", partly: "amber", account_only: "blue", not_started: "neutral" };
@@ -160,7 +161,7 @@ function SourceItem({ s }: { s: SourceRow }) {
                   <li key={f.batchId} className="flex flex-wrap justify-between gap-x-3">
                     <span className="font-mono">{f.filename}</span>
                     <span className="text-neutral-500">
-                      {span(f.from, f.to)} · {f.parser}
+                      {span(f.from, f.to)} · {readerLabel(f.parser)}
                     </span>
                   </li>
                 ))}
@@ -198,7 +199,7 @@ function WhatTheAppReads() {
   return (
     <Card className="p-4">
       <h2 className="text-base font-semibold">What the app reads</h2>
-      <p className="mb-3 text-xs text-neutral-500">Files with a parser of their own are recognised when picked. Known layouts are read by the column mapper's presets; anything else can be mapped once by hand.</p>
+      <p className="mb-3 text-xs text-neutral-500">Files with a reader of their own are recognised when picked. Known layouts are read by the column mapper's presets; anything else can be mapped once by hand.</p>
       <div className="grid gap-4 md:grid-cols-2">
         {groups.map((g) => (
           <div key={g.id}>

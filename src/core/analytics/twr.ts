@@ -35,9 +35,14 @@ export { periodRange, sampleDates, PERIOD_KINDS, type PeriodKind, type PeriodRan
 export interface TwrResult {
   /** Growth factor minus one over the whole series, null when no sub-period could be measured. */
   cumulative: Dec | null;
-  /** (1 + cumulative)^(365/days) - 1; null when cumulative is null or the series spans no days. */
+  /**
+   * (1 + cumulative)^(365/measuredDays) - 1; null when cumulative is null or no day was measured. Over the days the scope
+   * held something, not the whole window: ten weeks' gain spread over a three-year window would read as less than was earned.
+   */
   annualised: Dec | null;
   days: number;
+  /** Days inside the sub-periods that were chain-linked: the stretch the return was earned over. */
+  measuredDays: number;
   /** Sub-periods chain-linked (a flow day counts two: up to its flows, and the flows to the close). */
   subPeriods: number;
   /**
@@ -53,9 +58,22 @@ export interface TwrResult {
 
 const byDate = <T extends { date: IsoDate }>(x: T, y: T): number => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
 
+/**
+ * Whether two consecutive points (and the second's value before its flows) leave out different holdings. Points without the
+ * keys (built by hand) fall back to the count: any left out is a difference.
+ */
+function leavesOutOtherHoldings(prev: SeriesPoint, cur: SeriesPoint): boolean {
+  const keyed = (p: SeriesPoint): boolean => p.unpricedKeys !== undefined || p.unpricedBeforeKeys !== undefined || (p.unpriced ?? 0) === 0;
+  if (!keyed(prev) || !keyed(cur)) return (prev.unpriced ?? 0) > 0 || (cur.unpriced ?? 0) > 0;
+  const at = (k: string | undefined): string => k ?? "";
+  const end = at(cur.unpricedKeys);
+  const before = cur.unpricedBeforeKeys !== undefined || cur.before !== undefined ? at(cur.unpricedBeforeKeys) : end;
+  return at(prev.unpricedKeys) !== before || before !== end;
+}
+
 export function twr(series: readonly SeriesPoint[], flows: readonly CashFlow[]): TwrResult {
   const pts = [...series].sort(byDate);
-  const empty = (reason: string): TwrResult => ({ cumulative: null, annualised: null, days: 0, subPeriods: 0, skipped: 0, growth: [], reason });
+  const empty = (reason: string): TwrResult => ({ cumulative: null, annualised: null, days: 0, measuredDays: 0, subPeriods: 0, skipped: 0, growth: [], reason });
   if (pts.length < 2) return empty("need at least two valuation points");
 
   const sorted = flows.filter((f) => !f.amount.isZero()).sort(byDate);
@@ -65,14 +83,17 @@ export function twr(series: readonly SeriesPoint[], flows: readonly CashFlow[]):
   const st = {
     index: ONE,
     measured: 0,
+    measuredDays: 0,
     skipped: 0,
     /** Money at the close of the last measured sub-period (its numerator); late income is added to it. */
     lastClose: null as Dec | null,
   };
-  const link = (start: Dec, end: Dec): void => {
+  /** `days`: the days this sub-period runs over (none for the flows at a day's close). */
+  const link = (start: Dec, end: Dec, days = 0): void => {
     if (start.gt(0) && !end.isNeg()) {
       st.index = st.index.times(end).div(start);
       st.measured++;
+      st.measuredDays += days;
       st.lastClose = end;
     } else if (!start.isZero() || !end.isZero()) {
       st.skipped++;
@@ -96,6 +117,16 @@ export function twr(series: readonly SeriesPoint[], flows: readonly CashFlow[]):
       }
       fi++;
     }
+    // a point that leaves out a holding it could not value (no exchange rate that day) is not the scope's value: a sub-period
+    // whose ends leave out different holdings is not measured, and is counted, where linking it would read the missing holding
+    // as lost or found. The same holding left out at both ends (a free entitlement no feed prices) leaves the rest measurable.
+    if (leavesOutOtherHoldings(prev, cur)) {
+      st.skipped++;
+      st.lastClose = null;
+      growth.push({ date: cur.date, index: st.index });
+      continue;
+    }
+    const span = daysBetween(prev.date, cur.date);
     // income paid out of a scope that held nothing at the start of the day belongs to the last period that held the holding,
     // even when the holding is bought again the same day: give it to that period first, then measure the rest of the day
     if (income.gt(0) && (cur.before ?? prev.value).isZero() && st.lastClose !== null && st.lastClose.gt(0)) {
@@ -111,13 +142,13 @@ export function twr(series: readonly SeriesPoint[], flows: readonly CashFlow[]):
     }
 
     if (inflow.isZero() && outflow.isZero()) {
-      link(prev.value, cur.value);
+      link(prev.value, cur.value, span);
     } else {
       const before = cur.before ?? prev.value;
-      if (cur.before !== undefined) link(prev.value, before);
+      if (cur.before !== undefined) link(prev.value, before, span);
       const base = before.plus(inflow);
       if (base.gt(0)) {
-        link(base, cur.value.plus(outflow));
+        link(base, cur.value.plus(outflow), cur.before !== undefined ? 0 : span);
       } else if (before.isZero() && inflow.isZero()) {
         // Money out of an empty scope: income paid after the holding was sold. It belongs to the last
         // sub-period that held something; with none in the window it cannot be measured.
@@ -137,14 +168,15 @@ export function twr(series: readonly SeriesPoint[], flows: readonly CashFlow[]):
     growth.push({ date: cur.date, index: st.index });
   }
 
-  const { index, measured, skipped } = st;
+  const { index, measured, measuredDays, skipped } = st;
   const days = daysBetween(pts[0]!.date, pts[pts.length - 1]!.date);
   if (measured === 0) return { ...empty("no sub-period had money in it at its start"), days, skipped, growth };
-  const annualised = days <= 0 ? null : index.isZero() ? D(-1) : index.pow(D(365).div(days)).minus(1);
+  const annualised = measuredDays <= 0 ? null : index.isZero() ? D(-1) : index.pow(D(365).div(measuredDays)).minus(1);
   return {
     cumulative: index.minus(1),
     annualised,
     days,
+    measuredDays,
     subPeriods: measured,
     skipped,
     growth,

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router";
+import { useGuardWhileRunning } from "@/app/runGuard";
 import type { Account, ImportPreset } from "@/core/db/schema";
 import {
   applyMapping,
@@ -59,6 +60,7 @@ function replayLines(r: ReplayResult): string[] {
 import { useAutoPrices } from "@/features/market/hooks";
 import { onFilesDropped } from "@/platform";
 import { FolderImport } from "./FolderImport";
+import { txnTypeLabel } from "@/ui/labels";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 
 const SOURCE = "generic";
@@ -171,6 +173,7 @@ export function ImportPage() {
   /** Breaks in the statement chain become balance adjustments at the statements' own dates. */
   const [recordGaps, setRecordGaps] = useState(true);
   const [busy, setBusy] = useState(false);
+  useGuardWhileRunning("The import", busy);
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[]; auto: string[] } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);
@@ -662,7 +665,7 @@ export function ImportPage() {
       <PageHeader
         title="Import"
         subtitle="Drop a statement export; map its columns once; preview; commit. Re-importing an overlapping statement is a no-op."
-        actions={step !== "pick" ? <Button onClick={reset}>Start over</Button> : undefined}
+        actions={step !== "pick" ? <Button onClick={reset} disabled={busy}>Pick another file</Button> : undefined}
       />
       <ol className="mb-5 flex gap-2 text-xs">
         {["Pick file", "Map columns", "Preview", "Done"].map((label, i) => (
@@ -747,7 +750,7 @@ export function ImportPage() {
           )}
           {detections.length > 0 && (
             <Card className="p-4">
-              <Field label="Recognised as" hint="Switch parsers, or fall back to mapping the columns by hand">
+              <Field label="Recognised as" hint="Switch to another reader, or map the columns by hand">
                 <Select value={parser?.id ?? "generic"} onChange={(e) => void switchParser(e.target.value)} disabled={busy}>
                   {detections.map((d) => (
                     <option key={d.parser.id} value={d.parser.id}>
@@ -911,7 +914,7 @@ export function ImportPage() {
                   {presetNameMissing && <span className="text-xs text-red-700 dark:text-red-400">Give the preset a name or untick it.</span>}
                 </>
               )}
-              {parser && !detections.some((d) => d.parser.id === parser.id) && <span className="text-xs text-neutral-500">Parser chosen by hand.</span>}
+              {parser && !detections.some((d) => d.parser.id === parser.id) && <span className="text-xs text-neutral-500">Reader chosen by hand.</span>}
             </div>
             <Button variant="primary" disabled={busy || (totalRows === 0 && !extrasToCommit) || presetNameMissing} onClick={toPreview}>
               Preview import →
@@ -1162,7 +1165,7 @@ function CanonicalTable({ rows, currency, compact = false }: { rows: readonly Ha
           <tr key={i}>
             <Td className="num whitespace-nowrap">{fmtDate(row.tradeDate)}</Td>
             <Td>
-              <Badge>{row.type}</Badge>
+              <Badge>{txnTypeLabel(row.type)}</Badge>
             </Td>
             <Td className="max-w-lg truncate text-xs">{row.narration ?? row.instrumentRef?.name ?? ""}</Td>
             <Td right>{fmtMoney(row.amount, row.currency || currency)}</Td>

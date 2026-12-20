@@ -48,7 +48,7 @@ function assemble(flows: FlowExtraction, series: SeriesPoint[]): ScopeReturns {
     netContributionInr: flows.netContributionInr,
     gainInr: flows.gainInr,
     xirr: xirr(toCashFlows(flows)),
-    twr: twr(series, flowsAsCashFlows(flows.flows)),
+    twr: twr(series, flowsAsCashFlows(flows.flows, true)),
     series,
   };
 }
@@ -99,12 +99,19 @@ function activeScopes(a: AnalyticsContext, from: IsoDate, to: IsoDate): { accoun
   for (const t of a.txns) {
     if (t.tradeDate <= from) continue;
     if (t.tradeDate > to) break;
+    // a holding is part of the portfolio wherever it is kept: a deposit opened and closed in a bank inside the window
+    // has a row like any other, and so has the bank, for its holdings
+    if (t.instrumentId && t.quantity !== null && !t.quantity.isZero()) {
+      instrumentIds.add(t.instrumentId);
+      accountIds.add(t.accountId);
+    }
     if (!portfolioAccount(t.accountId)) continue;
     accountIds.add(t.accountId);
     if (t.instrumentId) instrumentIds.add(t.instrumentId);
   }
   return {
-    accounts: [...accountIds].map((accountId) => ({ kind: "account", accountId })),
+    // an account outside the portfolio is listed for its holdings alone: its savings balance is not an investment
+    accounts: [...accountIds].map((accountId) => (portfolioAccount(accountId) ? { kind: "account", accountId } : { kind: "account", accountId, holdingsOnly: true })),
     instruments: [...instrumentIds].map((instrumentId) => ({ kind: "instrument", instrumentId })),
   };
 }

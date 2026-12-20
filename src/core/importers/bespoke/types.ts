@@ -187,4 +187,10 @@ export interface BespokeParser {
    */
   detect(input: ParseInput): Promise<number>;
   parse(input: ParseInput, opts: ParseOptions): Promise<ParseResult>;
+  /**
+   * The row as an earlier version of this parser made it from the same line, when the parser has since changed what it makes
+   * of it (a different amount, direction or narration); null when it made it the same. A row already imported keeps the hash
+   * of the earlier reading, so a later statement printing the same line is known by it and not imported a second time.
+   */
+  earlierReading?(row: CanonicalRow): CanonicalRow | null;
 }

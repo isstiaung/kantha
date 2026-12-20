@@ -328,10 +328,10 @@ export function FixedIncomeForm({
                 </Select>
               </Field>
             )}
-            <Field label="Maturity amount (bank's figure)" hint="From the deposit advice or summary; the convention is checked against it">
+            <Field label="Maturity amount (bank's figure)" hint="From the deposit advice or summary; the way interest is worked out is checked against it">
               <Input inputMode="decimal" value={f.maturityAmount} onChange={(e) => set("maturityAmount", e.target.value)} placeholder="optional" />
             </Field>
-            <Field label="Interest convention" hint={f.convention ? undefined : `Assumed: ${defaults.known ? `${f.issuer.trim()}'s usual` : "no bank figure"}${terms?.convention ? ", matched to the maturity amount" : ""}`}>
+            <Field label="How the bank works out interest" hint={f.convention ? undefined : `Assumed: ${defaults.known ? `${f.issuer.trim()}'s usual` : "no bank figure"}${terms?.convention ? ", matched to the maturity amount" : ""}`}>
               <Select value={f.convention} onChange={(e) => set("convention", e.target.value as Convention | "")}>
                 <option value="">Default · {CONVENTION_LABELS[terms ? conventionOf(terms) : defaults.convention]}</option>
                 {CONVENTIONS.map((c) => (
@@ -382,10 +382,10 @@ export function FixedIncomeForm({
       </div>
 
       {!editing && (
-        <Field label="Booking" hint="Opening balance records the position at cost with no cash leg (the bank statement already shows the money leaving). Buy also debits the account's cash, for platforms that hold a wallet.">
+        <Field label="How it was paid for" hint="From another account: the deposit is recorded at what was paid, and nothing is taken from this account's cash (that account's statement already shows the money leaving). From this account's cash: for a platform that holds a wallet, the cost is taken from it.">
           <Select value={f.booking} onChange={(e) => set("booking", e.target.value as Booking)}>
-            <option value="opening_balance">Opening balance at cost</option>
-            <option value="buy">Buy from account cash</option>
+            <option value="opening_balance">From another account</option>
+            <option value="buy">From this account's cash</option>
           </Select>
         </Field>
       )}
@@ -395,7 +395,7 @@ export function FixedIncomeForm({
           <>
             {preview.today && (
               <span>
-                Value today <span className="num font-medium">{fmtMoney(preview.today)}</span> ·{" "}
+                By these terms: worth today <span className="num font-medium">{fmtMoney(preview.today)}</span> ·{" "}
               </span>
             )}
             <span>
@@ -404,7 +404,7 @@ export function FixedIncomeForm({
             </span>
             {preview.gap && !preview.gap.isZero() && (
               <div className="mt-1 text-amber-700 dark:text-amber-400">
-                The bank's figure is {fmtMoney(preview.maturity.minus(preview.gap))}: these terms are {fmtMoney(preview.gap.abs())} {preview.gap.gt(0) ? "over" : "under"} it. Check the rate, the dates and the convention.
+                The bank's figure is {fmtMoney(preview.maturity.minus(preview.gap))}: these terms are {fmtMoney(preview.gap.abs())} {preview.gap.gt(0) ? "over" : "under"} it. Check the rate, the dates and how the bank works out interest.
               </div>
             )}
             {preview.gap && preview.gap.isZero() && <div className="mt-1 text-green-700 dark:text-green-400">Matches the bank's maturity amount to the rupee.</div>}

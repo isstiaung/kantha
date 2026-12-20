@@ -307,7 +307,8 @@ async function fillEarlyNav(ctx: RunContext, instr: Instrument, memo: RefreshMem
   const first = await earliestFeedPriceDate(ctx.db, instr.id);
   if (!first || first <= addDays(wanted, FEED_ENDED_DAYS)) return;
   const key = `${instr.id}|nav`;
-  const asked = `${wanted}|${first}`;
+  // the ISIN is part of what was asked: one corrected since is a new question
+  const asked = `${wanted}|${first}|${instr.isin!.trim().toUpperCase()}`;
   if (memo.backfilled[key] === asked) return;
   try {
     const nav = await navOfListedFund(ctx, instr);
@@ -317,11 +318,22 @@ async function fillEarlyNav(ctx: RunContext, instr: Instrument, memo: RefreshMem
       await repo.upsertPrices(ctx.db, rows);
       const from = rows.reduce((m, r) => (r.date < m ? r.date : m), rows[0]!.date);
       ctx.note(`${instr.name}: priced at its fund NAV (${nav!.scheme.schemeName}, AMFI scheme ${nav!.scheme.schemeCode}) from ${from} until its exchange feed's first close on ${first}`);
-    } else if (!nav || !nav.result.partial) memo.backfilled[key] = asked;
+    } else if (await answered(ctx, nav)) memo.backfilled[key] = asked;
+    else ctx.note(`${instr.name}: its fund NAV before ${first} could not be fetched (an empty answer; asked again at the next refresh)`);
   } catch (e) {
     // asked again at the next refresh
     ctx.note(`${instr.name}: its fund NAV before ${first} could not be fetched (${errorMessage(e)})`);
   }
+}
+
+/**
+ * Whether a NAV question that brought no rows before the first close was answered, and so is not asked again: AMFI's list was
+ * read whole (it lists schemes) and does not carry the ISIN, or the scheme's NAV history came whole and has no day before the
+ * first close. A list with no schemes, or a history with no rows at all, is a download cut short, not an answer.
+ */
+async function answered(ctx: RunContext, nav: Awaited<ReturnType<typeof navOfListedFund>>): Promise<boolean> {
+  if (nav === null) return ctx.schemes !== undefined && (await ctx.schemes).size > 0;
+  return !nav.result.partial && nav.result.points.length > 0;
 }
 
 interface RefreshMemo {

@@ -6,7 +6,7 @@ import { today } from "@/core/model/dates";
 import type { GoalInput, GoalLinkInput } from "@/core/repo/goals";
 import { perform } from "@/core/decisions";
 import { useAccounts, useDbMutation, useInstruments } from "@/app/queries";
-import { Badge, Button, Card, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select } from "@/ui/primitives";
+import { Badge, Button, Card, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, Select } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { useAnalytics } from "@/features/returns/useAnalytics";
 import { GoalForm } from "./GoalForm";
@@ -15,7 +15,7 @@ import { useConfirm } from "@/ui/confirm";
 
 export function GoalsPage() {
   const [ask, confirmDialog] = useConfirm();
-  const { analytics, isLoading } = useAnalytics();
+  const { analytics, isLoading, error: analyticsError } = useAnalytics();
   const goals = useGoals();
   const links = useGoalLinks();
   const accounts = useAccounts();
@@ -45,6 +45,8 @@ export function GoalsPage() {
     return parts.join(" in ");
   };
 
+  const failed = analyticsError ?? goals.error ?? links.error;
+  if (failed) return loadGate([{ isPending: false, error: failed }], "the goals");
   if (isLoading || goals.isLoading || links.isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
 
   return (
@@ -244,8 +246,9 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
         onSubmit={(e) => {
           e.preventDefault();
           if (!canAdd) return;
+          // the same 0–100 the share of a link already added is held to (the number input's min/max do not apply to typed values)
           add.mutate(
-            { goalId: goal.id, accountId: kind === "account" ? accountId : null, instrumentId: kind === "instrument" ? instrumentId : null, allocationPct: D(pct) },
+            { goalId: goal.id, accountId: kind === "account" ? accountId : null, instrumentId: kind === "instrument" ? instrumentId : null, allocationPct: D(String(Math.min(100, Math.max(0, parseFloat(pct))))) },
             {
               onSuccess: () => {
                 setAccountId("");

@@ -93,6 +93,11 @@ export interface AtStake {
   /** Null when no INR rate is known for the currency. */
   inr: Dec | null;
   measure: StakeMeasure;
+  /**
+   * For a value made of holdings: each holding's INR value, keyed "account|instrument". Two items about the same holding (no
+   * price, and not confirmed by a depository statement) each show it, and a total counts it once.
+   */
+  holdings?: Readonly<Record<string, Dec>>;
 }
 
 /** A document that settles an item, and the period it must cover. */

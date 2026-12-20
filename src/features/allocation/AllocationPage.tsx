@@ -5,7 +5,7 @@ import { today } from "@/core/model/dates";
 import { ASSET_CLASSES, GEOGRAPHIES, TARGET_DIMENSIONS, type AssetClass, type TargetDimension } from "@/core/model/enums";
 import { perform } from "@/core/decisions";
 import { useDbMutation } from "@/app/queries";
-import { Badge, Button, Card, EmptyState, ErrorText, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, ErrorText, Input, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS, GEO_LABELS } from "@/ui/labels";
 import { ASSET_CLASS_COLORS, INK, usePrefersDark } from "@/features/dashboard/palette";
@@ -33,7 +33,7 @@ function keyLabel(dimension: TargetDimension, key: string): string {
 }
 
 export function AllocationPage() {
-  const { analytics, isLoading } = useAnalytics();
+  const { analytics, isLoading, error: analyticsError } = useAnalytics();
   const targets = useTargets();
   const dark = usePrefersDark();
   const [dimension, setDimension] = useState<TargetDimension>("asset_class");
@@ -46,6 +46,7 @@ export function AllocationPage() {
   const alloc = useMemo<Allocation | null>(() => (targets.data ? allocation(valued, targets.data, dimension, { universe }) : null), [valued, targets.data, dimension, universe]);
   const moves = useMemo(() => (alloc ? rebalanceMoves(alloc) : []), [alloc]);
 
+  if (analyticsError || targets.error) return loadGate([{ isPending: false, error: analyticsError ?? targets.error }], "the allocation");
   if (isLoading || targets.isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
   if (!analytics || !alloc) return <EmptyState title="No data yet" hint="Add accounts and transactions first." />;
 

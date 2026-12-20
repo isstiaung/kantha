@@ -701,13 +701,16 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
   // else's account at another bank, two different parties. Each is undone from the Transfers page, or kept there.
   const doubtful = await doubtfulTransferLinks(db);
   if (doubtful.length > 0) {
-    const total = doubtful.reduce((s, d) => s.plus(d.out.amount), ZERO);
+    // one total per currency, as for the transfers with no other side: amounts in different currencies are not added
+    const byCurrency = new Map<string, Dec>();
+    for (const d of doubtful) byCurrency.set(d.out.currency, (byCurrency.get(d.out.currency) ?? ZERO).plus(d.out.amount));
+    const total = [...byCurrency].map(([c, v]) => (byCurrency.size === 1 && c === INR ? v.toFixed(2) : `${v.toFixed(2)} ${c}`)).join(" + ");
     const each = doubtful.map((d) => `${d.fromAccount.institution} → ${d.toAccount.institution} ${d.out.tradeDate} ${d.out.amount.toFixed(2)} ${d.out.currency}: ${d.reasons.join("; ")}${d.better ? ` (${d.better.account.institution} ${d.better.leg.tradeDate} fits better)` : ""}`);
     issues.push({
       id: "doubtful_transfers",
       kind: "doubtful_transfers",
       severity: "warn",
-      title: `${doubtful.length} linked transfer${doubtful.length === 1 ? "" : "s"} (${total.toFixed(2)}) may not be between your accounts, or no longer balance`,
+      title: `${doubtful.length} linked transfer${doubtful.length === 1 ? "" : "s"} (${total}) may not be between your accounts, or no longer balance`,
       detail: `${each.join("; ")}. Until unlinked they count as money moved, not spent or earned. Transfers → "May not be between your accounts": Unlink each one that is not yours, Keep one that is (a difference you keep stays inside the transfer).`,
       route: "/transfers",
     });

@@ -7,6 +7,7 @@ import {
   returnsReport,
   type BenchmarkComparison,
   type BenchmarkId,
+  type NotPriced,
   type PeriodKind,
   type ScopeReturns,
   type TwrResult,
@@ -15,7 +16,7 @@ import {
 import type { Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import { useAccounts, useInstruments } from "@/app/queries";
-import { Badge, Button, Card, EmptyState, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS } from "@/ui/labels";
 import { ASSET_CLASS_COLORS, INK } from "@/features/dashboard/palette";
@@ -35,14 +36,14 @@ function xirrPct(x: XirrResult): number | null {
   return x.rate === null ? null : pctOf(x.rate);
 }
 
-/** Annualised when the window is a year or more, cumulative below that (annualising a quarter is noise). */
+/** Annualised when the return was earned over a year or more, cumulative below that (annualising a quarter is noise). */
 function twrPct(t: TwrResult): { value: number | null; annualised: boolean } {
-  if (t.days >= 365) return { value: pctOf(t.annualised), annualised: true };
+  if (t.measuredDays >= 365) return { value: pctOf(t.annualised), annualised: true };
   return { value: pctOf(t.cumulative), annualised: false };
 }
 
 export function ReturnsPage() {
-  const { analytics, isLoading } = useAnalytics();
+  const { analytics, isLoading, error: analyticsError } = useAnalytics();
   const accounts = useAccounts();
   const instruments = useInstruments();
   const [kind, setKind] = useState<PeriodKind>("1Y");
@@ -55,6 +56,7 @@ export function ReturnsPage() {
   const accountName = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, `${a.institution} · ${a.name}`])), [accounts.data]);
   const instrumentName = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i.name])), [instruments.data]);
 
+  if (analyticsError) return loadGate([{ isPending: false, error: analyticsError }], "the returns");
   if (isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
   if (!analytics || !report || !range || analytics.earliest === null) {
     return (
@@ -110,6 +112,7 @@ export function ReturnsPage() {
             </Tile>
           </div>
 
+          <NotPricedNote from={p.flows.from} to={p.flows.to} start={p.flows.startNotPriced} end={p.flows.endNotPriced} />
           {(p.flows.startUnpriced > 0 || p.flows.endUnpriced > 0 || p.flows.unconverted.length > 0) && (
             <div className="mb-4 flex flex-wrap gap-1">
               {p.flows.startUnpriced > 0 && <Badge tone="amber">{p.flows.startUnpriced} unpriced at start</Badge>}
@@ -122,7 +125,11 @@ export function ReturnsPage() {
             <div className="mb-2 flex items-start justify-between gap-4">
               <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Growth of 100 vs benchmarks</div>
               <div className="flex flex-wrap justify-end gap-1">
-                {report.benchmarks.length === 0 && <Badge tone="neutral">No benchmark instruments (tag one with identifiers.benchmark = nifty50 / sp500)</Badge>}
+                {report.benchmarks.length === 0 && (
+                  <span className="max-w-md text-right text-[11px] text-neutral-500">
+                    No index to compare with yet. To add one: Instruments → + Instrument, kind Index, symbol ^NSEI for the Nifty 50 or ^GSPC for the S&amp;P 500. Its prices come with the next refresh.
+                  </span>
+                )}
                 {report.benchmarks.map((b) => (
                   <BenchmarkBadge key={b.id} b={b} />
                 ))}
@@ -337,6 +344,16 @@ function ScopeTable({ rows, name }: { rows: ScopeReturns[]; name: (s: ScopeRetur
               <Td className="whitespace-nowrap">
                 {s.flows.warnings.length > 0 && <Badge tone="amber">{s.flows.warnings.length} notes</Badge>}
                 {(s.flows.startUnpriced > 0 || s.flows.endUnpriced > 0) && <Badge tone="red">unpriced</Badge>}
+                {(s.flows.startNotPriced.atCost > 0 || s.flows.endNotPriced.atCost > 0) && (
+                  <span title="A holding had no price yet on the first or last day and is counted at what was paid for it, so this return is not reliable">
+                    <Badge tone="amber">at cost</Badge>
+                  </span>
+                )}
+                {(s.flows.startNotPriced.oldPrice > 0 || s.flows.endNotPriced.oldPrice > 0) && (
+                  <span title="A holding was valued at an old price or an old exchange rate on the first or last day, so this return is not reliable">
+                    <Badge tone="amber">old price or exchange rate</Badge>
+                  </span>
+                )}
               </Td>
             </tr>
           );
@@ -346,3 +363,23 @@ function ScopeTable({ rows, name }: { rows: ScopeReturns[]; name: (s: ScopeRetur
   );
 }
 
+
+/** Says when a period's opening or closing value is not all prices of that day, since the gain then is not all the period's own. */
+function NotPricedNote({ from, to, start, end }: { from: string; to: string; start: NotPriced; end: NotPriced }) {
+  const line = (day: string, which: "opening" | "closing", n: NotPriced): string | null => {
+    const parts: string[] = [];
+    if (n.atCost > 0) parts.push(`${fmtInrCompact(n.atCostInr)} (${n.atCost} holding${n.atCost === 1 ? "" : "s"}) counted at what was paid, with no price yet on that day`);
+    if (n.oldPrice > 0) parts.push(`${fmtInrCompact(n.oldPriceInr)} (${n.oldPrice} holding${n.oldPrice === 1 ? "" : "s"}) at an old price or exchange rate`);
+    return parts.length === 0 ? null : `The ${which} value on ${fmtDate(day)} includes ${parts.join(" and ")}.`;
+  };
+  const lines = [line(from, "opening", start), line(to, "closing", end)].filter((l): l is string => l !== null);
+  if (lines.length === 0) return null;
+  return (
+    <div className="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+      {lines.map((l) => (
+        <div key={l}>{l}</div>
+      ))}
+      <div className="mt-1">Whatever those holdings gained before their first real price, or since their last price or exchange rate, is not measured on its own day, so the gain and return here are not reliable for them.</div>
+    </div>
+  );
+}

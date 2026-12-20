@@ -53,8 +53,11 @@ import {
   defaultAssetClassForAccount,
   externalCashDelta,
   geographyForCountry,
+  unitPriceOn,
+  wholeAccountClasses,
   type ValuationContext,
 } from "@/core/engine/valuation";
+import { estimatesCarryBack } from "@/core/engine/market";
 import { scopeValue, type AnalyticsContext } from "./context";
 import type { Scope } from "./scope";
 import type { CashFlow } from "./xirr";
@@ -71,6 +74,11 @@ export interface ExternalFlow {
   /** Signed, investor perspective (contribution negative). */
   amountInr: Dec;
   fxRate: Dec;
+  /**
+   * For units that crossed in kind carrying an amount: what they were worth that day, signed like `amountInr`. The
+   * time-weighted return uses it in place of the amount; the gain and the money-weighted return do not.
+   */
+  twrInr?: Dec;
 }
 
 export interface UnconvertedFlow {
@@ -78,6 +86,14 @@ export interface UnconvertedFlow {
   date: IsoDate;
   currency: string;
   amountNative: Dec;
+}
+
+/** Holdings in a scope's value that are not at a price of the day: how many at cost and at an old price, and what they sum to. */
+export interface NotPriced {
+  atCost: number;
+  atCostInr: Dec;
+  oldPrice: number;
+  oldPriceInr: Dec;
 }
 
 export interface FlowExtraction {
@@ -90,6 +106,13 @@ export interface FlowExtraction {
   /** In-scope positions without an INR value at each end (the values above are understated). */
   startUnpriced: number;
   endUnpriced: number;
+  /**
+   * What each end's value rests on where it is not a price of the day (E4): holdings counted at what was paid (no price
+   * yet) and holdings counted at an old price. The gain between such a figure and the first real price falls into this
+   * period whenever it was earned, so the period's return is not to be relied on for them.
+   */
+  startNotPriced: NotPriced;
+  endNotPriced: NotPriced;
   /** Individual flows with `from` < date <= `to`, investor perspective. */
   flows: ExternalFlow[];
   /** Net money added to the scope over the window, portfolio perspective (= -sum of flows). */
@@ -117,6 +140,8 @@ interface Movement {
   amount: Dec | null;
   /** With no market price, the value to use instead (a carved row's cost, as an unpriced holding is valued at cost). */
   atCost?: Dec;
+  /** Units crossing in kind: counted at the day's price when the valuation has one, whatever amount the row carries. */
+  atMarket?: true;
 }
 
 /**
@@ -130,6 +155,8 @@ class LegClassifier {
   private readonly accountLevelClass = new Map<string, AssetClass>();
   /** Instruments that have ever been booked inside a portfolio account. */
   private readonly heldInPortfolio = new Set<string>();
+  /** Each instrument's unit-moving rows in date order: which account gained or gave up how many. */
+  private readonly unitRows = new Map<string, { date: IsoDate; accountId: string; delta: Dec }[]>();
 
   constructor(
     private readonly ctx: ValuationContext,
@@ -137,23 +164,19 @@ class LegClassifier {
   ) {
     for (const t of txns) {
       if (t.instrumentId !== null && this.isPortfolioAccount(t.accountId)) this.heldInPortfolio.add(t.instrumentId);
-    }
-    for (const accountId of ctx.valuations.accountLevelAccounts()) {
-      const account = ctx.accounts.get(accountId);
-      let cls: AssetClass | null = null;
-      let mixed = false;
-      for (const t of txns) {
-        if (t.accountId !== accountId || t.instrumentId === null) continue;
-        const inst = ctx.instruments.get(t.instrumentId);
-        if (!inst) continue;
-        if (cls === null) cls = inst.assetClass;
-        else if (cls !== inst.assetClass) {
-          mixed = true;
-          break;
+      // who holds each instrument's units, row by row in date order (the rows come sorted by date)
+      if (t.instrumentId !== null && t.quantity !== null && !t.quantity.isZero()) {
+        const into = t.type === "BUY" || t.type === "OPENING_BALANCE" || t.type === "BONUS" || t.type === "DEPOSIT";
+        const outOf = t.type === "SELL" || t.type === "MATURITY" || t.type === "WITHDRAWAL";
+        if (into || outOf) {
+          const list = this.unitRows.get(t.instrumentId) ?? [];
+          list.push({ date: t.tradeDate, accountId: t.accountId, delta: into ? t.quantity.abs() : t.quantity.abs().neg() });
+          this.unitRows.set(t.instrumentId, list);
         }
       }
-      this.accountLevelClass.set(accountId, !mixed && cls !== null ? cls : defaultAssetClassForAccount(account?.type ?? "bank"));
     }
+    // an account valued as a whole is one class, the same the valuation gives its positions (E13)
+    for (const [accountId, cls] of ctx.wholeAccountClass ?? wholeAccountClasses(ctx, txns)) this.accountLevelClass.set(accountId, cls);
   }
 
   /**
@@ -166,6 +189,33 @@ class LegClassifier {
     if (leg.kind === "world") return false;
     if (leg.kind === "instrument") return true; // a holding is an investment wherever it is held
     return this.isPortfolioAccount(leg.accountId);
+  }
+
+  /**
+   * Income paid into one account for a holding kept in another (a dividend, a deposit's interest, a coupon landing in the
+   * bank) leaves the holding where the holding is. The row carries the bank's account, so its holding leg
+   * is moved to the account that held the units the day before: the one with the most of them when several did, the one
+   * that last held them when none does any more (a last coupon after the redemption). A row in an account that itself holds
+   * the instrument stays there. Without this the holder's own row never sees the income its holding earned.
+   */
+  atItsHolder(t: Transaction, mv: Movement | null): Movement | null {
+    if (!mv || mv.from.kind !== "instrument" || !(t.type === "DIVIDEND" || t.type === "INTEREST" || t.type === "COUPON")) return mv;
+    const holder = this.holderOf(mv.from.instrumentId, t.tradeDate, t.accountId);
+    return holder === t.accountId ? mv : { ...mv, from: { ...mv.from, accountId: holder } };
+  }
+
+  private holderOf(instrumentId: string, date: IsoDate, rowAccountId: string): string {
+    const rows = this.unitRows.get(instrumentId) ?? [];
+    const held = new Map<string, Dec>();
+    let last: string | null = null;
+    for (const r of rows) {
+      if (r.date >= date) break;
+      held.set(r.accountId, (held.get(r.accountId) ?? ZERO).plus(r.delta));
+      last = r.accountId;
+    }
+    if ((held.get(rowAccountId) ?? ZERO).gt(0)) return rowAccountId;
+    const holders = [...held].filter(([, q]) => q.gt(0)).sort((x, y) => y[1].cmp(x[1]) || x[0].localeCompare(y[0]));
+    return holders[0]?.[0] ?? last ?? rowAccountId;
   }
 
   isPortfolioAccount(accountId: string): boolean {
@@ -205,7 +255,7 @@ function legInScope(leg: Leg, scope: Scope, cls: LegClassifier): boolean {
     case "portfolio":
       return cls.isPortfolioLeg(leg) && cls.assetClass(leg) !== "projected";
     case "account":
-      return leg.accountId === scope.accountId;
+      return leg.accountId === scope.accountId && (!scope.holdingsOnly || leg.kind === "instrument");
     case "instrument":
       return (
         leg.kind === "instrument" &&
@@ -278,13 +328,13 @@ export function movementOf(t: Transaction): Movement | null {
         // side pocket's, and a merged scheme's units are the same money in another fund: a move between two holdings
         if (carvedInKind(t)) return carvedMovement(t, inst);
         const amount = t.amount.isZero() ? null : t.amount;
-        return t.type === "DEPOSIT" ? { from: WORLD, to: inst, amount } : { from: inst, to: WORLD, amount };
+        return t.type === "DEPOSIT" ? { from: WORLD, to: inst, amount, atMarket: true } : { from: inst, to: WORLD, amount, atMarket: true };
       }
       if (delta.isZero()) return null;
       return delta.gt(0) ? { from: WORLD, to: cash, amount: delta } : { from: cash, to: WORLD, amount: delta.neg() };
     }
     case "OPENING_BALANCE":
-      return inst ? { from: WORLD, to: inst, amount: inKind && t.amount.isZero() ? null : t.amount } : { from: WORLD, to: cash, amount: t.amount };
+      return inst ? { from: WORLD, to: inst, amount: inKind && t.amount.isZero() ? null : t.amount, ...(inKind ? { atMarket: true as const } : {}) } : { from: WORLD, to: cash, amount: t.amount };
     case "REWARD":
     case "SPLIT":
     case "BONUS":
@@ -314,27 +364,39 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
   for (const t of a.txns) {
     if (t.tradeDate <= from) continue;
     if (t.tradeDate > to) break;
-    const mv = movementOf(t);
+    const mv = cls.atItsHolder(t, movementOf(t));
     if (!mv) continue;
     const fromIn = legInScope(mv.from, scope, cls);
     const toIn = legInScope(mv.to, scope, cls);
     if (fromIn === toIn) continue;
 
-    // Magnitude and currency: the ledger amount, or quantity x market price for in-kind rows without one.
+    // Magnitude and currency: the ledger amount. Units that arrive or leave in kind (an opening balance, a transfer, an
+    // inheritance) have a second figure: what they are worth that day, by the price the valuation itself uses.
+    //  - A row with no amount is counted at that worth (at cost when the holding has no price yet and is itself at cost).
+    //  - A row that says the units were acquired before its own date (an inherited or long-held property entered now) is
+    //    counted at that worth too: its amount is a price from years before, not money that moved on this day. So is any
+    //    arrival of a kind whose estimate is carried back (a property): it is valued at that estimate from its first
+    //    day, so an arrival at any other figure would show the difference as that day's gain.
+    //  - Any other in-kind row keeps its amount as the money put in (a holding a statement lists at what was paid for it on
+    //    the day it was bought), so the gain and the money-weighted return rest on money actually paid. The time-weighted
+    //    return, which measures the holdings and not the money, takes the day's worth (`twrInr`): a holding entered at an old
+    //    cost on a later day would otherwise link its whole earlier gain into that one day.
     let amountNative = mv.amount;
     let currency = t.currency;
-    if (amountNative === null) {
-      const p = t.instrumentId ? a.ctx.prices.latest(t.instrumentId, t.tradeDate) : null;
-      if (p && t.quantity !== null) {
-        amountNative = p.price.times(t.quantity.abs());
-        currency = p.currency;
+    const p = (amountNative === null || mv.atMarket) && t.instrumentId && t.quantity !== null ? unitPriceOn(a.ctx, t.instrumentId, t.tradeDate) : null;
+    const worth = p && t.quantity !== null ? { amount: p.price.times(t.quantity.abs()), currency: p.currency } : null;
+    let twrWorth: typeof worth = null;
+    if (amountNative === null || (mv.atMarket && worth && (acquiredEarlier(t) || estimatesCarryBack(a.ctx.instruments.get(t.instrumentId ?? "")?.kind)))) {
+      if (worth) {
+        amountNative = worth.amount;
+        currency = worth.currency;
       } else if (mv.atCost) {
         amountNative = mv.atCost;
       } else {
         warnings.push(`${t.tradeDate} ${t.type} ${t.id}: in-kind transfer without amount or price; counted as zero`);
         continue;
       }
-    }
+    } else if (mv.atMarket && worth) twrWorth = worth;
     if (amountNative.isZero()) continue;
 
     const rate = fxToInr(a.ctx, t, currency);
@@ -343,6 +405,7 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
       continue;
     }
     const signed = toIn ? amountNative.neg() : amountNative; // into scope = investor pays = negative
+    const twrRate = twrWorth ? fxToInr(a.ctx, t, twrWorth.currency) : null;
     flows.push({
       date: t.tradeDate,
       txnId: t.id,
@@ -353,6 +416,7 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
       currency,
       amountInr: signed.times(rate),
       fxRate: rate,
+      ...(twrWorth && twrRate !== null ? { twrInr: (toIn ? twrWorth.amount.neg() : twrWorth.amount).times(twrRate) } : {}),
     });
   }
 
@@ -370,6 +434,11 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
   let net = ZERO;
   for (const f of flows) net = net.minus(f.amountInr);
   if (unconverted.length > 0) warnings.push(`${unconverted.length} flow(s) skipped for missing FX`);
+  const notPriced = (v: typeof start): NotPriced => ({ atCost: v.atCost, atCostInr: v.atCostInr, oldPrice: v.stale, oldPriceInr: v.staleInr });
+  for (const [day, v] of [[from, start], [to, end]] as const) {
+    if (v.atCost > 0) warnings.push(`${v.atCost} holding${v.atCost === 1 ? "" : "s"} had no price yet on ${day} and ${v.atCost === 1 ? "is" : "are"} counted at what was paid (${v.atCostInr.toFixed(0)} INR)`);
+    if (v.stale > 0) warnings.push(`${v.stale} holding${v.stale === 1 ? "" : "s"} had only an old price on ${day} (${v.staleInr.toFixed(0)} INR)`);
+  }
 
   return {
     scope,
@@ -379,6 +448,8 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     endValueInr: end.valueInr,
     startUnpriced: start.unpriced,
     endUnpriced: end.unpriced,
+    startNotPriced: notPriced(start),
+    endNotPriced: notPriced(end),
     flows,
     netContributionInr: net,
     gainInr: end.valueInr.minus(start.valueInr).minus(net),
@@ -387,9 +458,16 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
   };
 }
 
-/** Flows only (no opening/closing value), as dated cash flows. */
-export function flowsAsCashFlows(flows: readonly ExternalFlow[]): CashFlow[] {
-  return flows.map((f) => (INCOME_FLOW_TYPES.has(f.type) ? { date: f.date, amount: f.amountInr, income: true } : { date: f.date, amount: f.amountInr }));
+/** Flows only (no opening/closing value), as dated cash flows. `forTwr`: in-kind arrivals at the day's worth (`twrInr`). */
+export function flowsAsCashFlows(flows: readonly ExternalFlow[], forTwr = false): CashFlow[] {
+  const amount = (f: ExternalFlow): Dec => (forTwr && f.twrInr !== undefined ? f.twrInr : f.amountInr);
+  return flows.map((f) => (INCOME_FLOW_TYPES.has(f.type) ? { date: f.date, amount: amount(f), income: true } : { date: f.date, amount: amount(f) }));
+}
+
+/** Whether a row says its units were acquired before its own date (a property inherited years ago and entered today). */
+function acquiredEarlier(t: Transaction): boolean {
+  const d = (t.raw as Record<string, unknown> | null)?.acquiredDate;
+  return typeof d === "string" && d < t.tradeDate;
 }
 /** Income a holding pays out of its scope: after a sale it belongs to the period that held it (twr.ts). */
 const INCOME_FLOW_TYPES: ReadonlySet<TransactionType> = new Set(["DIVIDEND", "INTEREST", "COUPON"]);

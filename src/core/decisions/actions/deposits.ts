@@ -228,7 +228,9 @@ export const fixedIncomeUpdate = defineAction({
     const id = need(await resolveInstrument(db, p.instrument)).id;
     // edited by hand: the user's, never taken back as the app's own
     await forgetAppAddedDeposit(db, id);
-    const updated = await updateFixedIncomeHolding(db, id, { name: p.name, isin: p.isin, terms: termsFrom(p.terms), notes: p.notes });
+    // what the user saved is confirmed, changed or not: no term of it is the app's assumption any more
+    const { assumed: _marks, ...terms } = termsFrom(p.terms);
+    const updated = await updateFixedIncomeHolding(db, id, { name: p.name, isin: p.isin, terms, notes: p.notes });
     // its interest in the bank follows the terms as they are now
     await attributeInterestPaidToBank(db);
     return updated;

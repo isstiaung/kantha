@@ -3,6 +3,7 @@ import { DATE_FORMATS, type DateFormat } from "@/core/importers";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { Button, Checkbox, Field, Input, Select } from "@/ui/primitives";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
+import { txnTypeLabel } from "@/ui/labels";
 
 function ColumnSelect({
   value,
@@ -15,9 +16,20 @@ function ColumnSelect({
   headers: string[];
   allowNone?: boolean;
 }) {
+  // A column the mapping does not hold (nothing chosen yet, or a name this file's header lacks) shows as such: without an
+  // option of its own the select would show the first header as if it were chosen.
+  const held = value !== undefined && value !== "" && headers.includes(value);
   return (
-    <Select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
-      {allowNone && <option value="">—</option>}
+    <Select value={held ? value : ""} onChange={(e) => onChange(e.target.value || undefined)}>
+      {allowNone ? (
+        <option value="">—</option>
+      ) : (
+        !held && (
+          <option value="" disabled>
+            {value ? `“${value}” is not in this file: choose a column` : "Choose a column"}
+          </option>
+        )
+      )}
       {headers.map((h) => (
         <option key={h} value={h}>
           {h}
@@ -66,7 +78,7 @@ export function MappingEditor({
           <Select value={mapping.dateFormat} onChange={(e) => set("dateFormat", e.target.value as DateFormat)}>
             {DATE_FORMATS.map((f) => (
               <option key={f} value={f}>
-                {f}
+                {f === "auto" ? "Work it out from the dates" : f === "excel-serial" ? "Excel day number" : f}
               </option>
             ))}
           </Select>
@@ -169,19 +181,19 @@ export function MappingEditor({
         <Field label="Currency">
           <CurrencySelect required value={mapping.currency} onChange={(c) => set("currency", c)} />
         </Field>
-        <Field label="Skip rows matching (regex)" className="col-span-3">
+        <Field label="Skip rows matching (a regular expression)" className="col-span-3">
           <Input value={mapping.skipRowPattern ?? ""} onChange={(e) => set("skipRowPattern", e.target.value || undefined)} placeholder="e.g. ^Opening Balance" />
         </Field>
       </div>
 
       <div>
         <div className="mb-1 flex items-center justify-between">
-          <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Type rules (regex on narration → type; first match wins)</span>
+          <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Type rules (a regular expression on the description → the type; the first that matches wins)</span>
           <Button size="sm" onClick={() => setRules([...rules, { pattern: "", type: "INTEREST" }])}>
             + Rule
           </Button>
         </div>
-        {rules.length === 0 && <div className="text-xs text-neutral-500">Default: credits → DEPOSIT, debits → WITHDRAWAL (cards: CARD_PAYMENT / CARD_SPEND).</div>}
+        {rules.length === 0 && <div className="text-xs text-neutral-500">Default: credits are deposits, debits are withdrawals (on a card: card payments and card spends).</div>}
         <div className="flex flex-col gap-1">
           {rules.map((r, idx) => (
             <div key={idx} className="grid grid-cols-[1fr_180px_auto] gap-2">
@@ -194,7 +206,7 @@ export function MappingEditor({
               <Select aria-label={`Rule ${idx + 1} type`} value={r.type} onChange={(e) => setRules(rules.map((x, i) => (i === idx ? { ...x, type: e.target.value as TransactionType } : x)))}>
                 {TRANSACTION_TYPES.map((t) => (
                   <option key={t} value={t}>
-                    {t}
+                    {txnTypeLabel(t)}
                   </option>
                 ))}
               </Select>

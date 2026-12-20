@@ -176,7 +176,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
     steps:
       "For days whose monthly relationship statement prints no Forex card table: " +
       "Axis Bank customer care, or NetBanking → Service requests → ask for the Forex card's statement for the dates the item names → save the PDF. " +
-      "If Axis cannot supply it, accept the statement-gap adjustment on Reconcile.",
+      "If Axis cannot supply it, press Adjust to statements beside the Forex card's account on Reconcile.",
     format: "PDF",
     range: "The dates the item names.",
     saveAs: "banks/axis/forex-<yyyy-mm>.pdf",
@@ -444,7 +444,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
     range: "Every FD, closed ones too.",
     saveAs: "deposits/stable-money-fd-<partner>-<start date>.pdf",
     notes: [
-      "No reader for receipts: enter each FD's terms with Fixed income → Add. Interest and maturity credits are matched from the bank statement.",
+      "No reader for receipts: enter each FD's terms with Fixed income → + FD or bond. Interest and maturity credits are matched from the bank statement.",
       "An FD with a partner bank or NBFC booked here belongs here, not under that partner's own account.",
       PDF_PASSWORD,
     ],
@@ -527,7 +527,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
     range: "Every FD, closed ones too; the interest certificate for each FY.",
     saveAs: "deposits/<company>/fd-statement.pdf",
     notes: [
-      "No reader for it: enter each FD's terms with Fixed income → Add. Interest and maturity credits are matched from the bank statement.",
+      "No reader for it: enter each FD's terms with Fixed income → + FD or bond. Interest and maturity credits are matched from the bank statement.",
       "After a merger the certificate has the new company's name; the FD is the same.",
       "An FD booked through a platform belongs under that platform.",
       PDF_PASSWORD,

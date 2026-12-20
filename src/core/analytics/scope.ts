@@ -8,8 +8,11 @@ import type { AssetClass, Geography } from "@/core/model/enums";
 export type Scope =
   /** Every position in PORTFOLIO_ACCOUNT_TYPES accounts (banks and cards excluded), minus `projected`. */
   | { kind: "portfolio" }
-  /** One account, cash and holdings together. */
-  | { kind: "account"; accountId: string }
+  /**
+   * One account, cash and holdings together. `holdingsOnly`: its holdings alone, for an account outside the portfolio that
+   * holds an investment (a bank with a deposit): its savings balance is no part of the portfolio, so no part of its row.
+   */
+  | { kind: "account"; accountId: string; holdingsOnly?: true }
   /** One instrument, across accounts or inside one account. */
   | { kind: "instrument"; instrumentId: string; accountId?: string }
   /** Portfolio positions of one asset class (cash positions count as `cash`). */
@@ -42,7 +45,7 @@ export function valuedInScope(v: ValuedPosition, scope: Scope): boolean {
     case "portfolio":
       return v.isPortfolio && v.assetClass !== "projected";
     case "account":
-      return v.position.accountId === scope.accountId;
+      return v.position.accountId === scope.accountId && (!scope.holdingsOnly || v.position.instrumentId !== null);
     case "instrument":
       return (
         v.position.instrumentId === scope.instrumentId &&

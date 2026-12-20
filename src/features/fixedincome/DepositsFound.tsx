@@ -103,6 +103,14 @@ export function DepositsFound() {
   const total = data.data?.candidates.length ?? 0;
   const toAdd = data.data ? depositsToAdd(data.data.candidates, data.data.ignored).length : 0;
   const busy = adopt.isPending || addAll.isPending;
+  if (data.error) {
+    return (
+      <Card className="mb-4 p-4">
+        <div className="mb-1 text-sm font-medium">Deposits found in bank statements</div>
+        <ErrorText error={data.error} />
+      </Card>
+    );
+  }
   if (total === 0 && (data.data?.checks.length ?? 0) === 0) return null;
 
   return (
@@ -142,7 +150,7 @@ export function DepositsFound() {
           )}
         </div>
       )}
-      <ErrorText error={adopt.error ?? addAll.error ?? ignore.error} />
+      <ErrorText error={addAll.error ?? ignore.error ?? linkLate.error} />
       {rows.length === 0 ? (
         <div className="text-xs text-neutral-500">Nothing left to review.</div>
       ) : (
@@ -259,7 +267,11 @@ export function DepositsFound() {
           partner={renewalPartner(data.data?.candidates ?? [], adopting)}
           issuer={accounts.data?.find((a) => a.id === adopting.accountId)?.institution ?? ""}
           pending={adopt.isPending}
-          onCancel={() => setAdopting(null)}
+          error={adopt.error}
+          onCancel={() => {
+            adopt.reset();
+            setAdopting(null);
+          }}
           onSubmit={(r) => adopt.mutate(r)}
         />
       )}
@@ -273,6 +285,7 @@ function AdoptDialog({
   partner,
   issuer,
   pending,
+  error,
   onCancel,
   onSubmit,
 }: {
@@ -280,6 +293,7 @@ function AdoptDialog({
   partner?: DepositCandidate;
   issuer: string;
   pending: boolean;
+  error: unknown;
   onCancel: () => void;
   onSubmit: (r: AdoptRequest) => void;
 }) {
@@ -392,6 +406,8 @@ function AdoptDialog({
           </Field>
         )}
         {!second && !first.closedDate && maturity < today() && !autoRenew && <div className="text-xs text-amber-700 dark:text-amber-400">Maturity is in the past and no closing credit was found: the bank has probably renewed it. Tick "renews automatically", or set the maturity from the deposit advice.</div>}
+        {problem !== null && <div className="text-xs text-amber-700 dark:text-amber-400">Cannot add it yet: {problem}.</div>}
+        <ErrorText error={error} />
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" onClick={onCancel}>
             Cancel

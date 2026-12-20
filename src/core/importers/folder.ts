@@ -21,6 +21,10 @@
 //     period, then its path. A file covering several accounts keeps its lines in the statement's order.
 //   - Status: new; already imported (the same file in that account); overlaps an import (a summary report another one covers,
 //     or partly overlaps); nothing new (every row already on the ledger); unreadable; no account. Only new lines import.
+//     A file already imported is read again: one the app now keeps more of is new, and an import lacking what its reader
+//     records today of the days the file covers gets it in place, its rows untouched (recorded.ts).
+//   - What a reader left out of a new line's file (lines it could not read, its notes, a running balance that does not add up)
+//     is listed on the line before anything goes in; the file is imported as read.
 //
 // Pure TS: file access comes in through callbacks.
 
@@ -29,24 +33,28 @@ import type { Account, ImportBatch, ImportPreset } from "@/core/db/schema";
 import { resolveAccount, type AccountRef } from "@/core/decisions/refs";
 import { acquireLedgerLock, dataGeneration } from "@/core/ledgerLock";
 import type { IsoDate } from "@/core/model/dates";
-import type { AccountType } from "@/core/model/enums";
+import { LIABILITY_ACCOUNT_TYPES, type AccountType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { accountsOfGuide, catalogueAccounts, guideById, PLAN_SOURCES, sourceForAccount, sourceOfGuide, type CatalogueAccount } from "@/core/settle/catalogue";
 import { identifiersOf, presetHints } from "./accountHints";
+import { READER_GUIDES } from "./readerGuides";
 import { detectAll } from "./bespoke/registry";
 import type { AccountHint } from "./bespoke/types";
 import { participantMatches } from "./cas/nsdlCdsl";
 import { sha256HexBytes } from "./commit";
 import { identityKey, sha256Hex } from "./hash";
 import type { ColumnMapping } from "./generic/mapping";
-import { isPdf, loadGrid } from "./loadGrid";
+import { isPdf } from "./loadGrid";
+import { applyRecordedPatch, gridOf, recordedPatch } from "./recorded";
+import { fileDayOf } from "./fileCovers";
+import { balanceContinuity } from "./toTransactions";
 import { PdfPasswordError } from "./pdf/extract";
-import { headerSignatures, matchBuiltinPreset, toColumnMapping } from "./presets";
+import { matchBuiltinPreset, toColumnMapping } from "./presets";
 import { applyMapping } from "./generic/mapping";
 import { afterImportCommitted } from "@/core/decisions";
 import { deferReplays } from "@/core/decisions/journal";
 import { afterImport } from "./afterImport";
-import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, freshRows, periodConflict, readStatement, type Reader, type StatementFileInput } from "./statementImport";
+import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, freshRows, periodConflict, readStatement, unreported, type Reader, type StatementFileInput } from "./statementImport";
 
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
@@ -141,6 +149,11 @@ export interface ScannedFile extends FolderEntry {
   rowsKey?: string | null;
   /** The period the file prints, when its reader reads one (a funds statement, a Tax P&L), as against its rows' span. */
   printed?: { from: IsoDate; to: IsoDate; scope?: string } | null;
+  /**
+   * What the reader left out of the file or could not make add up, as the Import page shows it before anything is committed:
+   * the lines a column mapping could not read, a parser's notes, a running balance the rows do not reach.
+   */
+  notes?: string[];
 }
 
 /** Whether a saved column mapping fits this table: every column it reads is there. */
@@ -149,20 +162,32 @@ export function mappingFits(grid: Grid, m: ColumnMapping): boolean {
   return cols.length >= 2 && cols.every((c) => grid.headers.includes(c));
 }
 
-async function gridOf(bytes: Uint8Array, filename: string, password: string | undefined, m?: ColumnMapping): Promise<Grid> {
-  const pdf = isPdf(bytes, filename);
-  const loaded = await loadGrid(bytes, filename, {
-    pdf: { preferHeaders: headerSignatures() },
-    ...(m && !pdf ? { headerRow: m.headerRow, ...(m.sheet !== undefined ? { sheet: m.sheet } : {}) } : {}),
-    ...(password !== undefined ? { password } : {}),
-  });
-  return loaded.grid;
-}
-
 /** A file's rows as one key, whatever its bytes or row order: what two downloads of the same report share. */
 async function rowsKeyOf(rows: readonly CanonicalRow[]): Promise<string | null> {
   if (rows.length === 0) return null;
   return sha256Hex(rows.map((r) => identityKey(r)).sort().join("\n"));
+}
+
+/** At most this many of one kind of note are listed on a plan line; the rest are counted. */
+const NOTES_SHOWN = 5;
+const listed = (items: readonly string[]) => items.slice(0, NOTES_SHOWN).join("; ") + (items.length > NOTES_SHOWN ? `; and ${items.length - NOTES_SHOWN} more` : "");
+
+/** The plan's notes for a file read by a column mapping: the lines it could not read, and where the running balance breaks. */
+function mappingNotes(mapped: ReturnType<typeof applyMapping>, type: AccountType | null): string[] {
+  const out: string[] = [];
+  const errors = mapped.errors.map((e) => (e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ${e.message}` : e.message));
+  if (errors.length > 0) out.push(`${errors.length} line${errors.length === 1 ? "" : "s"} could not be read and ${errors.length === 1 ? "is" : "are"} left out: ${listed(errors)}`);
+  const c = balanceContinuity(mapped.rows, type ? { liability: LIABILITY_ACCOUNT_TYPES.has(type) } : {});
+  if (c.breaks.length > 0) {
+    const breaks = c.breaks.map((b) => `${b.tradeDate}${b.narration ? ` (${b.narration})` : ""}: the statement says ${b.statement.toFixed(2)}, its rows give ${b.computed.toFixed(2)}`);
+    out.push(`its running balance does not add up at ${c.breaks.length} row${c.breaks.length === 1 ? "" : "s"}, so a line is missing or misread: ${listed(breaks)}`);
+  }
+  return out;
+}
+
+/** The plan's note for a file a parser read: what it says it left out or could not place. */
+function parserNotes(warnings: readonly string[]): string[] {
+  return warnings.length > 0 ? [`the reader's note${warnings.length === 1 ? "" : "s"}: ${listed(warnings)}`] : [];
 }
 
 function spanOf(rows: readonly CanonicalRow[], dates: readonly IsoDate[] = []): { from: IsoDate; to: IsoDate } | null {
@@ -212,15 +237,18 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       base.period = parsed.period ?? spanOf(parsed.rows, parsed.checkpoints.map((c) => c.date));
       base.printed = parsed.period ?? null;
       base.rowsKey = await rowsKeyOf(parsed.rows);
+      base.notes = parserNotes(parsed.warnings);
       return { scanned: base, input };
     }
     const preset = grid ? matchBuiltinPreset(grid) : null;
     if (grid && preset) {
       base.reader = { kind: "preset", id: preset.id, label: preset.label, preset };
       base.hints = await presetHints({ filename, bytes, ...(input.password !== undefined ? { password: input.password } : {}) }, preset, grid);
-      const rows = applyMapping(grid, toColumnMapping(preset, grid, "INR"), { accountType: preset.accountType }).rows;
+      const mapped = applyMapping(grid, toColumnMapping(preset, grid, "INR"), { accountType: preset.accountType });
+      const rows = mapped.rows;
       base.period = spanOf(rows);
       base.rowsKey = await rowsKeyOf(rows);
+      base.notes = mappingNotes(mapped, preset.accountType);
       return { scanned: base, input };
     }
     for (const saved of savedPresets) {
@@ -230,9 +258,11 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       if (!g || !mappingFits(g, m) || !owner) continue;
       input.grid = g;
       base.reader = { kind: "saved", id: saved.id, label: `Saved mapping "${saved.name}"`, preset: saved };
-      const rows = applyMapping(g, m, { accountType: owner.type }).rows;
+      const mapped = applyMapping(g, m, { accountType: owner.type });
+      const rows = mapped.rows;
       base.period = spanOf(rows);
       base.rowsKey = await rowsKeyOf(rows);
+      base.notes = mappingNotes(mapped, owner.type);
       return { scanned: base, input };
     }
     return { scanned: { ...base, problem: "No reader recognises this file: import it by hand, with the column mapper" }, input };
@@ -240,6 +270,8 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
     return { scanned: { ...base, problem: e instanceof Error ? e.message : String(e) }, input };
   }
 }
+
+export { READER_GUIDES };
 
 // -- Accounts -----------------------------------------------------------------------------------------------------------------
 
@@ -251,37 +283,6 @@ export type Target =
   | { kind: "new"; account: NewAccount; by: string }
   | { kind: "none"; reason: string }
   | { kind: "skip"; by: string };
-
-/** The guide each reader's file is downloaded by: its account to create, and its place in the plan. */
-export const READER_GUIDES: Readonly<Record<string, string>> = {
-  zerodha_tradebook: "zerodha-tradebook-equity",
-  zerodha_coin: "zerodha-tradebook-mf",
-  zerodha_taxpnl: "zerodha-taxpnl",
-  zerodha_ledger: "zerodha-funds-statement",
-  nsdl_cdsl_cas: "depository-cas",
-  cams_cas: "cams-cas",
-  axis_relationship: "bank-statement-axis",
-  hdfc_fd_summary: "fd-advice-hdfc",
-  stable_bonds_report: "stable-bonds-report",
-  indmoney_us_stocks: "indmoney-us-statement",
-  equitylist_grants: "equitylist-grants",
-  epfo_passbook: "epf-passbook",
-  nps_protean_statement: "nps-transactions",
-  hdfc_savings_pdf: "bank-statement-hdfc",
-  hdfc_savings: "bank-statement-hdfc",
-  axis_savings: "bank-statement-axis",
-  axis_savings_pdf: "bank-statement-axis",
-  axis_savings_typed: "bank-statement-axis",
-  canara_savings: "bank-statement-canara",
-  boi_savings: "bank-statement-boi",
-  jupiter_federal: "bank-statement-jupiter",
-  dbs_sg: "bank-statement-dbs",
-  hdfc_card: "card-statement-hdfc",
-  axis_card: "card-statement-axis",
-  icici_amazon_card: "card-statement-icici",
-  sbi_card: "card-statement-sbi",
-  amex_card: "card-statement-amex",
-};
 
 /** The account types a reader's file goes into. */
 function readerTypes(reader: Reader): AccountType[] {
@@ -424,6 +425,8 @@ export interface PlanLine {
   detail: string;
   /** What looks wrong about the file against the others in the folder: a second download of one, the wrong year, a gap. */
   warnings?: string[];
+  /** A file already imported into the account that goes in again because the app now keeps more of it. */
+  upgrade?: boolean;
   order: { source: number; rank: number; date: string; path: string; part: number };
 }
 
@@ -444,21 +447,52 @@ export function compareLines(x: PlanLine, y: PlanLine): number {
   return a.source - b.source || a.rank - b.rank || a.date.localeCompare(b.date) || a.path.localeCompare(b.path) || a.part - b.part;
 }
 
+/**
+ * The file already imported into this account, read again as it is now: an import its reader has since learned to keep more
+ * of (its sold lots, its dividends) goes in again, replacing it, as the Import page offers; an import that lacks what
+ * the reader records today of its days (its printed period) is brought up to it in place, its rows untouched
+ * (recorded.ts). Otherwise there is nothing to do.
+ */
+async function statusOfImported(db: Db, read: ReadFile, account: Account, same: ImportBatch): Promise<{ status: LineStatus; detail: string; upgrade?: boolean }> {
+  const already = { status: "imported" as const, detail: `already imported as ${same.filename}` };
+  const reader = read.scanned.reader;
+  if (!reader) return already;
+  const day = fileDayOf(same);
+  const r = await readStatement({ ...read.input, ...(day ? { day } : {}) }, reader, account);
+  const conflict = await periodConflict(db, r, account.id);
+  // the same bytes are no duplicate only when the app now keeps more of them: the import of them is replaced
+  if (conflict?.replaces) return { status: "new", detail: `brings what the import of it before did not keep; replaces ${conflict.replaces!.join(", ")}`, upgrade: true };
+  const patch = recordedPatch(same, r);
+  if (patch) {
+    await applyRecordedPatch(db, same.id, patch);
+    return { ...already, detail: `${already.detail}; what it covers is now recorded` };
+  }
+  return already;
+}
+
 /** The status of a line whose target is an existing account: read the file as it would go in, and ask what it adds. */
-async function statusFor(db: Db, read: ReadFile, target: Target, batches: readonly ImportBatch[]): Promise<{ status: LineStatus; detail: string }> {
+async function statusFor(db: Db, read: ReadFile, target: Target, batches: readonly ImportBatch[]): Promise<{ status: LineStatus; detail: string; upgrade?: boolean }> {
   if (target.kind === "skip") return { status: "skipped", detail: "you chose not to import it" };
   if (target.kind === "none") return { status: "no_account", detail: target.reason };
   if (!read.scanned.reader) return { status: "unreadable", detail: read.scanned.problem ?? "" };
   if (target.kind === "new") return { status: "new", detail: `into a new account ${target.account.institution} · ${target.account.name}` };
   const account = target.account;
   const same = batches.find((b) => b.sha256 === read.scanned.sha256 && b.accountId === account.id);
-  if (same) return { status: "imported", detail: `already imported as ${same.filename}` };
+  if (same) return statusOfImported(db, read, account, same);
   const r = await readStatement(read.input, read.scanned.reader, account);
   const conflict = await periodConflict(db, r, account.id);
-  if (conflict?.skip) return { status: conflict.skip.startsWith("already imported") ? "imported" : "overlap", detail: conflict.skip };
+  if (conflict?.skip) return { status: conflict.nothingNew ? "nothing_new" : conflict.skip.startsWith("already imported") ? "imported" : "overlap", detail: conflict.skip };
   const fresh = await freshRows(db, r, account.id);
   const holdings = (r.parsed?.checkpoints ?? []).some((c) => c.kind === "holding");
-  const extras = holdings || (r.parsed?.instrumentsSeen ?? []).some((s) => s.terms) || (r.parsed?.reportedIncome?.length ?? 0) > 0 || (r.parsed?.lots?.length ?? 0) > 0;
+  // dividends, interest and sold lots another import of the source already reports are not new (I6)
+  const reported = await unreported(
+    db,
+    r.source,
+    account.id,
+    (r.parsed?.reportedIncome ?? []).map((x) => ({ kind: x.kind, date: x.date, isin: x.instrumentRef.isin ?? null, symbol: x.instrumentRef.symbol ?? null, amount: x.amount, currency: x.currency })),
+    (r.parsed?.lots ?? []).map((l) => ({ ...l, isin: l.instrumentRef.isin ?? null, symbol: l.instrumentRef.symbol ?? null })),
+  );
+  const extras = holdings || (r.parsed?.instrumentsSeen ?? []).some((s) => s.terms) || reported.income.length > 0 || reported.lots.length > 0;
   const closing = closingOf(r);
   const newBalance = closing ? !(await repo.hasBalanceCheckpoint(db, account.id, closing.date, closing.balance)) : false;
   // a report printing a period no import of it covers yet is recorded even with nothing new in it: it goes in. One
@@ -504,7 +538,7 @@ export async function linesFor(db: Db, read: ReadFile): Promise<PlanLine[]> {
     const key = hintKey(hint);
     const choice = assigned.get(`${f.sha256}:${key}`);
     const target = choice !== undefined ? await assignedTarget(db, choice) : placeHint(hint, { accounts, reader: f.reader, filename: f.filename, sha256: f.sha256, batches });
-    let status: { status: LineStatus; detail: string };
+    let status: { status: LineStatus; detail: string; upgrade?: boolean };
     try {
       status = await statusFor(db, read, target, batches);
     } catch (e) {
@@ -540,8 +574,10 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
   });
   const warnings = folderChecks(files, lines, existing);
   for (const l of lines) {
-    const w = warnings.get(l.file.sha256);
-    if (w && w.length > 0) l.warnings = w;
+    // what the reader left out of a file about to go in comes first: lines missing from the ledger are what the user must see
+    // before importing (a file already in says it no more)
+    const w = [...(l.status === "new" ? (l.file.notes ?? []) : []), ...(warnings.get(l.file.sha256) ?? [])];
+    if (w.length > 0) l.warnings = w;
   }
   return { files, lines: lines.sort(compareLines) };
 }
@@ -702,7 +738,8 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
     // the plan may be older than the ledger (the screen's plan run a second time): a file already in for this account is not
     // imported again. A statement of holdings has no rows to be recognised by, so it would go in whole each time
     const target = line.target;
-    if (target.kind === "existing" && (await repo.listImportBatches(db)).some((b) => b.sha256 === line.file.sha256 && b.accountId === target.account.id)) {
+    // (a file the app now keeps more of goes in again: the commit replaces the import it upgrades, or finds it done already)
+    if (target.kind === "existing" && !line.upgrade && (await repo.listImportBatches(db)).some((b) => b.sha256 === line.file.sha256 && b.accountId === target.account.id)) {
       unlock();
       result.skipped += 1;
       io.onLine?.(line.id, "skipped", "Skipped: already imported.");

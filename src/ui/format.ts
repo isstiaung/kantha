@@ -77,6 +77,16 @@ export function fmtDate(iso: string | null | undefined): string {
   return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
+/** A stored timestamp (UTC, "2026-12-21T04:37:52.000Z") in this computer's local time: dd/mm/yyyy hh:mm. A bare date shows as a date. */
+export function fmtDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return fmtDate(iso);
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return "—";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(t.getDate())}/${p(t.getMonth() + 1)}/${t.getFullYear()} ${p(t.getHours())}:${p(t.getMinutes())}`;
+}
+
 export function titleCase(s: string): string {
   return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }

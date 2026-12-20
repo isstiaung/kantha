@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { ZERO } from "@/core/model/decimal";
+import { ZERO, type Dec } from "@/core/model/decimal";
 import { today, daysBetween } from "@/core/model/dates";
-import { Badge, Button, Dialog, EmptyState, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtPct, fmtQty } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { FixedIncomeForm, type FixedIncomeFormOutput } from "./FixedIncomeForm";
@@ -46,13 +46,17 @@ export function FixedIncomePage() {
   const holdings = data.data?.holdings ?? [];
   const accounts = data.data?.accounts ?? [];
   const rows = useMemo(() => holdings.filter((h) => showClosed || h.status !== "closed"), [holdings, showClosed]);
+  // the rows' own figures added up, one line per currency (a USD bond is never added to rupees); a holding with no value today
+  // (terms incomplete) is left out of both sums, so its principal never reads as negative interest
   const totals = useMemo(() => {
     const live = holdings.filter((h) => h.status === "active" || h.status === "matured");
-    return {
-      principal: live.reduce((acc, h) => acc.plus(h.terms?.principal ?? h.cost), ZERO),
-      value: live.reduce((acc, h) => acc.plus(h.valueToday ?? ZERO), ZERO),
-      count: live.length,
-    };
+    const byCurrency = new Map<string, { principal: Dec; value: Dec }>();
+    for (const h of live) {
+      if (!h.valueToday) continue;
+      const c = byCurrency.get(h.instrument.currency) ?? { principal: ZERO, value: ZERO };
+      byCurrency.set(h.instrument.currency, { principal: c.principal.plus(h.terms?.principal ?? h.cost), value: c.value.plus(h.valueToday) });
+    }
+    return { count: live.length, left: live.filter((h) => !h.valueToday).length, byCurrency: [...byCurrency.entries()].sort(([a], [b]) => (a === "INR" ? -1 : b === "INR" ? 1 : a.localeCompare(b))) };
   }, [holdings]);
 
   function submit(out: FixedIncomeFormOutput) {
@@ -78,7 +82,7 @@ export function FixedIncomePage() {
     <>
       <PageHeader
         title="Fixed income"
-        subtitle="FDs, bonds and SDIs valued by accrual from their terms; a statement valuation overrides when you record one."
+        subtitle="FDs, bonds and SDIs valued by accrual from their terms."
         actions={
           <>
             <Button onClick={() => setShowClosed((v) => !v)}>{showClosed ? "Hide closed" : "Show closed"}</Button>
@@ -96,21 +100,37 @@ export function FixedIncomePage() {
           </div>
           <div>
             <div className="text-xs text-neutral-500">Principal</div>
-            <div className="num font-medium">{fmtMoney(totals.principal)}</div>
+            {totals.byCurrency.map(([c, t]) => (
+              <div key={c} className="num font-medium">
+                {fmtMoney(t.principal, c)}
+              </div>
+            ))}
           </div>
           <div>
             <div className="text-xs text-neutral-500">Accrued value today</div>
-            <div className="num font-medium">{fmtMoney(totals.value)}</div>
+            {totals.byCurrency.map(([c, t]) => (
+              <div key={c} className="num font-medium">
+                {fmtMoney(t.value, c)}
+              </div>
+            ))}
           </div>
           <div>
             <div className="text-xs text-neutral-500">Accrued interest</div>
-            <div className="num font-medium">{fmtMoney(totals.value.minus(totals.principal))}</div>
+            {totals.byCurrency.map(([c, t]) => (
+              <div key={c} className="num font-medium">
+                {fmtMoney(t.value.minus(t.principal), c)}
+              </div>
+            ))}
           </div>
+          {totals.left > 0 && (
+            <div className="self-end text-xs text-amber-700 dark:text-amber-400">
+              {totals.left} holding{totals.left === 1 ? "" : "s"} with incomplete terms {totals.left === 1 ? "is" : "are"} left out of these totals
+            </div>
+          )}
         </div>
       )}
-      {data.error && <div className="mb-3 text-xs text-red-600">{String((data.error as Error).message)}</div>}
       <DepositsFound />
-      {rows.length === 0 ? (
+      {loadGate([data], "the fixed-income holdings") ?? (rows.length === 0 ? (
         <EmptyState
           title={holdings.length === 0 ? "No fixed-income holdings yet" : "Nothing live"}
           hint="Add an FD or bond by hand, or import a Stable Money / Wint Wealth holdings export. The accrual engine values it daily until maturity."
@@ -194,7 +214,7 @@ export function FixedIncomePage() {
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New FD or bond" : "Edit terms"} width="max-w-3xl">
         {editing !== null && (

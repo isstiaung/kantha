@@ -208,6 +208,17 @@ export class FxIndex {
     return null;
   }
 
+  /**
+   * Whether the `base`→`quote` rate used on `date` is older than `staleDays`: a value converted at it is not a current value
+   * (a failed fetch degrades to the last known rate with a staleness indicator). False for one currency to itself and
+   * when there is no rate at all (that value is unpriced instead).
+   */
+  stale(base: string, quote: string, date: IsoDate, staleDays: number): boolean {
+    if (base === quote) return false;
+    const p = this.latest(base, quote, date);
+    return p !== null && isStale(dayNumber(p.date), date, staleDays);
+  }
+
   /** `1 base = rate quote`. Same Decimal object for the same underlying row (safe to memoize by identity). */
   rate(base: string, quote: string, date: IsoDate): Dec | null {
     if (base === quote) return ONE;

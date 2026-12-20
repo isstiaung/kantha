@@ -75,14 +75,23 @@ export function nextPeriodEnd(c: StatementCadence, after: IsoDate): IsoDate {
  * "Not started" when nothing is imported; "Up to date" before the next statement is out; "Due" from then; "Overdue" more
  * than OVERDUE_AFTER_DAYS after.
  */
-export function sourceDue(input: { guides: readonly Pick<DocumentGuide, "id" | "cadence">[]; lastCovered: IsoDate | null; closed: boolean }, asOf: IsoDate): SourceDue | null {
+export function sourceDue(
+  input: {
+    guides: readonly Pick<DocumentGuide, "id" | "cadence">[];
+    lastCovered: IsoDate | null;
+    /** The last day each guide's own files cover, where it has any: its next statement follows that day, not the source's. */
+    coveredByGuide?: Readonly<Record<string, IsoDate>>;
+    closed: boolean;
+  },
+  asOf: IsoDate,
+): SourceDue | null {
   const recurring = input.guides.filter((g): g is { id: string; cadence: StatementCadence } => g.cadence !== undefined);
   if (input.closed || recurring.length === 0) return null;
   const last = input.lastCovered;
   if (last === null) return { status: "not_started", lastCovered: null, nextDue: null, guides: [], dueGuides: [] };
   const guides = recurring
     .map((g) => {
-      const periodEnd = nextPeriodEnd(g.cadence, last);
+      const periodEnd = nextPeriodEnd(g.cadence, input.coveredByGuide?.[g.id] ?? last);
       return { guideId: g.id, periodEnd, nextDue: addDays(periodEnd, g.cadence.availableAfterDays) };
     })
     .sort((a, b) => a.nextDue.localeCompare(b.nextDue));

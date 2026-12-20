@@ -4,7 +4,7 @@ import type { Instrument } from "@/core/db/schema";
 import type * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { useDbMutation, useInstruments } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, Input, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
 import { InstrumentForm } from "./InstrumentForm";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
@@ -64,7 +64,7 @@ export function InstrumentsPage() {
       />
       {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
       <AutoPricesLine status={autoPrices.status} className="mb-3" />
-      {rows.length === 0 ? (
+      {loadGate([instruments], "the instruments") ?? (rows.length === 0 ? (
         <EmptyState title={q ? "No matches" : "No instruments yet"} hint="Imports create instruments as they meet new ISINs and symbols; you can also add them by hand." />
       ) : (
         <Table>
@@ -122,7 +122,7 @@ export function InstrumentsPage() {
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       <FundEventsDialog instrument={eventsInstrument} instruments={instruments.data ?? []} onClose={() => openEvents(null)} />
 

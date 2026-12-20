@@ -163,7 +163,7 @@ export function SettleList({ asOf }: { asOf: string }) {
           </div>
         )}
       </div>
-      <ErrorText error={list.error ?? accept.error ?? reopen.error ?? apply.error} />
+      <ErrorText error={list.error ?? reopen.error} />
       {message && <div className="mb-2 text-xs text-green-700 dark:text-green-400">{message}</div>}
       {list.isLoading && <div className="text-sm text-neutral-500">Working out what is open…</div>}
 
@@ -244,7 +244,14 @@ export function SettleList({ asOf }: { asOf: string }) {
         </div>
       )}
 
-      <Dialog open={accepting !== null} onClose={() => setAccepting(null)} title="Accept without settling">
+      <Dialog
+        open={accepting !== null}
+        onClose={() => {
+          accept.reset();
+          setAccepting(null);
+        }}
+        title="Accept without settling"
+      >
         {accepting && (
           <div className="space-y-3 text-sm">
             <p>{accepting.title}</p>
@@ -254,8 +261,16 @@ export function SettleList({ asOf }: { asOf: string }) {
             <Field label="Why it cannot be settled">
               <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. the broker no longer serves statements before 2019" />
             </Field>
+            <ErrorText error={accept.error} />
             <div className="flex justify-end gap-2">
-              <Button onClick={() => setAccepting(null)}>Cancel</Button>
+              <Button
+                onClick={() => {
+                  accept.reset();
+                  setAccepting(null);
+                }}
+              >
+                Cancel
+              </Button>
               <Button variant="primary" disabled={!reason.trim() || accept.isPending} onClick={() => accept.mutate({ item: accepting, why: reason })}>
                 Accept
               </Button>
@@ -264,15 +279,30 @@ export function SettleList({ asOf }: { asOf: string }) {
         )}
       </Dialog>
 
-      <Dialog open={applying !== null} onClose={() => setApplying(null)} title="Apply the suggested fix">
+      <Dialog
+        open={applying !== null}
+        onClose={() => {
+          apply.reset();
+          setApplying(null);
+        }}
+        title="Apply the suggested fix"
+      >
         {applying?.suggestion && (
           <div className="space-y-3 text-sm">
             <p className="font-medium">{applying.title}</p>
             <p>{applying.suggestion.label}.</p>
             <p className="text-xs text-neutral-500">{applying.suggestion.basis}.</p>
             <p className="text-xs text-neutral-500">Terms the app had to assume stay marked assumed, and you can edit them on the Fixed income page.</p>
+            <ErrorText error={apply.error} />
             <div className="flex justify-end gap-2">
-              <Button onClick={() => setApplying(null)}>Cancel</Button>
+              <Button
+                onClick={() => {
+                  apply.reset();
+                  setApplying(null);
+                }}
+              >
+                Cancel
+              </Button>
               <Button variant="primary" disabled={apply.isPending} onClick={() => apply.mutate(applying)}>
                 Apply
               </Button>

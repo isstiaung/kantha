@@ -60,18 +60,42 @@ export interface ScopeValue {
   valueInr: Dec;
   /** In-scope positions with no INR value; the total is understated by whatever they are worth. */
   unpriced: number;
+  /** Those positions' keys, sorted and joined: which holdings `valueInr` leaves out ("" when none). */
+  unpricedKeys: string;
+  /** In-scope holdings counted at what was paid for them, no price or valuation existing yet on the date, and their sum. */
+  atCost: number;
+  atCostInr: Dec;
+  /** In-scope holdings counted at a price or valuation older than the staleness window allows on the date, and their sum. */
+  stale: number;
+  staleInr: Dec;
 }
 
 /** INR value of the in-scope positions among `valued`. */
 export function scopeValue(valued: readonly ValuedPosition[], scope: Scope): ScopeValue {
   let valueInr = ZERO;
   let unpriced = 0;
+  const missing: string[] = [];
+  let atCost = 0;
+  let atCostInr = ZERO;
+  let stale = 0;
+  let staleInr = ZERO;
   for (const v of valued) {
     if (!valuedInScope(v, scope)) continue;
-    if (v.valueInr === null) unpriced++;
-    else valueInr = valueInr.plus(v.valueInr);
+    if (v.valueInr === null) {
+      unpriced++;
+      missing.push(v.position.key);
+      continue;
+    }
+    valueInr = valueInr.plus(v.valueInr);
+    if (v.atCost) {
+      atCost++;
+      atCostInr = atCostInr.plus(v.valueInr);
+    } else if (v.stale) {
+      stale++;
+      staleInr = staleInr.plus(v.valueInr);
+    }
   }
-  return { valueInr, unpriced };
+  return { valueInr, unpriced, unpricedKeys: missing.sort().join("\n"), atCost, atCostInr, stale, staleInr };
 }
 
 export interface SeriesPoint {
@@ -83,6 +107,18 @@ export interface SeriesPoint {
    * previous day, valued at this date's prices, i.e. the scope immediately before the day's flows (twr.ts).
    */
   before?: Dec;
+  /**
+   * In-scope positions that had no INR value at this point (no price and no cost to stand in, or no exchange rate for the
+   * day): `value` leaves them out, so it is not the scope's value and a return measured to or from it is not a return.
+   */
+  unpriced?: number;
+  /**
+   * Which positions `value` leaves out (sorted keys, joined), and on a flow day which ones `before` leaves out. A sub-period
+   * whose two ends leave out different holdings (a rate missing on one day only, a holding that has none selling) is not a
+   * return; one that leaves out the same holding at both ends (a free entitlement nothing prices) measures the rest (twr.ts).
+   */
+  unpricedKeys?: string;
+  unpricedBeforeKeys?: string;
 }
 
 /**
@@ -177,9 +213,14 @@ export function scopeSeries(
     scopes.forEach((scope, k) => {
       const flows = flowing[k] === true;
       if (!flows && !sample.has(date)) return;
-      const point: SeriesPoint = { date, value: scopeValue(valued, scope).valueInr };
+      const at = scopeValue(valued, scope);
+      const point: SeriesPoint = { date, value: at.valueInr };
       const before = beforeOf.get(k);
-      if (flows && before) point.before = scopeValue(before, scope).valueInr;
+      const carried = flows && before ? scopeValue(before, scope) : null;
+      if (carried) point.before = carried.valueInr;
+      if (at.unpriced + (carried?.unpriced ?? 0) > 0) point.unpriced = at.unpriced + (carried?.unpriced ?? 0);
+      if (at.unpricedKeys !== "") point.unpricedKeys = at.unpricedKeys;
+      if (carried && carried.unpricedKeys !== "") point.unpricedBeforeKeys = carried.unpricedKeys;
       out[k]?.push(point);
     });
   }

@@ -6,6 +6,7 @@ import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import type { TransactionInput } from "@/core/repo";
 import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
+import { txnTypeLabel } from "@/ui/labels";
 
 /** Types that need an instrument + quantity. */
 const INSTRUMENT_TYPES = new Set<TransactionType>(["BUY", "SELL", "REWARD", "SPLIT", "BONUS", "CORP_ACTION", "MATURITY"]);
@@ -34,6 +35,11 @@ export function toDec(s: string): Dec | null {
   } catch {
     return null;
   }
+}
+
+/** Whether a row of this type may carry a negative amount (enums.ts TRANSACTION_TYPES): a cash opening balance or adjustment, a fee or tax. */
+export function signedAmount(type: TransactionType, instrumentId: string): boolean {
+  return type === "FEE" || type === "TAX" || (type === "OPENING_BALANCE" && !instrumentId);
 }
 
 export function TransactionForm({
@@ -98,9 +104,12 @@ export function TransactionForm({
   function submit() {
     setLocalError(null);
     if (!f.accountId) return setLocalError("Pick an account");
-    if (needsInstrument && !f.instrumentId) return setLocalError(`${f.type} needs an instrument`);
+    if (needsInstrument && !f.instrumentId) return setLocalError(`${txnTypeLabel(f.type)} needs an instrument`);
     const amount = toDec(f.amount) ?? (computedAmount ? D(computedAmount) : null);
     if (!amount) return setLocalError("Amount is required (or quantity × price)");
+    // amounts are kept as entered: the type gives the direction, and only these types may carry a negative amount
+    // (enums.ts: an opening balance or adjustment below zero, a fee or tax reversed); anything else is refused, never flipped
+    if (amount.isNegative() && !signedAmount(f.type, f.instrumentId)) return setLocalError("Enter the amount without a minus sign: the type already says which way the money moved");
     for (const [label, v] of [["Quantity", f.quantity], ["Price", f.price], ["Fees", f.fees], ["Taxes", f.taxes]] as const) {
       if (v.trim() !== "" && toDec(v) === null) return setLocalError(`${label} is not a number: ${v}`);
     }
@@ -112,7 +121,7 @@ export function TransactionForm({
         tradeDate: f.tradeDate,
         quantity: toDec(f.quantity),
         price: toDec(f.price),
-        amount: amount.abs(),
+        amount,
         fees: toDec(f.fees) ?? D(0),
         taxes: toDec(f.taxes) ?? D(0),
         currency: f.currency.toUpperCase(),
@@ -154,7 +163,7 @@ export function TransactionForm({
           <Select value={f.type} onChange={(e) => set("type", e.target.value as TransactionType)}>
             {TRANSACTION_TYPES.map((t) => (
               <option key={t} value={t}>
-                {t}
+                {txnTypeLabel(t)}
               </option>
             ))}
           </Select>

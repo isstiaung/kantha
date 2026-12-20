@@ -217,6 +217,13 @@ export const camsKfintechCas: BespokeParser = {
   label: "CAMS / KFintech consolidated MF statement (PDF)",
   accountTypes: ["mf_folio_set"],
 
+  // in an earlier version a redemption "less STT" was a SELL at the printed, net amount (the STT a TAX row of its own);
+  // it is now a SELL at the gross with the tax inside it
+  earlierReading(row) {
+    const stt = row.type === "SELL" && typeof row.raw.stt === "string" ? parseAmount(row.raw.stt) : null;
+    return stt && !stt.isZero() ? { ...row, amount: row.amount.minus(stt) } : null;
+  },
+
   async detect(input: ParseInput) {
     if (!isPdfInput(input)) return 0;
     const pages = await pdfPagesFor(input); // may throw PdfPasswordError — by design

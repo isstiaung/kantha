@@ -4,19 +4,22 @@ import { perform } from "@/core/decisions";
 import type * as repo from "@/core/repo";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, Input, PageHeader, Select, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, Select, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { TransactionForm } from "./TransactionForm";
 import { useConfirm } from "@/ui/confirm";
+import { txnTypeLabel } from "@/ui/labels";
 
 const PAGE = 100;
-const CREDIT_TYPES = new Set<TransactionType>(["SELL", "DIVIDEND", "INTEREST", "COUPON", "DEPOSIT", "CARD_PAYMENT", "MATURITY"]);
+// Types whose positive amount adds to the account (enums.ts TRANSACTION_TYPES): an opening balance is cash +amount, so a negative one
+// (a card's amount owed, an overdrawn start, a gap adjustment down) reads "−" and a positive one "+".
+const CREDIT_TYPES = new Set<TransactionType>(["SELL", "DIVIDEND", "INTEREST", "COUPON", "DEPOSIT", "CARD_PAYMENT", "MATURITY", "OPENING_BALANCE"]);
 
 /** Cash plugs the app wrote read as what they are, not as "OPENING_BALANCE". */
 function plugLabel(t: { type: string; raw: Record<string, unknown> | null }): string | null {
   if (t.type !== "OPENING_BALANCE") return null;
   const kind = t.raw?.adjustment;
-  return kind === "statement_gap" ? "ADJUSTMENT" : kind === "closed" ? "WRITE-OFF" : null;
+  return kind === "statement_gap" ? "Adjustment" : kind === "closed" ? "Write-off" : null;
 }
 
 export function TransactionsPage() {
@@ -80,7 +83,7 @@ export function TransactionsPage() {
           <option value="">All types</option>
           {TRANSACTION_TYPES.map((t) => (
             <option key={t} value={t}>
-              {t}
+              {txnTypeLabel(t)}
             </option>
           ))}
         </Select>
@@ -89,7 +92,12 @@ export function TransactionsPage() {
         <Input aria-label="Search narration" placeholder="Search narration…" value={filter.search ?? ""} onChange={(e) => setF({ search: e.target.value || undefined })} className="min-w-44 flex-1" />
       </div>
 
-      {rows.length === 0 ? (
+      {remove.error ? (
+        <div className="mb-3">
+          <ErrorText error={remove.error} />
+        </div>
+      ) : null}
+      {loadGate([txns, accounts, instruments], "the transactions") ?? (rows.length === 0 ? (
         <EmptyState
           title="No transactions"
           hint={(accounts.data?.length ?? 0) === 0 ? "Create an account first, then add entries by hand or import a statement." : "Import a statement or add an entry by hand."}
@@ -138,7 +146,7 @@ export function TransactionsPage() {
                       </div>
                     </Td>
                     <Td>
-                      <Badge tone={credit ? "green" : t.type === "BUY" ? "blue" : "neutral"}>{plugLabel(t) ?? t.type}</Badge>
+                      <Badge tone={credit ? "green" : t.type === "BUY" ? "blue" : "neutral"}>{plugLabel(t) ?? txnTypeLabel(t.type)}</Badge>
                     </Td>
                     <Td className="w-full max-w-0">
                       {i && <div className="truncate font-medium" title={i.name}>{i.name}</div>}
@@ -202,7 +210,7 @@ export function TransactionsPage() {
             </div>
           </div>
         </>
-      )}
+      ))}
 
       <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New transaction" : "Edit transaction"} width="max-w-2xl">
         {editing !== null && (

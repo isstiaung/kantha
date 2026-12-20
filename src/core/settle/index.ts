@@ -69,11 +69,21 @@ export async function settleList(db: Db, asOf: IsoDate = today()): Promise<Settl
   let measuredInr = ZERO;
   let unverifiedInr = ZERO;
   let withoutInr = 0;
+  // a holding two items question (no price, and not confirmed by a depository statement) is counted once in the total
+  const countedHoldings = new Set<string>();
   for (const i of ranked) {
     if (!i.atStake) continue;
     if (i.atStake.inr === null) withoutInr++;
-    else if (i.atStake.measure === "unverified") unverifiedInr = unverifiedInr.plus(i.atStake.inr);
-    else measuredInr = measuredInr.plus(i.atStake.inr);
+    else if (i.atStake.measure === "unverified") {
+      const parts = i.atStake.holdings;
+      if (!parts) unverifiedInr = unverifiedInr.plus(i.atStake.inr);
+      else
+        for (const [key, inr] of Object.entries(parts)) {
+          if (countedHoldings.has(key)) continue;
+          countedHoldings.add(key);
+          unverifiedInr = unverifiedInr.plus(inr);
+        }
+    } else measuredInr = measuredInr.plus(i.atStake.inr);
   }
   plan.sort((a, b) => (a.planOrder ?? 0) - (b.planOrder ?? 0));
   kept.sort((a, b) => b.acceptance.acceptedAt.localeCompare(a.acceptance.acceptedAt));

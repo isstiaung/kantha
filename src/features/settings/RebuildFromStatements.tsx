@@ -3,9 +3,10 @@
 // import the statements folder (every file, as the folder import plans it), refresh all prices until every history is complete
 // (three tries at most), and compare with the snapshot. Every file goes to Documents/statements under a dated name. A step that
 // fails stops the run where it is; the data stays as that step left it.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
+import { useGuardWhileRunning } from "@/app/runGuard";
 import { afterPricesFetched, loadSetup, parseSetup, serialiseSetup } from "@/core/decisions";
 import { planFolder, runFolderPlan, RunPasswords, type LineRunState, type PlanLine } from "@/core/importers/folder";
 import { withLedgerLock } from "@/core/ledgerLock";
@@ -56,6 +57,9 @@ export function RebuildFromStatements() {
   const [stopped, setStopped] = useState<string | null>(null);
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [showComparison, setShowComparison] = useState(false);
+  useGuardWhileRunning("Rebuild from statements", running);
+  // set the moment step 3 starts deleting: from then on a failure cannot say "nothing was deleted"
+  const wipeStarted = useRef(false);
 
   const mark = (id: StepId, state: StepState, text = "") => setSteps((s) => (s ? { ...s, [id]: { state, text } } : s));
 
@@ -69,7 +73,8 @@ export function RebuildFromStatements() {
       const message = e instanceof Error ? e.message : String(e);
       mark(id, "failed", message);
       const n = STEPS.findIndex((s) => s.id === id) + 1;
-      setStopped(`Stopped at step ${n}, ${STEPS[n - 1]!.label.toLowerCase()}: ${message}${n > 3 ? " The data is as that step left it; the backup from step 3 has everything as it was before." : " Nothing was deleted."}`);
+      const after = n > 3 ? " The data is as that step left it; the backup from step 3 has everything as it was before." : wipeStarted.current ? " Deleting the data had started, so some or all of it may be gone; the backup from step 3 has everything as it was before." : " Nothing was deleted.";
+      setStopped(`Stopped at step ${n}, ${STEPS[n - 1]!.label.toLowerCase()}: ${message}${after}`);
       throw new StepFailed(message);
     }
   }
@@ -87,6 +92,7 @@ export function RebuildFromStatements() {
     );
     if (!ok) return;
     setRunning(true);
+    wipeStarted.current = false;
     setStopped(null);
     setComparison(null);
     setLines([]);
@@ -127,6 +133,7 @@ export function RebuildFromStatements() {
         say("Backing up…");
         await createBackupAt(backup);
         say("Deleting all data…");
+        wipeStarted.current = true;
         await replacingData(db, () => repo.resetAllData(db));
         await clearDir(await importsDir());
         await qc.invalidateQueries();
@@ -228,7 +235,7 @@ export function RebuildFromStatements() {
                   <ul className="mt-1 max-h-64 space-y-0.5 overflow-auto">
                     {lines.map((l) => (
                       <li key={l.line.id} className="flex gap-2">
-                        <span className="w-16 shrink-0 text-neutral-500">{l.state}</span>
+                        <span className="w-16 shrink-0 text-neutral-500">{l.state === "waiting" ? "Waiting" : l.state === "running" ? "Importing" : l.state === "done" ? "Imported" : l.state === "skipped" ? "Skipped" : "Failed"}</span>
                         <span className="break-all">
                           {l.line.file.relPath}
                           {l.line.hint?.part ? ` (${l.line.hint.part})` : ""}: <span className="text-neutral-500">{l.text}</span>

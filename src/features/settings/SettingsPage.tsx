@@ -9,13 +9,15 @@ import { createBackup, restoreBackup } from "@/platform/backup";
 import { isTauri } from "@/platform/env";
 import { clearDir, importsDir } from "@/platform";
 import { useDb } from "@/app/DbProvider";
-import { Button, Card, Dialog, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Button, Card, Dialog, ErrorText, Field, Input, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { fmtDateTime } from "@/ui/format";
 import { ExportPanel } from "@/features/export/ExportPanel";
 import { RebuildCheck } from "./RebuildCheck";
 import { RebuildFromStatements } from "./RebuildFromStatements";
 import { SetupCard } from "./SetupCard";
 import { useConfirm } from "@/ui/confirm";
 import { replacingData } from "@/features/market/runner";
+import { readerLabel } from "@/ui/readerLabel";
 
 export function SettingsPage() {
   const [ask, confirmDialog] = useConfirm();
@@ -145,14 +147,18 @@ export function SettingsPage() {
               <Field label="Base currency">
                 <Input value={s.baseCurrency} readOnly />
               </Field>
-              <Field label="Price staleness threshold (days)">
+              <Field label="Price staleness threshold (days)" hint="A whole number of days, 1 or more">
                 <Input
                   type="number"
                   min={1}
+                  step={1}
                   defaultValue={s.staleDays}
                   onBlur={(e) => {
                     const v = Number(e.target.value);
-                    if (v > 0 && v !== s.staleDays) save.mutate({ staleDays: v });
+                    // a price's age is counted in whole days, so a part of a day or nothing at all is not a threshold:
+                    // the field goes back to the figure in force
+                    if (e.target.value.trim() === "" || !Number.isInteger(v) || v < 1) e.target.value = String(s.staleDays);
+                    else if (v !== s.staleDays) save.mutate({ staleDays: v });
                   }}
                 />
               </Field>
@@ -168,8 +174,10 @@ export function SettingsPage() {
                 <input type="checkbox" checked={s.autoAfterImport} onChange={(e) => save.mutate({ autoAfterImport: e.target.checked })} />
                 Link transfers and add found deposits automatically after each import
               </label>
+              {save.error ? <ErrorText error={save.error} /> : null}
             </div>
           )}
+          {loadGate([settings], "the preferences")}
         </Card>
       </div>
 
@@ -180,7 +188,7 @@ export function SettingsPage() {
       {Object.keys(maintenanceFailed.data ?? {}).length > 0 && (
         <Card className="mt-4 border-amber-300 p-4">
           <h2 className="mb-1 text-sm font-semibold">Maintenance that could not run</h2>
-          <p className="mb-2 text-xs text-neutral-500">The app opened without these; each is tried again on the next open. Tell Claude what they say.</p>
+          <p className="mb-2 text-xs text-neutral-500">The app opened without these; each is tried again on the next open. If one keeps failing, keep a note of what it says.</p>
           <ul className="list-disc pl-5 text-xs">
             {Object.entries(maintenanceFailed.data ?? {}).map(([k, why]) => (
               <li key={k}>{why}</li>
@@ -198,7 +206,7 @@ export function SettingsPage() {
       <Card className="mt-4 p-4">
         <h2 className="mb-1 text-sm font-semibold">Start over</h2>
         <p className="mb-3 text-xs text-neutral-500">
-          Empties every account, transaction, holding, price, checkpoint and setting so the whole history can be rebuilt from your statement files. A backup is saved first; if you cancel the backup, nothing is deleted.
+          Empties every account, transaction, holding, price, checkpoint and setting so the whole history can be rebuilt from your statement files. You are asked to save a backup first (or to say you do not need one), and nothing is deleted until you type DELETE.
         </p>
         <Button variant="danger" disabled={busy} onClick={openReset}>
           Delete all data…
@@ -280,7 +288,12 @@ export function SettingsPage() {
       )}
 
       <h2 className="mb-2 mt-6 text-sm font-semibold">Import history</h2>
-      {(batches.data?.length ?? 0) === 0 ? (
+      {deleteBatch.error ? (
+        <div className="mb-2">
+          <ErrorText error={deleteBatch.error} />
+        </div>
+      ) : null}
+      {loadGate([batches], "the import history") ?? ((batches.data?.length ?? 0) === 0 ? (
         <div className="text-xs text-neutral-500">Nothing imported yet.</div>
       ) : (
         <Table>
@@ -298,8 +311,8 @@ export function SettingsPage() {
           <tbody>
             {(batches.data ?? []).map((b) => (
               <tr key={b.id}>
-                <Td className="num whitespace-nowrap">{b.importedAt.replace("T", " ").slice(0, 16)}</Td>
-                <Td>{b.source}</Td>
+                <Td className="num whitespace-nowrap">{fmtDateTime(b.importedAt)}</Td>
+                <Td>{readerLabel(b.source)}</Td>
                 <Td className="text-xs">{b.filename}</Td>
                 <Td right>{b.rowCount}</Td>
                 <Td right>
@@ -317,7 +330,7 @@ export function SettingsPage() {
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
     </>
   );
 }

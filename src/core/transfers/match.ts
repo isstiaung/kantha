@@ -25,6 +25,8 @@ const W_AMOUNT = 0.4;
 const W_HINT = 0.2;
 /** Applied when either leg has more than one candidate partner: an ambiguous pair should not auto-link. */
 const AMBIGUITY_FACTOR = 0.9;
+/** The most an ambiguous pair scores: one step (as the Transfers page shows scores) below the bar the app links at by itself. */
+const RIVALLED_CEILING = AUTO_CONFIRM_SCORE - 0.01;
 
 export type AmountMatch = "exact" | "net_of_fees" | "fx";
 export type SuggestionConfidence = "high" | "medium" | "low";
@@ -654,10 +656,14 @@ export function penaliseAmbiguity(suggestions: TransferSuggestion[]): TransferSu
   };
   const out = suggestions.map((s) => {
     if (!rivalled(s.from.id, s.score) && !rivalled(s.to.id, s.score)) return s;
-    const score = s.score * AMBIGUITY_FACTOR;
+    // an ambiguous pair never links itself: a perfect pair with a rival as good would land exactly on the bar, and which of
+    // the two Confirm all took would then depend on the order the rows were stored in
+    const score = Math.min(s.score * AMBIGUITY_FACTOR, RIVALLED_CEILING);
     return { ...s, score, confidence: confidenceFor(score), hints: [...s.hints, "other candidates share a leg"] };
   });
-  out.sort((a, b) => b.score - a.score || Math.abs(a.dayGap) - Math.abs(b.dayGap) || b.hints.length - a.hints.length || a.from.tradeDate.localeCompare(b.from.tradeDate) || a.from.id.localeCompare(b.from.id));
+  // equal pairs are ordered by what the rows print, ids last, so the list reads the same whatever order rows were stored in
+  const content = (s: TransferSuggestion) => [s.from.tradeDate, s.to.tradeDate, s.fromAccount.institution, s.fromAccount.name, s.toAccount.institution, s.toAccount.name, s.from.narration ?? "", s.to.narration ?? "", s.to.amount.toFixed()].join("|");
+  out.sort((a, b) => b.score - a.score || Math.abs(a.dayGap) - Math.abs(b.dayGap) || b.hints.length - a.hints.length || content(a).localeCompare(content(b)) || a.from.id.localeCompare(b.from.id) || a.to.id.localeCompare(b.to.id));
   return out;
 }
 

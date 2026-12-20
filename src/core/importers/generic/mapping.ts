@@ -130,16 +130,20 @@ function blankTypedDirection(grid: Grid, m: Extract<AmountMapping, { mode: "type
 function resolveAmount(cells: readonly string[], m: AmountMapping, cols: Record<string, number>, blankTyped: Direction | null = null): AmountResult {
   switch (m.mode) {
     case "debit_credit": {
-      const d = parseAmount(cells[cols.debit!] ?? "");
-      const c = parseAmount(cells[cols.credit!] ?? "");
+      const dp = parseAmountDetailed(cells[cols.debit!] ?? "");
+      const cp = parseAmountDetailed(cells[cols.credit!] ?? "");
+      const d = dp?.value ?? null;
+      const c = cp?.value ?? null;
       if (d === null && c === null) return { ok: false };
       if (d !== null && c !== null && !d.isZero() && !c.isZero()) {
         return { ok: false, error: `Both debit (${d.toFixed()}) and credit (${c.toFixed()}) present` };
       }
-      // A negative figure flips the column's meaning: HDFC prints a reversed card charge or failed ATM
+      // A cell that prints its own side ("2,000.00 Dr", "5,000.00 Cr") is that side, whichever column it is in.
+      // An unmarked negative figure flips the column's meaning: HDFC prints a reversed card charge or failed ATM
       // withdrawal as "-1.00" under Withdrawal, i.e. money coming back (and a negative deposit is a debit).
-      if (d !== null && !d.isZero()) return { ok: true, magnitude: d.abs(), direction: d.isNegative() ? "credit" : "debit" };
-      if (c !== null && !c.isZero()) return { ok: true, magnitude: c.abs(), direction: c.isNegative() ? "debit" : "credit" };
+      const side = (p: NonNullable<typeof dp>, column: Direction): Direction => (p.marker === "dr" ? "debit" : p.marker === "cr" ? "credit" : p.value.isNegative() ? (column === "debit" ? "credit" : "debit") : column);
+      if (dp && d !== null && !d.isZero()) return { ok: true, magnitude: d.abs(), direction: side(dp, "debit") };
+      if (cp && c !== null && !c.isZero()) return { ok: true, magnitude: c.abs(), direction: side(cp, "credit") };
       return { ok: true, magnitude: ZERO, direction: d !== null && c === null ? "debit" : "credit" };
     }
     case "signed": {

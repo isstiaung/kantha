@@ -58,9 +58,10 @@ export function AccountForm({
         <Field label="Account name">
           <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Savings ••1234" />
         </Field>
-        <Field label="Type">
+        <Field label="Type" hint={initial?.type === "property" ? undefined : "A property is added with + Property, which records its value and your share"}>
           <Select value={f.type} onChange={(e) => set("type", e.target.value as AccountInput["type"])}>
-            {ACCOUNT_TYPES.map((t) => (
+            {/* a property account made here would have no holding to value: only + Property makes one */}
+            {ACCOUNT_TYPES.filter((t) => t !== "property" || initial?.type === "property").map((t) => (
               <option key={t} value={t}>
                 {ACCOUNT_TYPE_LABELS[t]}
               </option>

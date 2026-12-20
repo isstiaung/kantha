@@ -5,7 +5,7 @@ import type * as repo from "@/core/repo";
 import { useAccounts, useAppSettings, useDbMutation, useEngineInput } from "@/app/queries";
 import { netWorthAt } from "@/core/engine/networth";
 import { today } from "@/core/model/dates";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, titleCase, fmtMoney } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
@@ -21,13 +21,15 @@ export function AccountsPage() {
     if (!input.data) return null;
     const { valued } = netWorthAt({ ...input.data, staleDays: settings.data?.staleDays }, today());
     type Dec = import("@/core/model/decimal").Dec;
-    const out = new Map<string, { cash: Dec | null; cashNoFx: boolean; holdings: Dec | null; unpriced: number }>();
+    // a holding with no price is either counted at what was paid for it (atCost) or not counted at all: told apart
+    const out = new Map<string, { cash: Dec | null; cashNoFx: boolean; holdings: Dec | null; unpriced: number; atCost: number }>();
     for (const v of valued) {
-      const cur = out.get(v.position.accountId) ?? { cash: null, cashNoFx: false, holdings: null, unpriced: 0 };
+      const cur = out.get(v.position.accountId) ?? { cash: null, cashNoFx: false, holdings: null, unpriced: 0, atCost: 0 };
       const key = v.position.instrumentId === null ? "cash" : "holdings";
       if (v.valueInr) cur[key] = cur[key] ? cur[key]!.plus(v.valueInr) : v.valueInr;
       if (v.unpriced) {
         if (key === "cash") cur.cashNoFx = true; // a balance with no rate to INR, not a holding without a price
+        else if (v.atCost && v.valueInr) cur.atCost += 1;
         else cur.unpriced += 1;
       }
       out.set(v.position.accountId, cur);
@@ -75,7 +77,7 @@ export function AccountsPage() {
       />
       {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
       {note && <div className="mb-3 text-xs text-neutral-600">{note}</div>}
-      {rows.length === 0 ? (
+      {loadGate([accounts], "the accounts") ?? (rows.length === 0 ? (
         <EmptyState
           title="No accounts yet"
           hint="Start with the bank accounts — they are the money-flow spine everything else reconciles against."
@@ -92,8 +94,8 @@ export function AccountsPage() {
               <SortTh col="country" sort={sort} onSort={setSort}>Country</SortTh>
               <SortTh col="status" sort={sort} onSort={setSort}>Status</SortTh>
               <SortTh col="openedAt" sort={sort} onSort={setSort}>Opened</SortTh>
-              <Th right>Cash</Th>
-              <Th right>Holdings</Th>
+              <Th right>Cash (₹)</Th>
+              <Th right>Holdings (₹)</Th>
               <Th />
             </tr>
           </thead>
@@ -115,10 +117,15 @@ export function AccountsPage() {
                 <Td right className="num">
                   {values === null ? "…" : (() => {
                     const v = values.get(a.id);
-                    if (!v || (!v.holdings && !v.unpriced)) return <span className="text-neutral-400">—</span>;
+                    if (!v || (!v.holdings && !v.unpriced && !v.atCost)) return <span className="text-neutral-400">—</span>;
+                    const notes = [
+                      ...(v.atCost ? [`${v.atCost} holding${v.atCost === 1 ? "" : "s"} without a price, counted at what was paid`] : []),
+                      ...(v.unpriced ? [`${v.unpriced} holding${v.unpriced === 1 ? "" : "s"} without a price or a rate to INR, not counted`] : []),
+                    ];
                     return (
-                      <span title={v.unpriced ? `${v.unpriced} holding${v.unpriced === 1 ? "" : "s"} without a price; not counted` : undefined}>
+                      <span title={notes.length ? notes.join("; ") : undefined}>
                         {v.holdings ? fmtMoney(v.holdings, "INR") : ""}
+                        {v.atCost ? <span className="ml-1 text-amber-700 dark:text-amber-300">{v.atCost} at cost</span> : null}
                         {v.unpriced ? <span className="ml-1 text-amber-700 dark:text-amber-300">+{v.unpriced} unpriced</span> : null}
                       </span>
                     );
@@ -156,7 +163,7 @@ export function AccountsPage() {
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       <Dialog open={removing !== null} onClose={() => setRemoving(null)} title="Delete this account" width="max-w-md">
         {removing && (

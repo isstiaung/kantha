@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router";
 import { isTauri } from "@/platform/env";
+import { RunGuard } from "./runGuard";
 
 const nav = [
   { to: "/", label: "Dashboard" },
@@ -49,7 +50,9 @@ export function Layout() {
           </div>
         )}
         <div className="mx-auto max-w-7xl px-6 py-6">
-          <Outlet />
+          <RunGuard>
+            <Outlet />
+          </RunGuard>
         </div>
       </main>
     </div>

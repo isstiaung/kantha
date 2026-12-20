@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import type { Account, Instrument } from "@/core/db/schema";
 import { defaultsForParser, type BespokeParser, type Detection, type InstrumentRef, type ParseResult } from "@/core/importers";
 import type { InstrumentSeen } from "@/core/importers/bespoke/types";
-import { KIND_LABELS } from "@/ui/labels";
+import { ACCOUNT_TYPE_LABELS, KIND_LABELS } from "@/ui/labels";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { Badge, Card, Table, Td, Th } from "@/ui/primitives";
 
@@ -102,7 +102,7 @@ export function BespokeReview({
           {confidence !== undefined && <Badge tone={confidence >= 0.8 ? "green" : "amber"}>{Math.round(confidence * 100)}% match</Badge>}
           {typeMismatch && (
             <Badge tone="red">
-              This parser expects a {parser.accountTypes.join(" / ")} account; {account.name} is {account.type}
+              This file belongs in a {parser.accountTypes.map((t) => ACCOUNT_TYPE_LABELS[t] ?? t).join(" / ")} account; {account.name} is a {ACCOUNT_TYPE_LABELS[account.type]} account
             </Badge>
           )}
         </div>

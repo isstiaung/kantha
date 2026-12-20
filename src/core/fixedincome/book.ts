@@ -4,7 +4,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import type { Checkpoint, Instrument, Price, Transaction } from "@/core/db/schema";
-import { ONE, ZERO, type Dec } from "@/core/model/decimal";
+import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, minDate, today as todayIso, type IsoDate } from "@/core/model/dates";
 import type { InstrumentKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
@@ -316,10 +316,41 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
     // a bond's printed value is a market figure, taken as is; a deposit's may be a balance that only steps at its credit dates
     rows = anchorAccrualSeries(terms, rows, terms.kind === "bond" ? anchors : accruedAnchors(terms, anchors));
   }
+  rows = [...beforeTheTerm(terms, instrument, own, rows), ...rows];
   // the old series goes first: terms that shortened the maturity must not leave stale prices past it
   await repo.deletePricesBySource(db, instrument.id, "accrual");
   if (rows.length > 0) await repo.upsertPrices(db, rows);
   return rows.length;
+}
+
+/**
+ * The days before the term the terms describe. A deposit that has renewed is often known only by its current term:
+ * the bank shows the principal and dates of this term, and the ledger holds the one row that opened it years earlier. Its
+ * value on those earlier days is not what was paid in (that would put every year's interest into the day the term starts):
+ * it lies on the path from what was paid in to the term's principal, taken at the one rate that joins the two. Only when
+ * that is all there is to go by: one row opening it before the term, nothing else booked to it before the term, and a
+ * principal no less than what was paid in. Anything else (an instalment, a part withdrawal, interest paid out, a principal
+ * that fell) has a history this cannot tell, and stays as it was.
+ */
+function beforeTheTerm(terms: FixedIncomeTerms, instrument: Instrument, own: readonly Transaction[], rows: readonly Price[]): Price[] {
+  if (terms.kind !== "fd") return [];
+  const first = rows[0];
+  if (!first || first.date !== terms.startDate) return [];
+  const before = own.filter((x) => x.tradeDate < terms.startDate);
+  const [opened] = before;
+  if (before.length !== 1 || !opened || (opened.type !== "BUY" && opened.type !== "OPENING_BALANCE")) return [];
+  if (!opened.quantity || !opened.quantity.gt(0) || !opened.amount.gt(0)) return [];
+  const paid = opened.amount.div(opened.quantity);
+  if (first.price.lt(paid)) return [];
+  const days = daysBetween(opened.tradeDate, terms.startDate);
+  if (days <= 0) return [];
+  const ratio = first.price.div(paid);
+  const places = priceDecimals(terms);
+  const out: Price[] = [];
+  for (let k = 0; k < days; k++) {
+    out.push({ instrumentId: instrument.id, date: addDays(opened.tradeDate, k), price: paid.times(ratio.pow(D(k).div(days))).toDecimalPlaces(places), currency: instrument.currency, source: "accrual" });
+  }
+  return out;
 }
 
 /**

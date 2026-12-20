@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts } from "@/app/queries";
+import { useGuardWhileRunning } from "@/app/runGuard";
 import type { Account } from "@/core/db/schema";
 import { accountRefOf, perform, type AccountRef } from "@/core/decisions";
 import { compareLines, LINE_STATUS_LABELS, planFolder, runFolderPlan, RunPasswords, type FolderPlan, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
@@ -53,6 +54,7 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
   const [progress, setProgress] = useState<Record<string, { state: LineRunState; text: string }>>({});
   const [summary, setSummary] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  useGuardWhileRunning("The folder import", running);
 
   // the folder (or dropped paths) on screen: what "Read again" reads, whichever folder was chosen last
   const [source, setSource] = useState<string[] | null>(paths);

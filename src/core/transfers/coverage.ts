@@ -11,18 +11,13 @@
 
 import type { Checkpoint, ImportBatch, Transaction } from "@/core/db/schema";
 import { sourceListsCashMovements } from "@/core/importers/bespoke/registry";
+import { printedSpan } from "@/core/importers/fileCovers";
 import type { IsoDate } from "@/core/model/dates";
 import { Decimal, type Dec } from "@/core/model/decimal";
 
 export interface CoveredSpan {
   from: IsoDate;
   to: IsoDate;
-}
-
-/** The period a statement's batch params carry (`commitImport` stores the parser's `period`). */
-function periodOfBatch(params: Record<string, unknown>): CoveredSpan | null {
-  const p = params.period as { from?: unknown; to?: unknown } | undefined;
-  return p && typeof p.from === "string" && typeof p.to === "string" ? { from: p.from, to: p.to } : null;
 }
 
 /** How far a statement's unprinted period may reach past its first row (or its last, without a closing balance). */
@@ -66,17 +61,14 @@ export function statementCoverage(
     if (!prev || c.date > prev) closingOf.set(c.importBatchId, c.date);
   }
   for (const [id, b] of cash) {
-    // the period a report prints, or the days a list of dated lines says it covers
-    const period = periodOfBatch(b.params) ?? periodOfBatch({ period: b.params.covers });
+    // the period a report prints, or the days a list of dated lines says it covers, ending no later than the day the
+    // file is from (a year's report downloaded mid-year covers no day after that one)
     const rows = rowsOf.get(id);
     const closing = closingOf.get(id);
+    const period = printedSpan(b, rows?.last ?? null);
     const from = period?.from ?? (rows ? shift(rows.first, -EDGE_DAYS) : closing ?? null);
-    let to = period?.to ?? closing ?? (rows ? shift(rows.last, EDGE_DAYS) : null);
+    const to = period?.to ?? closing ?? (rows ? shift(rows.last, EDGE_DAYS) : null);
     if (!from || !to) continue;
-    // a period printed past the day the file was imported (a year's report downloaded mid-year) covers no day after that one:
-    // the days after it are not looked at yet
-    const importedOn = typeof b.importedAt === "string" ? b.importedAt.slice(0, 10) : null;
-    if (period && importedOn && to > importedOn) to = importedOn < from ? from : importedOn;
     spans.set(b.accountId!, [...(spans.get(b.accountId!) ?? []), { from, to, closing: closing ?? null } as CoveredSpan]);
   }
   // exact joins: the opening a later statement printed (its plug's impliedBalance, whatever amount the plug was re-derived to)
@@ -152,7 +144,8 @@ export function batchesAsOf<B extends Pick<ImportBatch, "id" | "params" | "rowCo
     if (c.date <= asOf) seen.add(c.importBatchId);
   }
   return batches.filter((b) => {
-    const period = periodOfBatch(b.params);
+    // only where a period starts matters here: no file day is needed
+    const period = printedSpan({ params: b.params, importedAt: "9999-12-31" });
     if (period) return period.from <= asOf;
     return seen.has(b.id) || (!dated.has(b.id) && b.rowCount === 0);
   });

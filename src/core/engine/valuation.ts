@@ -71,6 +71,32 @@ export interface ValuationContext {
    * actions up to `asOf` (units those add are not money in): a valuation is of the units held on its date.
    */
   unitsOn?: (accountId: string, instrumentId: string, date: IsoDate, asOf: IsoDate) => Dec | null;
+  /** The asset class of each account valued as a whole (`wholeAccountClasses`), shared with the flows so both agree. */
+  wholeAccountClass?: ReadonlyMap<string, AssetClass>;
+}
+
+/**
+ * The asset class of each account valued as a whole (an account-level valuation, an EPF or PPF passbook): its instruments' class
+ * when every row it ever booked with an instrument agrees, else its type's default. One class for the account's whole life,
+ * for every position in it, before its first valuation as after: the flows into the account (analytics/flows.ts) are classed
+ * by it, so a value classed otherwise on some day would read as money arriving in one class and its value in another.
+ */
+export function wholeAccountClasses(ctx: Pick<ValuationContext, "accounts" | "instruments" | "valuations">, txns: Iterable<Transaction>): Map<string, AssetClass> {
+  const ids = new Set(ctx.valuations.accountLevelAccounts());
+  const seen = new Map<string, AssetClass | "mixed">();
+  for (const t of txns) {
+    if (!ids.has(t.accountId) || t.instrumentId === null) continue;
+    const inst = ctx.instruments.get(t.instrumentId);
+    if (!inst) continue;
+    const was = seen.get(t.accountId);
+    seen.set(t.accountId, was === undefined || was === inst.assetClass ? inst.assetClass : "mixed");
+  }
+  const out = new Map<string, AssetClass>();
+  for (const id of ids) {
+    const cls = seen.get(id);
+    out.set(id, cls !== undefined && cls !== "mixed" ? cls : defaultAssetClassForAccount(ctx.accounts.get(id)?.type ?? FALLBACK_ACCOUNT_TYPE));
+  }
+  return out;
 }
 
 // -- External cash flows ------------------------------------------------------
@@ -207,6 +233,20 @@ function classify(pos: Position, ctx: ValuationContext): Classification {
   // Cash follows its account (bank cash and card balances are net-worth-only); a holding is an
   // investment wherever it sits, including an FD reconstructed inside a bank account.
   const isPortfolio = PORTFOLIO_ACCOUNT_TYPES.has(accountType) || pos.instrumentId !== null;
+  // an account valued as a whole is one class and its own country's, whatever it holds and on every day, as its flows are
+  const whole = ctx.wholeAccountClass?.get(pos.accountId);
+  if (whole !== undefined) {
+    const instrument = pos.instrumentId === null ? null : (ctx.instruments.get(pos.instrumentId) ?? null);
+    return {
+      assetClass: whole,
+      subClass: instrument ? (instrument.subClass ?? instrument.kind) : accountType,
+      geography: geographyForCountry(account?.country),
+      liquidity: instrument?.liquidity ?? liquidityForAccount(accountType),
+      accountType,
+      isPortfolio,
+      instrument,
+    };
+  }
   if (pos.instrumentId === null) {
     const liability = LIABILITY_ACCOUNT_TYPES.has(accountType);
     return {
@@ -313,6 +353,19 @@ function toBase(valueNative: Dec, currency: string, date: IsoDate, ctx: Valuatio
  */
 export const CASH_SWEEP = "sweep";
 
+/**
+ * The price a unit of an instrument is valued at on `date`, as `valueOne` picks it: the latest price on or before the day, or
+ * for a kind whose estimates carry back (a property) the estimate that stands for the day. Null when it has no price
+ * for the day (it is then counted at cost). Units that arrive in kind are counted at this, so the day they arrive adds
+ * what they are worth and no gain (analytics/flows.ts).
+ */
+export function unitPriceOn(ctx: ValuationContext, instrumentId: string, date: IsoDate): { price: Dec; currency: string } | null {
+  const kind = ctx.instruments.get(instrumentId)?.kind;
+  const days = staleDaysFor(kind, ctx.staleDays ?? DEFAULT_STALE_DAYS);
+  const p = estimatesCarryBack(kind) ? ctx.prices.estimate(instrumentId, date, days) : ctx.prices.latest(instrumentId, date, days);
+  return p ? { price: p.price, currency: p.currency } : null;
+}
+
 function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPosition {
   const cls = classification(pos, ctx);
   const m = ctx.memo ? ctx.memo.value(pos.key) : null;
@@ -364,6 +417,8 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
   }
 
   const valueInr = valueNative === null ? null : toBase(valueNative, currency, date, ctx, m);
+  // a value converted at an old exchange rate is no more current than one at an old price
+  if (valueInr !== null && ctx.fx.stale(currency, ctx.baseCurrency, date, staleDays)) stale = true;
   return {
     position: pos,
     valueNative,
@@ -403,14 +458,16 @@ function valueAccountLevel(
   const valueNative = adjustment.isZero() ? base : base.plus(adjustment);
   if (valueNative.isZero() && overridden.length === 0) return null;
 
-  // Asset class: the overridden instruments' class when unanimous, else the account-type default.
-  let assetClass: AssetClass | null = null;
+  // Asset class: the account's one class; without the context's map, the overridden instruments' class when unanimous,
+  // else the account-type default.
+  let assetClass: AssetClass | null = ctx.wholeAccountClass?.get(accountId) ?? null;
+  const fixed = assetClass !== null;
   let costNative = ZERO;
   let costInr: Dec | null = overridden.length === 0 ? null : ZERO;
   for (const p of overridden) {
     if (p.currency === v.currency) costNative = costNative.plus(p.costNative);
     costInr = costInr !== null && p.costInr !== null ? costInr.plus(p.costInr) : null;
-    if (p.instrumentId === null) continue;
+    if (p.instrumentId === null || fixed) continue;
     const inst = ctx.instruments.get(p.instrumentId);
     if (!inst) continue;
     if (assetClass === null) assetClass = inst.assetClass;
@@ -422,6 +479,7 @@ function valueAccountLevel(
   assetClass ??= defaultAssetClassForAccount(accountType);
 
   const valueInr = toBase(valueNative, v.currency, date, ctx, null);
+  const stale = v.stale || (valueInr !== null && ctx.fx.stale(v.currency, ctx.baseCurrency, date, ctx.staleDays ?? DEFAULT_STALE_DAYS));
   return {
     position: {
       key: `${accountId}|valuation`,
@@ -439,7 +497,7 @@ function valueAccountLevel(
     priceNative: null,
     priceDate: v.date,
     currency: v.currency,
-    stale: v.stale,
+    stale,
     unpriced: valueInr === null,
     assetClass,
     subClass: accountType,
@@ -510,6 +568,7 @@ export function buildValuationContext(input: EngineInput): ValuationContext {
     baseCurrency: input.baseCurrency ?? "INR",
   };
   if (input.staleDays !== undefined) ctx.staleDays = input.staleDays;
+  ctx.wholeAccountClass = wholeAccountClasses(ctx, input.transactions);
   // units held on a valuation's date, from the account's own rows (valuations are few: computed when asked, remembered)
   const byAccount = new Map<string, Transaction[]>();
   for (const t of input.transactions) byAccount.set(t.accountId, [...(byAccount.get(t.accountId) ?? []), t]);

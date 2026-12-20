@@ -1,7 +1,7 @@
 // Goals, goal links, allocation targets, manual prices, app settings and saved column mappings: plain choices, kept exactly.
 
 import type { Goal } from "@/core/db/schema";
-import { addManualPrice, type ManualPriceInput } from "@/core/market/manual";
+import { addManualPrice, removeManualPrice, type ManualPriceInput } from "@/core/market/manual";
 import { D, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { TargetDimension } from "@/core/model/enums";
@@ -131,6 +131,18 @@ export const priceManualAdd = defineAction({
   prepare: async (db, input: ManualPriceInput): Promise<ManualPrice> => ({ instrument: await instrumentRefOf(db, input.instrumentId), date: input.date, price: D(input.price).toFixed(), currency: input.currency }),
   apply: async (db, p: ManualPrice) => addManualPrice(db, { instrumentId: need(await resolveInstrument(db, p.instrument)).id, date: p.date, price: p.price, currency: p.currency }),
   describe: (p) => `Market data: ${describeInstrument(p.instrument)} at ${p.price} ${p.currency} on ${p.date}`,
+});
+
+type ManualPriceGone = { instrument: InstrumentRef; date: IsoDate };
+
+/** A manual price taken back: the day is left for the feed to fill again at the next refresh. A feed's price is never removed. */
+export const priceManualRemove = defineAction({
+  kind: "price.manual.remove",
+  prepare: async (db, input: { instrumentId: string; date: IsoDate }): Promise<ManualPriceGone> => ({ instrument: await instrumentRefOf(db, input.instrumentId), date: input.date }),
+  apply: async (db, p: ManualPriceGone) => {
+    await removeManualPrice(db, need(await resolveInstrument(db, p.instrument)).id, p.date);
+  },
+  describe: (p) => `Market data: remove the manual price of ${describeInstrument(p.instrument)} on ${p.date}`,
 });
 
 export const settingsSave = defineAction({

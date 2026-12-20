@@ -4,7 +4,7 @@ import type { ValuedPosition } from "@/core/engine/valuation";
 import { D, type Dec } from "@/core/model/decimal";
 import { addDays, eachDay, eachMonthEnd, today, type IsoDate } from "@/core/model/dates";
 import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/app/queries";
-import { Badge, Button, Card, EmptyState, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty, titleCase } from "@/ui/format";
 import { NetWorthChart } from "./NetWorthChart";
 import { SettleTile } from "./SettleTile";
@@ -57,7 +57,8 @@ export function DashboardPage() {
   }, [accounts.data]);
   const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
 
-  if (input.isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
+  const gate = loadGate([input, settings], "the dashboard");
+  if (gate) return gate;
   if (!now || series.length === 0) {
     return (
       <>
@@ -164,6 +165,7 @@ function Attention({
   accountName: Map<string, string>;
   instrumentName: (id: string) => string;
 }) {
+  const [showAll, setShowAll] = useState(false);
   const items: { label: string; detail: string; tone: "red" | "amber"; badge: string }[] = [];
   for (const v of valued) {
     const name = v.position.instrumentId ? instrumentName(v.position.instrumentId) : `Cash ${v.position.currency}`;
@@ -175,8 +177,8 @@ function Attention({
   for (const w of warnings) items.push({ label: "Ledger", detail: w, tone: "amber", badge: "ledger" });
   if (items.length === 0) return <div className="text-sm text-neutral-500">Everything is priced and the ledger has no warnings.</div>;
   return (
-    <ul className="max-h-56 overflow-auto text-sm">
-      {items.slice(0, 20).map((it, i) => (
+    <ul className={`${showAll ? "max-h-96" : "max-h-56"} overflow-auto text-sm`}>
+      {(showAll ? items : items.slice(0, 20)).map((it, i) => (
         <li key={i} className="flex items-start gap-2 border-b border-neutral-100 py-1.5 last:border-0 dark:border-neutral-800/60">
           <Badge tone={it.tone}>{it.badge}</Badge>
           <div className="min-w-0">
@@ -185,7 +187,13 @@ function Attention({
           </div>
         </li>
       ))}
-      {items.length > 20 && <li className="py-1 text-xs text-neutral-500">… {items.length - 20} more</li>}
+      {items.length > 20 && (
+        <li className="py-1">
+          <Button size="sm" variant="ghost" onClick={() => setShowAll((x) => !x)}>
+            {showAll ? "Show the first 20" : `Show all ${items.length}`}
+          </Button>
+        </li>
+      )}
     </ul>
   );
 }

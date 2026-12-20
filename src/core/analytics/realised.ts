@@ -18,7 +18,7 @@ import { ONE, ZERO, type Dec, Decimal } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
 import type { AssetClass } from "@/core/model/enums";
 import { defaultAssetClassForAccount, type ValuationContext } from "@/core/engine/valuation";
-import { acquiredOn, costMovedOut, exchangeTradeDay, insertByDate, returnsCapital } from "@/core/engine/positions";
+import { InKindMoves, acquiredOn, carryLots, costMovedOut, exchangeTradeDay, insertByDate, returnsCapital } from "@/core/engine/positions";
 import type { AnalyticsContext } from "./context";
 import { addMonths, fyLabel, indianFy } from "./periods";
 
@@ -227,6 +227,8 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     pos.quantity = pos.quantity.plus(lotQty);
   };
   const warnings: string[] = [];
+  // units moved in kind between own accounts the same day keep their lots, exactly as the position book carries them
+  const moves = new InKindMoves();
 
   for (const t of a.txns) {
     switch (t.type) {
@@ -240,10 +242,18 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
         if (t.instrumentId !== null) addLot(t, t.instrumentId, unitQuantity(t), t.amount);
         break;
       case "DEPOSIT":
-        if (hasInKindLeg(t)) addLot(t, t.instrumentId, t.quantity.abs(), t.amount);
+        if (hasInKindLeg(t)) {
+          addLot(t, t.instrumentId, t.quantity.abs(), t.amount);
+          moves.arrived(t);
+        }
         break;
       case "WITHDRAWAL":
-        if (hasInKindLeg(t)) removeFifo(posOf(t, t.instrumentId), t.quantity.abs()); // transfer out: no P&L
+        if (hasInKindLeg(t)) {
+          const { consumed } = removeFifo(posOf(t, t.instrumentId), t.quantity.abs()); // transfer out: no P&L
+          const arrival = moves.take(t);
+          const into = arrival ? book.get(`${arrival.accountId}|${t.instrumentId}`) : undefined;
+          if (arrival && into) carryLots(into.lots, arrival, consumed.map(({ exchangeDay: _, ...l }) => l));
+        }
         break;
       case "FEE":
         // fee paid in units: they leave FIFO, no sale line (the engine books the cost as realised loss)

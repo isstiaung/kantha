@@ -11,7 +11,7 @@
 import type { Db } from "@/core/db/drizzle";
 import { attributeInterestPaidToBank } from "@/core/fixedincome/payouts";
 import { printedPeriod } from "@/core/importers/generic/period";
-import type { Account, ImportPreset } from "@/core/db/schema";
+import type { Account, ImportBatch, ImportPreset } from "@/core/db/schema";
 import { isStatementPriced, rebuildStatementPrices } from "@/core/market/statementPrices";
 import { applyPrintedTerms, isFixedIncomeKind, linkLateBookingsDetailed, priceBondsFromEvidence, rebuildAccrualPrices } from "@/core/fixedincome";
 import { attributeReportedIncome } from "@/core/income";
@@ -20,7 +20,7 @@ import { reconstructAfterLedgerChange, reconstructHoldings, reconstructSharingBr
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { absentFromSnapshot } from "@/core/holdings/snapshot";
-import type { IsoDate } from "@/core/model/dates";
+import { today, type IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
@@ -55,6 +55,11 @@ export interface StatementFileInput {
   grid?: Grid;
   /** An encrypted PDF's password, in memory only. */
   password?: string;
+  /**
+   * The day the file is from, when it is not today: a file already imported, read again, is from the day it was imported. A
+   * report's lines dated past it are dated it (`noLaterThanTheFile`).
+   */
+  day?: IsoDate;
 }
 
 /** A file read for one account: its rows and what else it reports. */
@@ -86,11 +91,43 @@ function spanParam(rows: readonly { tradeDate: IsoDate }[]): { span?: { from: Is
   return { span: { from, to } };
 }
 
+/** What an import records of the days its file covers, beside its rows: what `recorded.ts` brings an earlier import of the same file up to. */
+export const COVERAGE_PARAMS = ["period", "covers", "span"] as const;
+
+/**
+ * The days a read file says it covers, as its import records them (`import_batches.params`): a report's printed period, the
+ * period printed above a statement's rows (`covers`), the first and last days of its rows (`span`). One description, used by
+ * the commit and by the repair of imports made before a reader recorded all of it.
+ */
+export function recordedOf(read: Pick<ReadStatement, "parsed" | "covers" | "rows">): { period?: { from: IsoDate; to: IsoDate; scope?: string }; covers?: { from: IsoDate; to: IsoDate }; span?: { from: IsoDate; to: IsoDate } } {
+  const covers = read.parsed?.covers ?? read.covers;
+  return { ...(read.parsed?.period ? { period: read.parsed.period } : {}), ...(covers ? { covers } : {}), ...spanParam(read.rows) };
+}
+
+/**
+ * A report downloaded before its period is over (this year's Tax P&L) dates what it sums over the period (charges, its closing
+ * balance) on the period's last day, which has not come. Nothing in a file is after the day it was made, and a printed period
+ * covers no day after the file was imported: such a line is dated the day of the import instead. Lines with a date of
+ * their own are left as printed.
+ */
+export function noLaterThanTheFile(parsed: ParseResult, day: IsoDate): ParseResult {
+  const end = parsed.period?.to;
+  if (!end || end <= day) return parsed;
+  return {
+    ...parsed,
+    rows: parsed.rows.map((r) => (r.tradeDate === end ? { ...r, tradeDate: day } : r)),
+    checkpoints: parsed.checkpoints.map((c) => (c.date === end ? { ...c, date: day } : c)),
+  };
+}
+
 export async function readStatement(file: StatementFileInput, reader: Reader, account: Account): Promise<ReadStatement> {
   if (reader.kind === "parser") {
-    const parsed = await reader.parser.parse(
-      { filename: file.filename, bytes: file.bytes, ...(file.grid ? { grid: file.grid } : {}), ...(file.password !== undefined ? { password: file.password } : {}) },
-      { accountCurrency: account.currency, account: { institution: account.institution, name: account.name, type: account.type } },
+    const parsed = noLaterThanTheFile(
+      await reader.parser.parse(
+        { filename: file.filename, bytes: file.bytes, ...(file.grid ? { grid: file.grid } : {}), ...(file.password !== undefined ? { password: file.password } : {}) },
+        { accountCurrency: account.currency, account: { institution: account.institution, name: account.name, type: account.type } },
+      ),
+      file.day ?? today(),
     );
     return { file, reader, source: reader.parser.id, rows: parsed.rows, parsed, mapping: null, errors: [] };
   }
@@ -124,24 +161,129 @@ export function closingOf(read: Pick<ReadStatement, "parsed" | "rows">): { date:
   return checkpointFromRows(read.rows);
 }
 
+export interface PeriodConflict {
+  skip?: string;
+  /** The imports that hold what the skipped file has (a saved decision waiting for it may go). */
+  coveredBy?: string[];
+  /** Skipped because the imports of its period already hold everything in it: nothing new, not a conflict to report. */
+  nothingNew?: boolean;
+  replaces?: string[];
+}
+
+/**
+ * Whether a report brings anything the imports it would replace lack: a period wider than theirs (its days count as
+ * looked at), evidence they never kept, a row not on the ledger, or a dividend, interest line or sold lot not yet
+ * reported. What else a file prints beside its rows (a balance on a day the rows already reach) is not counted: the rows decide.
+ */
+async function bringsMore(db: Db, read: ReadStatement, accountId: string, replaced: readonly ImportBatch[]): Promise<boolean> {
+  const parsed = read.parsed!;
+  const period = parsed.period!;
+  if (!replaced.some((b) => b.params.period !== undefined && (b.params.period as { from?: unknown }).from === period.from && (b.params.period as { to?: unknown }).to === period.to)) return true;
+  const kept = new Set(replaced.flatMap((b) => (Array.isArray(b.params.features) ? (b.params.features as string[]) : [])));
+  if (featuresOf(parsed).some((f) => !kept.has(f))) return true;
+  if ((await freshRows(db, read, accountId)).length > 0) return true;
+  const u = await unreported(
+    db,
+    read.source,
+    accountId,
+    (parsed.reportedIncome ?? []).map((r) => ({ kind: r.kind, date: r.date, isin: r.instrumentRef.isin ?? null, symbol: r.instrumentRef.symbol ?? null, amount: r.amount, currency: r.currency })),
+    (parsed.lots ?? []).map((l) => ({ ...l, isin: l.instrumentRef.isin ?? null, symbol: l.instrumentRef.symbol ?? null })),
+  );
+  return u.income.length > 0 || u.lots.length > 0;
+}
+
+/** Whether the imports a report would replace hold a row it does not print (their opening and gap plugs aside). */
+async function holdMore(db: Db, read: ReadStatement, accountId: string, replaced: readonly ImportBatch[]): Promise<boolean> {
+  const { hashes, legacy } = await rowHashes(read, accountId);
+  const printed = new Set([...hashes, ...legacy.flat()]);
+  for (const b of replaced) {
+    const rows = (await repo.listTransactions(db, { importBatchId: b.id }, { limit: 1_000_000, offset: 0 })).rows;
+    if (rows.some((t) => t.type !== "OPENING_BALANCE" && t.sourceRowHash !== null && !printed.has(t.sourceRowHash))) return true;
+  }
+  return false;
+}
+
 /** Why a summary report is not imported now, or the earlier imports it replaces; null when nothing stands in the way. */
-export async function periodConflict(db: Db, read: ReadStatement, accountId: string): Promise<{ skip?: string; coveredBy?: string; replaces?: string[] } | null> {
+export async function periodConflict(db: Db, read: ReadStatement, accountId: string): Promise<PeriodConflict | null> {
   const period = read.parsed?.period;
   if (read.reader.kind !== "parser" || !period || !read.parsed) return null;
   const c = await importConflicts(db, { source: read.source, accountId, period, sha256: read.file.sha256, features: featuresOf(read.parsed) });
   if (c.duplicate) return { skip: `already imported as ${c.duplicate.filename}` };
-  if (c.containing) return { skip: `${c.containing.filename} already covers ${period.from} to ${period.to}`, coveredBy: c.containing.id };
+  if (c.containing) return { skip: `${c.containing.filename} already covers ${period.from} to ${period.to}`, coveredBy: [c.containing.id] };
   if (c.partial.length > 0) return { skip: `its period overlaps ${c.partial.map((b) => b.filename).join(", ")} only partly; delete that import first or download a report covering both` };
-  if (c.replaces.length > 0) return { replaces: c.replaces.map((b) => b.filename) };
+  if (c.replaces.length > 0) {
+    // the earlier, shorter download of a period whose longer download is in (both kept in the folder, read in either order):
+    // it has nothing the import of the longer one lacks, and replacing that import would take rows off the ledger. Nothing
+    // new, so the longer one stays whichever is read first, and reading the folder again changes nothing. (Two downloads
+    // with the same rows: the one imported last replaces the other; one with rows the other lacks and the other way
+    // round: the same, which of them is right is not settled here.)
+    if (!(await bringsMore(db, read, accountId, c.replaces)) && (await holdMore(db, read, accountId, c.replaces))) {
+      const names = c.replaces.map((b) => b.filename);
+      return { skip: `${names.join(", ")} already record${names.length === 1 ? "s" : ""} ${period.from} to ${period.to} with rows this file does not have, and nothing in this file is new`, coveredBy: c.replaces.map((b) => b.id), nothingNew: true };
+    }
+    return { replaces: c.replaces.map((b) => b.filename) };
+  }
   return null;
 }
 
-/** How many of the file's rows are not on the ledger yet for this account (overlapping statements add nothing twice). */
-export async function freshRows(db: Db, read: Pick<ReadStatement, "source" | "rows">, accountId: string): Promise<CanonicalRow[]> {
+/**
+ * The hashes a file's rows are known by: today's, and per row the hashes it may have been stored under before (the legacy
+ * identity; the reading an earlier version of its parser made of the same line, numbered within the file as that reading
+ * numbered it).
+ */
+export async function rowHashes(read: Pick<ReadStatement, "source" | "rows"> & { reader?: Reader }, accountId: string): Promise<{ hashes: string[]; legacy: string[][] }> {
   const hashes = await hashRows(read.source, accountId, read.rows);
   const legacy = await legacyHashRows(read.source, accountId, read.rows);
+  const earlier = read.reader?.kind === "parser" ? read.reader.parser.earlierReading?.bind(read.reader.parser) : undefined;
+  if (earlier) {
+    const before = read.rows.map((r) => earlier(r));
+    if (before.some((r) => r !== null)) {
+      const old = await hashRows(read.source, accountId, read.rows.map((r, i) => before[i] ?? r));
+      old.forEach((h, i) => {
+        if (before[i] !== null && h !== hashes[i]) legacy[i]!.push(h);
+      });
+    }
+  }
+  return { hashes, legacy };
+}
+
+/** How many of the file's rows are not on the ledger yet for this account (overlapping statements add nothing twice). */
+export async function freshRows(db: Db, read: Pick<ReadStatement, "source" | "rows"> & { reader?: Reader }, accountId: string): Promise<CanonicalRow[]> {
+  const { hashes, legacy } = await rowHashes(read, accountId);
   const existing = await repo.existingHashes(db, [...hashes, ...legacy.flat()]);
   return partitionByHash(read.rows, hashes, existing, legacy).fresh.map((h) => h.row);
+}
+
+type ReportedInstrument = { instrumentId?: string | null; isin?: string | null; symbol?: string | null };
+const instrumentKey = (r: ReportedInstrument) => r.isin?.trim().toUpperCase() || r.symbol?.trim().toUpperCase() || r.instrumentId || "";
+const incomeKey = (r: ReportedInstrument & { kind: string; date: string; amount: Dec; currency: string }) => [r.kind, r.date, instrumentKey(r), r.amount.toFixed(), r.currency].join("|");
+const lotKey = (l: ReportedInstrument & { section: string; entryDate: string; exitDate: string; quantity: Dec; buyValue: Dec; sellValue: Dec }) =>
+  [l.section, l.entryDate, l.exitDate, instrumentKey(l), l.quantity.toFixed(), l.buyValue.toFixed(), l.sellValue.toFixed()].join("|");
+
+/** The items whose key is not already held as often as this list has it: two of one payout in a file against one held adds one. */
+function beyondHeld<T>(items: readonly T[], held: readonly string[], key: (t: T) => string): T[] {
+  const count = new Map<string, number>();
+  for (const k of held) count.set(k, (count.get(k) ?? 0) + 1);
+  return items.filter((t) => {
+    const k = key(t);
+    const n = count.get(k) ?? 0;
+    if (n === 0) return true;
+    count.set(k, n - 1);
+    return false;
+  });
+}
+
+/**
+ * The dividends, interest and sold lots a file reports that no import of the same source has reported for this account yet: a
+ * statement downloaded again, or a later one covering the same days, reports a payout once (the rows are deduplicated the
+ * same way, by what they say). Same kind, day, instrument, amount and currency (a lot: section, days, quantity and values);
+ * counted by occurrence. Whatever the order the files arrive in, the account holds each line as often as the file printing
+ * it most often prints it.
+ */
+export async function unreported<I extends Parameters<typeof incomeKey>[0], L extends Parameters<typeof lotKey>[0]>(db: Db, source: string, accountId: string, income: readonly I[], lots: readonly L[]): Promise<{ income: I[]; lots: L[] }> {
+  const heldIncome = income.length > 0 ? (await repo.listReportedIncome(db, { accountId })).filter((r) => r.source === source).map(incomeKey) : [];
+  const heldLots = lots.length > 0 ? (await repo.listReportedLots(db, { accountId })).filter((l) => l.source === source).map(lotKey) : [];
+  return { income: beyondHeld(income, heldIncome, incomeKey), lots: beyondHeld(lots, heldLots, lotKey) };
 }
 
 export interface StatementOutcome {
@@ -183,8 +325,9 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   const conflict = await periodConflict(db, read, account.id);
   if (conflict?.skip) {
     out.skipped = conflict.skip;
+    out.nothingNew = conflict.nothingNew === true;
     // a saved decision waiting for this file need not wait: it is back, covered, while the covering import is
-    if (conflict.coveredBy) await noteFileReturned(db, sha, [conflict.coveredBy]);
+    if (conflict.coveredBy) await noteFileReturned(db, sha, conflict.coveredBy);
     return out;
   }
 
@@ -228,12 +371,14 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     }
   }
 
+  // a file that replaces earlier imports is kept first: should keeping it fail, the imports it replaces are still there
+  let archived: string | null | undefined;
   if (conflict?.replaces && parsed?.period) {
+    archived = opts.archive ? await opts.archive(read.file) : null;
     const gone = await supersedeOverlappingImports(db, { source: read.source, accountId: account.id, period: parsed.period });
     out.superseded.push(...gone.map((g) => g.filename));
   }
-  const hashes = await hashRows(read.source, account.id, read.rows);
-  const legacy = await legacyHashRows(read.source, account.id, read.rows);
+  const { hashes, legacy } = await rowHashes(read, account.id);
   const fresh = partitionByHash(read.rows, hashes, await repo.existingHashes(db, [...hashes, ...legacy.flat()]), legacy).fresh;
 
   // the balance the statement implies before its first row, when the ledger has nothing up to that day
@@ -247,7 +392,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     }
   }
 
-  const reportedIncome = (parsed?.reportedIncome ?? []).map((r) => ({
+  const reportedAll = (parsed?.reportedIncome ?? []).map((r) => ({
     kind: r.kind,
     date: r.date,
     instrumentId: instrumentIdFor ? instrumentIdFor(r.instrumentRef) : null,
@@ -258,7 +403,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     amount: r.amount,
     currency: r.currency,
   }));
-  const lots = (parsed?.lots ?? []).map((l) => ({
+  const lotsAll = (parsed?.lots ?? []).map((l) => ({
     instrumentId: instrumentIdFor ? instrumentIdFor(l.instrumentRef) : null,
     ...(l.instrumentRef.symbol ? { symbol: l.instrumentRef.symbol } : {}),
     ...(l.instrumentRef.isin ? { isin: l.instrumentRef.isin } : {}),
@@ -269,6 +414,8 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     buyValue: l.buyValue,
     sellValue: l.sellValue,
   }));
+  // what another import of this source already reports for the account is not reported again
+  const { income: reportedIncome, lots } = await unreported(db, read.source, account.id, reportedAll, lotsAll);
   const checkpoint = closingOf(read);
   const extraBalanceCheckpoints = (parsed?.checkpoints ?? []).filter((c) => c.kind === "balance" && c.value !== undefined && c.date !== checkpoint?.date).map((c) => ({ date: c.date, balance: c.value! }));
   const holdingCheckpoints = (parsed?.checkpoints ?? [])
@@ -297,7 +444,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     out.nothingNew = true;
     return out;
   }
-  const storedPath = opts.archive ? await opts.archive(read.file) : null;
+  const storedPath = archived !== undefined ? archived : opts.archive ? await opts.archive(read.file) : null;
   const accountIdentifiers = { ...(opts.accountIdentifiers ?? {}), ...(parsed?.accountIdentifiers ?? {}) };
   out.commit = await commitImport(db, {
     source: read.source,
@@ -307,8 +454,8 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     sha256: sha,
     storedPath,
     params: parsed
-      ? { parser: read.source, files: opts.filesInPick ?? 1, ...(parsed.period ? { period: parsed.period } : {}), ...(parsed.covers ? { covers: parsed.covers } : {}), ...spanParam(read.rows), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), features: featuresOf(parsed) }
-      : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...(read.covers ? { covers: read.covers } : {}), ...spanParam(read.rows) },
+      ? { parser: read.source, files: opts.filesInPick ?? 1, ...recordedOf(read), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), features: featuresOf(parsed) }
+      : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...recordedOf(read) },
     fresh,
     opening,
     checkpoint,

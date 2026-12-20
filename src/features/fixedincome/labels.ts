@@ -3,8 +3,8 @@
 import { conventionOf, depositTerm, institutionConvention, isAssumed, maturityGap, roundingOf, type Convention, type FixedIncomeTerms, type MaturityRounding } from "@/core/fixedincome";
 
 export const CONVENTION_LABELS: Record<Convention, string> = {
-  periodic: "Per period: (1 + r/4) a quarter, simple interest for a part-quarter",
-  act_act: "Actual days: each quarter's interest on its days at 1/365 (1/366 in a leap year)",
+  periodic: "Compounded every quarter; a part-quarter earns simple interest",
+  act_act: "By the day: each quarter earns on its actual days, a 365-day year (366 in a leap year)",
 };
 
 export const ROUNDING_LABELS: Record<MaturityRounding, string> = {

@@ -19,6 +19,7 @@ import {
 import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { useConfirm } from "@/ui/confirm";
+import { txnTypeLabel } from "@/ui/labels";
 import { perform } from "@/core/decisions";
 
 const SUGGESTIONS_KEY = (o: SuggestOptions) => ["transfers", "suggestions", o] as const;
@@ -51,6 +52,10 @@ export function TransfersPage() {
   const accounts = useAccounts();
   const [maxDays, setMaxDays] = useState(3);
   const [fxTolerancePct, setFxTolerancePct] = useState(1.5);
+  // What is typed, kept apart from what is applied: a field emptied to type a new figure keeps the last one in force rather
+  // than reading as 0 (same day only, no FX difference) and redrawing the suggestions.
+  const [maxDaysText, setMaxDaysText] = useState("3");
+  const [fxText, setFxText] = useState("1.5");
   const opts = useMemo<SuggestOptions>(() => ({ maxDays, fxTolerancePct }), [maxDays, fxTolerancePct]);
   const suggestions = useQuery({ queryKey: SUGGESTIONS_KEY(opts), queryFn: () => suggestTransfers(db, opts) });
   const links = useQuery({ queryKey: LINKS_KEY, queryFn: () => listTransferLinks(db) });
@@ -77,7 +82,7 @@ export function TransfersPage() {
 
   const rows = suggestions.data ?? [];
   const highCount = rows.filter((s) => s.score >= AUTO_CONFIRM_SCORE).length;
-  const error = confirm.error ?? reject.error ?? unlink.error ?? auto.error ?? keep.error ?? suggestions.error ?? links.error ?? doubtful.error;
+  const error = confirm.error ?? reject.error ?? unlink.error ?? auto.error ?? keep.error ?? mirror.error ?? mirrorEvery.error ?? suggestions.error ?? links.error ?? doubtful.error ?? mirrors.error ?? unplaced.error;
 
   return (
     <>
@@ -108,10 +113,34 @@ export function TransfersPage() {
 
       <div className="mb-3 flex flex-wrap items-end gap-3 text-sm">
         <Field label="Max day gap" className="w-28">
-          <Input type="number" min={0} max={14} value={maxDays} onChange={(e) => setMaxDays(Math.max(0, Math.min(14, Number(e.target.value) || 0)))} />
+          <Input
+            type="number"
+            min={0}
+            max={14}
+            step={1}
+            value={maxDaysText}
+            onChange={(e) => {
+              setMaxDaysText(e.target.value);
+              const v = Number(e.target.value);
+              if (e.target.value.trim() !== "" && Number.isInteger(v) && v >= 0 && v <= 14) setMaxDays(v);
+            }}
+            onBlur={() => setMaxDaysText(String(maxDays))}
+          />
         </Field>
         <Field label="FX tolerance %" className="w-32">
-          <Input type="number" min={0} max={10} step={0.1} value={fxTolerancePct} onChange={(e) => setFxTolerancePct(Math.max(0, Number(e.target.value) || 0))} />
+          <Input
+            type="number"
+            min={0}
+            max={10}
+            step={0.1}
+            value={fxText}
+            onChange={(e) => {
+              setFxText(e.target.value);
+              const v = Number(e.target.value);
+              if (e.target.value.trim() !== "" && Number.isFinite(v) && v >= 0 && v <= 10) setFxTolerancePct(v);
+            }}
+            onBlur={() => setFxText(String(fxTolerancePct))}
+          />
         </Field>
         <div className="pb-2 text-xs text-neutral-500">
           {suggestions.isFetching ? "Scanning..." : `${rows.length} suggestion${rows.length === 1 ? "" : "s"}`}
@@ -392,6 +421,8 @@ export function TransfersPage() {
 
 // -- Manual link dialog ---------------------------------------------------------
 
+const PICK_LIMIT = 300;
+
 function TxnPicker({
   label,
   accounts,
@@ -412,10 +443,12 @@ function TxnPicker({
   const filter = useMemo<repo.TransactionFilter>(() => ({ accountId: accountId || undefined, from: from || undefined, to: to || undefined }), [accountId, from, to]);
   const txns = useQuery({
     queryKey: ["transfers", "pick", filter],
-    queryFn: () => repo.listTransactions(db, filter, { limit: 300, offset: 0 }),
+    queryFn: () => repo.listTransactions(db, filter, { limit: PICK_LIMIT, offset: 0 }),
     enabled: accountId !== "",
   });
   const candidates = (txns.data?.rows ?? []).filter(legFilter);
+  // only the newest rows are read: say so, so an older row is looked for by narrowing the dates rather than missed
+  const cut = (txns.data?.total ?? 0) > PICK_LIMIT;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="text-xs font-semibold">{label}</div>
@@ -439,7 +472,12 @@ function TxnPicker({
         <Input aria-label={`${label} to date`} type="date" value={to} onChange={(e) => setTo(e.target.value)} />
       </div>
       <div className="max-h-72 overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800">
-        {accountId === "" ? (
+        {cut && <div className="border-b border-neutral-100 p-2 text-[11px] text-amber-700 dark:border-neutral-800 dark:text-amber-400">Only the newest {PICK_LIMIT} of {txns.data!.total.toLocaleString("en-IN")} rows in this range are listed: set the dates to find an older one.</div>}
+        {txns.error ? (
+          <div className="p-2">
+            <ErrorText error={txns.error} />
+          </div>
+        ) : accountId === "" ? (
           <div className="p-3 text-xs text-neutral-500">Pick an account to list its transactions.</div>
         ) : candidates.length === 0 ? (
           <div className="p-3 text-xs text-neutral-500">{txns.isFetching ? "Loading..." : "No eligible transactions in this range."}</div>
@@ -450,7 +488,7 @@ function TxnPicker({
               <span className="num whitespace-nowrap">{fmtDate(t.tradeDate)}</span>
               <span className="num whitespace-nowrap font-medium">{fmtMoney(t.amount, t.currency)}</span>
               <span className="truncate text-neutral-500" title={t.narration ?? undefined}>
-                {t.type}
+                {txnTypeLabel(t.type)}
                 {t.narration ? ` · ${t.narration}` : ""}
                 {t.flowClass === "internal" ? " · already internal" : ""}
               </span>
@@ -483,8 +521,8 @@ function ManualLink({
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-4">
-        <TxnPicker label="Outflow (WITHDRAWAL)" accounts={accounts} legFilter={isOutflowLeg} value={out} onChange={setOut} />
-        <TxnPicker label="Inflow (DEPOSIT or CARD_PAYMENT)" accounts={accounts} legFilter={isInflowLeg} value={inn} onChange={setInn} />
+        <TxnPicker label="Money out (a withdrawal)" accounts={accounts} legFilter={isOutflowLeg} value={out} onChange={setOut} />
+        <TxnPicker label="Money in (a deposit or a card payment)" accounts={accounts} legFilter={isInflowLeg} value={inn} onChange={setInn} />
       </div>
       <Field label="Note (optional)" hint="Stored on the outflow transaction's notes.">
         <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. monthly SIP funding" />

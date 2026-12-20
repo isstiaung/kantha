@@ -11,6 +11,7 @@ import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { useDbMutation } from "@/app/queries";
 import { Button, ErrorText, Field, Input, Select } from "@/ui/primitives";
+import { ManualPriceList } from "@/features/market/ManualPriceDialog";
 
 export const PROPERTY_INSTITUTION = "Property";
 
@@ -28,19 +29,40 @@ export interface NewProperty {
   valueThen: string;
 }
 
+/** A figure as typed in one of these forms: digits with optional thousands commas and one decimal point, nothing else. Empty → null.
+ * Anything else (a currency sign, "4 lakh") is refused with the field's name, before anything is written. */
+export function figure(label: string, typed: string): Dec | null {
+  const s = typed.trim().replace(/[\s,]/g, "");
+  if (!s) return null;
+  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`${label}: write it as a plain number, with digits, commas and a decimal point only (no ₹ sign or words)`);
+  return D(s);
+}
+
 /** The share as units of the holding: a half is 0.5. */
-const shareUnits = (pct: string) => D(pct.replace(/[%\s,]/g, "")).div(100).toDecimalPlaces(8);
+const shareUnits = (pct: string) => {
+  const p = figure("Your share (%)", pct.replace(/%/g, ""));
+  if (p === null) throw new Error("Your share is a percentage above 0 and at most 100");
+  return p.div(100).toDecimalPlaces(8);
+};
 
 export async function addProperty(db: Db, f: NewProperty): Promise<void> {
   const share = shareUnits(f.sharePct);
   if (!share.gt(0) || share.gt(1)) throw new Error("Your share is a percentage above 0 and at most 100");
   const name = f.name.trim();
   if (!name) throw new Error("Give the property a name");
+  // every figure is read before the first write, so a figure the form cannot read leaves nothing half-created
+  const value = figure("Whole property's value", f.value);
+  const valueThen = figure("Worth then", f.valueThen);
+  const originalPrice = figure("Bought for", f.originalPrice);
+  if (value !== null && !value.gt(0)) throw new Error("Whole property's value: give a figure above zero, or leave it empty");
+  if (valueThen !== null && !valueThen.gt(0)) throw new Error("Worth then: give a figure above zero, or leave it empty");
+  if (value !== null && f.valueDate && f.valueDate > today()) throw new Error("The value's date is in the future");
+  if (valueThen !== null && f.cameOn && f.cameOn > today()) throw new Error("The date it came to you is in the future");
   const account = await perform(db, "account.create", { institution: PROPERTY_INSTITUTION, name, type: "property", currency: "INR", country: "IN" });
   const instrument = await perform(db, "instrument.create", { kind: "real_estate", name, symbol: null, isin: null, exchange: null, currency: "INR", assetClass: "real_estate", subClass: null, geography: "india", liquidity: "illiquid", identifiers: {}, priceSource: "manual", manualValued: false, notes: null });
   // the share received: in kind, at the share of the original price when it is known (the previous owner's cost, as tax treats
   // an inheritance), held from the original purchase for the holding period
-  const cost = f.originalPrice.trim() ? D(f.originalPrice.replace(/,/g, "")).times(share).toDecimalPlaces(2) : ZERO;
+  const cost = originalPrice !== null ? originalPrice.times(share).toDecimalPlaces(2) : ZERO;
   await perform(db, "txn.create", {
     accountId: account.id,
     instrumentId: instrument.id,
@@ -56,9 +78,9 @@ export async function addProperty(db: Db, f: NewProperty): Promise<void> {
     notes: null,
     raw: { property: f.how, ...(f.originalDate ? { acquiredDate: f.originalDate } : {}) },
   });
-  if (f.value.trim() && f.valueDate) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: f.valueDate, price: f.value.replace(/,/g, ""), currency: "INR" });
+  if (value !== null && f.valueDate) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: f.valueDate, price: value.toFixed(), currency: "INR" });
   // without it, the years before the first estimate are counted at that estimate
-  if (f.valueThen.trim() && f.cameOn && f.cameOn !== f.valueDate) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: f.cameOn, price: f.valueThen.replace(/,/g, ""), currency: "INR" });
+  if (valueThen !== null && f.cameOn && f.cameOn !== f.valueDate) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: f.cameOn, price: valueThen.toFixed(), currency: "INR" });
 }
 
 /** The holding row a property's share was entered with. */
@@ -112,7 +134,7 @@ export async function changePropertyShare(db: Db, accountId: string, c: ShareCha
     tradeDate: c.date,
     quantity: diff.abs(),
     price: null,
-    amount: c.amount.trim() ? D(c.amount.replace(/,/g, "")) : ZERO,
+    amount: figure("Paid or received", c.amount) ?? ZERO,
     fees: ZERO,
     taxes: ZERO,
     currency: "INR",
@@ -195,8 +217,18 @@ export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone
   const setC = <K extends keyof ShareChange>(k: K, v: ShareChange[K]) => setChange((x) => ({ ...x, [k]: v }));
   const shareMoved = change.sharePct.trim() !== "" && change.sharePct.trim() !== was;
   const save = useDbMutation(async (db, input: { value: string; valueDate: string; change: ShareChange }) => {
-    if (input.value.trim()) await perform(db, "price.manual.add", { instrumentId, date: input.valueDate, price: input.value.replace(/,/g, ""), currency: "INR" });
-    if (input.change.sharePct.trim() && input.change.sharePct.trim() !== was) await changePropertyShare(db, account.id, input.change);
+    // read every figure before the first write, so a figure the form cannot read saves nothing
+    const v = figure("New estimate", input.value);
+    if (v !== null && !v.gt(0)) throw new Error("New estimate: give a figure above zero, or leave it empty");
+    if (v !== null && input.valueDate > today()) throw new Error("The estimate's date is in the future");
+    const moves = input.change.sharePct.trim() !== "" && input.change.sharePct.trim() !== was;
+    if (moves) {
+      const s = shareUnits(input.change.sharePct);
+      if (!s.gt(0) || s.gt(1)) throw new Error("Your share is a percentage above 0 and at most 100");
+      figure("Paid or received", input.change.amount);
+    }
+    if (v !== null) await perform(db, "price.manual.add", { instrumentId, date: input.valueDate, price: v.toFixed(), currency: "INR" });
+    if (moves) await changePropertyShare(db, account.id, input.change);
   });
   return (
     <form
@@ -214,6 +246,7 @@ export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone
           <Input type="date" value={valueDate} onChange={(e) => setValueDate(e.target.value)} />
         </Field>
       </div>
+      <ManualPriceList instrumentId={instrumentId} what="estimate" />
       <Field label="Your share (%)">
         <Input inputMode="decimal" value={change.sharePct} onChange={(e) => setC("sharePct", e.target.value)} />
       </Field>
