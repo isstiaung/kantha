@@ -90,9 +90,12 @@ const MIN_WRAP_LEN = 20;
  * a footnote ("*Closing balance includes…") nor a rule that ends the table ("*** End of statement ***", "*****").
  * `above` is the line it would continue: one asterisk at the start is a mask only when the mask began on that line.
  */
-/** A line with its numbers taken out, to recognise page furniture that only counts up. */
+/**
+ * A line with its numbers taken out, to recognise page furniture that only counts up ("Page No .: 2 Statement of account").
+ * A line with no words is left as it is: a bare "19" (a date's year wrapped under it) is not every other bare number.
+ */
 function unnumbered(text: string): string {
-  return text.replace(/\d+/g, "#");
+  return /[A-Za-z]{3}/.test(text) ? text.replace(/\d+/g, "#") : text;
 }
 
 function startsMasked(text: string, above?: string): boolean {
@@ -705,6 +708,8 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
   const placeCount = new Map<string, number>();
   for (const lines of pageLines) for (const key of new Set(lines.map((l) => placeKey(l.text, Math.min(...l.items.map((it) => it.x)), l.y)))) placeCount.set(key, (placeCount.get(key) ?? 0) + 1);
   const repeatsOnPages = (r: { text: string; x: number; y: number }): boolean => {
+    // a footer says something: a bare figure in the same place on two pages (a year wrapped under each page's last date) is data
+    if (!/[A-Za-z]{3}/.test(r.text)) return false;
     const n = placeCount.get(placeKey(r.text, r.x, r.y)) ?? 0;
     return n >= 2 && n * 2 > pages.length;
   };
@@ -859,7 +864,9 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
             const after = pageRows[ni + 1];
             const narrEmpty = narrCols.length > 0 && narrCols.every((j) => nextData.cells[j] === "");
             const symmetric = after !== undefined && !after.isData && Math.abs(after.y - nextData.y - down) <= Math.max(1.5, down * 0.25);
-            const topAligned = sawWrap && !sawCentred && r.wrap;
+            // only narration: a header's second line ("CRN" under two money columns) or a figure is not a row's tail
+            const narrationOnly = narrCols.length > 0 && r.cells.every((c, j) => c === "" || narrCols.includes(j));
+            const topAligned = sawWrap && !sawCentred && r.wrap && narrationOnly;
             near = !topAligned && (narrEmpty || symmetric);
           }
           if (k > 0 && near) sawCentred = true;
