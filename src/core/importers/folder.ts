@@ -54,7 +54,7 @@ import { applyMapping } from "./generic/mapping";
 import { afterImportCommitted } from "@/core/decisions";
 import { deferReplays } from "@/core/decisions/journal";
 import { afterImport } from "./afterImport";
-import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, freshRows, periodConflict, readStatement, unreported, type Reader, type StatementFileInput } from "./statementImport";
+import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, freshRows, isPeriodSum, periodConflict, readStatement, unreported, type Reader, type StatementFileInput } from "./statementImport";
 
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
@@ -482,7 +482,8 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
   const r = await readStatement(read.input, read.scanned.reader, account);
   const conflict = await periodConflict(db, r, account.id);
   if (conflict?.skip) return { status: conflict.nothingNew ? "nothing_new" : conflict.skip.startsWith("already imported") ? "imported" : "overlap", detail: conflict.skip };
-  const fresh = await freshRows(db, r, account.id);
+  // a report's period sums (`isPeriodSum`) differ between two downloads of its period: only its dated rows are new or not
+  const fresh = (await freshRows(db, r, account.id)).filter((row) => !isPeriodSum(row));
   const holdings = (r.parsed?.checkpoints ?? []).some((c) => c.kind === "holding");
   // dividends, interest and sold lots another import of the source already reports are not new (I6)
   const reported = await unreported(
@@ -509,7 +510,8 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
   // a table statement that prints a period reaching days no import of the account covers yet goes in the same way
   const recordsPeriod = (period !== undefined && r.reader.kind === "parser" && !recorded) || (r.covers !== undefined && !coversRecorded(batches, account.id, r.covers));
   if (fresh.length === 0 && !extras && !newBalance && !recordsPeriod) {
-    const detail = r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to}, and nothing in this file is new` : "nothing in it for this account";
+    const dated = r.rows.filter((row) => !isPeriodSum(row)).length;
+    const detail = dated < r.rows.length && recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to} and every row of it this file dates` : r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to}, and nothing in this file is new` : "nothing in it for this account";
     return { status: "nothing_new", detail };
   }
   const parts = [fresh.length > 0 ? `${fresh.length} new row${fresh.length === 1 ? "" : "s"}` : holdings ? "holdings" : extras || newBalance ? "what it reports" : `nothing new; records ${r.parsed!.period!.from} to ${r.parsed!.period!.to} as looked at`];

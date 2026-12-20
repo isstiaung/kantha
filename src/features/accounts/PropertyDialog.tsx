@@ -57,7 +57,8 @@ export async function addProperty(db: Db, f: NewProperty): Promise<void> {
   if (value !== null && !value.gt(0)) throw new Error("Whole property's value: give a figure above zero, or leave it empty");
   if (valueThen !== null && !valueThen.gt(0)) throw new Error("Worth then: give a figure above zero, or leave it empty");
   if (value !== null && f.valueDate && f.valueDate > today()) throw new Error("The value's date is in the future");
-  if (valueThen !== null && f.cameOn && f.cameOn > today()) throw new Error("The date it came to you is in the future");
+  // the share is held from this date: a date to come would leave it out of net worth until then
+  if (f.cameOn && f.cameOn > today()) throw new Error("The date it came to you is in the future");
   const account = await perform(db, "account.create", { institution: PROPERTY_INSTITUTION, name, type: "property", currency: "INR", country: "IN" });
   const instrument = await perform(db, "instrument.create", { kind: "real_estate", name, symbol: null, isin: null, exchange: null, currency: "INR", assetClass: "real_estate", subClass: null, geography: "india", liquidity: "illiquid", identifiers: {}, priceSource: "manual", manualValued: false, notes: null });
   // the share received: in kind, at the share of the original price when it is known (the previous owner's cost, as tax treats
@@ -107,41 +108,60 @@ export interface ShareChange {
   amount: string;
 }
 
-/** A new share, as decisions: a dated in-kind arrival or departure of the difference, or a correction of the first row. */
-export async function changePropertyShare(db: Db, accountId: string, c: ShareChange): Promise<void> {
+/** A share change checked and worked out, not yet written: a correction of the first row, or a dated arrival or departure. */
+export type SharePlan =
+  | { how: "correct"; id: string; quantity: Dec; amount: Dec }
+  | { how: "changed"; instrumentId: string; diff: Dec; date: string; amount: Dec; pct: string };
+
+/** Every check of a share change, before anything is written: null when the share stays as it is. */
+export async function planShareChange(db: Db, accountId: string, c: ShareChange): Promise<SharePlan | null> {
   const share = shareUnits(c.sharePct);
   if (!share.gt(0) || share.gt(1)) throw new Error("Your share is a percentage above 0 and at most 100");
   const held = propertyHolding(await repo.allTransactions(db), accountId);
   const first = await propertyShareRow(db, accountId);
   if (!held || !first) throw new Error("This account holds no property");
   const diff = share.minus(held.share);
-  if (diff.isZero()) return;
+  if (diff.isZero()) return null;
   if (c.how === "correct") {
     const q = first.quantity!.plus(diff);
     if (!q.gt(0)) throw new Error("A correction cannot take the first share to nothing: record the change with its date instead");
     // the cost moves with the share it is for
     const cost = first.quantity!.isZero() ? first.amount : first.amount.times(q).div(first.quantity!).toDecimalPlaces(2);
-    await perform(db, "txn.update", { id: first.id, patch: { quantity: q, amount: cost } });
-    return;
+    return { how: "correct", id: first.id, quantity: q, amount: cost };
   }
   if (!c.date) throw new Error("Give the date the share changed");
+  if (c.date > today()) throw new Error("The date the share changed is in the future");
   if (c.date < first.tradeDate) throw new Error(`The share came to you on ${first.tradeDate}: a change is after that`);
-  const pct = share.times(100).toDecimalPlaces(4).toFixed();
+  const amount = figure("Paid or received", c.amount) ?? ZERO;
+  return { how: "changed", instrumentId: held.instrumentId, diff, date: c.date, amount, pct: share.times(100).toDecimalPlaces(4).toFixed() };
+}
+
+async function applyShareChange(db: Db, accountId: string, p: SharePlan): Promise<void> {
+  if (p.how === "correct") {
+    await perform(db, "txn.update", { id: p.id, patch: { quantity: p.quantity, amount: p.amount } });
+    return;
+  }
   await perform(db, "txn.create", {
     accountId,
-    instrumentId: held.instrumentId,
-    type: diff.gt(0) ? "DEPOSIT" : "WITHDRAWAL",
-    tradeDate: c.date,
-    quantity: diff.abs(),
+    instrumentId: p.instrumentId,
+    type: p.diff.gt(0) ? "DEPOSIT" : "WITHDRAWAL",
+    tradeDate: p.date,
+    quantity: p.diff.abs(),
     price: null,
-    amount: figure("Paid or received", c.amount) ?? ZERO,
+    amount: p.amount,
     fees: ZERO,
     taxes: ZERO,
     currency: "INR",
-    narration: `Share changed to ${pct}%`,
+    narration: `Share changed to ${p.pct}%`,
     notes: null,
     raw: { property: "share_change" },
   });
+}
+
+/** A new share, as decisions: a dated in-kind arrival or departure of the difference, or a correction of the first row. */
+export async function changePropertyShare(db: Db, accountId: string, c: ShareChange): Promise<void> {
+  const plan = await planShareChange(db, accountId, c);
+  if (plan) await applyShareChange(db, accountId, plan);
 }
 
 export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
@@ -208,6 +228,18 @@ export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCa
   );
 }
 
+/** "Update property": a new estimate and a new share, each checked in full before either is written, so a refused share saves no
+ * estimate. `was` is the share as the form showed it (a percentage); a share left as shown or empty is no change. */
+export async function updateProperty(db: Db, accountId: string, instrumentId: string, was: string, input: { value: string; valueDate: string; change: ShareChange }): Promise<void> {
+  const v = figure("New estimate", input.value);
+  if (v !== null && !v.gt(0)) throw new Error("New estimate: give a figure above zero, or leave it empty");
+  if (v !== null && input.valueDate > today()) throw new Error("The estimate's date is in the future");
+  const moves = input.change.sharePct.trim() !== "" && input.change.sharePct.trim() !== was;
+  const plan = moves ? await planShareChange(db, accountId, input.change) : null;
+  if (v !== null) await perform(db, "price.manual.add", { instrumentId, date: input.valueDate, price: v.toFixed(), currency: "INR" });
+  if (plan) await applyShareChange(db, accountId, plan);
+}
+
 /** A new estimate of a property's value, or a new share: each a decision. */
 export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone, onCancel }: { account: Account; instrumentId: string; currentShare: string | null; onDone: () => void; onCancel: () => void }) {
   const [value, setValue] = useState("");
@@ -216,20 +248,7 @@ export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone
   const [change, setChange] = useState<ShareChange>({ sharePct: was, how: "changed", date: today(), amount: "" });
   const setC = <K extends keyof ShareChange>(k: K, v: ShareChange[K]) => setChange((x) => ({ ...x, [k]: v }));
   const shareMoved = change.sharePct.trim() !== "" && change.sharePct.trim() !== was;
-  const save = useDbMutation(async (db, input: { value: string; valueDate: string; change: ShareChange }) => {
-    // read every figure before the first write, so a figure the form cannot read saves nothing
-    const v = figure("New estimate", input.value);
-    if (v !== null && !v.gt(0)) throw new Error("New estimate: give a figure above zero, or leave it empty");
-    if (v !== null && input.valueDate > today()) throw new Error("The estimate's date is in the future");
-    const moves = input.change.sharePct.trim() !== "" && input.change.sharePct.trim() !== was;
-    if (moves) {
-      const s = shareUnits(input.change.sharePct);
-      if (!s.gt(0) || s.gt(1)) throw new Error("Your share is a percentage above 0 and at most 100");
-      figure("Paid or received", input.change.amount);
-    }
-    if (v !== null) await perform(db, "price.manual.add", { instrumentId, date: input.valueDate, price: v.toFixed(), currency: "INR" });
-    if (moves) await changePropertyShare(db, account.id, input.change);
-  });
+  const save = useDbMutation((db, input: { value: string; valueDate: string; change: ShareChange }) => updateProperty(db, account.id, instrumentId, was, input));
   return (
     <form
       className="flex flex-col gap-3 text-sm"

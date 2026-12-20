@@ -53,11 +53,12 @@ import {
   defaultAssetClassForAccount,
   externalCashDelta,
   geographyForCountry,
-  unitPriceOn,
+  unitsWorthOn,
   wholeAccountClasses,
   type ValuationContext,
 } from "@/core/engine/valuation";
 import { estimatesCarryBack } from "@/core/engine/market";
+import { InKindMoves } from "@/core/engine/positions";
 import { scopeValue, type AnalyticsContext } from "./context";
 import type { Scope } from "./scope";
 import type { CashFlow } from "./xirr";
@@ -355,11 +356,72 @@ function fxToInr(ctx: ValuationContext, t: Transaction, currency: string): Dec |
   return ctx.fx.rate(currency, ctx.baseCurrency, t.tradeDate);
 }
 
+/** The rate the valuation converts a value in `currency` at on `date`: a day's worth is turned into rupees as the value is. */
+function dayRate(ctx: ValuationContext, currency: string, date: IsoDate): Dec | null {
+  return currency === ctx.baseCurrency ? ONE : ctx.fx.rate(currency, ctx.baseCurrency, date);
+}
+
+/** What units crossing in kind on a row are worth that day, by the value the valuation gives them, in their own currency. */
+function worthOf(ctx: ValuationContext, t: Transaction): { amount: Dec; currency: string } | null {
+  if (!t.instrumentId || t.quantity === null) return null;
+  return unitsWorthOn(ctx, t.accountId, t.instrumentId, t.quantity.abs(), t.tradeDate);
+}
+
+/**
+ * Same-day in-kind moves between two own accounts inside (from, to]: each withdrawal and the arrival it pairs with, by the
+ * pairing the position book carries lots on (positions.ts `InKindMoves`, ledger order, which is by content: no import
+ * order or row id decides). Keyed both ways: row id to the other row.
+ */
+function pairedMoves(txns: readonly Transaction[], from: IsoDate, to: IsoDate): Map<string, Transaction> {
+  const moves = new InKindMoves();
+  const byId = new Map<string, Transaction>();
+  const out = new Map<string, Transaction>();
+  for (const t of txns) {
+    if (t.tradeDate <= from) continue;
+    if (t.tradeDate > to) break;
+    if (t.instrumentId === null || t.quantity === null || t.quantity.isZero()) continue;
+    if (t.type === "DEPOSIT") {
+      moves.arrived(t);
+      byId.set(t.id, t);
+    } else if (t.type === "WITHDRAWAL") {
+      const arrival = moves.take(t);
+      const into = arrival ? byId.get(arrival.txnId) : undefined;
+      if (into) {
+        out.set(t.id, into);
+        out.set(into.id, t);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The one figure a paired move is counted at on both its rows, so every scope holding both sides nets it to nothing and
+ * each account sees the same units leave one and enter the other: what the units were worth that day as the sending account
+ * valued them (else as the receiving one does), converted at the day's rate; with nothing valuing them, the arrival's amount,
+ * else the withdrawal's, each at its own row's rate. Null when neither row nor the valuation gives a figure.
+ */
+function pairFigure(ctx: ValuationContext, out: Transaction, into: Transaction): { amountNative: Dec; currency: string; rate: Dec } | null {
+  for (const t of [out, into]) {
+    const w = worthOf(ctx, t);
+    if (w === null || w.amount.isZero()) continue;
+    const rate = dayRate(ctx, w.currency, t.tradeDate);
+    if (rate !== null) return { amountNative: w.amount, currency: w.currency, rate };
+  }
+  for (const t of [into, out]) {
+    if (t.amount.isZero()) continue;
+    const rate = fxToInr(ctx, t, t.currency);
+    if (rate !== null) return { amountNative: t.amount, currency: t.currency, rate };
+  }
+  return null;
+}
+
 export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, to: IsoDate): FlowExtraction {
   const cls = new LegClassifier(a.ctx, a.txns);
   const flows: ExternalFlow[] = [];
   const unconverted: UnconvertedFlow[] = [];
   const warnings: string[] = [];
+  const paired = pairedMoves(a.txns, from, to);
 
   for (const t of a.txns) {
     if (t.tradeDate <= from) continue;
@@ -369,6 +431,20 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     const fromIn = legInScope(mv.from, scope, cls);
     const toIn = legInScope(mv.to, scope, cls);
     if (fromIn === toIn) continue;
+
+    // units moved between two own accounts the same day: both rows at one figure, so the move is no money in or out of
+    // any scope that holds both sides, whatever amount each row prints
+    const partner = paired.get(t.id);
+    if (partner !== undefined) {
+      const fig = t.type === "WITHDRAWAL" ? pairFigure(a.ctx, t, partner) : pairFigure(a.ctx, partner, t);
+      if (fig === null) {
+        warnings.push(`${t.tradeDate} ${t.type} ${t.id}: in-kind transfer without amount or price; counted as zero`);
+        continue;
+      }
+      const signed = toIn ? fig.amountNative.neg() : fig.amountNative;
+      flows.push({ date: t.tradeDate, txnId: t.id, type: t.type, accountId: t.accountId, instrumentId: t.instrumentId, amountNative: fig.amountNative, currency: fig.currency, amountInr: signed.times(fig.rate), fxRate: fig.rate });
+      continue;
+    }
 
     // Magnitude and currency: the ledger amount. Units that arrive or leave in kind (an opening balance, a transfer, an
     // inheritance) have a second figure: what they are worth that day, by the price the valuation itself uses.
@@ -381,15 +457,18 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     //    the day it was bought), so the gain and the money-weighted return rest on money actually paid. The time-weighted
     //    return, which measures the holdings and not the money, takes the day's worth (`twrInr`): a holding entered at an old
     //    cost on a later day would otherwise link its whole earlier gain into that one day.
+    //  A day's worth is turned into rupees at the day's rate, as the value it stands beside is; the row's own rate is for its
+    //  own amount (what was paid, when it was paid).
     let amountNative = mv.amount;
     let currency = t.currency;
-    const p = (amountNative === null || mv.atMarket) && t.instrumentId && t.quantity !== null ? unitPriceOn(a.ctx, t.instrumentId, t.tradeDate) : null;
-    const worth = p && t.quantity !== null ? { amount: p.price.times(t.quantity.abs()), currency: p.currency } : null;
+    let atDayRate = false;
+    const worth = amountNative === null || mv.atMarket ? worthOf(a.ctx, t) : null;
     let twrWorth: typeof worth = null;
     if (amountNative === null || (mv.atMarket && worth && (acquiredEarlier(t) || estimatesCarryBack(a.ctx.instruments.get(t.instrumentId ?? "")?.kind)))) {
       if (worth) {
         amountNative = worth.amount;
         currency = worth.currency;
+        atDayRate = true;
       } else if (mv.atCost) {
         amountNative = mv.atCost;
       } else {
@@ -399,13 +478,13 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     } else if (mv.atMarket && worth) twrWorth = worth;
     if (amountNative.isZero()) continue;
 
-    const rate = fxToInr(a.ctx, t, currency);
+    const rate = atDayRate ? dayRate(a.ctx, currency, t.tradeDate) : fxToInr(a.ctx, t, currency);
     if (rate === null) {
       unconverted.push({ txnId: t.id, date: t.tradeDate, currency, amountNative });
       continue;
     }
     const signed = toIn ? amountNative.neg() : amountNative; // into scope = investor pays = negative
-    const twrRate = twrWorth ? fxToInr(a.ctx, t, twrWorth.currency) : null;
+    const twrRate = twrWorth ? dayRate(a.ctx, twrWorth.currency, t.tradeDate) : null;
     flows.push({
       date: t.tradeDate,
       txnId: t.id,
@@ -435,9 +514,13 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
   for (const f of flows) net = net.minus(f.amountInr);
   if (unconverted.length > 0) warnings.push(`${unconverted.length} flow(s) skipped for missing FX`);
   const notPriced = (v: typeof start): NotPriced => ({ atCost: v.atCost, atCostInr: v.atCostInr, oldPrice: v.stale, oldPriceInr: v.staleInr });
+  const holdings = (n: number): string => `${n} holding${n === 1 ? "" : "s"}`;
   for (const [day, v] of [[from, start], [to, end]] as const) {
-    if (v.atCost > 0) warnings.push(`${v.atCost} holding${v.atCost === 1 ? "" : "s"} had no price yet on ${day} and ${v.atCost === 1 ? "is" : "are"} counted at what was paid (${v.atCostInr.toFixed(0)} INR)`);
-    if (v.stale > 0) warnings.push(`${v.stale} holding${v.stale === 1 ? "" : "s"} had only an old price on ${day} (${v.staleInr.toFixed(0)} INR)`);
+    if (v.atCost > 0) warnings.push(`${holdings(v.atCost)} had no price yet on ${day} and ${v.atCost === 1 ? "is" : "are"} counted at what was paid (${v.atCostInr.toFixed(0)} INR)`);
+    // an old exchange rate is said as such: the price may be the day's
+    const oldPriceOnly = v.stale - v.oldRate;
+    if (oldPriceOnly > 0) warnings.push(`${holdings(oldPriceOnly)} had only an old price on ${day} (${v.staleInr.minus(v.oldRateInr).toFixed(0)} INR)`);
+    if (v.oldRate > 0) warnings.push(`${holdings(v.oldRate)} ${v.oldRate === 1 ? "was" : "were"} converted to INR at an old exchange rate on ${day} (${v.oldRateInr.toFixed(0)} INR)`);
   }
 
   return {

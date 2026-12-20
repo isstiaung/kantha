@@ -1,7 +1,13 @@
 // Goals, goal links, allocation targets, manual prices, app settings and saved column mappings: plain choices, kept exactly.
 
-import type { Goal } from "@/core/db/schema";
+import type { Db } from "@/core/db/drizzle";
+import type { Goal, Instrument } from "@/core/db/schema";
+import { rebuildAccrualPrices } from "@/core/fixedincome/book";
+import { isFixedIncomeKind } from "@/core/fixedincome/terms";
 import { addManualPrice, removeManualPrice, type ManualPriceInput } from "@/core/market/manual";
+import { getMarketSettings, MARKET_SETTINGS_KEY } from "@/core/market/refresh";
+import { sourceIdsFor } from "@/core/market/resolve";
+import { MANUAL_SOURCE } from "@/core/market/types";
 import { D, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { TargetDimension } from "@/core/model/enums";
@@ -140,10 +146,31 @@ export const priceManualRemove = defineAction({
   kind: "price.manual.remove",
   prepare: async (db, input: { instrumentId: string; date: IsoDate }): Promise<ManualPriceGone> => ({ instrument: await instrumentRefOf(db, input.instrumentId), date: input.date }),
   apply: async (db, p: ManualPriceGone) => {
-    await removeManualPrice(db, need(await resolveInstrument(db, p.instrument)).id, p.date);
+    const instrument = need(await resolveInstrument(db, p.instrument));
+    if (!(await removeManualPrice(db, instrument.id, p.date))) return;
+    await refillPriceDay(db, instrument, p.date);
   },
   describe: (p) => `Market data: remove the manual price of ${describeInstrument(p.instrument)} on ${p.date}`,
 });
+
+/**
+ * The day a manual price stood on, given back to what prices the instrument otherwise. Its terms' accrual series is written
+ * again; a feed, which resumes from its latest stored day, is told to fetch from that day at the next refresh (the incomplete-history
+ * memo, kept at the earliest such day, so the order of removals does not matter; a full fetch from there clears it).
+ */
+async function refillPriceDay(db: Db, instrument: Instrument, date: IsoDate): Promise<void> {
+  if (isFixedIncomeKind(instrument.kind)) {
+    // the rebuild writes every day of the term; the manual prices still standing win over it
+    const kept = (await repo.pricesFor(db, instrument.id)).filter((p) => p.source === MANUAL_SOURCE);
+    await rebuildAccrualPrices(db, instrument);
+    if (kept.length > 0) await repo.upsertPrices(db, kept);
+  }
+  if (instrument.manualValued || sourceIdsFor(instrument).length === 0) return;
+  const settings = await getMarketSettings(db);
+  const from = settings.incompleteHistory?.[instrument.id];
+  if (from !== undefined && from <= date) return;
+  await repo.setSetting(db, MARKET_SETTINGS_KEY, { ...settings, incompleteHistory: { ...(settings.incompleteHistory ?? {}), [instrument.id]: date } });
+}
 
 export const settingsSave = defineAction({
   kind: "settings.save",

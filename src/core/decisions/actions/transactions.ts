@@ -5,13 +5,16 @@
 import { eq, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction } from "@/core/db/schema";
+import { carriesPayoutMark } from "@/core/fixedincome/paidToBank";
+import { attributeInterestPaidToBank, revalueAfterDeletion } from "@/core/fixedincome/payouts";
+import { isFixedIncomeKind } from "@/core/fixedincome/terms";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { linkOvernightFoliosWithBroker } from "@/core/holdings/settlement";
 import { pinPlug, resizeAdjustments } from "@/core/importers/opening";
 import { releaseIncomeMatchesOf } from "@/core/income";
 import { declineMirror, replaceMirrorsWithRows, unlinkTransfer } from "@/core/transfers";
-import { D, type Dec } from "@/core/model/decimal";
+import { D, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { FlowClass, TransactionType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
@@ -101,6 +104,9 @@ async function toInput(db: Db, f: Partial<RowFields>): Promise<Partial<repo.Tran
 
 const isReconstructed = (t: Transaction | undefined): boolean => !!(t?.raw as Record<string, unknown> | null | undefined)?.reconstructed;
 
+/** Types whose `taxes` is tax deducted from the income: the cash is the amount less it. */
+const INCOME_TYPES: ReadonlySet<TransactionType> = new Set(["DIVIDEND", "INTEREST", "COUPON"]);
+
 /**
  * A reconstruction stands on the ledger: a hand change to an ordinary row rebuilds it, so splits multiply what is held now.
  * The txn.* actions are ledger actions: a click runs them inside the ledger lock.
@@ -163,7 +169,13 @@ export const txnUpdate = defineAction({
   },
   async apply(db, p: RowUpdate) {
     const before = need(await resolveLedgerRow(db, p.row));
-    const t = await repo.updateTransaction(db, before.id, await toInput(db, p.patch));
+    let t = await repo.updateTransaction(db, before.id, await toInput(db, p.patch));
+    // a bank credit the terms' rule read as a deposit's interest less tax, typed by hand as something that is not income
+    // with its figures as the rule left them: the tax was the rule's working, not the bank's, and the row keeps the cash the bank
+    // printed (the amount less that tax, no tax), so the account still reaches its statement's balance
+    if (carriesPayoutMark(before) && INCOME_TYPES.has(before.type) && !INCOME_TYPES.has(t.type) && before.taxes.gt(0) && p.patch.amount === undefined && p.patch.taxes === undefined) {
+      t = await repo.updateTransaction(db, t.id, { amount: before.amount.minus(before.taxes), taxes: ZERO });
+    }
     // a row taken off a dividend or interest (re-typed, or its instrument removed) frees the reported line it paid
     if (before.type !== t.type || before.instrumentId !== t.instrumentId) await releaseIncomeMatchesOf(db, t.id);
     await followLedger(db, before, t);
@@ -187,6 +199,13 @@ export const txnDelete = defineAction({
     if (typeof mirrorOf === "string") await declineMirror(db, mirrorOf, before.accountId);
     await repo.deleteTransaction(db, before.id);
     await followLedger(db, before, undefined);
+    // a deposit's or a bond's own row (its opening, its purchase): the bank credits typed as its interest follow now
+    const instrument = before.instrumentId ? await repo.getInstrument(db, before.instrumentId) : undefined;
+    if (instrument && isFixedIncomeKind(instrument.kind)) {
+      await attributeInterestPaidToBank(db);
+      // its valued series stands on the credits it sees: one of them, or its own row, is gone
+      await revalueAfterDeletion(db, [instrument.id]);
+    }
   },
   describe: (p) => `Delete row ${describeRow(p.row)}`,
 });

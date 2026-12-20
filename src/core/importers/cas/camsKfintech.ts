@@ -218,10 +218,19 @@ export const camsKfintechCas: BespokeParser = {
   accountTypes: ["mf_folio_set"],
 
   // in an earlier version a redemption "less STT" was a SELL at the printed, net amount (the STT a TAX row of its own);
-  // it is now a SELL at the gross with the tax inside it
+  // it is now a SELL at the gross with the tax inside it. In an earlier version too, a reinvested payout was a DIVIDEND at the
+  // amount printed; it is now one at what it paid for, that amount with the stamp duty and the TDS printed under it
   earlierReading(row) {
-    const stt = row.type === "SELL" && typeof row.raw.stt === "string" ? parseAmount(row.raw.stt) : null;
-    return stt && !stt.isZero() ? { ...row, amount: row.amount.minus(stt) } : null;
+    const figure = (v: unknown) => (typeof v === "string" ? parseAmount(v) : null) ?? ZERO;
+    if (row.type === "SELL") {
+      const stt = figure(row.raw.stt);
+      return stt.isZero() ? null : { ...row, amount: row.amount.minus(stt) };
+    }
+    if (row.type === "DIVIDEND" && typeof row.raw.groupId === "string" && row.raw.groupId.startsWith("idcw:")) {
+      const added = figure(row.raw.stampDuty).plus(figure(row.raw.tds));
+      return added.isZero() ? null : { ...row, amount: row.amount.minus(added) };
+    }
+    return null;
   },
 
   async detect(input: ParseInput) {
@@ -516,7 +525,10 @@ function settledOutside(result: ParseResult, currency: string): void {
         prev.raw.stampDuty = row.amount.toFixed();
         // a reinvested payout paid the duty too
         const payout = payoutOf(prev);
-        if (payout) payout.amount = payout.amount.plus(row.amount);
+        if (payout) {
+          payout.amount = payout.amount.plus(row.amount);
+          payout.raw.stampDuty = row.amount.toFixed();
+        }
         continue;
       }
       if (prev.type === "BUY" && /transaction charges?/i.test(description)) {

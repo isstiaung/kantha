@@ -60,14 +60,22 @@ export interface ScopeValue {
   valueInr: Dec;
   /** In-scope positions with no INR value; the total is understated by whatever they are worth. */
   unpriced: number;
-  /** Those positions' keys, sorted and joined: which holdings `valueInr` leaves out ("" when none). */
-  unpricedKeys: string;
+  /**
+   * Of those, the ones that have a value in their own currency but no exchange rate to INR for the date, and their keys
+   * sorted and joined ("" when none): `valueInr` leaves out something it knows is there. A holding nothing values at all (a
+   * free entitlement no feed prices) is worth nothing to the valuation on every day alike and is not among them.
+   */
+  noRate: number;
+  noRateKeys: string;
   /** In-scope holdings counted at what was paid for them, no price or valuation existing yet on the date, and their sum. */
   atCost: number;
   atCostInr: Dec;
   /** In-scope holdings counted at a price or valuation older than the staleness window allows on the date, and their sum. */
   stale: number;
   staleInr: Dec;
+  /** Of `stale`, those converted at an exchange rate older than the window allows (their price may be current), and their sum. */
+  oldRate: number;
+  oldRateInr: Dec;
 }
 
 /** INR value of the in-scope positions among `valued`. */
@@ -75,6 +83,8 @@ export function scopeValue(valued: readonly ValuedPosition[], scope: Scope): Sco
   let valueInr = ZERO;
   let unpriced = 0;
   const missing: string[] = [];
+  let oldRate = 0;
+  let oldRateInr = ZERO;
   let atCost = 0;
   let atCostInr = ZERO;
   let stale = 0;
@@ -83,8 +93,12 @@ export function scopeValue(valued: readonly ValuedPosition[], scope: Scope): Sco
     if (!valuedInScope(v, scope)) continue;
     if (v.valueInr === null) {
       unpriced++;
-      missing.push(v.position.key);
+      if (v.valueNative !== null) missing.push(v.position.key);
       continue;
+    }
+    if (v.fxStale) {
+      oldRate++;
+      oldRateInr = oldRateInr.plus(v.valueInr);
     }
     valueInr = valueInr.plus(v.valueInr);
     if (v.atCost) {
@@ -95,7 +109,7 @@ export function scopeValue(valued: readonly ValuedPosition[], scope: Scope): Sco
       staleInr = staleInr.plus(v.valueInr);
     }
   }
-  return { valueInr, unpriced, unpricedKeys: missing.sort().join("\n"), atCost, atCostInr, stale, staleInr };
+  return { valueInr, unpriced, noRate: missing.length, noRateKeys: missing.sort().join("\n"), atCost, atCostInr, stale, staleInr, oldRate, oldRateInr };
 }
 
 export interface SeriesPoint {
@@ -108,8 +122,9 @@ export interface SeriesPoint {
    */
   before?: Dec;
   /**
-   * In-scope positions that had no INR value at this point (no price and no cost to stand in, or no exchange rate for the
-   * day): `value` leaves them out, so it is not the scope's value and a return measured to or from it is not a return.
+   * In-scope positions that have a value in their own currency but no exchange rate to INR at this point (`ScopeValue.noRate`):
+   * `value` leaves them out, so it is not the scope's value and a return measured to or from it is not a return. A holding
+   * nothing values on any day is worth nothing alike at both ends and is not counted here.
    */
   unpriced?: number;
   /**
@@ -218,9 +233,9 @@ export function scopeSeries(
       const before = beforeOf.get(k);
       const carried = flows && before ? scopeValue(before, scope) : null;
       if (carried) point.before = carried.valueInr;
-      if (at.unpriced + (carried?.unpriced ?? 0) > 0) point.unpriced = at.unpriced + (carried?.unpriced ?? 0);
-      if (at.unpricedKeys !== "") point.unpricedKeys = at.unpricedKeys;
-      if (carried && carried.unpricedKeys !== "") point.unpricedBeforeKeys = carried.unpricedKeys;
+      if (at.noRate + (carried?.noRate ?? 0) > 0) point.unpriced = at.noRate + (carried?.noRate ?? 0);
+      if (at.noRateKeys !== "") point.unpricedKeys = at.noRateKeys;
+      if (carried && carried.noRateKeys !== "") point.unpricedBeforeKeys = carried.noRateKeys;
       out[k]?.push(point);
     });
   }

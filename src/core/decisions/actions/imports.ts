@@ -2,6 +2,7 @@
 // holdings are reconstructed from the evidence that remains.
 
 import { reconstructAfterLedgerChange, reconstructHoldings, RECONSTRUCTION_SOURCE } from "@/core/holdings/reconstruct";
+import { attributeInterestPaidToBank, holdingsOfRows, revalueAfterDeletion } from "@/core/fixedincome/payouts";
 import { deleteImport } from "@/core/importers/commit";
 import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, settleOvernightFunds } from "@/core/holdings/settlement";
 import * as repo from "@/core/repo";
@@ -19,6 +20,8 @@ export const importDelete = defineAction({
   },
   async apply(db, p: { import: ImportRef }) {
     const batch = need(await resolveImport(db, p.import));
+    // deposits and bonds whose rows (their bank credits included) go with the import: valued again afterwards
+    const holdings = await holdingsOfRows(db, (await repo.allTransactions(db)).filter((t) => t.importBatchId === batch.id));
     const result = await deleteImport(db, batch.id);
     // an overnight fund's return stood on two imports: without either it is gone, before the holdings are rebuilt on the cash
     await settleOvernightFunds(db);
@@ -28,6 +31,9 @@ export const importDelete = defineAction({
     await linkPensionContributionsWithBank(db);
     // the account's reconstructed holdings were dropped with the import; what the remaining evidence supports comes back
     if (batch.accountId && batch.source !== RECONSTRUCTION_SOURCE) await reconstructHoldings(db, batch.accountId);
+    // a deposit or bond whose rows went with the import: the bank credits typed as its interest follow now
+    await attributeInterestPaidToBank(db);
+    await revalueAfterDeletion(db, holdings);
     return result;
   },
   describe: (p) => `Delete the import of ${describeImport(p.import)}`,

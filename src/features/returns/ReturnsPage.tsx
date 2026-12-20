@@ -131,7 +131,7 @@ export function ReturnsPage() {
                   </span>
                 )}
                 {report.benchmarks.map((b) => (
-                  <BenchmarkBadge key={b.id} b={b} />
+                  <BenchmarkBadge key={b.id} b={b} annualised={twrP.annualised} />
                 ))}
               </div>
             </div>
@@ -246,7 +246,8 @@ function Money({ value, signed = false }: { value: Dec | null; signed?: boolean 
   );
 }
 
-function BenchmarkBadge({ b }: { b: BenchmarkComparison }) {
+/** `annualised`: whether the portfolio's TWR beside it is shown annualised (a year or more measured): the index is shown alike. */
+function BenchmarkBadge({ b, annualised }: { b: BenchmarkComparison; annualised: boolean }) {
   const label = BENCHMARKS[b.id].label;
   if (b.twr.kind === "gap") {
     return (
@@ -255,11 +256,15 @@ function BenchmarkBadge({ b }: { b: BenchmarkComparison }) {
       </Badge>
     );
   }
-  const twrV = b.twr.days >= 365 ? pctOf(b.twr.annualised) : pctOf(b.twr.cumulative);
+  // the index has a price every day of the window, so its measured days are the window's: annualised over them when the
+  // portfolio's figure is annualised, cumulative when the portfolio's is, so the two are read in the same unit
+  const twrV = annualised && b.twr.days >= 365 ? pctOf(b.twr.annualised) : pctOf(b.twr.cumulative);
+  const cumulative = !(annualised && b.twr.days >= 365);
   const same = b.sameFlowsXirr.kind === "ok" ? xirrPct(b.sameFlowsXirr.xirr) : null;
   return (
     <Badge tone="blue">
       {label} {fmtPct(twrV)}
+      {cumulative && twrV !== null && <span className="ml-1 text-[10px] opacity-75">cum</span>}
       {same !== null && <span className="ml-1 opacity-75">· same flows {fmtPct(same)}</span>}
       {b.sameFlowsXirr.kind === "gap" && <span className="ml-1 opacity-75">· flows gap {fmtDate(b.sameFlowsXirr.gap.from)}</span>}
     </Badge>

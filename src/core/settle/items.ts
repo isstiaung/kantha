@@ -606,6 +606,11 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
   // the days each account's cash-listing files hold: a printed period (capped at the file's day), else first to last row, with
   // none of the margin coverage gives a file that prints no period (EDGE_DAYS)
   const fileSpans = new Map<string, { from: IsoDate; to: IsoDate }[]>();
+  // the coverage edges a file prints, per account: a printed period's start and end, or the closing balance of a file that
+  // prints no period (its period's end, exactly; its start too when it holds no rows). Any other coverage edge is a guess, the
+  // EDGE_DAYS margin past a row-only file's first or last row
+  const exactStarts = new Map<string, Set<IsoDate>>();
+  const exactEnds = new Map<string, Set<IsoDate>>();
   {
     const cashBatches = new Map((ctx.cut ? batchesAsOf(allBatches, ctx.allTxns, ctx.checkpoints, ctx.asOf) : allBatches).filter((b) => b.accountId && sourceListsCashMovements(b.source)).map((b) => [b.id, b]));
     const rows = new Map<string, IsoDate[]>();
@@ -615,9 +620,25 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       if (list) list.push(t.tradeDate);
       else rows.set(t.importBatchId, [t.tradeDate]);
     }
+    const closingOf = new Map<string, IsoDate>();
+    for (const c of ctx.checkpoints) {
+      if (c.kind !== "balance" || !c.importBatchId || !cashBatches.has(c.importBatchId)) continue;
+      const prev = closingOf.get(c.importBatchId);
+      if (!prev || c.date > prev) closingOf.set(c.importBatchId, c.date);
+    }
+    const mark = (m: Map<string, Set<IsoDate>>, accountId: string, day: IsoDate) => m.set(accountId, (m.get(accountId) ?? new Set<IsoDate>()).add(day));
     for (const [id, b] of cashBatches) {
       const dates = (rows.get(id) ?? []).sort();
-      const span = printedSpan(b, dates.at(-1) ?? null) ?? (dates.length > 0 ? { from: dates[0]!, to: dates.at(-1)! } : null);
+      const printed = printedSpan(b, dates.at(-1) ?? null);
+      const closing = closingOf.get(id);
+      if (printed) {
+        mark(exactStarts, b.accountId!, printed.from);
+        mark(exactEnds, b.accountId!, printed.to);
+      } else if (closing) {
+        mark(exactEnds, b.accountId!, closing);
+        if (dates.length === 0) mark(exactStarts, b.accountId!, closing);
+      }
+      const span = printed ?? (dates.length > 0 ? { from: dates[0]!, to: dates.at(-1)! } : null);
       if (span) fileSpans.set(b.accountId!, [...(fileSpans.get(b.accountId!) ?? []), span]);
     }
   }
@@ -654,13 +675,22 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       // nothing bridged, and the ledger reaches the printed balance on both sides: nothing is missing (the two statements join)
       const reaches = (c: typeof before) => c !== null && ledgerCashAt(ctx, a, own, c.date).minus(c.value!).abs().lt("0.01");
       if (unexplained.isZero()) {
+        // whether each side's edge is one a file prints (a period's start or end, a closing balance) or the margin coverage
+        // guesses past a row-only file's rows
+        const printedBefore = exactEnds.get(a.id)?.has(coveredTo) ?? false;
+        const printedAfter = exactStarts.get(a.id)?.has(next.from) ?? false;
         // printed balances on both sides: they are the evidence, as before
         if (before !== null && after !== null) {
           if (reaches(before) && reaches(after)) continue;
-        } else if (statementCadence !== undefined && periodWithoutFile(statementCadence, addDays(from, -EDGE_DAYS), addDays(to, EDGE_DAYS), fileSpans.get(a.id) ?? []) === null) {
+        } else if (
+          !(printedBefore && printedAfter) &&
+          statementCadence !== undefined &&
+          periodWithoutFile(statementCadence, printedBefore ? from : addDays(from, -EDGE_DAYS), printedAfter ? to : addDays(to, EDGE_DAYS), fileSpans.get(a.id) ?? []) === null
+        ) {
           // files that print no balance on one side or both, of a document that comes out every month, quarter or year: days
           // between one file's last row and the next one's first are a quiet stretch unless a whole period of the document
-          // lies in them that no file holds a day of
+          // lies in them that no file holds a day of, measured from a row-only side's row and a printed side's printed edge.
+          // Between two printed edges the days are known to be in no file: a hole, as before
           continue;
         }
       }
@@ -679,11 +709,13 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     }
     // an active account whose last statement is old, or that has none
     const lastPrinted = checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance").map((c) => c.date).sort().at(-1) ?? null;
-    const lastSpan = spans.at(-1)?.to ?? null;
+    // the last day a file holds (its printed end, else its last row), not the coverage span's end: that carries a row-only
+    // file EDGE_DAYS past its last row, which can step over a period end and put "behind" off by a whole period
+    const lastFileDay = (fileSpans.get(a.id) ?? []).map((s) => (s.to > ctx.asOf ? ctx.asOf : s.to)).sort().at(-1) ?? null;
     // a platform's holdings report or a depository statement checks a holding account too, though it prints no cash balance
     const lastHolding = checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding").map((c) => c.date).sort().at(-1) ?? null;
     const lastStatementRow = own.filter((t) => t.importBatchId !== null && broughtIn(t)).map((t) => t.tradeDate).sort().at(-1) ?? null;
-    const end = [lastPrinted, lastSpan, lastHolding, lastStatementRow, statementEnd.get(a.id) ?? null].filter((d): d is IsoDate => d !== null).sort().at(-1) ?? null;
+    const end = [lastPrinted, lastFileDay, lastHolding, lastStatementRow, statementEnd.get(a.id) ?? null].filter((d): d is IsoDate => d !== null).sort().at(-1) ?? null;
     if (a.status !== "active") continue;
     if (end === null) {
       // nothing to check, or a document the app has no reader for (the catalogue says its contents are entered by hand)

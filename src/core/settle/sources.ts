@@ -223,26 +223,52 @@ function batchIsFor(b: ImportBatch, s: PlanSource, accountSource: Map<string, Pl
   return batchNamesSource(b, s, (id) => accountSource.get(id) ?? null);
 }
 
+const TRADEBOOK_EQUITY = "zerodha-tradebook-equity";
+const TRADEBOOK_FUNDS = "zerodha-tradebook-mf";
+
+/**
+ * The guides a Zerodha tradebook file counts for. One reader reads the equity tradebook and the fund (MF segment) one,
+ * so the file is told by its rows: the segment each prints ("MF" is the fund tradebook's, any other the equity one's), else the
+ * kind of instrument it was read as (a fund, or not). A file with rows of both, a row neither tells, or no row that tells
+ * counts for both: it may be either.
+ */
+export function tradebookGuides(rows: readonly Transaction[], kindOf: ReadonlyMap<string, string>): string[] {
+  const seen = new Set<string>();
+  for (const t of rows) {
+    const segment = (t.raw as Record<string, unknown> | null)?.segment;
+    const kind = t.instrumentId !== null ? kindOf.get(t.instrumentId) : undefined;
+    if (typeof segment === "string" && segment.trim() !== "") seen.add(segment.trim().toUpperCase() === "MF" ? TRADEBOOK_FUNDS : TRADEBOOK_EQUITY);
+    else if (kind !== undefined) seen.add(kind === "mf" ? TRADEBOOK_FUNDS : TRADEBOOK_EQUITY);
+    else return [TRADEBOOK_EQUITY, TRADEBOOK_FUNDS];
+  }
+  return seen.size === 1 ? [...seen] : [TRADEBOOK_EQUITY, TRADEBOOK_FUNDS];
+}
+
 /**
  * Every plan source, grouped and in the suggested order, with where it stands and what came in for it. `withOpenItems: false`
  * skips working out To settle (open item counts and statement holes come out empty) where only the files and dates matter.
  */
 export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { withOpenItems?: boolean } = {}): Promise<SourcesOverview> {
-  const [accounts, txns, checkpoints, batches, produced, accepted] = await Promise.all([
+  const [accounts, txns, checkpoints, batches, produced, accepted, instruments] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allCheckpoints(db),
     repo.listImportBatches(db),
     opts.withOpenItems === false ? Promise.resolve([]) : openItems(db, asOf),
     loadAccepted(db),
+    repo.listInstruments(db),
   ]);
+  const kindOf = new Map(instruments.map((i) => [i.id, i.kind as string]));
   const holdingCheckpoints = new Set(checkpoints.filter((c) => c.kind === "holding").map((c) => c.accountId));
   const handBalances = new Set(checkpoints.filter((c) => c.kind === "balance" && c.source === HAND_STATEMENT_SOURCE).map((c) => c.accountId));
   const accountSource = new Map(accounts.map((a) => [a.id, sourceForAccount(a)]));
   const rowsByAccount = new Map<string, Transaction[]>();
   const rowsByBatch = new Map<string, IsoDate[]>();
+  const tradebookRows = new Map<string, Transaction[]>();
+  const tradebookBatches = new Set(batches.filter((b) => b.source === "zerodha_tradebook").map((b) => b.id));
   for (const t of txns) {
     if (t.importBatchId) rowsByBatch.set(t.importBatchId, [...(rowsByBatch.get(t.importBatchId) ?? []), t.tradeDate]);
+    if (t.importBatchId && tradebookBatches.has(t.importBatchId) && !writtenByApp(t)) tradebookRows.set(t.importBatchId, [...(tradebookRows.get(t.importBatchId) ?? []), t]);
     if (writtenByApp(t)) continue;
     rowsByAccount.set(t.accountId, [...(rowsByAccount.get(t.accountId) ?? []), t]);
   }
@@ -314,18 +340,21 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     // each document by its own files (a tradebook downloaded yesterday says nothing of the tax report): a file counts for
     // the guide its reader belongs to; a file no guide's reader read (a mapped table) counts for every guide; a file another
     // source's document is read by (a depository statement kept in the broker's account) counts for none of this source's
-    const ownGuide = (f: SourceFile): string | null | undefined => {
-      const g = READER_GUIDES[f.parser];
-      return g === undefined ? null : s.guides.includes(g) ? g : undefined;
+    // (the tradebook's reader reads both of Zerodha's segments: such a file counts for the guide its rows are of)
+    const ownGuides = (f: SourceFile): readonly string[] | null | undefined => {
+      const gs = f.parser === "zerodha_tradebook" ? tradebookGuides(tradebookRows.get(f.batchId) ?? [], kindOf) : READER_GUIDES[f.parser] === undefined ? undefined : [READER_GUIDES[f.parser]!];
+      if (gs === undefined) return null;
+      const mine = gs.filter((g) => s.guides.includes(g));
+      return mine.length > 0 ? mine : undefined;
     };
-    const fileEnds = files.filter((f) => ownGuide(f) !== undefined).map((f) => f.to).filter((d): d is IsoDate => d !== null).sort();
+    const fileEnds = files.filter((f) => ownGuides(f) !== undefined).map((f) => f.to).filter((d): d is IsoDate => d !== null).sort();
     const endsOf = new Map<string, IsoDate>();
     let unplaced: IsoDate | null = null;
     for (const f of files) {
-      const g = ownGuide(f);
-      if (f.to === null || g === undefined) continue;
-      if (g !== null) {
-        if (!endsOf.has(g) || f.to > endsOf.get(g)!) endsOf.set(g, f.to);
+      const gs = ownGuides(f);
+      if (f.to === null || gs === undefined) continue;
+      if (gs !== null) {
+        for (const g of gs) if (!endsOf.has(g) || f.to > endsOf.get(g)!) endsOf.set(g, f.to);
       } else if (unplaced === null || f.to > unplaced) unplaced = f.to;
     }
     const coveredByGuide: Record<string, IsoDate> = {};

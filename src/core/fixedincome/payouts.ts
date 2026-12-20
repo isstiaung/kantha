@@ -12,7 +12,9 @@
 // words of the narration and its bank code, references and month names left out) that fit, no two nearer than a period less
 // ten days, are the deposit's when there are at least three of them, or the narration names the issuer or the platform. A
 // deposit has one sender: the one with the most such credits. One smaller credit from that sender before the first, between
-// half and double the interest of the days since the deposit started, is the first broken period's.
+// half and double the interest of the days since the deposit started, is the first broken period's. The deposit's interest
+// already booked otherwise (a credit the user typed as its interest, a report's line matched) is a period it has: no credit
+// nearer to it than a period less ten days is taken, and it counts among its sender's credits, toward the three and the most.
 //
 // A credit that is the interest as the terms give it is preferred to one read as the interest less tax: every deposit
 // first takes the credits that fit as they are, oldest deposit first, and only then the ones read less tax. Of two credits of
@@ -45,6 +47,7 @@ import { FxIndex } from "@/core/engine/market";
 import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { resizeAdjustments } from "@/core/importers/opening";
 import { suggestTransfers } from "@/core/transfers";
 import { AUTO_CONFIRM_SCORE, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, isOutflowLeg, matchAmount, narrationNamesAccount, narrationNamesInstitution } from "@/core/transfers/match";
 import { buildPositionBook } from "@/core/engine/positions";
@@ -172,16 +175,23 @@ interface Booked {
 /**
  * A row the rule typed that the user has since typed a plain deposit again keeps the tax the rule worked back, and a plain
  * deposit's cash is its whole amount: the bank would show more than it printed. Such a row is given what the bank printed,
- * when its figures are still the rule's (a figure the user changed is theirs).
+ * when its figures are still the rule's (a figure the user changed is theirs). The account's cash changes with it, so a
+ * statement gap's adjustment after the row, sized on the wrong cash, is sized again: the account reaches its statement's
+ * balance. Returns whether any row was corrected.
  */
-async function keepPrintedCash(db: Db, txns: Transaction[], banks: Set<string>): Promise<void> {
+async function keepPrintedCash(db: Db, txns: Transaction[], banks: Set<string>): Promise<boolean> {
+  const from = new Map<string, IsoDate>();
   for (const t of txns) {
     if (!banks.has(t.accountId) || !carriesPayoutMark(t) || isPayoutRow(t) || t.type !== "DEPOSIT" || !t.taxes.gt(0)) continue;
     const was = rawOf(t)[PAYOUT_PRINTED];
     const printedAmount = typeof was === "string" ? D(was) : t.amount.minus(t.taxes);
     if (!t.amount.minus(t.taxes).eq(printedAmount)) continue;
     await repo.updateTransaction(db, t.id, { amount: printedAmount, taxes: ZERO });
+    const f = from.get(t.accountId);
+    if (f === undefined || t.tradeDate < f) from.set(t.accountId, t.tradeDate);
   }
+  for (const [accountId, date] of [...from].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) await resizeAdjustments(db, accountId, date);
+  return from.size > 0;
 }
 
 /**
@@ -247,20 +257,48 @@ interface PayingDeposit {
   until: IsoDate;
   minGap: number;
   sender?: string;
+  /** The credits this run takes for it. */
   series: Picked[];
+  /** Its interest already booked otherwise (typed by hand, a report's line): the periods it has, which take no other credit. */
+  occupied: Picked[];
+  /** Of those in a bank, how many each sender paid. */
+  byHand: Map<string, number>;
 }
 
 /**
  * Type the bank credits that are payout deposits' interest and bonds' coupons, and undo what no longer follows.
  * Returns the lines for the import's done card.
  */
+/**
+ * The fixed-income holdings that rows about to be deleted belong to (their interest credits, their own rows), so their valued
+ * series (which stands on the credits it sees) can be written again once the rows are gone: `revalueAfterDeletion`.
+ */
+export async function holdingsOfRows(db: Db, rows: readonly Transaction[]): Promise<string[]> {
+  const ids = [...new Set(rows.map((t) => t.instrumentId).filter((id): id is string => id !== null))];
+  const out: string[] = [];
+  for (const id of ids) {
+    const inst = await repo.getInstrument(db, id);
+    if (inst && termsOf(inst)) out.push(id);
+  }
+  return out;
+}
+
+/** Writes the valued series of each holding again that is still there, after rows of it went (a bank import, an account, a row). */
+export async function revalueAfterDeletion(db: Db, instrumentIds: readonly string[]): Promise<void> {
+  for (const id of instrumentIds) {
+    const inst = await repo.getInstrument(db, id);
+    if (inst && termsOf(inst)) await rebuildAccrualPrices(db, inst);
+  }
+}
+
 export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
-  const [accounts, instruments, loaded, links, reported] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks), repo.allReportedIncome(db)]);
+  const [accounts, instruments, read, links, reported] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks), repo.allReportedIncome(db)]);
   const banks = new Set(accounts.filter((a: Account) => a.type === "bank").map((a) => a.id));
   const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
   // a credit a reported line was matched to is that line's: never this rule's to type or to undo
   for (const r of reported) if (r.matchedTxnId) linked.add(r.matchedTxnId);
-  await keepPrintedCash(db, loaded, banks);
+  // rows corrected to the bank's cash (and the adjustments sized again with them) are read as they are now
+  const loaded = (await keepPrintedCash(db, read, banks)) ? await repo.allTransactions(db) : read;
   const { claimed, given } = await transfersInWaiting(db, loaded, banks, linked);
   // the rows given back are read again: they are what the bank printed now
   const txns: Transaction[] = [];
@@ -290,7 +328,12 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
     if (opened.length === 0 || opened.some((t) => banks.has(t.accountId))) continue;
     const closed = held.filter((t) => t.type === "MATURITY" || t.type === "SELL").map((t) => t.tradeDate).sort().pop();
     const minGap = Math.round(30.4375 * monthsPerPeriod(terms.payout)) - GRACE_DAYS;
-    deposits.push({ instrument: i, terms, until: closed !== undefined && closed < terms.maturityDate ? closed : terms.maturityDate, minGap, series: [] });
+    // its interest the rule did not type (the user typed it, a report's line was matched to it): a period it has been paid for
+    const paid = held.filter((t) => t.type === "INTEREST");
+    const occupied = paid.map((c) => ({ c, fit: { amount: c.amount, taxes: c.taxes, taxed: false, off: ZERO } }));
+    const byHand = new Map<string, number>();
+    for (const t of paid) if (banks.has(t.accountId)) byHand.set(senderKey(t), (byHand.get(senderKey(t)) ?? 0) + 1);
+    deposits.push({ instrument: i, terms, until: closed !== undefined && closed < terms.maturityDate ? closed : terms.maturityDate, minGap, series: [], occupied, byHand });
   }
   deposits.sort((a, b) => a.terms.startDate.localeCompare(b.terms.startDate) || a.instrument.name.localeCompare(b.instrument.name) || a.instrument.id.localeCompare(b.instrument.id));
 
@@ -311,14 +354,24 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
   const book = (d: PayingDeposit, picks: Picked[]) => {
     for (const { c, fit } of picks) if (!plan.has(c.id)) plan.set(c.id, { instrumentId: d.instrument.id, amount: fit.amount, taxes: fit.taxes });
   };
-  /** The deposit's sender and its credits, of those still free: the sender with the most credits that fit; of as many, the one that started paying first. */
+  /** One sender's credits for the deposit, beside the periods it already has (those of `fixed` it is not taking are left out). */
+  const freshSeries = (d: PayingDeposit, rows: Transaction[], allowTaxed: boolean, fixed: readonly Picked[]) => {
+    const had = new Set(d.occupied.map((x) => x.c.id));
+    return seriesOf(rows, (c) => fitOf(cashOf(c), d.terms, allowTaxed), d.minGap, [...d.occupied, ...fixed]).filter((x) => !had.has(x.c.id));
+  };
+  /**
+   * The deposit's sender and its credits, of those still free: the sender with the most credits that fit, its interest typed by
+   * hand counted; of as many, the one that started paying first.
+   */
   const chooseSender = (d: PayingDeposit, allowTaxed: boolean) => {
-    let best: { key: string; series: Picked[] } | null = null;
+    let best: { key: string; series: Picked[]; count: number } | null = null;
     for (const [key, rows] of [...bySenderOf(inLife(d))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      const series = seriesOf(rows, (c) => fitOf(cashOf(c), d.terms, allowTaxed), d.minGap);
+      const series = freshSeries(d, rows, allowTaxed, []);
       const named = series.some(({ c }) => [d.terms.issuer, d.terms.platform].some((n) => n !== undefined && n.trim() !== "" && narrationNamesInstitution(c.narration, n)));
-      if (series.length === 0 || (series.length + (takenBack.get(`${d.instrument.id}|${key}`) ?? 0) < MIN_SERIES && !named)) continue;
-      if (!best || series.length > best.series.length || (series.length === best.series.length && series[0]!.c.tradeDate < best.series[0]!.c.tradeDate)) best = { key, series };
+      const byHand = d.byHand.get(key) ?? 0;
+      if (series.length === 0 || (series.length + byHand + (takenBack.get(`${d.instrument.id}|${key}`) ?? 0) < MIN_SERIES && !named)) continue;
+      const count = series.length + byHand;
+      if (!best || count > best.count || (count === best.count && series[0]!.c.tradeDate < best.series[0]!.c.tradeDate)) best = { key, series, count };
     }
     if (!best) return;
     d.sender = best.key;
@@ -334,13 +387,13 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
       continue;
     }
     const rows = inLife(d).filter((c) => senderKey(c) === d.sender);
-    d.series = seriesOf(rows, (c) => fitOf(cashOf(c), d.terms), d.minGap, d.series);
+    d.series = freshSeries(d, rows, true, d.series);
     book(d, d.series);
   }
-  // the first, broken period: one smaller credit from the same sender before the first whole one
+  // the first, broken period: one smaller credit from the same sender before the first one it has
   for (const d of deposits) {
     if (d.sender === undefined || d.series.length === 0) continue;
-    const first = d.series.reduce((m, x) => (byPrinted(x.c, m.c) < 0 ? x : m)).c;
+    const first = [...d.series, ...d.occupied].reduce((m, x) => (byPrinted(x.c, m.c) < 0 ? x : m)).c;
     const { terms } = d;
     const whole = expectedPayouts(terms).reduce((m, e) => (e.gt(m) ? e : m), ZERO);
     const proRata = (c: Transaction) => terms.principal.times(terms.rate.div(100)).times(daysBetween(terms.startDate, c.tradeDate)).div(365);

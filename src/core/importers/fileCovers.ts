@@ -8,7 +8,7 @@
 // taken below the file's last dated line on or before that day: a line the file holds is covered, whatever its heading says.
 
 import type { ImportBatch } from "@/core/db/schema";
-import type { IsoDate } from "@/core/model/dates";
+import { localDate, type IsoDate } from "@/core/model/dates";
 
 export interface FileSpan {
   from: IsoDate;
@@ -22,10 +22,21 @@ const span = (v: unknown): FileSpan | null => {
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** The day a file is from: its own date where the import recorded one, else the day it was imported. */
+/**
+ * The calendar day, where the user is, of an import's instant (a UTC timestamp): the same local day `today()` gives, so a
+ * file imported at 02:00 in India is from that day, not the UTC day before. A bare date is taken as it is.
+ */
+function importDay(importedAt: unknown): IsoDate | null {
+  if (typeof importedAt !== "string" || importedAt.length < 10) return null;
+  if (ISO_DAY.test(importedAt)) return importedAt;
+  const t = new Date(importedAt);
+  return Number.isNaN(t.getTime()) ? importedAt.slice(0, 10) : localDate(t);
+}
+
+/** The day a file is from: its own date where the import recorded one, else the local day it was imported. */
 export function fileDayOf(b: Pick<ImportBatch, "params" | "importedAt">): IsoDate | null {
   const own = b.params.fileDay;
-  const imported = typeof b.importedAt === "string" && b.importedAt.length >= 10 ? b.importedAt.slice(0, 10) : null;
+  const imported = importDay(b.importedAt);
   if (typeof own === "string" && ISO_DAY.test(own)) return imported && imported < own ? imported : own;
   return imported;
 }

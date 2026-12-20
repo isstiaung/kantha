@@ -171,9 +171,22 @@ export interface PeriodConflict {
 }
 
 /**
+ * A row a report sums over the period it prints (a Tax P&L's charges under one head), dated the period's last day. Its reader
+ * marks it with the period it sums, `raw.period` = "YYYY-MM-DD to YYYY-MM-DD", a span holding the row's own date (no reader
+ * writes that key on any other row; the full form keeps a column a table statement happens to call "period" from passing for
+ * it). Two downloads of one period differ in such rows by what had happened by the day each was taken, so they say nothing of
+ * which download holds more: the dated rows and the reported lines decide.
+ */
+export function isPeriodSum(row: { tradeDate: string; raw: Record<string, unknown> | null | undefined }): boolean {
+  const m = typeof row.raw?.period === "string" ? row.raw.period.match(/^(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})$/) : null;
+  return m !== null && m[1]! <= row.tradeDate && row.tradeDate <= m[2]!;
+}
+
+/**
  * Whether a report brings anything the imports it would replace lack: a period wider than theirs (its days count as
- * looked at), evidence they never kept, a row not on the ledger, or a dividend, interest line or sold lot not yet
- * reported. What else a file prints beside its rows (a balance on a day the rows already reach) is not counted: the rows decide.
+ * looked at), evidence they never kept, a dated row not on the ledger, or a dividend, interest line or sold lot not
+ * yet reported. What else a file prints beside its rows (a balance on a day the rows already reach) is not counted, nor are its
+ * period sums (`isPeriodSum`): the dated rows decide.
  */
 async function bringsMore(db: Db, read: ReadStatement, accountId: string, replaced: readonly ImportBatch[]): Promise<boolean> {
   const parsed = read.parsed!;
@@ -181,7 +194,7 @@ async function bringsMore(db: Db, read: ReadStatement, accountId: string, replac
   if (!replaced.some((b) => b.params.period !== undefined && (b.params.period as { from?: unknown }).from === period.from && (b.params.period as { to?: unknown }).to === period.to)) return true;
   const kept = new Set(replaced.flatMap((b) => (Array.isArray(b.params.features) ? (b.params.features as string[]) : [])));
   if (featuresOf(parsed).some((f) => !kept.has(f))) return true;
-  if ((await freshRows(db, read, accountId)).length > 0) return true;
+  if ((await freshRows(db, read, accountId)).some((r) => !isPeriodSum(r))) return true;
   const u = await unreported(
     db,
     read.source,
@@ -192,13 +205,13 @@ async function bringsMore(db: Db, read: ReadStatement, accountId: string, replac
   return u.income.length > 0 || u.lots.length > 0;
 }
 
-/** Whether the imports a report would replace hold a row it does not print (their opening and gap plugs aside). */
+/** Whether the imports a report would replace hold a dated row it does not print (their opening and gap plugs and their period sums aside). */
 async function holdMore(db: Db, read: ReadStatement, accountId: string, replaced: readonly ImportBatch[]): Promise<boolean> {
   const { hashes, legacy } = await rowHashes(read, accountId);
   const printed = new Set([...hashes, ...legacy.flat()]);
   for (const b of replaced) {
     const rows = (await repo.listTransactions(db, { importBatchId: b.id }, { limit: 1_000_000, offset: 0 })).rows;
-    if (rows.some((t) => t.type !== "OPENING_BALANCE" && t.sourceRowHash !== null && !printed.has(t.sourceRowHash))) return true;
+    if (rows.some((t) => t.type !== "OPENING_BALANCE" && t.sourceRowHash !== null && !isPeriodSum(t) && !printed.has(t.sourceRowHash))) return true;
   }
   return false;
 }

@@ -2,6 +2,7 @@
 // position, and the accrual price series. Core-level (DB, no UI) so it is testable
 // with testDb() and reusable by importers.
 
+import { MANUAL_SOURCE } from "@/core/market/types";
 import type { Db } from "@/core/db/drizzle";
 import type { Checkpoint, Instrument, Price, Transaction } from "@/core/db/schema";
 import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
@@ -317,6 +318,9 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
     rows = anchorAccrualSeries(terms, rows, terms.kind === "bond" ? anchors : accruedAnchors(terms, anchors));
   }
   rows = [...beforeTheTerm(terms, instrument, own, rows), ...rows];
+  // a price the user typed for a day stands: the series leaves that day alone
+  const typed = new Set((await repo.pricesFor(db, instrument.id)).filter((p) => p.source === MANUAL_SOURCE).map((p) => p.date));
+  if (typed.size > 0) rows = rows.filter((r) => !typed.has(r.date));
   // the old series goes first: terms that shortened the maturity must not leave stale prices past it
   await repo.deletePricesBySource(db, instrument.id, "accrual");
   if (rows.length > 0) await repo.upsertPrices(db, rows);

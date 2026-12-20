@@ -3,6 +3,8 @@ import { createDb, type Db } from "@/core/db/drizzle";
 import type { Executor } from "@/core/db/executor";
 import { runMigrations } from "@/core/db/migrate";
 import { runMaintenance } from "@/core/maintenance";
+import { setStoredFileReader } from "@/core/importers/recorded";
+import { readBytes } from "@/platform/fs";
 import { tauriExecutor } from "@/platform/tauriExecutor";
 import { loadMigrations } from "@/platform/migrations";
 import { isTauri } from "@/platform/env";
@@ -28,6 +30,8 @@ function openDatabase(): Promise<DbContextValue> {
     await runMigrations(exec, loadMigrations());
     const db = createDb(exec);
     // one-off data maintenance keyed by the rule that needs it; nothing to do on a fresh database
+    // maintenance reads each import's kept copy once to record what it covers (importers/recorded.ts)
+    if (isTauri()) setStoredFileReader(readBytes);
     const ran = await runMaintenance(db);
     if (ran.length > 0) console.info(`maintenance ran: ${ran.join(", ")}`);
     return { db, exec };

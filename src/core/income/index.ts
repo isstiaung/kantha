@@ -26,7 +26,7 @@
 // it, and the row is booked at the sum. A registrar may pay the gross cut to the rupee (26.45 paid
 // as 26.00); the paise it kept are booked like TDS, as `taxes`, so the cash is still exact.
 
-import { isPayoutRow, PAYOUT_MARK } from "@/core/fixedincome/paidToBank";
+import { isPayoutRow, PAYOUT_MARK, PAYOUT_PRINTED, PAYOUT_PRIOR_TYPE, printedTypeOf } from "@/core/fixedincome/paidToBank";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Instrument, type ReportedIncomeRow, type Transaction } from "@/core/db/schema";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
@@ -390,11 +390,12 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
 export async function attributeReportedIncome(db: Db, opts: IncomeMatchOptions = {}): Promise<IncomeMatch[]> {
   const matches = await suggestIncomeMatches(db, opts);
   for (const m of matches) {
-    // a credit the terms' rule had typed is the report's now: its mark goes, and what it was before either is a plain deposit
+    // a credit the terms' rule had typed is the report's now: its marks go, and what it was before either is what the bank
+    // printed (a plain deposit, or the interest the bank's own type rule read)
     const typed = isPayoutRow(m.txn);
-    const { [PAYOUT_MARK]: _mark, ...raw } = (m.txn.raw as Record<string, unknown> | null) ?? {};
+    const { [PAYOUT_MARK]: _mark, [PAYOUT_PRINTED]: _printed, [PAYOUT_PRIOR_TYPE]: _prior, ...raw } = (m.txn.raw as Record<string, unknown> | null) ?? {};
     await repo.updateTransaction(db, m.txn.id, { type: m.reported.kind, instrumentId: m.reported.instrumentId, amount: m.gross, taxes: m.taxes, ...(typed ? { raw } : {}) });
-    for (const l of m.lines) await repo.setReportedIncomeMatch(db, l.id, { txnId: m.txn.id, priorType: typed ? "DEPOSIT" : m.txn.type });
+    for (const l of m.lines) await repo.setReportedIncomeMatch(db, l.id, { txnId: m.txn.id, priorType: typed ? printedTypeOf(m.txn) : m.txn.type });
   }
   return matches;
 }

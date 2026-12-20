@@ -23,6 +23,8 @@ import { rehashStoredRows } from "@/core/importers/rehash";
 import { refreshFromStoredCopies } from "@/core/importers/recorded";
 import { rebuildAllStatementPrices } from "@/core/market/statementPrices";
 import * as repo from "@/core/repo";
+import { carriesPayoutMark, PAYOUT_PRINTED } from "@/core/fixedincome/paidToBank";
+import { resizeAdjustments } from "@/core/importers/opening";
 import { resolveInstrument, type InstrumentRef } from "@/core/decisions/refs";
 import { withTerms } from "@/core/fixedincome/terms";
 
@@ -173,6 +175,20 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     what: "type the bank credits that are a payout deposit's interest, and undo those that no longer follow from the deposits and their terms",
     run: async (db) => {
       await attributeInterestPaidToBank(db);
+    },
+  },
+  {
+    key: "printed-cash-resize",
+    what: "size each bank account's statement-gap adjustments again from its first credit typed as a deposit's interest: an earlier version gave such a row its printed cash back without sizing them again",
+    run: async (db) => {
+      const first = new Map<string, string>();
+      for (const t of await repo.allTransactions(db)) {
+        const raw = (t.raw as Record<string, unknown> | null) ?? {};
+        if (!carriesPayoutMark(t) && raw[PAYOUT_PRINTED] === undefined) continue;
+        const was = first.get(t.accountId);
+        if (!was || t.tradeDate < was) first.set(t.accountId, t.tradeDate);
+      }
+      for (const [accountId, from] of first) await resizeAdjustments(db, accountId, from);
     },
   },
   {

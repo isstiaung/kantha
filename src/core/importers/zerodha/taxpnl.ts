@@ -153,6 +153,7 @@ export const zerodhaTaxPnl: BespokeParser = {
         if (amount === null) break;
         if (amount.isZero()) continue;
         const type: CanonicalRow["type"] = TAX_HEAD_RE.test(head) ? "TAX" : "FEE";
+        // `period` marks the row as a sum over the period (`isPeriodSum`): two downloads of the year differ in it, never in kind
         const raw: Record<string, string> = { sheet: name, segment: seg.label, head, amount: amountText, period: `${period.from} to ${period.to}` };
         if (amount.isNegative()) raw.reversal = "true";
         push({ tradeDate: period.to, type, amount, narration: `${head} · ${seg.label} charges ${period.from} to ${period.to}`, raw });

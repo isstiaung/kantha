@@ -172,6 +172,7 @@ function Attention({
     const where = accountName.get(v.position.accountId) ?? v.position.accountId;
     if (v.atCost) items.push({ label: name, detail: `${where} — no price yet; counted at cost`, tone: "amber", badge: "at cost" });
     else if (v.unpriced) items.push({ label: name, detail: `${where} — no price, valuation or FX rate`, tone: "red", badge: "unpriced" });
+    else if (v.fxStale) items.push({ label: name, detail: `${where} — exchange rate from ${fmtDate(v.fxDate)}${v.priceDate ? `; price from ${fmtDate(v.priceDate)}` : ""}`, tone: "amber", badge: "stale" });
     else if (v.stale) items.push({ label: name, detail: `${where} — last price ${fmtDate(v.priceDate)}`, tone: "amber", badge: "stale" });
   }
   for (const w of warnings) items.push({ label: "Ledger", detail: w, tone: "amber", badge: "ledger" });
@@ -265,7 +266,8 @@ function HoldingsTable({
               <Td right className="whitespace-nowrap font-medium">{fmtMoney(v.valueInr, "INR", 0)}</Td>
               <Td className="whitespace-nowrap">
                 {v.unpriced && <Badge tone="red">unpriced</Badge>}
-                {!v.unpriced && v.stale && <Badge tone="amber">stale {fmtDate(v.priceDate)}</Badge>}
+                {!v.unpriced && v.fxStale && <Badge tone="amber">rate from {fmtDate(v.fxDate)}</Badge>}
+                {!v.unpriced && v.stale && !v.fxStale && <Badge tone="amber">stale {fmtDate(v.priceDate)}</Badge>}
               </Td>
             </tr>
           );

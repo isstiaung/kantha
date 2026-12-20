@@ -27,7 +27,12 @@ export interface ValuedPosition {
   priceDate: IsoDate | null;
   /** Currency `valueNative` is in: price/valuation currency, or the cash currency. */
   currency: string;
+  /** The value is not current: its price or valuation is old, or the exchange rate it was converted at is (`fxStale`). */
   stale: boolean;
+  /** Converted to INR at an exchange rate older than the staleness window: the rate is from `fxDate`. */
+  fxStale: boolean;
+  /** Date of the exchange rate `valueInr` was converted at; null in INR or with no rate. */
+  fxDate: IsoDate | null;
   /** No price, valuation or FX rate was found for the date: the value shown is at cost (`atCost`) or null. */
   unpriced: boolean;
   /** Valued at its open-lot cost because no price or valuation exists on or before the date yet. */
@@ -345,6 +350,13 @@ function toBase(valueNative: Dec, currency: string, date: IsoDate, ctx: Valuatio
   return v;
 }
 
+/** The exchange rate a value in `currency` was converted at on `date`: its date, and whether it is older than the window allows. */
+function fxUsed(valueInr: Dec | null, currency: string, date: IsoDate, ctx: ValuationContext): { fxStale: boolean; fxDate: IsoDate | null } {
+  if (valueInr === null || currency === ctx.baseCurrency) return { fxStale: false, fxDate: null };
+  const p = ctx.fx.latest(currency, ctx.baseCurrency, date);
+  return { fxStale: ctx.fx.stale(currency, ctx.baseCurrency, date, ctx.staleDays ?? DEFAULT_STALE_DAYS), fxDate: p?.date ?? null };
+}
+
 // -- Valuation ---------------------------------------------------------------
 
 /**
@@ -354,22 +366,52 @@ function toBase(valueNative: Dec, currency: string, date: IsoDate, ctx: Valuatio
 export const CASH_SWEEP = "sweep";
 
 /**
- * The price a unit of an instrument is valued at on `date`, as `valueOne` picks it: the latest price on or before the day, or
- * for a kind whose estimates carry back (a property) the estimate that stands for the day. Null when it has no price
- * for the day (it is then counted at cost). Units that arrive in kind are counted at this, so the day they arrive adds
- * what they are worth and no gain (analytics/flows.ts).
+ * What a holding of an account is marked at on `date`, picked as the valuation picks it: a hand-valued instrument
+ * (`manualValued`) by its latest valuation first and its price after, any other by its price first and its valuation after. A
+ * price is the latest on or before the day, or for a kind whose estimates carry back (a property) the estimate that
+ * stands for the day. A valuation is of the units held on its own date (`units`): `heldOn`, the units held at the end of
+ * `date`, stands in when those are unknown or none. Null when neither exists (the holding is then counted at cost).
  */
-export function unitPriceOn(ctx: ValuationContext, instrumentId: string, date: IsoDate): { price: Dec; currency: string } | null {
-  const kind = ctx.instruments.get(instrumentId)?.kind;
-  const days = staleDaysFor(kind, ctx.staleDays ?? DEFAULT_STALE_DAYS);
-  const p = estimatesCarryBack(kind) ? ctx.prices.estimate(instrumentId, date, days) : ctx.prices.latest(instrumentId, date, days);
-  return p ? { price: p.price, currency: p.currency } : null;
+type HoldingMark =
+  | { kind: "price"; price: Dec; date: IsoDate; stale: boolean; currency: string }
+  | { kind: "valuation"; value: Dec; units: Dec | null; date: IsoDate; stale: boolean; currency: string };
+
+function holdingMark(ctx: ValuationContext, accountId: string, instrumentId: string, date: IsoDate): HoldingMark | null {
+  const inst = ctx.instruments.get(instrumentId);
+  const staleDays = ctx.staleDays ?? DEFAULT_STALE_DAYS;
+  const fromPrice = (): HoldingMark | null => {
+    const days = staleDaysFor(inst?.kind, staleDays);
+    const p = estimatesCarryBack(inst?.kind) ? ctx.prices.estimate(instrumentId, date, days) : ctx.prices.latest(instrumentId, date, days);
+    return p ? { kind: "price", price: p.price, date: p.date, stale: p.stale, currency: p.currency } : null;
+  };
+  const fromValuation = (): HoldingMark | null => {
+    const v = ctx.valuations.latest(accountId, instrumentId, date, staleDays);
+    if (!v) return null;
+    const then = ctx.unitsOn?.(accountId, instrumentId, v.date, date) ?? null;
+    return { kind: "valuation", value: v.value, units: then !== null && then.gt(0) ? then : null, date: v.date, stale: v.stale, currency: v.currency };
+  };
+  return inst?.manualValued ? (fromValuation() ?? fromPrice()) : (fromPrice() ?? fromValuation());
+}
+
+/**
+ * What `quantity` units of a holding in an account are worth on `date`, in the currency returned: the value the valuation gives
+ * them that day (`valueOne` and this share `holdingMark`), a price times the units, a valuation scaled to the units. Null when
+ * nothing marks the holding that day. Units that arrive or leave in kind are counted at this (analytics/flows.ts), so the day
+ * adds exactly what the valuation then shows for them.
+ */
+export function unitsWorthOn(ctx: ValuationContext, accountId: string, instrumentId: string, quantity: Dec, date: IsoDate): { amount: Dec; currency: string } | null {
+  const mark = holdingMark(ctx, accountId, instrumentId, date);
+  if (!mark) return null;
+  if (mark.kind === "price") return { amount: mark.price.times(quantity), currency: mark.currency };
+  // a valuation of units unknown on its date is of the holding as it stands at the end of the day, as `valueOne` reads it
+  const of = mark.units ?? ctx.unitsOn?.(accountId, instrumentId, date, date) ?? null;
+  if (of === null || !of.gt(0)) return null;
+  return { amount: mark.value.times(quantity).div(of), currency: mark.currency };
 }
 
 function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPosition {
   const cls = classification(pos, ctx);
   const m = ctx.memo ? ctx.memo.value(pos.key) : null;
-  const staleDays = ctx.staleDays ?? DEFAULT_STALE_DAYS;
 
   let valueNative: Dec | null = null;
   let priceNative: Dec | null = null;
@@ -380,31 +422,19 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
   if (pos.instrumentId === null) {
     valueNative = pos.quantity;
   } else {
-    const id = pos.instrumentId;
-    const priceStaleDays = staleDaysFor(cls.instrument?.kind, staleDays);
-    const fromPrice = (): boolean => {
-      const p = estimatesCarryBack(cls.instrument?.kind) ? ctx.prices.estimate(id, date, priceStaleDays) : ctx.prices.latest(id, date, priceStaleDays);
-      if (!p) return false;
-      priceNative = p.price;
-      priceDate = p.date;
-      stale = p.stale;
-      currency = p.currency;
-      valueNative = multiply(p.price, pos.quantity, m);
-      return true;
-    };
-    const fromValuation = (): boolean => {
-      const v = ctx.valuations.latest(pos.accountId, id, date, staleDays);
-      if (!v) return false;
-      priceDate = v.date;
-      stale = v.stale;
-      currency = v.currency;
-      // a valuation is of the units held on its date: units sold or bought since change the holding's value with them
-      const then = ctx.unitsOn?.(pos.accountId, id, v.date, date) ?? null;
-      valueNative = then !== null && then.gt(0) && !then.eq(pos.quantity) ? v.value.times(pos.quantity).div(then) : v.value;
-      return true;
-    };
-    if (cls.instrument?.manualValued) fromValuation() || fromPrice();
-    else fromPrice() || fromValuation();
+    const mark = holdingMark(ctx, pos.accountId, pos.instrumentId, date);
+    if (mark) {
+      priceDate = mark.date;
+      stale = mark.stale;
+      currency = mark.currency;
+      if (mark.kind === "price") {
+        priceNative = mark.price;
+        valueNative = multiply(mark.price, pos.quantity, m);
+      } else {
+        // a valuation is of the units held on its date: units sold or bought since change the holding's value with them
+        valueNative = mark.units !== null && !mark.units.eq(pos.quantity) ? mark.value.times(pos.quantity).div(mark.units) : mark.value;
+      }
+    }
   }
 
   // Before the first price or valuation, a holding is worth what was paid for it, not nothing: money paid into a
@@ -418,7 +448,8 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
 
   const valueInr = valueNative === null ? null : toBase(valueNative, currency, date, ctx, m);
   // a value converted at an old exchange rate is no more current than one at an old price
-  if (valueInr !== null && ctx.fx.stale(currency, ctx.baseCurrency, date, staleDays)) stale = true;
+  const fx = fxUsed(valueInr, currency, date, ctx);
+  if (fx.fxStale) stale = true;
   return {
     position: pos,
     valueNative,
@@ -427,6 +458,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
     priceDate,
     currency,
     stale,
+    ...fx,
     unpriced: valueInr === null || atCost,
     atCost,
     assetClass: cls.assetClass,
@@ -479,7 +511,8 @@ function valueAccountLevel(
   assetClass ??= defaultAssetClassForAccount(accountType);
 
   const valueInr = toBase(valueNative, v.currency, date, ctx, null);
-  const stale = v.stale || (valueInr !== null && ctx.fx.stale(v.currency, ctx.baseCurrency, date, ctx.staleDays ?? DEFAULT_STALE_DAYS));
+  const fx = fxUsed(valueInr, v.currency, date, ctx);
+  const stale = v.stale || fx.fxStale;
   return {
     position: {
       key: `${accountId}|valuation`,
@@ -498,6 +531,7 @@ function valueAccountLevel(
     priceDate: v.date,
     currency: v.currency,
     stale,
+    ...fx,
     unpriced: valueInr === null,
     assetClass,
     subClass: accountType,

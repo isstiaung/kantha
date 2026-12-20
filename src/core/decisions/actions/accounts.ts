@@ -1,6 +1,7 @@
 // Accounts: create, edit (closing included), delete with everything in it.
 
 import type { Account } from "@/core/db/schema";
+import { attributeInterestPaidToBank, holdingsOfRows, revalueAfterDeletion } from "@/core/fixedincome/payouts";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank } from "@/core/holdings/settlement";
 import { deleteAccountWithData } from "@/core/importers/commit";
@@ -75,10 +76,16 @@ export const accountDelete = defineAction({
   ledger: true,
   prepare: async (db, input: { id: string }): Promise<{ account: AccountRef }> => ({ account: await accountRefOf(db, input.id) }),
   async apply(db, p: { account: AccountRef }) {
-    const result = await deleteAccountWithData(db, need(await resolveAccount(db, p.account)).id);
+    const accountId = need(await resolveAccount(db, p.account)).id;
+    // deposits and bonds whose rows (their bank credits included) go with the account: valued again afterwards
+    const holdings = await holdingsOfRows(db, (await repo.allTransactions(db)).filter((t) => t.accountId === accountId));
+    const result = await deleteAccountWithData(db, accountId);
     // a pairing one side of which went with the account is undone now, not on the next open
     for (const brokerId of (await linkOvernightFoliosWithBroker(db)).accounts) await reconstructAfterLedgerChange(db, brokerId);
     await linkPensionContributionsWithBank(db);
+    // a deposit or bond held there is gone with its rows: the bank credits typed as its interest are what the bank printed again
+    await attributeInterestPaidToBank(db);
+    await revalueAfterDeletion(db, holdings);
     return result;
   },
   describe: (p) => `Delete account ${describeAccount(p.account)} and its data`,

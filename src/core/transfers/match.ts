@@ -639,23 +639,30 @@ export function scorePair(out: Transaction, inn: Transaction, fromAccount: Accou
  */
 export const CLEAR_WIN_MARGIN = 0.11;
 
+/** Two legs that would book the same thing: one account, day, type, amount and currency. */
+function interchangeable(a: Transaction, b: Transaction): boolean {
+  return a.accountId === b.accountId && a.tradeDate === b.tradeDate && a.type === b.type && a.currency === b.currency && a.amount.eq(b.amount);
+}
+
 /**
  * Scale down every suggestion whose outflow or inflow has a rival partner within CLEAR_WIN_MARGIN of it (a loser always has
  * one), then sort best-first: the counterpart whose date and narration fit best comes first, and a clear winner keeps its score.
  */
 export function penaliseAmbiguity(suggestions: TransferSuggestion[]): TransferSuggestion[] {
-  const byLeg = new Map<string, number[]>();
-  for (const s of suggestions) for (const id of [s.from.id, s.to.id]) byLeg.set(id, [...(byLeg.get(id) ?? []), s.score]);
-  for (const list of byLeg.values()) list.sort((a, b) => b - a);
-  const rivalled = (id: string, score: number): boolean => {
-    const list = byLeg.get(id) ?? [];
-    if (list.length < 2) return false;
-    // the strongest other partner of this leg: the runner-up when this pair alone is best, else the best
-    const rival = list[0] === score && list[1]! < score ? list[1]! : list[0]!;
-    return rival > score - CLEAR_WIN_MARGIN;
-  };
+  const byLeg = new Map<string, TransferSuggestion[]>();
+  for (const s of suggestions) for (const id of [s.from.id, s.to.id]) byLeg.set(id, [...(byLeg.get(id) ?? []), s]);
+  // the strongest other partner of this leg (`partner` is the pair's other leg) within CLEAR_WIN_MARGIN of the pair. A partner
+  // interchangeable with this pair's own is no rival: the same account, day, type, amount and currency, so whichever of the two
+  // is linked the ledger is the same (two equal transfers between the same accounts on one day)
+  const rivalled = (s: TransferSuggestion, leg: Transaction, partner: Transaction): boolean =>
+    (byLeg.get(leg.id) ?? []).some((r) => {
+      if (r === s) return false;
+      const other = r.from.id === leg.id ? r.to : r.from;
+      if (other.id === partner.id || interchangeable(other, partner)) return false;
+      return r.score > s.score - CLEAR_WIN_MARGIN;
+    });
   const out = suggestions.map((s) => {
-    if (!rivalled(s.from.id, s.score) && !rivalled(s.to.id, s.score)) return s;
+    if (!rivalled(s, s.from, s.to) && !rivalled(s, s.to, s.from)) return s;
     // an ambiguous pair never links itself: a perfect pair with a rival as good would land exactly on the bar, and which of
     // the two Confirm all took would then depend on the order the rows were stored in
     const score = Math.min(s.score * AMBIGUITY_FACTOR, RIVALLED_CEILING);
