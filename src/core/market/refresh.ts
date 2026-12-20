@@ -9,10 +9,11 @@ import { addDays, nowIso, type IsoDate, type IsoTimestamp } from "@/core/model/d
 import { D, type Dec } from "@/core/model/decimal";
 import { parseSplitRatio } from "@/core/model/splits";
 import * as repo from "@/core/repo";
-import { realSleep, withRetry, type HttpGet, type RetryOptions, type Sleep } from "./http";
+import { getText, HttpError, realSleep, withRetry, type HttpGet, type RetryOptions, type Sleep } from "./http";
 import { dayClosedAt } from "./closes";
 import { createDefaultSources, resolveSources } from "./resolve";
-import { fundsWithoutCode, resolveAmfiCodes } from "./sources/amfiCodes";
+import { AMFI_NAVALL_URL, fundsWithoutCode, parseNavAll, resolveAmfiCodes, type AmfiScheme } from "./sources/amfiCodes";
+import { MFAPI_SOURCE_ID, mfapiSource } from "./sources/mfapi";
 import { frankfurterSource } from "./sources/frankfurter";
 import { clearFeedPrices, currenciesInUse, earliestFxDate, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
 import type { CorporateAction, FetchResult, FxSource, PriceSource } from "./types";
@@ -258,6 +259,35 @@ interface RunContext {
   replaceFeedPrices: boolean;
   /** Instruments whose feed prices this run cleared already (a retry must not clear the first attempt's price). */
   cleared: Set<string>;
+  /** AMFI's NAV list by ISIN, downloaded at most once in a run, when a listed fund's ticker has gone quiet. */
+  schemes?: Promise<Map<string, AmfiScheme>>;
+}
+
+/** A feed whose latest close is this many days old has ended for that ticker: no market stays shut that long. */
+export const FEED_ENDED_DAYS = 10;
+
+/** A fund that trades on an exchange: AMFI publishes its NAV under the same ISIN a broker's reports carry. */
+function listedFund(instr: Instrument): boolean {
+  return instr.kind === "etf" && /^INF[A-Z0-9]{9}$/i.test(instr.isin?.trim() ?? "");
+}
+
+/**
+ * A listed fund's NAV history, for when its exchange ticker gives nothing: the scheme AMFI lists under the fund's
+ * ISIN, priced through mfapi from the start of the history the ledger needs. Null when AMFI does not list the ISIN.
+ */
+async function navOfListedFund(ctx: RunContext, instr: Instrument): Promise<{ result: FetchResult; from: IsoDate; scheme: AmfiScheme } | null> {
+  if (!ctx.schemes) {
+    await ctx.pace();
+    ctx.schemes = getText(ctx.http, AMFI_NAVALL_URL).then(parseNavAll);
+    // a failed download is asked again for the next fund, not remembered as the answer
+    ctx.schemes.catch(() => delete ctx.schemes);
+  }
+  const scheme = (await ctx.schemes).get(instr.isin!.trim().toUpperCase());
+  if (!scheme) return null;
+  const from = await wantedHistoryStart(ctx.db, instr.id);
+  await ctx.pace();
+  const result = await mfapiSource.fetchDaily({ ...instr, identifiers: { ...instr.identifiers, amfi: scheme.schemeCode } }, from, ctx.asOf, ctx.http);
+  return { result, from, scheme };
 }
 
 interface RefreshMemo {
@@ -342,6 +372,7 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   let result: FetchResult | null = null;
   let usedFrom = from;
   const failures: string[] = [];
+  let unknownTicker = false;
   for (const src of candidates) {
     await ctx.pace();
     try {
@@ -355,7 +386,31 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
       }
       failures.push(`${src.id}: no data`);
     } catch (e) {
+      if (e instanceof HttpError && e.status === 404) unknownTicker = true;
       failures.push(`${src.id}: ${errorMessage(e)}`);
+    }
+  }
+  // A listed fund whose ticker the feed no longer knows, or whose closes stopped well short of today (a renamed ticker keeps
+  // serving its old history and nothing since), is priced at its NAV, found from its ISIN. A short quiet window
+  // (a holiday) or a failed request is neither.
+  let nowAtNav: AmfiScheme | null = null;
+  if (listedFund(instr) && instr.identifiers["amfi"] === undefined && !instr.priceSource?.trim()) {
+    const lastClose = result ? result.points.reduce((m, p) => (p.date > m ? p.date : m), "") : "";
+    const endedBefore = addDays(ctx.asOf, -FEED_ENDED_DAYS);
+    const ended = result ? lastClose < endedBefore : unknownTicker || from <= endedBefore;
+    if (ended) {
+      try {
+        const nav = await navOfListedFund(ctx, instr);
+        if (!nav) failures.push("nav: AMFI does not list its ISIN");
+        else if (nav.result.points.some((p) => p.date > lastClose)) {
+          used = mfapiSource;
+          result = { ...nav.result, resolved: { amfi: nav.scheme.schemeCode, amfi_name: nav.scheme.schemeName } };
+          usedFrom = nav.from;
+          nowAtNav = nav.scheme;
+        } else failures.push("nav: nothing later than the ticker's last close");
+      } catch (e) {
+        failures.push(`nav: ${errorMessage(e)}`);
+      }
     }
   }
   if (!used || !result) return { ...base, source: candidates[0]?.id ?? null, fetched: 0, from, error: failures.join("; ") };
@@ -408,7 +463,10 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   }
   await repo.upsertPrices(ctx.db, rows);
   // a backfill counts as done only once a source served the whole range; a failed or partial attempt is tried again next time
-  if (start.backfill && !start.eventsOnly && !result.partial) memo.backfilled[instr.id] = `${from}|${candidates[0]!.id}`;
+  if (nowAtNav) {
+    // the whole history came from the NAV source, which leads from the next refresh on
+    if (!result.partial) memo.backfilled[instr.id] = `${usedFrom}|${MFAPI_SOURCE_ID}`;
+  } else if (start.backfill && !start.eventsOnly && !result.partial) memo.backfilled[instr.id] = `${from}|${candidates[0]!.id}`;
   // a feed that served only its latest price leaves a gap, fetched again from where this fetch began; a full fetch from there
   // closes it. The stored prices reach the latest stored day, except on a backfill
   const gap = memo.incomplete[instr.id];
@@ -421,7 +479,11 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   // what the source settled on the way (a Yahoo symbol found from the ISIN) is kept, and said
   if (result.resolved) {
     await repo.updateInstrument(ctx.db, instr.id, { identifiers: { ...instr.identifiers, ...result.resolved } });
-    ctx.note(`${instr.name}: now priced as ${Object.values(result.resolved).join(", ")} (found from its ISIN; the old symbol is no longer listed)`);
+    ctx.note(
+      nowAtNav
+        ? `${instr.name}: now priced at its fund NAV (${nowAtNav.schemeName}, AMFI scheme ${nowAtNav.schemeCode}, found from its ISIN): its exchange ticker gives no price any more. To use the traded price instead, set its new Yahoo symbol on the Instruments page and clear the AMFI code`
+        : `${instr.name}: now priced as ${Object.values(result.resolved).join(", ")} (found from its ISIN; the old symbol is no longer listed)`,
+    );
   }
   const incompleteFrom = result.partial ? memo.incomplete[instr.id] : undefined;
   ctx.progress(result.partial ? `${instr.name}: only the latest price came through from ${sourceId}` : `${instr.name}: ${rows.length} prices from ${sourceId}`);
