@@ -407,10 +407,10 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
     cadence: { every: "quarter", availableAfterDays: 10, note: "The FY's report each year, and after each new purchase." },
     institution: "Stable Money (Stable Bonds)",
     title: "Consolidated investment report (bonds)",
-    steps: "Stable Money app → Bonds → Reports → Consolidated investment report → choose the financial year → Download (XLSX). Repeat for each FY since your first bond.",
-    format: "XLSX",
+    steps: "Stable Money app → Bonds → Reports → Consolidated investment report → choose the financial year → Download (a PDF; an older XLSX reads the same). Repeat for each FY since your first bond.",
+    format: "PDF",
     range: "Every FY since the first bond purchase. Download the current FY again once it ends.",
-    saveAs: "bonds/investment-report_FY25-26_Stable_Bonds_2026-10-30.xlsx",
+    saveAs: "bonds/investment-report_FY25-26_Stable_Bonds_2026-12-20.pdf",
     notes: [
       "Each buy arrives in your demat at its clean value; the accrued interest paid on top is kept aside.",
       "Coupons and repayments are not taken from its payout summary: they come from the broker's Tax P&L and the bank credits, so nothing counts twice.",

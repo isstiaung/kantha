@@ -1,5 +1,7 @@
-// Stable Bonds "Consolidated investment report" (XLSX, one per financial year): a header block (holder, demat account, period),
-// then "Buy Transactions", "Sell Transactions" and a "PAYOUT SUMMARY", each a table under its own title row.
+// Stable Bonds "Consolidated investment report" (one per financial year; XLSX until late 2026, a PDF since): a header block
+// (holder, demat account, period), then the buys, the sells and a "PAYOUT SUMMARY", each a table under its own title row.
+// The PDF prints the same three tables: the buys under "TRANSACTIONS SUMMARY" with a bond's name wrapped above and below its
+// row, a "Total" line the rows are checked against, the sells under their own header, the payouts running over the page.
 //
 // A buy is the bond arriving in the demat in kind at what it cost: the money left the bank, whose statement shows it, so
 // no cash moves in this account. The cost is the clean price × units ("Total Value"); the interest accrued since the last coupon
@@ -15,15 +17,23 @@ import { parseDate } from "../generic/parse";
 import { sheetCells } from "../generic/parseFile";
 import { parseTimestamp } from "../readerKit";
 import type { CanonicalRow } from "../types";
-import { dec, emptyResult, finishResult, isPdfInput } from "../bespoke/helpers";
+import { allLines, dec, emptyResult, finishResult, isPdfInput, pdfPagesFor, type TextLine } from "../bespoke/helpers";
 import type { BespokeParser, ParseInput } from "../bespoke/types";
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /** "19 Nov 2025", "23 July 2025", "2025-08-20", "20/08/2025". */
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** "19 Nov 2025", "23 July 2025", "2025-08-20", "20/08/2025", and the PDF's "Nov 19, 2025". */
 export function stableDate(s: string): IsoDate | null {
   const t = s.trim();
   if (!t) return null;
+  const us = t.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}), (\d{4})$/);
+  if (us) {
+    const m = MONTHS.indexOf(us[1]!.toLowerCase());
+    if (m >= 0) return `${us[3]}-${String(m + 1).padStart(2, "0")}-${us[2]!.padStart(2, "0")}`;
+  }
   return parseDate(t, "auto") ?? parseTimestamp(t)?.tradeDate ?? null;
 }
 
@@ -52,6 +62,159 @@ function table(cells: readonly string[][], title: RegExp): { col: (name: RegExp)
   return { col: (name) => header.findIndex((h) => name.test(h)), rows };
 }
 
+/** One buy or sale as the report prints it, whichever file it came in. */
+interface Deal {
+  index: number;
+  date: string;
+  isin: string;
+  name: string;
+  demat: string;
+  type: string;
+  units: string;
+  invested: string;
+  accrued: string;
+  total: string;
+  price: string;
+  face: string;
+  ytm: string;
+}
+interface Report {
+  period: { from: IsoDate; to: IsoDate } | null;
+  /** null: the table is not in the file at all. */
+  buys: Deal[] | null;
+  sells: Deal[] | null;
+  payouts: { count: number; repaid: Dec } | null;
+  warnings: string[];
+}
+const deal = (index: number, p: Partial<Deal>): Deal => ({ index, date: "", isin: "", name: "", demat: "", type: "", units: "", invested: "", accrued: "", total: "", price: "", face: "", ytm: "", ...p });
+
+function reportFromSheet(cells: readonly string[][]): Report {
+  const out: Report = { period: null, buys: null, sells: null, payouts: null, warnings: [] };
+  const period = cells.find((r) => norm(r[0] ?? "") === "period")?.[1]?.match(/(\d{4}-\d{2}-\d{2})\s*to\s*(\d{4}-\d{2}-\d{2})/);
+  if (period) out.period = { from: period[1]!, to: period[2]! };
+  const buys = table(cells, /^buy transactions$/);
+  if (buys) {
+    const c = { date: buys.col(/^date$/), isin: buys.col(/^isin$/), name: buys.col(/^bond name$/), demat: buys.col(/^demat account/), units: buys.col(/^quantity/), invested: buys.col(/^invested amount/), accrued: buys.col(/^accrued at buy/), total: buys.col(/^total value/), price: buys.col(/^price \/ unit/), face: buys.col(/^face value/), ytm: buys.col(/^ytm/) };
+    out.buys = buys.rows.map(({ cells: r, index }) => {
+      const at = (i: number) => (i >= 0 ? (r[i] ?? "") : "");
+      return deal(index, { date: at(c.date), isin: at(c.isin), name: at(c.name), demat: at(c.demat), units: at(c.units), invested: at(c.invested), accrued: at(c.accrued), total: at(c.total), price: at(c.price), face: at(c.face), ytm: at(c.ytm) });
+    });
+  }
+  const sells = table(cells, /^sell transactions$/);
+  if (sells) {
+    const c = { date: sells.col(/^date$/), isin: sells.col(/^isin/), name: sells.col(/^bond name$/), type: sells.col(/^transaction type$/), units: sells.col(/^quantity/), price: sells.col(/^price \/ unit/), total: sells.col(/^total value/), face: sells.col(/^face value/) };
+    out.sells = sells.rows.map(({ cells: r, index }) => {
+      const at = (i: number) => (i >= 0 ? (r[i] ?? "") : "");
+      return deal(index, { date: at(c.date), isin: at(c.isin), name: at(c.name), type: at(c.type), units: at(c.units), price: at(c.price), total: at(c.total), face: at(c.face) });
+    });
+  }
+  const payouts = table(cells, /^payout summary$/);
+  if (payouts && payouts.rows.length > 0) {
+    const principal = payouts.col(/^principal repaid/);
+    out.payouts = { count: payouts.rows.length, repaid: payouts.rows.reduce((a, { cells: r }) => a.plus(dec(r[principal] ?? "") ?? ZERO), ZERO as Dec) };
+  }
+  return out;
+}
+
+// -- the PDF ---------------------------------------------------------------------------------------------------------------
+
+const PDF_DATE_RE = /^[A-Z][a-z]{2,8}\.? \d{1,2}, \d{4}$/;
+const ISIN_RE = /^IN[A-Z0-9]{9}\d$/;
+const NUMBER_RE = /^-?[\d,]+(?:\.\d+)?$/;
+/** A bond's name wraps onto the lines just above and below its row: this far, in points. */
+const NAME_REACH = 9;
+
+function pdfLooksLikeReport(lines: readonly TextLine[]): boolean {
+  const text = lines.map((l) => l.text).join(" | ");
+  return /CONSOLIDATED INVESTMENT REPORT/i.test(lines.slice(0, 4).map((l) => l.text).join(" ")) && /stable\s*bonds/i.test(text) && /PAYOUT SUMMARY|TRANSACTIONS SUMMARY/i.test(text);
+}
+
+function reportFromPdf(lines: readonly TextLine[]): Report {
+  const out: Report = { period: null, buys: null, sells: null, payouts: null, warnings: [] };
+  const period = lines.find((l) => /^Period:/i.test(l.text))?.text.match(/^Period:\s*(.+?)\s+to\s+(.+)$/i);
+  const [from, to] = period ? [stableDate(period[1]!), stableDate(period[2]!)] : [null, null];
+  if (from && to) out.period = { from, to };
+
+  const at = (re: RegExp, after = 0) => lines.findIndex((l, i) => i >= after && re.test(l.text));
+  const buyTitle = at(/^TRANSACTIONS SUMMARY$/i);
+  // the sells' header is one line; the buys' is three, with "Invested" in it
+  const sellHead = at(/^Date ISIN Bond Name Transaction Type\b/i, Math.max(buyTitle, 0));
+  const payoutTitle = at(/^PAYOUT SUMMARY$/i);
+  const end = at(/^HOW TO READ THIS REPORT/i);
+  const stop = end >= 0 ? end : lines.length;
+  const isRow = (l: TextLine) => PDF_DATE_RE.test(l.items[0]?.str.trim() ?? "") && l.items.some((it) => ISIN_RE.test(it.str.trim()));
+
+  /** A row's cells after its ISIN, and its name: the words on its own line and on the lines its name wrapped onto. */
+  const read = (section: readonly TextLine[], l: TextLine) => {
+    const items = l.items.map((it) => it.str.trim()).filter(Boolean);
+    const isinAt = items.findIndex((x) => ISIN_RE.test(x));
+    const rest = items.slice(isinAt + 1);
+    const numbers = rest.filter((x) => NUMBER_RE.test(x) || x === "—" || x === "-" || x === "--");
+    const words = rest.filter((x) => !numbers.includes(x));
+    const around = section.filter((o) => o !== l && o.page === l.page && Math.abs(o.y - l.y) <= NAME_REACH && !isRow(o) && !/^Total\b/i.test(o.text));
+    return { date: items[0]!, isin: items[isinAt]!, numbers, words, above: around.filter((o) => o.y < l.y).map((o) => o.text), below: around.filter((o) => o.y > l.y).map((o) => o.text) };
+  };
+  const nameOf = (r: ReturnType<typeof read>, own: readonly string[]) => [...r.above, ...own, ...r.below].join(" ").replace(/\s+/g, " ").trim();
+
+  if (buyTitle >= 0) {
+    const section = lines.slice(buyTitle + 1, sellHead >= 0 ? sellHead : payoutTitle >= 0 ? payoutTitle : stop);
+    out.buys = [];
+    for (const l of section.filter(isRow)) {
+      const r = read(section, l);
+      // Demat Account No, then Transaction Type, then eight figures: units, yield, invested, accrued, total value, price, face, acquisition cost
+      const demat = r.numbers.find((x) => x.replace(/\D/g, "").length >= 12) ?? "";
+      const figures = r.numbers.filter((x) => x !== demat);
+      const type = r.words.find((x) => /^(buy|purchase)/i.test(x)) ?? "";
+      if (figures.length < 7) {
+        out.warnings.push(`A buy dated ${r.date} (${r.isin}) could not be read: ${figures.length} figures where the table has eight; skipped`);
+        continue;
+      }
+      const [units, ytm, invested, accrued, total, price, face] = figures as [string, string, string, string, string, string, string];
+      out.buys.push(deal(out.buys.length, { date: r.date, isin: r.isin, name: nameOf(r, r.words.filter((x) => x !== type)), demat, type, units, ytm, invested, accrued, total, price, face }));
+    }
+    // the table's own Total line: units and invested amount
+    const totals = section.find((l) => /^Total\b/i.test(l.text))?.items.map((it) => it.str.trim()).filter((x) => NUMBER_RE.test(x));
+    if (totals && totals.length >= 2) {
+      const units = out.buys.reduce((a, b) => a.plus(dec(b.units) ?? ZERO), ZERO as Dec);
+      const invested = out.buys.reduce((a, b) => a.plus(dec(b.invested) ?? ZERO), ZERO as Dec);
+      if (!units.eq(dec(totals[0]) ?? ZERO) || !invested.eq(dec(totals[1]) ?? ZERO)) out.warnings.push(`The buys read (${units.toFixed()} units, ${invested.toFixed(2)} invested) are not the report's own total (${totals[0]} units, ${totals[1]}): a row was not read`);
+    }
+  }
+  if (sellHead >= 0) {
+    const section = lines.slice(sellHead + 1, payoutTitle >= 0 ? payoutTitle : stop);
+    out.sells = [];
+    for (const l of section.filter(isRow)) {
+      const r = read(section, l);
+      // Bond Name, Transaction Type, then four figures: units, price, total value, face value
+      if (r.numbers.length < 3) {
+        out.warnings.push(`A sale dated ${r.date} (${r.isin}) could not be read: ${r.numbers.length} figures where the table has four; skipped`);
+        continue;
+      }
+      const type = [...r.words].reverse().find((x) => /^(sell|sold|sale|redeem|redemption|buy\s*back|maturity)/i.test(x)) ?? "";
+      const [units, price, total, face] = r.numbers as [string, string, string, string | undefined];
+      out.sells.push(deal(out.sells.length, { date: r.date, isin: r.isin, name: nameOf(r, r.words.filter((x) => x !== type)), type, units, price, total, face: face ?? "" }));
+    }
+  }
+  if (payoutTitle >= 0) {
+    // Units, Principal Repaid, Interest before TDS, after TDS, TDS: the table runs over the page under a repeated header
+    const rows = lines.slice(payoutTitle + 1, stop).filter(isRow).map((l) => read([], l));
+    if (rows.length > 0) out.payouts = { count: rows.length, repaid: rows.reduce((a, r) => a.plus(dec(r.numbers[1] ?? "") ?? ZERO), ZERO as Dec) };
+  }
+  return out;
+}
+
+async function reportOf(input: ParseInput): Promise<Report | null> {
+  if (isPdfInput(input)) {
+    const lines = allLines(await pdfPagesFor(input));
+    return pdfLooksLikeReport(lines) ? reportFromPdf(lines) : null;
+  }
+  const cells = cellsOf(input);
+  return looksLikeReport(cells) ? reportFromSheet(cells) : null;
+}
+
+/** A figure as the sheet writes it, so both files leave the same raw: "97,959.15" → "97959.15". */
+const plain = (x: string) => dec(x)?.toFixed() ?? x;
+
 export const stableBondsReport: BespokeParser = {
   id: "stable_bonds_report",
   label: "Stable Bonds investment report",
@@ -59,9 +222,9 @@ export const stableBondsReport: BespokeParser = {
   cashMovements: false,
 
   async detect(input) {
-    if (isPdfInput(input) || !/\.xlsx?$/i.test(input.filename)) return 0;
+    if (!isPdfInput(input) && !/\.xlsx?$/i.test(input.filename)) return 0;
     try {
-      return looksLikeReport(cellsOf(input)) ? 0.95 : 0;
+      return (await reportOf(input)) ? 0.95 : 0;
     } catch {
       return 0;
     }
@@ -69,120 +232,83 @@ export const stableBondsReport: BespokeParser = {
 
   async parse(input, opts) {
     const result = emptyResult();
-    const cells = cellsOf(input);
-    if (!looksLikeReport(cells)) {
+    const report = await reportOf(input);
+    if (!report) {
       result.warnings.push("Not a Stable Bonds investment report");
       return result;
     }
     const currency = opts.accountCurrency || "INR";
-    const period = cells.find((r) => norm(r[0] ?? "") === "period")?.[1]?.match(/(\d{4}-\d{2}-\d{2})\s*to\s*(\d{4}-\d{2}-\d{2})/);
-    if (period) result.period = { from: period[1]!, to: period[2]! };
+    if (report.period) result.period = report.period;
+    result.warnings.push(...report.warnings);
 
-    const buys = table(cells, /^buy transactions$/);
     const demats = new Set<string>();
-    if (buys) {
-      const c = {
-        date: buys.col(/^date$/),
-        isin: buys.col(/^isin$/),
-        name: buys.col(/^bond name$/),
-        demat: buys.col(/^demat account/),
-        units: buys.col(/^quantity/),
-        invested: buys.col(/^invested amount/),
-        accrued: buys.col(/^accrued at buy/),
-        total: buys.col(/^total value/),
-        price: buys.col(/^price \/ unit/),
-        face: buys.col(/^face value/),
-        ytm: buys.col(/^ytm/),
-      };
-      for (const { cells: r, index } of buys.rows) {
-        const at = (i: number) => (i >= 0 ? (r[i] ?? "") : "");
-        const date = stableDate(at(c.date));
-        const units = dec(at(c.units));
-        const total = dec(at(c.total)) ?? dec(at(c.invested));
-        const isin = at(c.isin).toUpperCase();
-        if (!date || !units || units.isZero() || !total || !isin) {
-          result.warnings.push(`Row ${index + 1}: could not read the buy (date "${at(c.date)}", units "${at(c.units)}", value "${at(c.total)}"); skipped`);
-          continue;
-        }
-        const demat = at(c.demat).replace(/\D/g, "");
-        if (demat.length >= 12) demats.add(demat);
-        const name = at(c.name);
-        const price = dec(at(c.price)) ?? total.div(units);
-        result.rows.push({
-          tradeDate: date,
-          type: "DEPOSIT",
-          amount: total,
-          quantity: units,
-          price,
-          fees: ZERO,
-          taxes: ZERO,
-          currency,
-          narration: `Bought on Stable Bonds: ${units.toFixed()} × ${name || isin} at ${price.toFixed()}`,
-          instrumentRef: { isin, symbol: isin, ...(name ? { name } : {}) },
-          rowIndex: index,
-          raw: { source: "stable_bonds", invested: at(c.invested), accruedAtBuy: at(c.accrued), faceValue: at(c.face), ytm: at(c.ytm) },
-        } satisfies CanonicalRow);
+    for (const b of report.buys ?? []) {
+      const date = stableDate(b.date);
+      const units = dec(b.units);
+      const total = dec(b.total) ?? dec(b.invested);
+      const isin = b.isin.toUpperCase();
+      if (!date || !units || units.isZero() || !total || !isin) {
+        result.warnings.push(`Row ${b.index + 1}: could not read the buy (date "${b.date}", units "${b.units}", value "${b.total}"); skipped`);
+        continue;
       }
+      const demat = b.demat.replace(/\D/g, "");
+      if (demat.length >= 12) demats.add(demat);
+      const price = dec(b.price) ?? total.div(units);
+      result.rows.push({
+        tradeDate: date,
+        type: "DEPOSIT",
+        amount: total,
+        quantity: units,
+        price,
+        fees: ZERO,
+        taxes: ZERO,
+        currency,
+        narration: `Bought on Stable Bonds: ${units.toFixed()} × ${b.name || isin} at ${price.toFixed()}`,
+        instrumentRef: { isin, symbol: isin, ...(b.name ? { name: b.name } : {}) },
+        rowIndex: b.index,
+        raw: { source: "stable_bonds", invested: plain(b.invested), accruedAtBuy: plain(b.accrued), faceValue: plain(b.face), ytm: plain(b.ytm) },
+      } satisfies CanonicalRow);
     }
 
     // a sale: the units leave at the price Stable paid; the proceeds go to the bank (the platform keeps no money: its SELL gets
     // the WITHDRAWAL that pairs with the bank's credit), and the sale realises its gain against the buy's cost
-    const sells = table(cells, /^sell transactions$/);
-    if (sells) {
-      const c = {
-        date: sells.col(/^date$/),
-        isin: sells.col(/^isin/),
-        name: sells.col(/^bond name$/),
-        type: sells.col(/^transaction type$/),
-        units: sells.col(/^quantity/),
-        price: sells.col(/^price \/ unit/),
-        total: sells.col(/^total value/),
-        face: sells.col(/^face value/),
-      };
-      for (const { cells: r, index } of sells.rows) {
-        const at = (i: number) => (i >= 0 ? (r[i] ?? "") : "");
-        const date = stableDate(at(c.date));
-        const units = dec(at(c.units))?.abs();
-        const price = dec(at(c.price))?.abs() ?? null;
-        const total = dec(at(c.total))?.abs() ?? (units && price ? units.times(price) : null);
-        const isin = at(c.isin).toUpperCase();
-        if (!date || !units || units.isZero() || !total || !isin) {
-          result.warnings.push(`Row ${index + 1}: could not read the sale (date "${at(c.date)}", units "${at(c.units)}", value "${at(c.total)}"); skipped`);
-          continue;
-        }
-        const name = at(c.name);
-        const unitPrice = price ?? total.div(units);
-        result.rows.push({
-          tradeDate: date,
-          type: "SELL",
-          amount: total,
-          quantity: units,
-          price: unitPrice,
-          fees: ZERO,
-          taxes: ZERO,
-          currency,
-          narration: `Sold on Stable Bonds: ${units.toFixed()} × ${name || isin} at ${unitPrice.toFixed()}`,
-          instrumentRef: { isin, symbol: isin, ...(name ? { name } : {}) },
-          rowIndex: index,
-          raw: { source: "stable_bonds", transactionType: at(c.type), faceValue: at(c.face) },
-        } satisfies CanonicalRow);
+    for (const x of report.sells ?? []) {
+      const date = stableDate(x.date);
+      const units = dec(x.units)?.abs();
+      const price = dec(x.price)?.abs() ?? null;
+      const total = dec(x.total)?.abs() ?? (units && price ? units.times(price) : null);
+      const isin = x.isin.toUpperCase();
+      if (!date || !units || units.isZero() || !total || !isin) {
+        result.warnings.push(`Row ${x.index + 1}: could not read the sale (date "${x.date}", units "${x.units}", value "${x.total}"); skipped`);
+        continue;
       }
+      const unitPrice = price ?? total.div(units);
+      result.rows.push({
+        tradeDate: date,
+        type: "SELL",
+        amount: total,
+        quantity: units,
+        price: unitPrice,
+        fees: ZERO,
+        taxes: ZERO,
+        currency,
+        narration: `Sold on Stable Bonds: ${units.toFixed()} × ${x.name || isin} at ${unitPrice.toFixed()}`,
+        instrumentRef: { isin, symbol: isin, ...(x.name ? { name: x.name } : {}) },
+        rowIndex: x.index,
+        raw: { source: "stable_bonds", transactionType: x.type, faceValue: plain(x.face) },
+      } satisfies CanonicalRow);
     }
 
-    const payouts = table(cells, /^payout summary$/);
-    if (payouts && payouts.rows.length > 0) {
-      const principal = payouts.col(/^principal repaid/);
-      let repaid: Dec = ZERO;
-      for (const { cells: r } of payouts.rows) repaid = repaid.plus(dec(r[principal] ?? "") ?? ZERO);
-      result.warnings.push(`${payouts.rows.length} coupon payouts left to the broker's own reports and the bank statement: the bonds sit in a demat, whose broker reports each coupon`);
-      if (repaid.gt(0)) result.warnings.push(`Principal repaid in the payouts (${repaid.toFixed(2)}) is booked from the bank credits, as for any bond held here`);
+    if (report.payouts) {
+      result.warnings.push(`${report.payouts.count} coupon payouts left to the broker's own reports and the bank statement: the bonds sit in a demat, whose broker reports each coupon`);
+      if (report.payouts.repaid.gt(0)) result.warnings.push(`Principal repaid in the payouts (${report.payouts.repaid.toFixed(2)}) is booked from the bank credits, as for any bond held here`);
     }
 
     if (demats.size === 1) result.accountIdentifiers = { demat: [...demats][0]! };
     else if (demats.size > 1) result.warnings.push("The buys name more than one demat account; none was linked");
     // the bond platform's own account; its demat is the broker's it shares
     result.accountHints = [{ institution: "Stable Money", accountType: "bond_platform", ...(demats.size === 1 ? { demat: [...demats][0]! } : {}) }];
-    if (!buys) result.warnings.push("No Buy Transactions table found");
+    if (!report.buys) result.warnings.push("No Buy Transactions table found");
     return finishResult(result);
   },
 };
