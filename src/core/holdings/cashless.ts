@@ -13,10 +13,17 @@
 // in kind (a DEPOSIT or OPENING_BALANCE with units, which needs no money) and a sale's proceeds going to the bank, never staying
 // on the platform. So a SELL there gets its WITHDRAWAL, which pairs with the bank's credit, and a BUY its DEPOSIT. Only trades:
 // a platform's charges and everything else it records are left as they are.
+//
+// A platform's purchase the account's own money covers is paid from it: the bank's payment to the platform already
+// arrived there as the other side of the bank's row, and a deposit entered by hand is bought with it. Purchases are taken
+// in date order; one that the account's cash on its day covers (companions aside, earlier covered purchases paid) gets no
+// companion, and one it does not cover is paid from outside as before. A companion already paired with a bank row is that
+// purchase's money and stays.
 
 import type { Db } from "@/core/db/drizzle";
 import type { Transaction } from "@/core/db/schema";
-import { ZERO } from "@/core/model/decimal";
+import { buildPositions } from "@/core/engine/positions";
+import { D, ZERO } from "@/core/model/decimal";
 import type { AccountType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { forgetKeptLink, unlinkTransfer } from "@/core/transfers";
@@ -33,6 +40,40 @@ const companionOf = (t: Transaction): string | null => {
   return typeof v === "string" ? v : null;
 };
 
+/** A rupee of rounding between a payment and the purchase it paid for is not a shortfall. */
+const COVER_TOLERANCE = D("0.01");
+
+/**
+ * The purchases of a platform account that the money already in it pays for. Cash is the account's own rows without
+ * companions; purchases in date order, each one covered when the cash on its day, after it and the covered ones before it,
+ * is not short. A purchase whose companion is paired with a bank row keeps it: that pairing is its money.
+ */
+async function purchasesPaidFromOwnCash(db: Db, rows: readonly Transaction[], sources: readonly Transaction[], companions: ReadonlyMap<string, Transaction>): Promise<Set<string>> {
+  const covered = new Set<string>();
+  const buys = sources.filter((t) => t.type === "BUY").sort((x, y) => (x.tradeDate < y.tradeDate ? -1 : x.tradeDate > y.tradeDate ? 1 : x.createdAt < y.createdAt ? -1 : 1));
+  if (buys.length === 0) return covered;
+  const paired = new Set<string>();
+  for (const b of buys) {
+    const c = companions.get(b.id);
+    if (!c) continue;
+    const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, c.id), eq(transferLinks.inTxnId, c.id)));
+    if (link) paired.add(b.id);
+  }
+  // what the account itself holds: its rows without companions, without sales (their proceeds leave) and without the purchases
+  // paid from outside; a purchase counts once it is being judged or has been found covered
+  const traded = new Set(sources.map((t) => t.id));
+  const pending = new Set<string>();
+  const own = () => rows.filter((t) => !companionOf(t) && (!traded.has(t.id) || (t.type === "BUY" && (covered.has(t.id) || pending.has(t.id)))));
+  for (const b of buys) {
+    if (paired.has(b.id)) continue;
+    pending.add(b.id);
+    const cash = buildPositions(own(), b.tradeDate).find((p) => p.instrumentId === null && p.currency === b.currency)?.quantity ?? ZERO;
+    pending.delete(b.id);
+    if (cash.gte(COVER_TOLERANCE.neg())) covered.add(b.id);
+  }
+  return covered;
+}
+
 /** Bring every cashless account's companions in line with its purchases and sales; returns how many rows changed. */
 export async function balanceCashlessAccounts(db: Db, accountId?: string): Promise<number> {
   const accounts = (await repo.listAccounts(db)).filter((a) => TRADES_SETTLED_OUTSIDE_TYPES.has(a.type) && (!accountId || a.id === accountId));
@@ -48,7 +89,12 @@ export async function balanceCashlessAccounts(db: Db, accountId?: string): Promi
     // a fee or tax charged here (locker rent) is paid from outside too, like a purchase
     // (a platform's own charges are not: only an account that holds no money at all has its charges paid from outside)
     const charges = CASHLESS_ACCOUNT_TYPES.has(a.type);
-    const sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL" || (charges && (t.type === "FEE" || t.type === "TAX") && (t.quantity === null || t.quantity.isZero()))) && !companionOf(t) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined);
+    let sources = rows.filter((t) => (t.type === "BUY" || t.type === "SELL" || (charges && (t.type === "FEE" || t.type === "TAX") && (t.quantity === null || t.quantity.isZero()))) && !companionOf(t) && (t.raw as Record<string, unknown> | null)?.fundEvent === undefined);
+    // a platform's purchase its own cash covers needs no money from outside
+    if (!CASHLESS_ACCOUNT_TYPES.has(a.type)) {
+      const covered = await purchasesPaidFromOwnCash(db, rows, sources, companions);
+      if (covered.size > 0) sources = sources.filter((t) => !covered.has(t.id));
+    }
     const wanted = new Set(sources.map((t) => t.id));
     // companions whose purchase or sale is gone
     for (const [of, c] of companions) {

@@ -17,6 +17,7 @@ import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { zerodhaTradebook, tradebookTradeAtFromRaw } from "@/core/importers/zerodha/tradebook";
 import { rehashStoredRows } from "@/core/importers/rehash";
+import { rebuildAllStatementPrices } from "@/core/market/statementPrices";
 import * as repo from "@/core/repo";
 
 export const MAINTENANCE_DONE_KEY = "maintenance.done";
@@ -48,6 +49,14 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
         const t = isFixedIncomeKind(i.kind) ? termsOf(i) : null;
         if (t?.autoRenew && t.maturityDate <= asOf) await rebuildAccrualPrices(db, i, asOf);
       }
+    },
+  },
+  {
+    key: "statement-prices",
+    every: true,
+    what: "price each instrument no source covers (an NPS scheme) from the NAVs and values its own statements print; an import deleted since takes its prices with it",
+    run: async (db) => {
+      await rebuildAllStatementPrices(db);
     },
   },
   {

@@ -10,6 +10,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import type { Account, ImportPreset } from "@/core/db/schema";
+import { isStatementPriced, rebuildStatementPrices } from "@/core/market/statementPrices";
 import { applyPrintedTerms, isFixedIncomeKind, linkLateBookingsDetailed, priceBondsFromEvidence, rebuildAccrualPrices } from "@/core/fixedincome";
 import { attributeReportedIncome } from "@/core/income";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
@@ -306,6 +307,17 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   for (const id of anchored) {
     const inst = await repo.getInstrument(db, id);
     if (inst && isFixedIncomeKind(inst.kind)) await rebuildAccrualPrices(db, inst);
+  }
+  // an instrument priced from its own statements (an NPS scheme) takes this file's NAVs and values
+  const touched = new Set<string>();
+  for (const r of fresh) {
+    const id = r.row.instrumentRef ? instrumentIdFor?.(r.row.instrumentRef) : null;
+    if (id) touched.add(id);
+  }
+  for (const h of holdingCheckpoints) if (h.instrumentId) touched.add(h.instrumentId);
+  for (const id of touched) {
+    const inst = await repo.getInstrument(db, id);
+    if (inst && isStatementPriced(inst)) await rebuildStatementPrices(db, inst);
   }
   return out;
 }
