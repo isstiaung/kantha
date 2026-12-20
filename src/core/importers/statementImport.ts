@@ -9,7 +9,7 @@
 // The caller holds the ledger lock (src/core/ledgerLock.ts). Pure TS: the file's bytes come in, the archive is a callback.
 
 import type { Db } from "@/core/db/drizzle";
-import { attributeDepositPayouts } from "@/core/fixedincome/payouts";
+import { attributeInterestPaidToBank } from "@/core/fixedincome/payouts";
 import { printedPeriod } from "@/core/importers/generic/period";
 import type { Account, ImportPreset } from "@/core/db/schema";
 import { isStatementPriced, rebuildStatementPrices } from "@/core/market/statementPrices";
@@ -408,7 +408,7 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
     out.incomeMatched = (await attributeReportedIncome(db)).length;
     if (out.incomeMatched > 0) lines.push(`Matched ${out.incomeMatched} dividend / interest payment${out.incomeMatched === 1 ? "" : "s"} to bank credits.`);
     // a payout deposit's interest is the bank credit its terms foretell: after the reported lines have taken theirs
-    lines.push(...(await attributeDepositPayouts(db)));
+    lines.push(...(await attributeInterestPaidToBank(db)));
     // money back from a broker's overnight fund in a later file than it went in: before the holdings are rebuilt on the cash
     const overnight = account.type === "broker" ? await settleOvernight(db) : null;
     for (const other of overnight?.accounts ?? []) if (other !== account.id) await reconstructAfterLedgerChange(db, other);

@@ -23,19 +23,31 @@
 // paid. Everything is worked out again at each run from the rows as they are: a row this rule typed that no longer
 // follows (the deposit deleted, its terms corrected) is a plain deposit again. A row the user has since changed by hand is
 // left as they made it.
+//
+// A bond's coupons, the same way. A bond held on a platform, or in a demat no report has yet listed coupons for, pays
+// its coupons to the bank under its issuer's name. A credit is the bond's coupon when its narration names the issuer (the
+// distinctive words of the bond's or the issuer's name, or the words the coupons a report attributed to it share), it
+// lands within four days of one of the bond's coupon dates (counted back from its maturity by its coupon frequency, as bonds
+// are scheduled), and it is between half and one and a quarter times the coupon the terms give on the units then held: the
+// rate on record may be the yield the platform quoted, tax may have been deducted, a month may be short; a principal
+// instalment or a one-rupee test credit is far outside. Of two bonds of one issuer, the nearer coupon date takes the credit,
+// then the nearer amount; a coupon date takes one credit. The coupon is booked as received (no tax is worked back: the
+// gross is not known). A reported line that later names the same credit takes it over, with its gross and its tax.
 
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Instrument, type Transaction } from "@/core/db/schema";
 import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
-import { daysBetween, type IsoDate } from "@/core/model/dates";
+import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { narrationNamesInstitution } from "@/core/transfers/match";
-import { monthsPerPeriod, periodsPerYear } from "./accrual";
+import { buildPositionBook } from "@/core/engine/positions";
+import { expectedCoupon, nameWords, narrationNames, partyWords } from "@/core/holdings/redemptions";
+import { addMonths, monthsPerPeriod, periodsPerYear } from "./accrual";
+import { isPayoutRow, PAYOUT_MARK } from "./paidToBank";
 import { rebuildAccrualPrices } from "./book";
 import { termsOf, type FixedIncomeTerms } from "./terms";
 
-/** `raw` key on a bank row this rule typed: the deposit's instrument id. */
-export const PAYOUT_MARK = "payoutOf";
+export { PAYOUT_MARK } from "./paidToBank";
 /** How far a credit may be from what the terms give: the issuer's rounding and its small adjustments. */
 const FIT = D("0.05");
 /** Tax deducted at source on a deposit's interest. */
@@ -44,6 +56,11 @@ const TDS = D("0.1");
 const GRACE_DAYS = 10;
 /** Credits from one sender that fit before they are taken for the deposit's, when nothing names the issuer. */
 const MIN_SERIES = 3;
+/** Days a bond's coupon may land from its coupon date (a weekend, a holiday, a payer a few days early). */
+const COUPON_DAYS = 4;
+/** A coupon credit against the coupon the terms give: the rate on record may be a yield, tax may be deducted, a month short. */
+const COUPON_LOW = D("0.5");
+const COUPON_HIGH = D("1.25");
 
 type PayingTerms = FixedIncomeTerms & { payout: Exclude<FixedIncomeTerms["payout"], "cumulative" | "at_maturity"> };
 
@@ -91,9 +108,6 @@ const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {
 const printed = (t: Transaction) => `${t.tradeDate}|${t.narration ?? ""}|${t.sourceRowHash ?? ""}`;
 const byPrinted = (a: Transaction, b: Transaction) => (printed(a) < printed(b) ? -1 : printed(a) > printed(b) ? 1 : a.id.localeCompare(b.id));
 
-/** A row this rule typed and nobody has changed since. */
-const isPayoutRow = (t: Transaction) => typeof rawOf(t)[PAYOUT_MARK] === "string" && t.type === "INTEREST" && t.instrumentId === rawOf(t)[PAYOUT_MARK];
-
 /** The credit as the bank printed it: a plain deposit of what arrived. */
 async function asPrinted(db: Db, t: Transaction): Promise<void> {
   const { [PAYOUT_MARK]: _was, ...raw } = rawOf(t);
@@ -107,6 +121,9 @@ export async function releaseDepositPayouts(db: Db, instrumentId: string): Promi
   return rows.length;
 }
 
+/** The words two sets share; the second alone when there is no first yet. */
+const both = (a: Set<string> | null, b: Set<string>): Set<string> => (a === null ? b : new Set([...a].filter((x) => b.has(x))));
+
 interface Booked {
   instrumentId: string;
   amount: Dec;
@@ -114,13 +131,15 @@ interface Booked {
 }
 
 /**
- * Type the bank credits that are payout deposits' interest, and undo what no longer follows. Returns the lines for the
- * import's done card.
+ * Type the bank credits that are payout deposits' interest and bonds' coupons, and undo what no longer follows.
+ * Returns the lines for the import's done card.
  */
-export async function attributeDepositPayouts(db: Db): Promise<string[]> {
-  const [accounts, instruments, txns, links] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
+  const [accounts, instruments, txns, links, reported] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks), repo.allReportedIncome(db)]);
   const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
   const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  // a credit a reported line was matched to is that line's: never this rule's to type or to undo
+  for (const r of reported) if (r.matchedTxnId) linked.add(r.matchedTxnId);
   const own = new Map<string, Transaction[]>();
   for (const t of txns) if (t.instrumentId) own.set(t.instrumentId, [...(own.get(t.instrumentId) ?? []), t]);
   const mine = isPayoutRow;
@@ -181,13 +200,88 @@ export async function attributeDepositPayouts(db: Db): Promise<string[]> {
     if (stub) plan.set(stub.id, { instrumentId: instrument.id, amount: net(stub), taxes: ZERO });
   }
 
+  // bonds: who pays each, from its name and from the coupons a report attributed to it
+  const byReport = txns.filter((t) => banks.has(t.accountId) && t.instrumentId !== null && (t.type === "INTEREST" || t.type === "COUPON") && rawOf(t)[PAYOUT_MARK] === undefined);
+  let common: Set<string> | null = null;
+  if (new Set(byReport.map((t) => t.instrumentId)).size >= 2) {
+    // words every such credit shares whoever pays it (the holder's own name) name nobody
+    for (const t of byReport) {
+      const w = partyWords(t.narration);
+      common = both(common, w);
+    }
+  }
+  interface Bond {
+    instrument: Instrument;
+    terms: FixedIncomeTerms;
+    dates: IsoDate[];
+    paidBy: (narration: string | null) => boolean;
+    held: (before: IsoDate) => Dec;
+  }
+  const bonds: Bond[] = [];
+  for (const i of instruments) {
+    const terms = termsOf(i);
+    if ((i.kind !== "bond" && i.kind !== "sdi") || !terms || terms.kind !== "bond") continue;
+    const freq = terms.couponFrequency;
+    if (!freq || freq === "at_maturity" || !(terms.couponRate ?? terms.rate).gt(0)) continue;
+    const rows = (own.get(i.id) ?? []).filter((t) => !banks.has(t.accountId));
+    if (!rows.some((t) => t.quantity !== null && t.quantity.gt(0))) continue;
+    const dates: IsoDate[] = [];
+    for (let k = 0; ; k++) {
+      const d = addMonths(terms.maturityDate, -k * monthsPerPeriod(freq));
+      if (d <= terms.startDate) break;
+      dates.push(d);
+    }
+    const names = [...new Set([...nameWords(terms.issuer), ...nameWords(i.name)])];
+    let shared: Set<string> | null = null;
+    for (const c of byReport.filter((t) => t.instrumentId === i.id)) {
+      const w = partyWords(c.narration);
+      shared = both(shared, w);
+    }
+    const words = [...((shared as Set<string> | null) ?? [])].filter((w) => !(common as Set<string> | null)?.has(w));
+    if (names.length === 0 && words.length === 0) continue;
+    bonds.push({
+      instrument: i,
+      terms,
+      dates,
+      paidBy: (narration) => names.some((w) => narrationNames(narration, w)) || (words.length > 0 && words.every((w) => partyWords(narration).has(w))),
+      held: (before) =>
+        buildPositionBook(rows, addDays(before, -1))
+          .positions()
+          .filter((p) => p.instrumentId === i.id)
+          .reduce((sum, p) => sum.plus(p.quantity), ZERO),
+    });
+  }
+  bonds.sort((a, b) => a.terms.startDate.localeCompare(b.terms.startDate) || a.instrument.name.localeCompare(b.instrument.name) || a.instrument.id.localeCompare(b.instrument.id));
+  const couponTaken = new Set<string>();
+  for (const c of credits) {
+    if (plan.has(c.id)) continue;
+    let best: { bond: Bond; date: IsoDate; days: number; off: Dec } | null = null;
+    for (const bond of bonds) {
+      if (c.currency !== bond.instrument.currency || !bond.paidBy(c.narration)) continue;
+      for (const date of bond.dates) {
+        const days = Math.abs(daysBetween(date, c.tradeDate));
+        if (days > COUPON_DAYS || couponTaken.has(`${bond.instrument.id}|${date}`)) continue;
+        const held = bond.held(date < c.tradeDate ? date : c.tradeDate);
+        if (!held.gt(0)) continue;
+        const expected = expectedCoupon(bond.terms, held, date);
+        if (!expected.gt(0) || net(c).lt(expected.times(COUPON_LOW)) || net(c).gt(expected.times(COUPON_HIGH))) continue;
+        const off = net(c).div(expected).minus(ONE).abs();
+        // the nearer coupon date, then the nearer amount; bonds are in a fixed order, so the first of equals stands
+        if (!best || days < best.days || (days === best.days && off.lt(best.off))) best = { bond, date, days, off };
+      }
+    }
+    if (!best) continue;
+    couponTaken.add(`${best.bond.instrument.id}|${best.date}`);
+    plan.set(c.id, { instrumentId: best.bond.instrument.id, amount: net(c), taxes: ZERO });
+  }
+
   const changed = new Set<string>();
   const found = new Map<string, { n: number; total: Dec }>();
   for (const c of credits) {
     const want = plan.get(c.id);
     if (!want) {
       if (!mine(c)) continue;
-      // no longer a deposit's interest: the credit as the bank printed it
+      // no longer a holding's interest: the credit as the bank printed it
       await asPrinted(db, c);
       changed.add(c.instrumentId!);
       continue;
@@ -201,11 +295,11 @@ export async function attributeDepositPayouts(db: Db): Promise<string[]> {
     await repo.updateTransaction(db, c.id, { type: "INTEREST", instrumentId: want.instrumentId, amount: want.amount, taxes: want.taxes, raw: { ...rawOf(c), [PAYOUT_MARK]: want.instrumentId } });
     changed.add(want.instrumentId);
   }
-  // a deposit that pays out is valued from what it paid
+  // a deposit that pays out, and a bond, are valued from what they paid
   const byId = new Map(instruments.map((i) => [i.id, i]));
   for (const id of changed) {
     const i = byId.get(id);
     if (i) await rebuildAccrualPrices(db, i);
   }
-  return [...found].map(([id, f]) => `${byId.get(id)?.name ?? "A deposit"}: ${f.n} interest payment${f.n === 1 ? "" : "s"} found in the bank (${f.total.toFixed(2)})`);
+  return [...found].map(([id, f]) => `${byId.get(id)?.name ?? "A holding"}: ${f.n} interest payment${f.n === 1 ? "" : "s"} found in the bank (${f.total.toFixed(2)})`);
 }

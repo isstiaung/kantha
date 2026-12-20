@@ -26,6 +26,7 @@
 // it, and the row is booked at the sum. A registrar may pay the gross cut to the rupee (26.45 paid
 // as 26.00); the paise it kept are booked like TDS, as `taxes`, so the cash is still exact.
 
+import { isPayoutRow, PAYOUT_MARK } from "@/core/fixedincome/paidToBank";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Instrument, type ReportedIncomeRow, type Transaction } from "@/core/db/schema";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
@@ -186,7 +187,8 @@ async function candidateCredits(db: Db): Promise<{ txn: Transaction; ownAccount:
       (t) =>
         banks.has(t.accountId) &&
         CANDIDATE_TYPES.has(t.type) &&
-        t.instrumentId === null &&
+        // (or one typed from the holding's own terms, booked as it arrived: a report's line takes it over)
+        (t.instrumentId === null || (isPayoutRow(t) && t.taxes.isZero())) &&
         t.flowClass !== "internal" &&
         t.amount.gt(0) &&
         !linked.has(t.id) &&
@@ -388,8 +390,11 @@ export async function suggestIncomeMatches(db: Db, opts: IncomeMatchOptions = {}
 export async function attributeReportedIncome(db: Db, opts: IncomeMatchOptions = {}): Promise<IncomeMatch[]> {
   const matches = await suggestIncomeMatches(db, opts);
   for (const m of matches) {
-    await repo.updateTransaction(db, m.txn.id, { type: m.reported.kind, instrumentId: m.reported.instrumentId, amount: m.gross, taxes: m.taxes });
-    for (const l of m.lines) await repo.setReportedIncomeMatch(db, l.id, { txnId: m.txn.id, priorType: m.txn.type });
+    // a credit the terms' rule had typed is the report's now: its mark goes, and what it was before either is a plain deposit
+    const typed = isPayoutRow(m.txn);
+    const { [PAYOUT_MARK]: _mark, ...raw } = (m.txn.raw as Record<string, unknown> | null) ?? {};
+    await repo.updateTransaction(db, m.txn.id, { type: m.reported.kind, instrumentId: m.reported.instrumentId, amount: m.gross, taxes: m.taxes, ...(typed ? { raw } : {}) });
+    for (const l of m.lines) await repo.setReportedIncomeMatch(db, l.id, { txnId: m.txn.id, priorType: typed ? "DEPOSIT" : m.txn.type });
   }
   return matches;
 }

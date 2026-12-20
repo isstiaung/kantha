@@ -2,7 +2,7 @@
 // scans the statements again for it and books it with the values submitted. Add all replays as the action, on the decision's
 // day. Terms are kept as the instrument keeps them (`serialiseTerms`): exact strings.
 
-import { attributeDepositPayouts } from "@/core/fixedincome/payouts";
+import { attributeInterestPaidToBank } from "@/core/fixedincome/payouts";
 import type { Db } from "@/core/db/drizzle";
 import {
   adoptAllWithDefaults,
@@ -206,7 +206,7 @@ export const fixedIncomeCreate = defineAction({
       ...(p.instrumentKind ? { instrumentKind: p.instrumentKind } : {}),
     });
     // a deposit that pays out: the interest it has paid is already in the bank's statements
-    await attributeDepositPayouts(db);
+    await attributeInterestPaidToBank(db);
     return booked;
   },
   describe: (p) => `Fixed income: add ${p.name} in ${describeAccount(p.account)}`,
@@ -230,7 +230,7 @@ export const fixedIncomeUpdate = defineAction({
     await forgetAppAddedDeposit(db, id);
     const updated = await updateFixedIncomeHolding(db, id, { name: p.name, isin: p.isin, terms: termsFrom(p.terms), notes: p.notes });
     // its interest in the bank follows the terms as they are now
-    await attributeDepositPayouts(db);
+    await attributeInterestPaidToBank(db);
     return updated;
   },
   describe: (p) => `Fixed income: edit the terms of ${describeInstrument(p.instrument)}`,

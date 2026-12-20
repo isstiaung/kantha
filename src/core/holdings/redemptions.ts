@@ -25,6 +25,7 @@ import { eq, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
+import { carriesPayoutMark } from "@/core/fixedincome/paidToBank";
 import { termsOf, type FixedIncomeTerms } from "@/core/fixedincome/terms";
 import { monthsPerPeriod, periodEnds, periodsPerYear, yearFraction } from "@/core/fixedincome/accrual";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
@@ -139,7 +140,9 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
   const bonds = instruments.filter((i) => i.kind === "bond");
   const alreadyRedeemed = new Set(txns.map((t) => (t.raw as Record<string, unknown> | null)?.redeems).filter((x): x is string => typeof x === "string"));
   // words every attributed coupon credit shares whoever pays it (the owner's name, the bank's own) say nothing about the payer
-  const attributed = txns.filter((t) => accountType.get(t.accountId) === "bank" && t.instrumentId && (t.type === "INTEREST" || t.type === "COUPON"));
+  // (a credit typed from the holding's own terms is no report's word on who pays: left out, so this rule reads
+  // the same whether or not that one has run)
+  const attributed = txns.filter((t) => accountType.get(t.accountId) === "bank" && t.instrumentId && (t.type === "INTEREST" || t.type === "COUPON") && !carriesPayoutMark(t));
   const payersSeen = new Set(attributed.map((t) => t.instrumentId));
   let common: Set<string> | null = null;
   if (payersSeen.size >= 2) {
