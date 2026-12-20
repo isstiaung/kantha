@@ -84,6 +84,23 @@ const NOT_CONTINUATION_RE =
  */
 const MIN_WRAP_LEN = 20;
 
+/**
+ * A bank that masks UPI handles prints them as runs of asterisks ("UPI-SHOP-******0042@SMPLPY"), and a narration wrapped
+ * at a fixed width can begin a line with the tail of such a run ("******.ABC@SMPLBANK-…"). That line is narration: neither
+ * a footnote ("*Closing balance includes…") nor a rule that ends the table ("*** End of statement ***", "*****").
+ * `above` is the line it would continue: one asterisk at the start is a mask only when the mask began on that line.
+ */
+/** A line with its numbers taken out, to recognise page furniture that only counts up. */
+function unnumbered(text: string): string {
+  return text.replace(/\d+/g, "#");
+}
+
+function startsMasked(text: string, above?: string): boolean {
+  if (/^\*+\s*end\b/i.test(text)) return false;
+  if (/^\*{2,}[^\s*]/.test(text)) return true;
+  return above !== undefined && /\*$/.test(above.trimEnd()) && /^\*[^\s*]/.test(text);
+}
+
 function isDateLike(s: string): boolean {
   const t = s.trim();
   // a bare number is a figure or a wrapped year ("14 Feb" / "2031"), never a date on its own
@@ -335,7 +352,7 @@ function candidateStats(lines: readonly Line[], stopRe: RegExp, prefer: PdfTable
       if (isTransactionLike(l)) {
         dataRows++;
         lastData = j;
-      } else if (dataRows > 0 && stopRe.test(l.text)) complete = true;
+      } else if (dataRows > 0 && stopRe.test(l.text) && !startsMasked(l.text)) complete = true;
     }
     const runsToEnd = dataRows > 0 && !complete && end === lines.length && lastData >= lines.length - 3;
     return { i: c.i, label: rawLabel(lines[c.i]!), score: c.score, dataRows, complete: complete && dataRows > 0, preferred: linePreferred(lines[c.i]!, prefer), runsToEnd };
@@ -529,6 +546,38 @@ function refineColumns(columns: readonly Column[], lines: readonly Line[]): Colu
   return out;
 }
 
+/**
+ * A narration is left-aligned and usually starts well left of its header word, hard against the date: "26/10/26" ends at
+ * 67 and the narration begins at 68 while the headers sit at 40 and 144. The midpoint between the header words then leaves
+ * a short wrapped tail ("RED", "PI") wholly inside the date column. Learn where the text column right of a date column
+ * really begins from the lines that carry a date: the boundary goes between the dates' right edge and the text's left edge.
+ * Returns the boundary per date-column index; nothing for a pair with no evidence.
+ */
+function textEdges(columns: readonly Column[], lines: readonly Line[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (let i = 0; i + 1 < columns.length; i++) {
+    const date = columns[i]!;
+    const text = columns[i + 1]!;
+    if (!DATE_HEADER_RE.test(date.header) || DATE_HEADER_RE.test(text.header) || !NARRATION_HEADER_RE.test(text.header)) continue;
+    let dateRight = -Infinity;
+    let textLeft = Infinity;
+    let em = 1;
+    for (const line of lines) {
+      const items = splitRuns(line, columns).sort((a, b) => a.x - b.x);
+      const di = items.findIndex((it) => isDateLike(it.str) && it.x < date.x1 && it.x + it.width > date.x0);
+      const next = di >= 0 ? items[di + 1] : undefined;
+      // the piece right after the date, when it is text that starts no later than the text column's own header word ends
+      if (!next || isDateLike(next.str) || isAmountLike(next.str) || next.x >= text.hx1) continue;
+      dateRight = Math.max(dateRight, items[di]!.x + items[di]!.width);
+      textLeft = Math.min(textLeft, next.x);
+      em = Math.max(em, line.fontSize);
+    }
+    if (!Number.isFinite(textLeft) || dateRight - textLeft > em) continue;
+    out.set(i, dateRight < textLeft ? (dateRight + textLeft) / 2 : textLeft - 0.01);
+  }
+  return out;
+}
+
 /** Assign each item to the column it overlaps most; join a column's items. `leading[j]` says the cell began with a space. */
 function lineToCells(line: Line, columns: readonly Column[]): { cells: string[]; leading: boolean[]; right: number[] } {
   const cells: string[] = columns.map(() => "");
@@ -615,8 +664,18 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
   const debugRows = (opts as { _debugRows?: DebugRow[] })._debugRows;
   const stopRe = opts.stopPattern ? new RegExp(opts.stopPattern, "i") : DEFAULT_STOP;
   const noiseRe = opts.noisePattern ? new RegExp(opts.noisePattern, "i") : DEFAULT_NOISE;
+  const stops = (text: string): boolean => stopRe.test(text) && !startsMasked(text);
 
   let columns: Column[] | null = null;
+  /**
+   * What the rows read so far say of the layout: a wrapped line that stayed under its row, and a line set above the row it
+   * belongs to (a cell centred on its date line). A statement that wraps but never centres prints the date on a cell's first
+   * line, so a text line that opens a page is the tail of the row the page before ended on.
+   */
+  let sawWrap = false;
+  let sawCentred = false;
+  /** Where the text column right of a date column begins, learned from the rows (`textEdges`); kept for a page with no row of its own. */
+  const textEdge = new Map<number, number>();
   let headerText: string | null = null;
   let rawHeaderText: string | null = null;
   const preamble: string[][] = [];
@@ -624,11 +683,15 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
   /** The table hit its stop line; later pages only continue it by repeating its header. */
   let ended = false;
 
+  /** The text right above `r`'s first cell: the same cell of the row it would continue. */
+  const cellAbove = (r: RowRecord, prev: RowRecord | undefined): string | undefined => prev?.cells[r.cells.findIndex((c) => c !== "")];
+
   /** Does `r` continue the row before it? `prev` is the last kept row (a data row or an earlier wrapped line). */
   const continuesRow = (r: RowRecord, prev: RowRecord | undefined, firstOnPage: boolean): boolean => {
     if (r.isData || !prev || !(prev.isData || prev.wrap)) return false;
     if (!r.cells.some((c) => c !== "")) return false;
-    if (NOT_CONTINUATION_RE.test(r.cells.filter((c) => c !== "").join(" "))) return false;
+    const text = r.cells.filter((c) => c !== "").join(" ");
+    if (NOT_CONTINUATION_RE.test(text) && !startsMasked(text, cellAbove(r, prev))) return false;
     if (firstOnPage) return true; // first table line of a page continues the previous page's last row
     return r.y - prev.y <= r.pitch * 1.6;
   };
@@ -704,17 +767,24 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
     }
     // Pages without a repeated header still repeat the account block above the table; those lines
     // were seen on page 1 above the header, so drop them rather than fold them into a narration.
-    const furniture = new Set(preamble.map((p) => p[0] ?? ""));
+    // A line that differs only in its numbers ("Page No .: 2 Statement of account") is the same furniture.
+    const furniture = new Set(preamble.map((p) => unnumbered(p[0] ?? "")));
 
     const dateCols = columns.map((c, i) => (DATE_HEADER_RE.test(c.header) ? i : -1)).filter((i) => i >= 0);
     // "Deposit Start Date" is a date column, however the word "deposit" reads
     const moneyCols = columns.map((c, i) => (MONEY_HEADER_RE.test(c.header) && !DATE_HEADER_RE.test(c.header) ? i : -1)).filter((i) => i >= 0);
 
     // Bucket the page's body lines into the columns, widened to the amounts they actually hold.
-    const pageColumns = refineColumns(
-      columns,
-      lines.filter((_, li) => li > hi && !skip.has(li)),
-    );
+    const bodyLines = lines.filter((_, li) => li > hi && !skip.has(li));
+    const pageColumns = refineColumns(columns, bodyLines);
+    for (const [i, x] of textEdges(columns, bodyLines)) textEdge.set(i, x);
+    for (const [i, x] of textEdge) {
+      // only ever moves the boundary left, and never onto the date header's own word
+      if (x < pageColumns[i]!.x1 && x > pageColumns[i]!.hx0) {
+        pageColumns[i]!.x1 = x;
+        pageColumns[i + 1]!.x0 = x;
+      }
+    }
     const pageRows: RowRecord[] = [];
     lines.forEach((line, li) => {
       if (li >= cutAt) return;
@@ -723,7 +793,7 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
         if (page === pages[0] && li < hi) preamble.push([line.text]);
         return;
       }
-      if (page !== pages[0] && furniture.has(line.text)) return;
+      if (page !== pages[0] && furniture.has(unnumbered(line.text))) return;
       const { cells, leading, right } = lineToCells(line, pageColumns);
       const hasDate = dateCols.length ? dateCols.some((i) => isDateLike(cells[i]!)) : cells.some(isDateLike);
       const hasMoney = moneyCols.length ? moneyCols.some((i) => isAmountLike(cells[i]!)) : cells.some(isAmountLike);
@@ -741,7 +811,7 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
       const lastData = pageRows.map((r) => r.isData).lastIndexOf(true);
       if (lastData >= 0) {
         let keep = lastData;
-        while (keep + 1 < pageRows.length && pageRows[keep + 1]!.y - pageRows[keep]!.y <= pageRows[keep]!.pitch * 1.6 && !stopRe.test(pageRows[keep + 1]!.text)) keep++;
+        while (keep + 1 < pageRows.length && pageRows[keep + 1]!.y - pageRows[keep]!.y <= pageRows[keep]!.pitch * 1.6 && !stops(pageRows[keep + 1]!.text)) keep++;
         pageRows.splice(keep + 1);
       }
     }
@@ -752,19 +822,21 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
     const narrCols = columns.map((c, i) => (NARRATION_HEADER_RE.test(c.header) ? i : -1)).filter((i) => i >= 0);
     for (const [k, r] of pageRows.entries()) {
       r.wrap = continuesRow(r, prev, k === 0);
-      const textOnly = !r.isData && r.cells.some((c) => c !== "") && !NOT_CONTINUATION_RE.test(r.cells.filter((c) => c !== "").join(" "));
+      const ownText = r.cells.filter((c) => c !== "").join(" ");
+      const textOnly = !r.isData && r.cells.some((c) => c !== "") && (!NOT_CONTINUATION_RE.test(ownText) || startsMasked(ownText, cellAbove(r, prev)));
       if (textOnly) {
         // Nearest data line wins: a text-only line closer to the data line below it than to the line
         // above is the top of that row's wrapped cell (HDFC centres date and amounts vertically in a
         // multi-line cell), not the tail of the previous row's.
         const ni = pageRows.findIndex((d, i) => i > k && d.isData);
         const nextData = ni >= 0 ? pageRows[ni] : undefined;
-        const nextStop = pageRows.slice(k + 1, ni >= 0 ? ni : undefined).some((d) => stopRe.test(d.text) && !d.isData);
+        const nextStop = pageRows.slice(k + 1, ni >= 0 ? ni : undefined).some((d) => stops(d.text) && !d.isData);
         if (nextData && !nextStop) {
           const down = nextData.y - r.y;
           let near: boolean;
           if (k > 0) {
-            near = down < r.y - pageRows[k - 1]!.y;
+            // a line midway between two rows (evenly spaced lines, the date on a cell's first line) stays with the row above
+            near = down < r.y - pageRows[k - 1]!.y - Math.max(0.5, r.pitch * 0.1);
           } else {
             // First line on the page, nothing above to compare with. A centred cell shows itself in
             // the data line: its narration cell is empty (two-line cell) or the line after it is
@@ -773,15 +845,17 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
             const after = pageRows[ni + 1];
             const narrEmpty = narrCols.length > 0 && narrCols.every((j) => nextData.cells[j] === "");
             const symmetric = after !== undefined && !after.isData && Math.abs(after.y - nextData.y - down) <= Math.max(1.5, down * 0.25);
-            near = narrEmpty || symmetric;
+            const topAligned = sawWrap && !sawCentred && r.wrap;
+            near = !topAligned && (narrEmpty || symmetric);
           }
+          if (k > 0 && near) sawCentred = true;
           if (near) {
             r.wrap = false;
             r.prefix = true;
           }
         }
       }
-      if (!r.wrap && !r.prefix && stopRe.test(r.text)) {
+      if (!r.wrap && !r.prefix && stops(r.text)) {
         ended = true;
         // Rows under another table's header further down the page belong to that table, not this one.
         const below = pageRows.slice(k + 1);
@@ -790,6 +864,7 @@ export function pdfPagesToCells(pages: readonly PdfPage[], opts: PdfTableOptions
         if (dropped > 0) warnings.push(`Page ${page.pageNumber}: table ended at "${r.text}"; ${dropped} transaction-like line(s) below it were dropped`);
         break;
       }
+      if (k > 0 && r.wrap) sawWrap = true;
       rows.push(r);
       prev = r;
     }
