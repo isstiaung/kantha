@@ -101,8 +101,19 @@ export async function readStatement(file: StatementFileInput, reader: Reader, ac
         ? reader.mapping
         : ({ ...(reader.preset.mapping as unknown as ColumnMapping), currency: account.currency } as ColumnMapping);
   const r = applyMapping(file.grid, mapping, { accountType: account.type });
-  const covers = printedPeriod(file.grid, r.rows);
+  const covers = printedPeriod(file.grid, r.rows, mapping.dateFormat);
   return { file, reader, source: GENERIC, rows: r.rows, parsed: null, mapping, errors: r.errors.map((e) => (e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ${e.message}` : e.message)), ...(covers ? { covers } : {}) };
+}
+
+/** Whether one import of this account already covers the whole of these days (its `covers`, or a report's `period`). */
+export function coversRecorded(batches: readonly { accountId: string | null; params: Record<string, unknown> }[], accountId: string, covers: { from: IsoDate; to: IsoDate }): boolean {
+  return batches.some((b) => {
+    if (b.accountId !== accountId) return false;
+    return [b.params.covers, b.params.period].some((p) => {
+      const span = p as { from?: unknown; to?: unknown } | undefined;
+      return typeof span?.from === "string" && typeof span.to === "string" && span.from <= covers.from && covers.to <= span.to;
+    });
+  });
 }
 
 /** The statement's closing balance: the parser's own balance checkpoint when it has one, else the rows' running balance. */
@@ -272,7 +283,9 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   const newBalance = checkpoint ? !(await repo.hasBalanceCheckpoint(db, account.id, checkpoint.date, checkpoint.balance)) : false;
   // a report that prints its period, and no import of this source and account covers it yet (the conflict check), is recorded
   // even when nothing in it is new: it says the account was looked at for those days
-  const recordsPeriod = parsed?.period !== undefined && read.reader.kind === "parser";
+  // a table statement's printed period likewise, when it reaches days no import of this account covers yet: a quiet year's
+  // file, or a later download of a longer period
+  const recordsPeriod = (parsed?.period !== undefined && read.reader.kind === "parser") || (read.covers !== undefined && !coversRecorded(await repo.listImportBatches(db), account.id, read.covers));
   if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !parsed?.orders?.length && !parsed?.overnight?.length && !newBalance && !recordsPeriod) {
     // nothing new in it, but it is back for a saved decision waiting for it, while the imports holding its rows and its
     // closing balance are

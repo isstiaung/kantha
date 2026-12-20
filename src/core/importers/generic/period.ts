@@ -3,25 +3,56 @@
 
 import type { CanonicalRow, Grid } from "@/core/importers/types";
 import type { IsoDate } from "@/core/model/dates";
-import { parseDate } from "./parse";
+import { parseDate, type DateFormat } from "./parse";
 
 const DATE = String.raw`\d{1,2}[-/. ](?:\d{1,2}|[A-Za-z]{3,9})[-/., ]\s?\d{2,4}`;
 /** "period … <date> to <date>" or "from <date> to <date>": the two dates no more than a few words apart. */
-const PERIOD_RE = new RegExp(String.raw`\b(?:period|from)\b[^\d]{0,30}(${DATE})\s*(?:to|till|until|upto|-|–)\s*:?\s*(${DATE})`, "i");
+const PERIOD_RE = new RegExp(String.raw`\b(period|from)\b[^\d]{0,30}(${DATE})\s*(?:to|till|until|upto|-|–)\s*:?\s*(${DATE})`, "gi");
+/** What a line says before "from" when the two dates are the statement's own period. */
+const STATEMENT_WORDS_RE = /\b(?:statement|period|transactions?)\b/i;
+/** A date written in figures only: its first two could each be the day or the month ("03/01/2025"). */
+const FIGURES_RE = /^\d{1,2}[-/.]\d{1,2}[-/.](\d{2,4})$/;
+
+type Span = { from: IsoDate; to: IsoDate };
+
+/** A printed date read day first and month first: the same day both ways when its month is a word, null where it is no date that way. */
+function bothWays(text: string): { dayFirst: IsoDate | null; monthFirst: IsoDate | null } {
+  const t = text.trim();
+  const m = t.match(FIGURES_RE);
+  if (!m) {
+    const d = parseDate(t, "auto");
+    return { dayFirst: d, monthFirst: d };
+  }
+  const slashed = t.replace(/[-.]/g, "/");
+  const short = m[1]!.length === 2;
+  return { dayFirst: parseDate(slashed, short ? "DD/MM/YY" : "DD/MM/YYYY"), monthFirst: parseDate(slashed, short ? "MM/DD/YY" : "MM/DD/YYYY") };
+}
 
 /**
- * The period printed above the table, when it is one the rows bear out: every row falls inside it. Null when none is printed,
- * when it does not read as two dates in order, or when a row lies outside it (some other pair of dates, then).
+ * The period printed above the table, when it is one the rows bear out: every row falls inside it. Only a line that says it
+ * is the statement's ("period", or "from" opening the line or after "statement" or "transactions"): "limit valid from … to …"
+ * is some other pair of dates. Dates in figures are read in the order the table's own dates are (`dateFormat`, from the
+ * mapping); with no order known, a pair that reads two ways is taken only when the rows fit one of them alone. Of several
+ * that hold, the shortest. Null when none is printed, when it does not read as two dates in order, or when a row lies outside it.
  */
-export function printedPeriod(grid: Pick<Grid, "preamble">, rows: readonly Pick<CanonicalRow, "tradeDate">[]): { from: IsoDate; to: IsoDate } | null {
+export function printedPeriod(grid: Pick<Grid, "preamble">, rows: readonly Pick<CanonicalRow, "tradeDate">[], dateFormat?: DateFormat): Span | null {
+  const holds = (s: Span) => s.from <= s.to && !rows.some((r) => r.tradeDate < s.from || r.tradeDate > s.to);
+  const found: Span[] = [];
   for (const line of grid.preamble ?? []) {
-    const m = line.join(" ").replace(/\s+/g, " ").match(PERIOD_RE);
-    if (!m) continue;
-    const from = parseDate(m[1]!, "auto");
-    const to = parseDate(m[2]!, "auto");
-    if (!from || !to || from > to) continue;
-    if (rows.some((r) => r.tradeDate < from || r.tradeDate > to)) continue;
-    return { from, to };
+    const text = line.join(" ").replace(/\s+/g, " ").trim();
+    for (const m of text.matchAll(PERIOD_RE)) {
+      const before = text.slice(0, m.index).trim();
+      if (m[1]!.toLowerCase() === "from" && before !== "" && !STATEMENT_WORDS_RE.test(before)) continue;
+      const [from, to] = [bothWays(m[2]!), bothWays(m[3]!)];
+      // both dates in the same order, day first or month first: the table's own order when the mapping gives one
+      const spans: Span[] = [];
+      if (!dateFormat?.startsWith("MM/") && from.dayFirst && to.dayFirst) spans.push({ from: from.dayFirst, to: to.dayFirst });
+      if (!dateFormat?.startsWith("DD") && from.monthFirst && to.monthFirst && !spans.some((x) => x.from === from.monthFirst && x.to === to.monthFirst)) spans.push({ from: from.monthFirst, to: to.monthFirst });
+      // two readings the rows both fit (or no rows to tell them apart) are not chosen between
+      const fitting = spans.filter(holds);
+      if (fitting.length === 1) found.push(fitting[0]!);
+    }
   }
-  return null;
+  const length = (s: Span) => Date.parse(s.to) - Date.parse(s.from);
+  return found.sort((a, b) => length(a) - length(b) || a.from.localeCompare(b.from))[0] ?? null;
 }

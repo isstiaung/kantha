@@ -194,7 +194,43 @@ export const FOLIO_PURCHASE_NOTE = "fund purchase paid by the bank";
 export const FOLIO_REDEMPTION_NOTE = "fund redemption paid to the bank";
 
 /** A bank narration that says a mutual fund is on the other end ("O/MF-AXIS MF", "RELIANCE MUTUAL FUND", "UTI REDN GROWTH"). */
-const FUND_WORDS_RE = /\bMF(?![A-Za-z])|MUTUAL|\bREDN\b|REDEMPTION/i;
+const FUND_WORDS_RE = /MF(?![A-Za-z])|MUTUAL|\bREDN\b|REDEMPTION/i;
+
+/**
+ * A largest pairing of wants with the rows that fit them (augmenting paths): each want tries its rows in the order `fitsOf`
+ * gives them, and a row already taken is given up when its taker can take another. Two purchases and two payments are both
+ * paired whenever some way of pairing both exists, whichever is looked at first. The result follows from the order of the
+ * wants and of each want's rows alone, so the callers order both by what the statements print, never by a row's id.
+ */
+export function largestPairing<W, R>(wants: readonly W[], fitsOf: (w: W) => readonly R[], idOf: (r: R) => string): Map<W, R> {
+  const takenBy = new Map<string, W>();
+  const rowOf = new Map<string, R>();
+  const tryPair = (w: W, seen: Set<string>): boolean => {
+    for (const r of fitsOf(w)) {
+      const id = idOf(r);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const holder = takenBy.get(id);
+      if (holder === undefined || tryPair(holder, seen)) {
+        takenBy.set(id, w);
+        rowOf.set(id, r);
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const w of wants) tryPair(w, new Set());
+  const out = new Map<W, R>();
+  for (const [id, w] of takenBy) out.set(w, rowOf.get(id)!);
+  return out;
+}
+
+/** What a statement prints of a row, for putting rows in an order that an import in another order, or a re-import, repeats. */
+const printedKey = (t: Transaction): string => `${t.tradeDate}|${t.narration ?? ""}|${t.sourceRowHash ?? ""}`;
+const byPrinted = (a: Transaction, b: Transaction): number => {
+  const [x, y] = [printedKey(a), printedKey(b)];
+  return x < y ? -1 : x > y ? 1 : a.id.localeCompare(b.id);
+};
 /** Days a bank's debit runs ahead of the allotment it pays for, and a redemption's credit behind the sale. */
 export const FOLIO_PURCHASE_DAYS = 5;
 
@@ -256,16 +292,20 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
     });
   };
   const names = (w: Want, t: Transaction) => w.house.length > 0 && narrationNamesHouse(t.narration, w.house);
-  const sameHouse = (a: Want, b: Want) => a.house.some((h) => b.house.includes(h));
-  wants.sort((a, b) => a.trade.tradeDate.localeCompare(b.trade.tradeDate) || a.row.id.localeCompare(b.row.id));
-  // the rows that name the scheme's own fund house, by the name it has now or had then: the nearest in time, never one of two equally near
+  // in the order the statements give: by the trade's day, then the scheme's name and what the registrar printed of the trade
+  const wantKey = (w: Want) => `${w.trade.tradeDate}|${nameOf.get(w.trade.instrumentId ?? "") ?? ""}|${w.trade.narration ?? ""}|${w.trade.sourceRowHash ?? ""}`;
+  wants.sort((a, b) => (wantKey(a) < wantKey(b) ? -1 : wantKey(a) > wantKey(b) ? 1 : a.row.id.localeCompare(b.row.id)));
+  // the rows that name the scheme's own fund house, by the name it has now or had then: nearest in time first, and as many
+  // purchases paired as can be (a payment two purchases could take goes where both end up paid)
+  const namedOf = (w: Want) => w.fits.filter((t) => names(w, t)).sort((a, b) => days(a.tradeDate, w.trade.tradeDate) - days(b.tradeDate, w.trade.tradeDate) || byPrinted(a, b));
+  const chosen = largestPairing(wants, namedOf, (t) => t.id);
+  const used = new Set([...chosen.values()].map((t) => t.id));
   for (const w of wants) {
-    const named = w.fits.filter((t) => !taken.has(t.id) && names(w, t)).sort((a, b) => days(a.tradeDate, w.trade.tradeDate) - days(b.tradeDate, w.trade.tradeDate) || a.id.localeCompare(b.id));
-    if (named.length === 0) continue;
-    // two rows as near as each other are the same payment made twice only when two purchases wait for them; either will do then
-    const rivals = wants.filter((o) => o !== w && !taken.has(o.row.id) && o.fits.some((t) => t.id === named[0]!.id) && sameHouse(o, w));
-    if (named.length > 1 && days(named[1]!.tradeDate, w.trade.tradeDate) === days(named[0]!.tradeDate, w.trade.tradeDate) && rivals.length === 0) continue;
-    pair(w, named[0]!);
+    const bank = chosen.get(w);
+    if (!bank) continue;
+    // never one of two rows as near as each other, when nothing else waits for the second: which of them paid is not known
+    if (namedOf(w).some((t) => t.id !== bank.id && !used.has(t.id) && days(t.tradeDate, w.trade.tradeDate) === days(bank.tradeDate, w.trade.tradeDate))) continue;
+    pair(w, bank);
   }
   // then the one fund payment left for the one purchase left (a house renamed since, by a name not known here): never a
   // payment that names the house of another fund the investor has
@@ -438,7 +478,8 @@ export function contributionCharges(contribution: Dec): Dec {
  * shows what left: the same, or more by what the point of presence or the payment gateway kept (₹10,000 paid, ₹9,940
  * invested; ₹5,050 paid, ₹5,000 invested). A contribution is paired with a bank debit made up to seven days before it, of
  * the contribution or more by at most `contributionCharges`: first the debits whose narration says the pension system, the
- * nearest in time; then, for a contribution no such debit fits, the one mandate collection (ACH, ECS) that does. The
+ * nearest in time and as many paired as can be; then, for a contribution no such debit fits, the one mandate collection
+ * (ACH, ECS) of the contribution and a charge, from a collector that paid at least two contributions so. The
  * difference becomes the payment's fees (the bank row reads amount = the contribution, fees = the charge: the same money
  * left the bank), so the two sides carry the same amount and the charge is an expense, not money in transit. A payment whose
  * pairing is gone (an import deleted, the link removed) gets its figure back. Returns the lines for the import's done card.
@@ -450,11 +491,13 @@ export async function linkPensionContributionsWithBank(db: Db): Promise<string[]
   // the links this rule made, and the user has not kept, are worked out again from the rows as they are now: a contribution
   // paired with a mandate collection takes the debit that says the pension system when that statement comes in later
   const mine: (typeof links)[number][] = [];
-  for (const l of links) if (l.note === PENSION_LINK_NOTE && !(await isKeptLink(db, l))) mine.push(l);
+  const keptOfMine: (typeof links)[number][] = [];
+  for (const l of links) if (l.note === PENSION_LINK_NOTE) ((await isKeptLink(db, l)) ? keptOfMine : mine).push(l);
   const remade = new Set(mine.flatMap((l) => [l.outTxnId, l.inTxnId]));
   const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]).filter((id) => !remade.has(id)));
   const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
   const txns = await repo.allTransactions(db);
+  const byId = new Map(txns.map((t) => [t.id, t]));
   const refused = await refusedPairs(db);
   // what the subscriber paid in themselves: a share the statement says the employer paid never left the subscriber's bank
   const ownMoney = (t: Transaction) => {
@@ -464,52 +507,65 @@ export async function linkPensionContributionsWithBank(db: Db): Promise<string[]
   const debits = txns.filter((t) => banks.has(t.accountId) && t.type === "WITHDRAWAL" && t.instrumentId === null && !linked.has(t.id));
   const contributions = txns
     .filter((t) => pensions.has(t.accountId) && t.type === "DEPOSIT" && t.instrumentId === null && !linked.has(t.id) && rawOf(t).mirrorOf === undefined && rawOf(t).cashless === undefined && ownMoney(t))
-    .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
+    .sort(byPrinted);
   const taken = new Set<string>();
   const pairs: { b: Transaction; c: Transaction; charge: Dec }[] = [];
+  const paidBy = (b: Transaction) => b.amount.plus(b.fees);
+  // nearest before the contribution first; rows of one day in the order the bank printed them
   const fitsOf = (c: Transaction) =>
     debits
       .filter((b) => {
         if (taken.has(b.id) || b.currency !== c.currency || b.tradeDate > c.tradeDate || b.tradeDate < addDays(c.tradeDate, -CONTRIBUTION_DAYS) || refused(b, c)) return false;
-        const paid = b.amount.plus(b.fees);
-        return paid.gte(c.amount) && paid.minus(c.amount).lte(contributionCharges(c.amount));
+        return paidBy(b).gte(c.amount) && paidBy(b).minus(c.amount).lte(contributionCharges(c.amount));
       })
-      .sort((a, b) => b.tradeDate.localeCompare(a.tradeDate) || a.id.localeCompare(b.id));
+      .sort((a, b) => b.tradeDate.localeCompare(a.tradeDate) || byPrinted(a, b));
   const pair = (c: Transaction, b: Transaction) => {
-    pairs.push({ b, c, charge: b.amount.plus(b.fees).minus(c.amount) });
+    pairs.push({ b, c, charge: paidBy(b).minus(c.amount) });
     taken.add(b.id).add(c.id);
   };
   const saysPension = (b: Transaction) => PENSION_WORDS_RE.test(b.narration ?? "") && !NOT_PENSION_RE.test(b.narration ?? "");
-  // the debits that say the pension system: the nearest before the contribution; two as near as each other are not chosen between
+  // the debits that say the pension system: nearest before the contribution first, and as many contributions paired as can
+  // be (two contributions days apart each take a payment, the older payment the older contribution)
+  const namedOf = (c: Transaction) => fitsOf(c).filter(saysPension);
+  const chosen = largestPairing(contributions, namedOf, (b) => b.id);
+  const used = new Set([...chosen.values()].map((b) => b.id));
   for (const c of contributions) {
-    const named = fitsOf(c).filter(saysPension);
-    if (named.length === 0 || (named.length > 1 && named[1]!.tradeDate === named[0]!.tradeDate && !named[1]!.amount.plus(named[1]!.fees).eq(named[0]!.amount.plus(named[0]!.fees)))) continue;
-    pair(c, named[0]!);
+    const b = chosen.get(c);
+    if (!b) continue;
+    // two of one day for different sums, and nothing else waiting for the second: which of them paid is not known
+    if (namedOf(c).some((o) => o.id !== b.id && !used.has(o.id) && o.tradeDate === b.tradeDate && !paidBy(o).eq(paidBy(b)))) continue;
+    pair(c, b);
   }
-  // then, for a contribution nothing names, the one mandate collection that fits and no other contribution could take: only
-  // a mandate that paid at least two contributions this way (one that fits once is as likely a premium or an instalment)
+  // then, for a contribution nothing names, a mandate collection (ACH, ECS) of the contribution and a charge on top: the one
+  // that fits and no other contribution could take, and only from a collector that paid at least two contributions so. A
+  // collection of the round sum itself is as likely a fund's instalment, a premium or a loan's, however often it recurs: the
+  // charge within what the pension system's gateways keep is what tells this one from those
+  const collector = (b: Transaction) => `${b.accountId}|${(b.narration ?? "").toUpperCase().split(/[^A-Z0-9]+/).filter((w) => /^[A-Z]+$/.test(w)).join(" ")}`;
   const once: { c: Transaction; b: Transaction }[] = [];
   for (const c of contributions) {
     if (taken.has(c.id)) continue;
-    const mandates = fitsOf(c).filter((b) => MANDATE_DEBIT_RE.test(b.narration ?? "") && !FUND_WORDS_RE.test(b.narration ?? ""));
+    const mandates = fitsOf(c).filter((b) => MANDATE_DEBIT_RE.test(b.narration ?? "") && !FUND_WORDS_RE.test(b.narration ?? "") && paidBy(b).gt(c.amount));
     if (mandates.length !== 1) continue;
     const others = contributions.filter((o) => o !== c && !taken.has(o.id) && fitsOf(o).some((b) => b.id === mandates[0]!.id));
     if (others.length > 0) continue;
     once.push({ c, b: mandates[0]! });
   }
-  const collector = (b: Transaction) => `${b.accountId}|${(b.narration ?? "").toUpperCase().split(/[^A-Z0-9]+/).filter((w) => /^[A-Z]+$/.test(w)).join(" ")}`;
   const times = new Map<string, number>();
   for (const { b } of once) times.set(collector(b), (times.get(collector(b)) ?? 0) + 1);
+  // a pairing the user kept is one the collector paid: keeping one of two does not leave the other a single fit
+  for (const l of keptOfMine) {
+    const b = byId.get(l.outTxnId);
+    if (b && MANDATE_DEBIT_RE.test(b.narration ?? "") && !saysPension(b)) times.set(collector(b), (times.get(collector(b)) ?? 0) + 1);
+  }
   for (const { c, b } of once) if ((times.get(collector(b)) ?? 0) >= 2 && !taken.has(b.id) && !taken.has(c.id)) pair(c, b);
 
   const stands = new Set(pairs.map((p) => pairKey(p.b.id, p.c.id)));
   for (const l of mine) if (!stands.has(pairKey(l.outTxnId, l.inTxnId))) await unlinkTransfer(db, l.id);
-  // a payment split for a pairing that is gone is whole again
-  const split = new Set(pairs.map((p) => p.b.id));
+  // a payment split for a pairing that is gone is whole again: only a pairing of this rule's (made now, or kept by the user)
+  // keeps a payment split, never some other link the row has since been given
+  const split = new Set([...pairs.map((p) => p.b.id), ...keptOfMine.map((l) => l.outTxnId)]);
   for (const t of txns) {
     if (typeof rawOf(t).contributionCharge !== "string" || split.has(t.id)) continue;
-    // one the user kept linked keeps its figure
-    if (linked.has(t.id)) continue;
     const { contributionCharge: _gone, ...raw } = rawOf(t);
     await repo.updateTransaction(db, t.id, { amount: t.amount.plus(t.fees), fees: ZERO, raw });
   }

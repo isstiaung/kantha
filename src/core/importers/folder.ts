@@ -46,7 +46,7 @@ import { applyMapping } from "./generic/mapping";
 import { afterImportCommitted } from "@/core/decisions";
 import { deferReplays } from "@/core/decisions/journal";
 import { afterImport } from "./afterImport";
-import { afterStatements, changedLedger, closingOf, commitStatement, freshRows, periodConflict, readStatement, type Reader, type StatementFileInput } from "./statementImport";
+import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, freshRows, periodConflict, readStatement, type Reader, type StatementFileInput } from "./statementImport";
 
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
@@ -472,7 +472,8 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
           return b.source === r.source && b.accountId === account.id && p?.from === period.from && p?.to === period.to && (p?.scope ?? "") === (period.scope ?? "");
         })
       : undefined;
-  const recordsPeriod = period !== undefined && r.reader.kind === "parser" && !recorded;
+  // a table statement that prints a period reaching days no import of the account covers yet goes in the same way
+  const recordsPeriod = (period !== undefined && r.reader.kind === "parser" && !recorded) || (r.covers !== undefined && !coversRecorded(batches, account.id, r.covers));
   if (fresh.length === 0 && !extras && !newBalance && !recordsPeriod) {
     const detail = r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to}, and nothing in this file is new` : "nothing in it for this account";
     return { status: "nothing_new", detail };

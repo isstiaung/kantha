@@ -82,7 +82,8 @@ function parseV3SchemeLine(text: string, nextText: string | undefined, afterText
   const next = (nextText ?? "").trim();
   if (!V3_SCHEME_RE.test(head)) {
     // the heading's first line ends inside the name: "CODE-Some Long Name (formerly …)" / "(Demat) - ISIN: …"
-    if (!/^[A-Z0-9]{2,12}-\S/.test(head) || DMY.test(head) || !next || DMY.test(next) || !DEMAT_MARK_RE.test(next) || DEMAT_MARK_RE.test(head)) return null;
+    // (a next line that is a whole heading by itself is its own: the line above it is a holder's hyphenated name, not its start)
+    if (!/^[A-Z0-9]{2,12}-\S/.test(head) || DMY.test(head) || !next || DMY.test(next) || !DEMAT_MARK_RE.test(next) || DEMAT_MARK_RE.test(head) || V3_SCHEME_RE.test(next.replace(REGISTRAR_TAIL_RE, "").trim())) return null;
     const joined = parseV3SchemeLine(`${head} ${next}`, afterText);
     return joined ? { scheme: joined.scheme, used: joined.used + 1 } : null;
   }

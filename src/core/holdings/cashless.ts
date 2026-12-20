@@ -83,6 +83,18 @@ async function purchasesPaidFromOwnCash(db: Db, rows: readonly Transaction[], so
 export async function balanceCashlessAccounts(db: Db, accountId?: string): Promise<number> {
   const accounts = (await repo.listAccounts(db)).filter((a) => TRADES_SETTLED_OUTSIDE_TYPES.has(a.type) && (!accountId || a.id === accountId));
   let changed = 0;
+  // a money row whose trade's hash has changed is renamed in two steps: first out of the way, under a name nothing else can
+  // have, then (below) to its new one. Renamed one at a time, the first of two trades whose hashes changed places would meet
+  // the other's old name under the unique index
+  const settledOutside = new Set(accounts.map((a) => a.id));
+  const all = (await repo.allTransactions(db)).filter((t) => settledOutside.has(t.accountId));
+  const hashOf = new Map(all.map((t) => [t.id, t.sourceRowHash]));
+  for (const c of all) {
+    const of = companionOf(c);
+    if (!of || !c.sourceRowHash) continue;
+    const tradeHash = hashOf.get(of);
+    if (tradeHash && c.sourceRowHash !== `cashless:${tradeHash}`) await repo.updateTransaction(db, c.id, { sourceRowHash: `cashless-moving:${c.id}` });
+  }
   for (const a of accounts) {
     const rows = (await repo.listTransactions(db, { accountId: a.id }, { limit: 1_000_000, offset: 0 })).rows;
     const companions = new Map<string, Transaction>();

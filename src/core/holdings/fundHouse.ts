@@ -68,8 +68,18 @@ export function fundHouseNames(name: string): string[] {
   return [...new Set([...words, ...(FORMER_NAMES[first] ?? [])])];
 }
 
-/** Whether a narration says one of these names, as a word or words of its own. */
+/** A bank's branch code (IFSC: four letters, a zero, six more): "HDFC0000060" is a branch of a bank, not the word HDFC. */
+const BRANCH_CODE_RE = /(?<![A-Z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Z0-9])/g;
+
+/**
+ * Whether a narration says one of these names, as a word or words of its own, or run together with "MF" or "MUTUAL"
+ * ("AXISMUTUALFUND"). A branch code that starts with a bank's name is not that name: most fund houses pay from a collection
+ * account at some bank, whose code the narration prints whoever the house is.
+ */
 export function narrationNamesHouse(narration: string | null | undefined, names: readonly string[]): boolean {
-  const n = (narration ?? "").toUpperCase();
-  return names.some((w) => new RegExp(`(?<![A-Z])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s*")}(?![A-Z])`).test(n));
+  const n = (narration ?? "").toUpperCase().replace(BRANCH_CODE_RE, " ");
+  return names.some((w) => {
+    const name = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s*");
+    return new RegExp(`(?<![A-Z])${name}(?:(?![A-Z])|(?=MF(?![A-Z])|MUTUAL))`).test(n);
+  });
 }

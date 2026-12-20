@@ -158,16 +158,28 @@ function isRuleRow(row: readonly string[]): boolean {
   return filled.length > 0 && filled.every((c) => /^([*\-=_])\1+$/.test(c.trim()));
 }
 
-/** A line of a details block ("Name: | …", "Account Number: | …"): its first filled cell is a label ending in a colon. */
+/**
+ * A line of a details block ("Name: | A B HOLDER | Branch Name: | Sample Branch"): labels ending in a colon, each with its
+ * value beside it. A header whose own names end in colons has no values among them, and one whose first name alone ends in a
+ * colon has more names after it than a label has values: both are still headers.
+ */
 function isLabelledRow(row: readonly string[]): boolean {
-  return /:\s*$/.test(row.find((c) => !isBlank(c)) ?? "");
+  const filled = row.filter((c) => !isBlank(c));
+  if (!/:\s*$/.test(filled[0] ?? "")) return false;
+  const labels = filled.filter((c) => /:\s*$/.test(c)).length;
+  const values = filled.length - labels;
+  return values >= 1 && values <= labels;
 }
 
-/** First non-empty row within `within` rows after `i`, or undefined. A ruled line under the header is passed over. */
+/**
+ * First non-empty row within `within` rows after `i`, or undefined. A line ruled under the header's columns (at least half as
+ * many marks as the header has names) is passed over; a single rule across the page parts two blocks, and is what comes next.
+ */
 function nextFilledRow(cells: readonly (readonly string[])[], i: number, within = 2): readonly string[] | undefined {
+  const columns = Math.max(2, Math.ceil(nonEmptyCount(cells[i] ?? []) / 2));
   let seen = 0;
   for (let j = i + 1; seen < within && j < cells.length; j++) {
-    if (isRuleRow(cells[j]!)) continue;
+    if (isRuleRow(cells[j]!) && nonEmptyCount(cells[j]!) >= columns) continue;
     seen++;
     if (nonEmptyCount(cells[j]!) > 0) return cells[j];
   }
@@ -183,9 +195,9 @@ function nextFilledRow(cells: readonly (readonly string[])[], i: number, within 
  * half as many non-empty cells and at least one date cell. Bank rows leave the
  * debit *or* credit cell blank, so "at least as many cells" is deliberately not
  * required. A second pass accepts an amount cell instead of a date (tables
- * without dates, e.g. holdings). A row of a details block (first cell a label
- * ending in a colon) is never the header, and a line ruled under a header
- * (asterisks, dashes) is passed over. Falls back to the first non-empty row.
+ * without dates, e.g. holdings). A row of a details block (labels ending in a
+ * colon, each with its value) is never the header, and a line ruled under a
+ * header's columns (asterisks, dashes) is passed over. Falls back to the first non-empty row.
  */
 export function detectHeaderRow(cells: readonly (readonly string[])[]): number {
   const passes: ((c: string) => boolean)[] = [looksLikeDate, looksLikeNumberOrDate];

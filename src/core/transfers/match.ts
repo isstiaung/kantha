@@ -10,6 +10,7 @@ import type { Account, Transaction } from "@/core/db/schema";
 import type { FxIndex } from "@/core/engine/market";
 import { ONE, type Dec } from "@/core/model/decimal";
 import { daysBetween } from "@/core/model/dates";
+import { FUND_RAIL_RE } from "@/core/reconcile/balance";
 
 export const DEFAULT_MAX_DAYS = 3;
 export const DEFAULT_FX_TOLERANCE_PCT = 1.5;
@@ -575,6 +576,9 @@ export function pairContradiction(out: Transaction, inn: Transaction, fromAccoun
   if (isReversal(inn.narration) && !narrationNamesAccount(inn.narration, fromAccount)) return "the inflow is a reversal or refund, not money from the other account";
   if (isReversal(out.narration) && !narrationNamesAccount(out.narration, toAccount)) return "the outflow is a reversal, not money to the other account";
   if (toAccount.type === "credit_card" && CARD_OWN_CREDIT_RE.test(inn.narration ?? "") && !narrationNamesAccount(inn.narration, fromAccount)) return "the card's credit is a cashback, waiver or adjustment from the card itself, not a payment from the other account";
+  // money collected through the mutual-fund rails buys fund units: it reaches a broker's or a registrar's account, never a pension,
+  // a deposit or another bank account, whatever sum arrives there the same week
+  if (FUND_RAIL_RE.test(out.narration ?? "") && toAccount.type !== "broker" && toAccount.type !== "mf_folio_set") return "the outflow pays for fund units through the clearing corporation, not money to this account";
   if (toAccount.type === "bank" && paysMerchant(out.narration)) return "the outflow pays a merchant (card, POS, gateway or UPI merchant payment)";
   if (fromAccount.type === "bank" && paysMerchant(inn.narration)) return "the inflow comes from a merchant (card, POS, gateway or UPI merchant payment)";
   // the same payment reference on both legs is one payment: a bank code or a name read off either narration does not undo that
