@@ -116,16 +116,32 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
     setError(null);
     setSummary(null);
     try {
+      const ended = new Map<string, LineRunState>();
       const r = await runFolderPlan(db, plan.lines, {
         read: readBytes,
         archive: archiveStatement,
         onLine: (id, state, text) => {
+          ended.set(id, state);
           setProgress((p) => ({ ...p, [id]: { state, text } }));
           // the instruments each file brought get their prices in the background
           if (state === "done") autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
         },
       });
       await qc.invalidateQueries();
+      // the plan on screen follows what the run did: a line that went in is no longer one to import
+      setPlan((p) =>
+        p
+          ? {
+              files: p.files,
+              lines: p.lines.map((l) => {
+                const state = ended.get(l.id);
+                if (state === "done") return { ...l, status: "imported" as const, detail: "imported just now" };
+                if (state === "skipped") return { ...l, status: "nothing_new" as const, detail: "nothing to import" };
+                return l;
+              }),
+            }
+          : p,
+      );
       const parts = [`Imported ${r.done} line${r.done === 1 ? "" : "s"}`];
       if (r.skipped) parts.push(`${r.skipped} had nothing to import`);
       if (r.failed.length) parts.push(`${r.failed.length} failed`);

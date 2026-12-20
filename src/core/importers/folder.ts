@@ -671,6 +671,15 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       changedAny = null;
       break;
     }
+    // the plan may be older than the ledger (the screen's plan run a second time): a file already in for this account is not
+    // imported again. A statement of holdings has no rows to be recognised by, so it would go in whole each time
+    const target = line.target;
+    if (target.kind === "existing" && (await repo.listImportBatches(db)).some((b) => b.sha256 === line.file.sha256 && b.accountId === target.account.id)) {
+      unlock();
+      result.skipped += 1;
+      io.onLine?.(line.id, "skipped", "Skipped: already imported.");
+      continue;
+    }
     io.onLine?.(line.id, "running", "Importing…");
     let madeHere: Account | null = null;
     let state: LineRunState = "failed";
