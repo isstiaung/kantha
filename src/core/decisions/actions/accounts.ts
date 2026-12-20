@@ -1,6 +1,8 @@
 // Accounts: create, edit (closing included), delete with everything in it.
 
 import type { Account } from "@/core/db/schema";
+import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank } from "@/core/holdings/settlement";
 import { deleteAccountWithData } from "@/core/importers/commit";
 import { recordStatementBalance, writeOffOnClose, removeCloseWriteOff } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
@@ -72,7 +74,13 @@ export const accountDelete = defineAction({
   accounts: accountsNamedIn,
   ledger: true,
   prepare: async (db, input: { id: string }): Promise<{ account: AccountRef }> => ({ account: await accountRefOf(db, input.id) }),
-  apply: async (db, p: { account: AccountRef }) => deleteAccountWithData(db, need(await resolveAccount(db, p.account)).id),
+  async apply(db, p: { account: AccountRef }) {
+    const result = await deleteAccountWithData(db, need(await resolveAccount(db, p.account)).id);
+    // a pairing one side of which went with the account is undone now, not on the next open
+    for (const brokerId of (await linkOvernightFoliosWithBroker(db)).accounts) await reconstructAfterLedgerChange(db, brokerId);
+    await linkPensionContributionsWithBank(db);
+    return result;
+  },
   describe: (p) => `Delete account ${describeAccount(p.account)} and its data`,
 });
 

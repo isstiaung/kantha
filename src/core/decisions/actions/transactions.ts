@@ -7,6 +7,7 @@ import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction } from "@/core/db/schema";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { linkOvernightFoliosWithBroker } from "@/core/holdings/settlement";
 import { pinPlug, resizeAdjustments } from "@/core/importers/opening";
 import { releaseIncomeMatchesOf } from "@/core/income";
 import { declineMirror, replaceMirrorsWithRows, unlinkTransfer } from "@/core/transfers";
@@ -114,6 +115,11 @@ async function followLedger(db: Db, before: Transaction | undefined, after: Tran
   for (const id of accounts) await resizeAdjustments(db, id, from);
   // an account that holds things, not money, keeps no cash: its purchases and sales get their money's other side
   for (const id of accounts) await balanceCashlessAccounts(db, id);
+  // a broker's overnight parking paired with a folio follows a hand change to either side now, not on the next open
+  const types = new Map((await repo.listAccounts(db)).map((a) => [a.id, a.type]));
+  if ([...accounts].some((id) => types.get(id) === "broker" || types.get(id) === "mf_folio_set")) {
+    for (const brokerId of (await linkOvernightFoliosWithBroker(db)).accounts) if (!accounts.has(brokerId)) await reconstructAfterLedgerChange(db, brokerId);
+  }
   if (isReconstructed(before) || isReconstructed(after)) return;
   for (const id of accounts) await reconstructAfterLedgerChange(db, id);
 }

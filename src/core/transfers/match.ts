@@ -483,7 +483,7 @@ function partyWords(narration: string | null | undefined): string[] {
 
 /**
  * Whether the two narrations name two different parties: each names someone, and no word of one is (the start of) a word of
- * the other. A transfer between our own accounts names us on both sides ("A B SAMPL" / "A B SAMPLE NAMEHERE"); a payment to
+ * the other. A transfer between our own accounts names us on both sides ("A B SAMPL" / "A B SAMPLE HOLDER"); a payment to
  * one person and a credit from another are two movements.
  */
 export function namesDifferentParties(a: string | null | undefined, b: string | null | undefined): boolean {

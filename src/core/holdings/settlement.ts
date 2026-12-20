@@ -19,7 +19,7 @@ import { OVERNIGHT_FUND, overnightReturns, tbillMaturity } from "@/core/importer
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
-import { confirmTransfer, PENSION_LINK_NOTE, unlinkTransfer } from "@/core/transfers";
+import { confirmTransfer, declinePair, isKeptLink, listDeclined, listRejectedPairs, pairKey, PENSION_LINK_NOTE, rowIdentity, unlinkTransfer } from "@/core/transfers";
 import { resizeAdjustments } from "@/core/importers/opening";
 
 export const SETTLEMENT_DAYS = 7;
@@ -69,6 +69,8 @@ export async function settleRedemptionsPaidToBank(db: Db): Promise<SettlementRes
     // sale has taken
     const paidOut = txns.find((t) => {
       if (t.accountId !== sale.accountId || t.type !== "WITHDRAWAL" || t.instrumentId !== null || !linked.has(t.id) || usedPayout.has(t.id) || !near(t)) return false;
+      // money parked overnight in a folio is no sale's payout
+      if ((t.raw as Record<string, unknown> | null)?.overnightPut !== undefined) return false;
       const settles = (t.raw as Record<string, unknown> | null)?.settles;
       return settles === undefined || settles === sale.id;
     });
@@ -177,6 +179,19 @@ export async function linkMaturitiesPaidToBank(db: Db): Promise<string[]> {
   return lines;
 }
 
+/**
+ * The pairs the user unlinked or said are not a transfer, as `pairKey(rowIdentity(from), rowIdentity(to))`: a rule here that
+ * links two rows on its own evidence does not link such a pair again (as Confirm all does not).
+ */
+async function refusedPairs(db: Db): Promise<(from: Transaction, to: Transaction) => boolean> {
+  const [declined, rejected] = await Promise.all([listDeclined(db), listRejectedPairs(db)]);
+  const keys = new Set([...declined.pairs, ...rejected].map(([a, b]) => pairKey(a, b)));
+  return (from, to) => keys.has(pairKey(rowIdentity(from), rowIdentity(to)));
+}
+
+export const FOLIO_PURCHASE_NOTE = "fund purchase paid by the bank";
+export const FOLIO_REDEMPTION_NOTE = "fund redemption paid to the bank";
+
 /** A bank narration that says a mutual fund is on the other end ("O/MF-AXIS MF", "RELIANCE MUTUAL FUND", "UTI REDN GROWTH"). */
 const FUND_WORDS_RE = /\bMF(?![A-Za-z])|\bMUTUAL\b|\bFUNDS?\b|\bREDN\b|\bREDEMPTION\b/i;
 /** Days a bank's debit runs ahead of the allotment it pays for, and a redemption's credit behind the sale. */
@@ -196,6 +211,7 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
   if (folios.size === 0) return [];
   const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
   const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const refused = await refusedPairs(db);
   const byId = new Map(txns.map((t) => [t.id, t]));
   const nameOf = new Map(instruments.map((i) => [i.id, i.name]));
   const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
@@ -214,7 +230,7 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
     const buy = row.type === "DEPOSIT";
     const [from, to] = buy ? [addDays(trade.tradeDate, -FOLIO_PURCHASE_DAYS), addDays(trade.tradeDate, 1)] : [trade.tradeDate, addDays(trade.tradeDate, SETTLEMENT_DAYS)];
     const word = (nameOf.get(trade.instrumentId ?? "") ?? "").match(/[A-Za-z]{3,}/)?.[0];
-    const fits = bankRows.filter((t) => t.type === (buy ? "WITHDRAWAL" : "DEPOSIT") && t.currency === row.currency && t.amount.eq(row.amount) && t.tradeDate >= from && t.tradeDate <= to);
+    const fits = bankRows.filter((t) => t.type === (buy ? "WITHDRAWAL" : "DEPOSIT") && t.currency === row.currency && t.amount.eq(row.amount) && t.tradeDate >= from && t.tradeDate <= to && !(buy ? refused(t, row) : refused(row, t)));
     if (fits.length > 0) wants.push({ row, trade, house: word ? new RegExp(`\\b${word}\\b`, "i") : null, fits });
   }
   const lines: string[] = [];
@@ -222,7 +238,7 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
   const days = (a: IsoDate, b: IsoDate) => Math.abs((Date.parse(a) - Date.parse(b)) / 86_400_000);
   const pair = async (w: Want, bank: Transaction) => {
     const buy = w.row.type === "DEPOSIT";
-    await confirmTransfer(db, { fromTxnId: buy ? bank.id : w.row.id, toTxnId: buy ? w.row.id : bank.id, confidence: "high", note: buy ? "fund purchase paid by the bank" : "fund redemption paid to the bank" });
+    await confirmTransfer(db, { fromTxnId: buy ? bank.id : w.row.id, toTxnId: buy ? w.row.id : bank.id, confidence: "high", note: buy ? FOLIO_PURCHASE_NOTE : FOLIO_REDEMPTION_NOTE });
     taken.add(bank.id).add(w.row.id);
     const name = nameOf.get(w.trade.instrumentId ?? "") ?? "A fund";
     lines.push(buy ? `${name}: the ${w.row.amount.toFixed(2)} bought on ${w.trade.tradeDate} left the bank on ${bank.tradeDate}` : `${name}: ${w.row.amount.toFixed(2)} redeemed on ${w.trade.tradeDate} reached the bank on ${bank.tradeDate}`);
@@ -260,12 +276,15 @@ export const OVERNIGHT_FOLIO_NOTE = "broker's overnight fund, as the registrar l
  * its overnight fund and coming back, and its reader keeps the return as INTEREST (a FEE when less came back). The registrar
  * shows the same money as a folio of the investor's own under the broker's code: a purchase of exactly what went in and, a
  * day on, a redemption of exactly what came back. With both imported the return would count twice, and the folio's money
- * would come from and go to nowhere. So where a folio shows exactly one such purchase and redemption, the folio keeps the
+ * would come from and go to nowhere. So where a folio shows such a purchase and redemption, the folio keeps the
  * fund and its return, and the broker's side becomes the two movements the ledger printed: what went in leaves the broker
  * for the folio (a row written here), and the line for the money back reads as all of it arriving (`raw.overnightFolio`
- * keeps what it was). Each is linked with the folio's own money row. The row written here is dated the day the money
- * is back, so the broker's cash is what it was on every day: the registrar dates the redemption a day before the ledger
- * shows it, and dated as the registrar dates it the money would be in neither account that night. A pairing whose other
+ * keeps what it was). Each is linked with the folio's own money row. The row written here is dated the folio's
+ * purchase when the folio held the units overnight (bought on an earlier day than redeemed: that night the money is the
+ * folio's units, not the broker's cash too); a statement that dates both on one day leaves the night to the ledger, and the
+ * row is dated the day the money is back, so the broker's cash is what it was on every day. Several folios that fit move the
+ * same money to the paisa: the oldest line takes the oldest. A folio's money row that a bank row took before the ledger was
+ * in is taken back, unless the user kept that link; a pair the user unlinked is not made again. A pairing whose other
  * side is gone is undone: the line is the return again. Returns the lines for the import's done card and the brokers whose cash rows changed.
  */
 export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: string[]; accounts: string[] }> {
@@ -281,6 +300,7 @@ export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: st
   let txns = await repo.allTransactions(db);
   let links = await db.select().from(transferLinks);
   const linkOf = (id: string) => links.find((l) => l.outTxnId === id || l.inTxnId === id);
+  const declined = (await listDeclined(db)).pairs;
   // a pairing one side of which is gone is undone
   const outs = txns.filter((t) => typeof rawOf(t).overnightPut === "string");
   const standing = new Set<string>();
@@ -293,6 +313,8 @@ export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: st
       continue;
     }
     const link = linkOf(r.id);
+    // the user unlinked the money going in: the row written for it goes, so the decline is kept on the pair that stays
+    if (link && out && declined.some(([from]) => from === out.id)) await declinePair(db, link.outTxnId, r.id);
     if (link) await unlinkTransfer(db, link.id);
     const { overnightFolio: _gone, ...raw } = rawOf(r);
     await repo.updateTransaction(db, r.id, { type: was.type, amount: D(was.amount), raw });
@@ -311,8 +333,16 @@ export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: st
     links = await db.select().from(transferLinks);
   }
   const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
-  /** The money row the folio keeps for a trade, while nothing else has taken it. */
-  const moneyOf = (trade: Transaction) => txns.find((t) => t.accountId === trade.accountId && rawOf(t).cashless === trade.id && !linked.has(t.id));
+  const refused = await refusedPairs(db);
+  // the folio's money row a bank row took on the fund's name and the amount before the broker's ledger was in: the
+  // ledger's two amounts to the paisa say more, so that link gives way, unless the user kept it
+  const givesWay = new Map<string, string>();
+  for (const l of links) {
+    if ((l.note !== FOLIO_PURCHASE_NOTE && l.note !== FOLIO_REDEMPTION_NOTE) || (await isKeptLink(db, l))) continue;
+    givesWay.set(l.outTxnId, l.id).set(l.inTxnId, l.id);
+  }
+  /** The money row the folio keeps for a trade, while nothing but such a link has taken it. */
+  const moneyOf = (trade: Transaction) => txns.find((t) => t.accountId === trade.accountId && rawOf(t).cashless === trade.id && (!linked.has(t.id) || givesWay.has(t.id)));
   const taken = new Set<string>();
   const lines: string[] = [];
   const returns = txns
@@ -321,32 +351,43 @@ export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: st
   for (const r of returns) {
     const put = D((r.narration ?? "").match(OVERNIGHT_RETURN_RE)![1]!);
     const back = r.type === "INTEREST" ? put.plus(r.amount) : put.minus(r.amount);
-    const found: { buy: Transaction; moneyIn: Transaction; moneyOut: Transaction }[] = [];
+    const found: { buy: Transaction; sale: Transaction; moneyIn: Transaction; moneyOut: Transaction }[] = [];
     for (const sale of txns) {
       if (!folios.has(sale.accountId) || sale.type !== "SELL" || !sale.instrumentId || taken.has(sale.id) || sale.currency !== r.currency) continue;
       if (sale.tradeDate > r.tradeDate || sale.tradeDate < addDays(r.tradeDate, -OVERNIGHT_FOLIO_DAYS)) continue;
       if (!sale.amount.minus(sale.fees).minus(sale.taxes).eq(back)) continue;
       const moneyOut = moneyOf(sale);
-      if (!moneyOut || !moneyOut.amount.eq(back)) continue;
+      if (!moneyOut || !moneyOut.amount.eq(back) || refused(moneyOut, r)) continue;
       for (const buy of txns) {
         if (buy.accountId !== sale.accountId || buy.type !== "BUY" || buy.instrumentId !== sale.instrumentId || taken.has(buy.id) || rawOf(buy).folio !== rawOf(sale).folio) continue;
         if (buy.tradeDate > sale.tradeDate || buy.tradeDate < addDays(sale.tradeDate, -SETTLEMENT_DAYS) || !buy.amount.plus(buy.fees).plus(buy.taxes).eq(put)) continue;
         const moneyIn = moneyOf(buy);
-        if (moneyIn && moneyIn.amount.eq(put)) found.push({ buy, moneyIn, moneyOut });
+        if (moneyIn && moneyIn.amount.eq(put)) found.push({ buy, sale, moneyIn, moneyOut });
       }
     }
-    // two folios that fit are not chosen between
-    if (found.length !== 1) continue;
-    const { buy, moneyIn, moneyOut } = found[0]!;
+    if (found.length === 0) continue;
+    // several that fit move the same money to the paisa (two equal parkings days apart): the oldest line takes the oldest
+    found.sort((a, b) => a.sale.tradeDate.localeCompare(b.sale.tradeDate) || a.buy.tradeDate.localeCompare(b.buy.tradeDate) || String(rawOf(a.sale).folio ?? "").localeCompare(String(rawOf(b.sale).folio ?? "")) || a.sale.id.localeCompare(b.sale.id));
+    const { buy, sale, moneyIn, moneyOut } = found[0]!;
+    for (const row of [moneyIn, moneyOut]) {
+      const linkId = givesWay.get(row.id);
+      if (!linkId || !linked.has(row.id)) continue;
+      const l = links.find((x) => x.id === linkId)!;
+      await unlinkTransfer(db, l.id);
+      for (const id of [l.outTxnId, l.inTxnId]) {
+        linked.delete(id);
+        givesWay.delete(id);
+      }
+    }
     await repo.updateTransaction(db, r.id, { type: "DEPOSIT", amount: back, raw: { ...rawOf(r), overnightFolio: { type: r.type, amount: r.amount.toFixed() } } });
     const out = await repo.createTransaction(db, {
-      accountId: r.accountId, instrumentId: null, type: "WITHDRAWAL", tradeDate: r.tradeDate, quantity: null, price: null, amount: put, fees: ZERO, taxes: ZERO, currency: r.currency,
+      accountId: r.accountId, instrumentId: null, type: "WITHDRAWAL", tradeDate: buy.tradeDate < sale.tradeDate ? buy.tradeDate : r.tradeDate, quantity: null, price: null, amount: put, fees: ZERO, taxes: ZERO, currency: r.currency,
       narration: `Overnight liquid fund investment of ${put.toFixed(2)}: into the folio the registrar lists it in`,
       raw: { overnightPut: r.id, standsOn: r.id },
     });
     await confirmTransfer(db, { fromTxnId: out.id, toTxnId: moneyIn.id, confidence: "high", note: OVERNIGHT_FOLIO_NOTE });
     await confirmTransfer(db, { fromTxnId: moneyOut.id, toTxnId: r.id, confidence: "high", note: OVERNIGHT_FOLIO_NOTE });
-    for (const id of [r.id, buy.id, moneyIn.id, moneyOut.id]) taken.add(id);
+    for (const id of [r.id, buy.id, sale.id, moneyIn.id, moneyOut.id]) taken.add(id);
     for (const id of [r.id, moneyIn.id, moneyOut.id]) linked.add(id);
     changed.add(r.accountId);
     lines.push(`Overnight fund: the ${put.toFixed(2)} the broker parked is the folio's purchase of ${buy.tradeDate}, and the ${back.toFixed(2)} back on ${r.tradeDate} its redemption; the return is counted once, in the folio`);
@@ -391,6 +432,7 @@ export async function linkPensionContributionsWithBank(db: Db): Promise<string[]
   }
   if (pensions.size === 0) return [];
   txns = await repo.allTransactions(db);
+  const refused = await refusedPairs(db);
   const debits = txns.filter((t) => banks.has(t.accountId) && t.type === "WITHDRAWAL" && t.instrumentId === null && !linked.has(t.id));
   const contributions = txns
     .filter((t) => pensions.has(t.accountId) && t.type === "DEPOSIT" && t.instrumentId === null && !linked.has(t.id) && rawOf(t).mirrorOf === undefined && rawOf(t).cashless === undefined)
@@ -400,7 +442,7 @@ export async function linkPensionContributionsWithBank(db: Db): Promise<string[]
   const fitsOf = (c: Transaction) =>
     debits
       .filter((b) => {
-        if (taken.has(b.id) || b.currency !== c.currency || b.tradeDate > c.tradeDate || b.tradeDate < addDays(c.tradeDate, -CONTRIBUTION_DAYS)) return false;
+        if (taken.has(b.id) || b.currency !== c.currency || b.tradeDate > c.tradeDate || b.tradeDate < addDays(c.tradeDate, -CONTRIBUTION_DAYS) || refused(b, c)) return false;
         const paid = b.amount.plus(b.fees);
         return paid.gte(c.amount) && paid.minus(c.amount).lte(contributionCharges(c.amount));
       })
