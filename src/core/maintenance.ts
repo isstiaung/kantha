@@ -2,6 +2,7 @@
 // rule that made it necessary and runs once per database; a fresh or reset database records them
 // as done the first time through. Tasks must be idempotent and must not need the user.
 
+import { attributeDepositPayouts } from "@/core/fixedincome/payouts";
 import { eq } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { checkpoints, importBatches } from "@/core/db/schema";
@@ -139,6 +140,14 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     what: "match reported dividends and interest to bank credits under the current rules (several lines in one credit, rupee rounding, relative TDS tolerance), so data imported before a rule improved gets it too",
     run: async (db) => {
       await attributeReportedIncome(db);
+    },
+  },
+  {
+    key: "deposit-payouts",
+    every: true,
+    what: "type the bank credits that are a payout deposit's interest, and undo those that no longer follow from the deposits and their terms",
+    run: async (db) => {
+      await attributeDepositPayouts(db);
     },
   },
   {

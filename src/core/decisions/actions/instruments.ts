@@ -2,6 +2,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import { instrumentAliases, type Instrument } from "@/core/db/schema";
+import { releaseDepositPayouts } from "@/core/fixedincome/payouts";
 import { refetchAfterEdit } from "@/core/market/autofetch";
 import { getMarketSettings, MARKET_SETTINGS_KEY } from "@/core/market/refresh";
 import { clearFeedPrices } from "@/core/market/store";
@@ -81,7 +82,12 @@ export const instrumentUpdate = defineAction({
 export const instrumentDelete = defineAction({
   kind: "instrument.delete",
   prepare: async (db, input: { id: string }): Promise<{ instrument: InstrumentRef }> => ({ instrument: await instrumentRefOf(db, input.id) }),
-  apply: async (db, p: { instrument: InstrumentRef }) => repo.deleteInstrument(db, need(await resolveInstrument(db, p.instrument)).id),
+  apply: async (db, p: { instrument: InstrumentRef }) => {
+    const id = need(await resolveInstrument(db, p.instrument)).id;
+    // a deposit's interest found in the bank goes back to plain credits: those rows are the bank's
+    await releaseDepositPayouts(db, id);
+    await repo.deleteInstrument(db, id);
+  },
   describe: (p) => `Delete instrument ${describeInstrument(p.instrument)}`,
 });
 

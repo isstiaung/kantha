@@ -10,6 +10,7 @@ import { transferLinks, type Transaction } from "@/core/db/schema";
 import { D } from "@/core/model/decimal";
 import type { TransactionType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
+import { releaseDepositPayouts } from "./payouts";
 import type { AdoptResult, DepositCandidate } from "./scan";
 
 /** Settings key holding the deposits the app added by itself. */
@@ -87,6 +88,8 @@ export async function undoAppAddedDeposit(db: Db, entry: AppAddedDeposit): Promi
   const was = new Map(entry.rows.map((r) => [r.id, r]));
   const held: Transaction[] = [];
   for (const id of entry.instruments) {
+    // the bank credits typed as its interest are the bank's own rows: plain deposits again
+    await releaseDepositPayouts(db, id);
     const blockers = await repo.instrumentDeleteBlockers(db, id, { exceptTransactions: true });
     if (blockers.length > 0) return `the holding has ${blockers.join(", ")}`;
     held.push(...(await repo.listTransactions(db, { instrumentId: id }, { limit: 1_000_000, offset: 0 })).rows);
