@@ -67,7 +67,7 @@ export interface AccountReconciliation {
   transactionsAfter: Transaction[];
 }
 
-/** How long after a bond's redemption a depository statement may still list its units. */
+/** How long after a bond's redemption a depository statement may still list its units; no limit once the principal is seen in the bank. */
 export const REDEMPTION_LAG_DAYS = 45;
 
 /** Account types whose "balance" checkpoint is the cash ledger rather than the whole account's value. */
@@ -215,8 +215,10 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     }
     // a bond redeemed shortly before the statement date, against the issuer's payment: depositories extinguish redeemed
     // units some days after the money is paid, so the statement can still list them. The ledger is right
+    // (one whose whole principal reached the bank is over, and
+    // can stay on the statement for weeks)
     if (instrument && (instrument.kind === "bond" || instrument.kind === "sdi") && engine.isZero() && cp.quantity.gt(0)) {
-      const redeemed = e.txns.find((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && t.tradeDate >= addDaysIso(cp.date, -REDEMPTION_LAG_DAYS) && (t.raw as Record<string, unknown> | null)?.redemption === "full" && (cp.quantity !== null && (t.quantity?.eq(cp.quantity) ?? false)));
+      const redeemed = e.txns.find((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && (t.tradeDate >= addDaysIso(cp.date, -REDEMPTION_LAG_DAYS) || typeof (t.raw as Record<string, unknown> | null)?.redeems === "string") && (t.raw as Record<string, unknown> | null)?.redemption === "full" && (cp.quantity !== null && (t.quantity?.eq(cp.quantity) ?? false)));
       if (redeemed) {
         return { ...base, measure: "quantity", statement: cp.quantity, engine, diff: ZERO, tolerance: HOLDING_QTY_TOLERANCE, status: "ok", note: `redeemed on ${redeemed.tradeDate} for ${redeemed.amount.toFixed(2)}; the depository had not yet removed the units by the statement date, and its next statement should not list them` };
       }

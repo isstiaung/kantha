@@ -66,7 +66,8 @@ export function statementCoverage(
     if (!prev || c.date > prev) closingOf.set(c.importBatchId, c.date);
   }
   for (const [id, b] of cash) {
-    const period = periodOfBatch(b.params);
+    // the period a report prints, or the days a list of dated lines says it covers
+    const period = periodOfBatch(b.params) ?? periodOfBatch({ period: b.params.covers });
     const rows = rowsOf.get(id);
     const closing = closingOf.get(id);
     const from = period?.from ?? (rows ? shift(rows.first, -EDGE_DAYS) : closing ?? null);

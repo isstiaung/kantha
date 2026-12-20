@@ -99,6 +99,8 @@ export const npsCraStatement: BespokeParser = {
     };
 
     const summary = new Map<string, SchemeSummary>();
+    /** The days the file accounts for: its schemes' opening balances to their closing ones. */
+    const covers: { from?: IsoDate; to?: IsoDate } = {};
     /** Money paid in, by date: what the contributions table says, and what the schemes' lines add up to. */
     const paidIn = new Map<IsoDate, Dec>();
     const bought = new Map<IsoDate, Dec>();
@@ -155,6 +157,7 @@ export const npsCraStatement: BespokeParser = {
       const symbol = scheme.symbol;
       if (/^opening balance$/i.test(description)) {
         if (units) opening.set(symbol, units);
+        if (!covers.from || date < covers.from) covers.from = date;
         return;
       }
       if (/^closing balance$/i.test(description)) {
@@ -163,6 +166,7 @@ export const npsCraStatement: BespokeParser = {
         if (!read.eq(units)) warnings.push(`${symbol}: the lines read give ${read.toFixed(4)} units and the statement closes at ${units.toFixed(4)}: a line was not read`);
         const s = summary.get(symbol);
         checkpoints.push({ date, kind: "holding", instrumentRef: scheme, quantity: units, ...(s && s.units.eq(units) ? { value: s.value } : {}), currency });
+        if (!covers.to || date > covers.to) covers.to = date;
         return;
       }
       if (!units || units.isZero() || !amount) return void warnings.push(`Line ${i + 1}: "${description}" on ${date} has no units or no amount; skipped`);
@@ -200,6 +204,8 @@ export const npsCraStatement: BespokeParser = {
     rows.sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : (a.rowIndex ?? 0) - (b.rowIndex ?? 0)));
     // no `period`: a year's file is a list of dated lines like a bank statement's, so a file downloaded again (the current year,
     // later) adds only its new lines; it does not replace the earlier import as a summary report would
-    return { rows, warnings, checkpoints, instrumentsSeen: [...seen.values()], accountHints: [{ institution: "Protean CRA (NPS)", accountType: "nps" }] };
+    // what it covers is printed all the same: from its schemes' opening balances to their closing ones
+    const span = covers.from && covers.to && covers.from <= covers.to ? { covers: { from: covers.from, to: covers.to } } : {};
+    return { rows, warnings, checkpoints, instrumentsSeen: [...seen.values()], accountHints: [{ institution: "Protean CRA (NPS)", accountType: "nps" }], ...span };
   },
 };

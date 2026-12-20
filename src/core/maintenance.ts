@@ -2,7 +2,9 @@
 // rule that made it necessary and runs once per database; a fresh or reset database records them
 // as done the first time through. Tasks must be idempotent and must not need the user.
 
+import { eq } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
+import { checkpoints, importBatches } from "@/core/db/schema";
 import { healDeposits, isFixedIncomeKind, priceBondsFromEvidence, rebuildAccrualPrices, termsOf } from "@/core/fixedincome";
 import { today } from "@/core/model/dates";
 import { kindFromIsin } from "@/core/importers/resolve";
@@ -10,7 +12,7 @@ import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
 import { attributeReportedIncome } from "@/core/income";
 import { writeOffOnClose } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
-import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkPensionContributionsWithBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { applyFundEvents } from "@/core/fundevents";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
@@ -101,6 +103,8 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       await balanceCashlessAccounts(db);
       // a folio's purchases and redemptions are the bank's own debits and credits
       await linkFolioMoneyWithBank(db);
+      // a pension contribution is the bank's debit that paid it
+      await linkPensionContributionsWithBank(db);
     },
   },
   {
@@ -177,6 +181,21 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     what: "rewrite the hash of Zerodha's account lines (the Tax P&L's \"Other Debits and Credits\", the funds statement's charges) under the key they now share, and funds-statement rows without their running balance, so a funds statement imported after the Tax P&L adds each charge once",
     run: async (db) => {
       await rehashStoredRows(db);
+    },
+  },
+  {
+    key: "pension-statement-covers",
+    what: "a pension statement imported before it said what it covers gets its year: from the 1 April on or before its first line to its closing balances, so the months between contributions are not shown as gaps",
+    run: async (db) => {
+      const cps = await db.select({ batch: checkpoints.importBatchId, date: checkpoints.date }).from(checkpoints);
+      for (const b of await repo.listImportBatches(db)) {
+        const span = b.params.span as { from?: string; to?: string } | undefined;
+        if (b.source !== "nps_cra_statement" || b.params.covers !== undefined || !span?.from || !span.to) continue;
+        const year = Number(span.from.slice(0, 4)) - (span.from.slice(5) < "04-01" ? 1 : 0);
+        const closes = cps.filter((c) => c.batch === b.id).map((c) => c.date).sort().at(-1);
+        const to = closes && closes > span.to ? closes : span.to;
+        await db.update(importBatches).set({ params: { ...b.params, covers: { from: `${year}-04-01`, to } } }).where(eq(importBatches.id, b.id));
+      }
     },
   },
 ];

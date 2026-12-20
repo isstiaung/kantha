@@ -23,7 +23,7 @@
 
 import { eq, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
-import { transferLinks, type Instrument, type ReportedIncomeRow, type Transaction } from "@/core/db/schema";
+import { transferLinks, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
 import { termsOf, type FixedIncomeTerms } from "@/core/fixedincome/terms";
 import { monthsPerPeriod, periodEnds, periodsPerYear, yearFraction } from "@/core/fixedincome/accrual";
@@ -33,6 +33,7 @@ import * as repo from "@/core/repo";
 import { confirmTransfer, unlinkTransfer } from "@/core/transfers";
 import { resizeAdjustments } from "@/core/importers/opening";
 import { couponFromSymbol } from "./reconstruct";
+import { sharingDemat } from "./demat";
 
 const NICE_FACES = [100, 1000, 5000, 10000, 100000, 1000000].map((n) => D(n));
 /** Fractions of the face a scheduled part-redemption returns. */
@@ -148,7 +149,6 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
     }
   }
 
-  const paidLines = new Set<string>();
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   for (const inst of bonds) {
     const coupons = attributed.filter((t) => t.instrumentId === inst.id);
@@ -231,14 +231,7 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
         const raw = { redeems: credit.id, standsOn: credit.id, redemption: fraction.eq(1) ? "full" : "partial", faceFraction: fraction.toFixed(6) };
         await repo.createTransaction(db, { accountId, instrumentId: inst.id, type: "MATURITY", tradeDate: credit.tradeDate, quantity: units, price: face, amount: principal, fees: ZERO, taxes: ZERO, currency: credit.currency, narration: `${name} ${what}: ${units.toFixed()} units at face ${face.toFixed()} paid to the bank on ${credit.tradeDate}`, raw });
         if (coupon.gt(0)) {
-          const row = await repo.createTransaction(db, { accountId, instrumentId: inst.id, type: "INTEREST", tradeDate: credit.tradeDate, quantity: null, price: null, amount: coupon, fees: ZERO, taxes: ZERO, currency: credit.currency, narration: `${name}: coupon of ${coupon.toFixed(2)} paid with the principal`, raw });
-          // the reported coupon it pays (gross; the bank pays it net of TDS)
-          // the line it pays is this account's own (another demat's coupon on the same bond is that one's)
-          const pays = lines.find((r: ReportedIncomeRow) => r.accountId === accountId && r.matchedTxnId === null && !paidLines.has(r.id) && r.date <= credit.tradeDate && r.date >= addDays(credit.tradeDate, -60) && coupon.minus(r.amount).abs().lte(r.amount.times("0.11").plus(1)));
-          if (pays) {
-            await repo.setReportedIncomeMatch(db, pays.id, { txnId: row.id, priorType: "INTEREST" });
-            paidLines.add(pays.id);
-          }
+          await repo.createTransaction(db, { accountId, instrumentId: inst.id, type: "INTEREST", tradeDate: credit.tradeDate, quantity: null, price: null, amount: coupon, fees: ZERO, taxes: ZERO, currency: credit.currency, narration: `${name}: coupon of ${coupon.toFixed(2)} paid with the principal`, raw });
         }
         const wd = await repo.createTransaction(db, { accountId, instrumentId: null, type: "WITHDRAWAL", tradeDate: credit.tradeDate, quantity: null, price: null, amount: credit.amount, fees: ZERO, taxes: ZERO, currency: credit.currency, narration: `${name}: principal${coupon.gt(0) ? " and coupon" : ""} paid to the bank`, raw });
         await confirmTransfer(db, { fromTxnId: wd.id, toTxnId: credit.id, confidence: "high", note: "bond principal paid to the bank" });
@@ -253,5 +246,56 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
       }
     }
   }
+  await matchRedemptionLines(db);
   return out;
+}
+
+/**
+ * The reported lines a booked redemption answers. The report of the account whose demat holds the bond (the holder's own,
+ * or the broker's whose demat a platform's account shares) lists the coupon paid with the principal, and often the
+ * redemption itself as a line of the principal with or without that coupon. The coupon's line is matched to the INTEREST row
+ * booked with the redemption (within 11% + ₹1 of it: gross against net of TDS; dated up to 60 days before the credit), the
+ * redemption's to the MATURITY row (at least the principal, more by at most a coupon; dated from 30 days before the credit to
+ * 120 after, the nearest first). Neither is then money the bank never showed. Run after every booking and on every open, so
+ * a redemption booked before the report came in is answered once it does; a match goes when its row does.
+ */
+export async function matchRedemptionLines(db: Db): Promise<number> {
+  const [txns, accounts, income] = await Promise.all([repo.allTransactions(db), repo.listAccounts(db), repo.allReportedIncome(db)]);
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
+  const taken = new Set(income.map((r) => r.matchedTxnId).filter((x): x is string => x !== null));
+  const free = new Set(income.filter((r) => r.matchedTxnId === null).map((r) => r.id));
+  const days = (a: string, b: string) => Math.abs((Date.parse(a) - Date.parse(b)) / 86_400_000);
+  let matched = 0;
+  const redemptions = txns.filter((t) => t.type === "MATURITY" && typeof rawOf(t).redeems === "string" && t.instrumentId !== null).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
+  for (const m of redemptions) {
+    const holder = accountById.get(m.accountId);
+    if (!holder) continue;
+    const reporters = new Set([m.accountId, ...sharingDemat(accounts, holder).map((a) => a.id)]);
+    const lines = () => income.filter((r) => r.instrumentId === m.instrumentId && reporters.has(r.accountId) && free.has(r.id));
+    const interest = txns.find((t) => t.type === "INTEREST" && t.accountId === m.accountId && rawOf(t).redeems === rawOf(m).redeems);
+    if (interest && !taken.has(interest.id)) {
+      const pays = lines().find((r) => r.date <= m.tradeDate && r.date >= addDays(m.tradeDate, -60) && interest.amount.minus(r.amount).abs().lte(r.amount.times("0.11").plus(1)));
+      if (pays) {
+        await repo.setReportedIncomeMatch(db, pays.id, { txnId: interest.id, priorType: "INTEREST" });
+        free.delete(pays.id);
+        taken.add(interest.id);
+        matched++;
+      }
+    }
+    if (!taken.has(m.id)) {
+      // what may ride with the principal in the report's line: the coupon paid with it, gross
+      const ride = (interest ? interest.amount.times("1.25") : ZERO).plus(1);
+      const states = lines()
+        .filter((r) => r.amount.gte(m.amount) && r.amount.minus(m.amount).lte(ride) && r.date >= addDays(m.tradeDate, -30) && r.date <= addDays(m.tradeDate, 120))
+        .sort((a, b) => days(a.date, m.tradeDate) - days(b.date, m.tradeDate) || a.id.localeCompare(b.id))[0];
+      if (states) {
+        await repo.setReportedIncomeMatch(db, states.id, { txnId: m.id, priorType: "MATURITY" });
+        free.delete(states.id);
+        taken.add(m.id);
+        matched++;
+      }
+    }
+  }
+  return matched;
 }

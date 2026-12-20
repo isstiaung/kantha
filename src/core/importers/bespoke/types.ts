@@ -110,6 +110,12 @@ export interface ParseResult {
    */
   period?: { from: IsoDate; to: IsoDate; scope?: string };
   /**
+   * The days the file accounts for, when it prints them and is a list of dated lines rather than a summary (a year's pension
+   * statement, from its opening balances to its closing ones): its coverage, in place of its rows' first and last dates,
+   * with none of `period`'s replacing. A year in which money moved on three days still covers the year.
+   */
+  covers?: { from: IsoDate; to: IsoDate };
+  /**
    * The holding checkpoints are every holding the target account had on this date (a depository statement lists every
    * security in the demat account): an instrument the ledger holds there that is not among them was not held. The import
    * records it at zero, so the difference shows (a fund wound up, a share extinguished).

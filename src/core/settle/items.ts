@@ -539,7 +539,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>): Pr
   for (const b of ctx.cut ? batchesAsOf(allBatches, ctx.allTxns, ctx.checkpoints, ctx.asOf) : allBatches) {
     if (!b.accountId || DERIVED_BATCH_SOURCES.has(b.source)) continue;
     const range = (v: unknown) => (v && typeof (v as { to?: unknown }).to === "string" ? (v as { to: IsoDate }).to : null);
-    let to = range(b.params.period) ?? range(b.params.span);
+    let to = range(b.params.period) ?? range(b.params.covers) ?? range(b.params.span);
     if (!to) continue;
     if (to > ctx.asOf) to = ctx.asOf;
     if (!statementEnd.has(b.accountId) || to > statementEnd.get(b.accountId)!) statementEnd.set(b.accountId, to);

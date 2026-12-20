@@ -843,6 +843,14 @@ export async function forgetKeptLink(db: Db, linkId: string): Promise<void> {
 /** A transfer's legs: money leaving one account and arriving in the other. */
 const legsFaceEachOther = (o: Transaction, i: Transaction): boolean => isOutflowLeg(o) && isInflowLeg(i);
 
+/**
+ * Notes of the links a rule makes between two statement rows on evidence of its own (who the bank's row names, a charge the
+ * payment carries), which the general score for a transfer does not see: such a link is doubted only when its two legs stop
+ * carrying the same money.
+ */
+export const PENSION_LINK_NOTE = "pension contribution paid by the bank";
+const EVIDENCE_LINK_NOTES: ReadonlySet<string> = new Set([PENSION_LINK_NOTE]);
+
 export function companionLinkMismatch(o: Transaction, i: Transaction): string[] {
   const reasons: string[] = [];
   if (!legsFaceEachOther(o, i)) reasons.push("The locker's row now moves money the other way (its purchase became a sale, or the reverse)");
@@ -909,6 +917,13 @@ export async function doubtfulTransferLinks(db: Db): Promise<DoubtfulLink[]> {
       const reasons = companionLinkMismatch(o, i);
       const fromAccount = accountById.get(o.accountId);
       const toAccount = accountById.get(i.accountId);
+      if (reasons.length > 0 && fromAccount && toAccount) out.push({ link, out: o, in: i, fromAccount, toAccount, score: 0, reasons, better: null, keepable: legsFaceEachOther(o, i) });
+      continue;
+    }
+    if (link.note !== null && EVIDENCE_LINK_NOTES.has(link.note)) {
+      const fromAccount = accountById.get(o.accountId);
+      const toAccount = accountById.get(i.accountId);
+      const reasons = o.currency === i.currency && !o.amount.eq(i.amount) ? [`${o.amount.toFixed(2)} left and ${i.amount.toFixed(2)} arrived: while they stay linked, the ${o.amount.minus(i.amount).abs().toFixed(2)} between them counts as neither spending nor income`] : [];
       if (reasons.length > 0 && fromAccount && toAccount) out.push({ link, out: o, in: i, fromAccount, toAccount, score: 0, reasons, better: null, keepable: legsFaceEachOther(o, i) });
       continue;
     }

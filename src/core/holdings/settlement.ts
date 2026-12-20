@@ -19,7 +19,7 @@ import { OVERNIGHT_FUND, overnightReturns, tbillMaturity } from "@/core/importer
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
-import { confirmTransfer, unlinkTransfer } from "@/core/transfers";
+import { confirmTransfer, PENSION_LINK_NOTE, unlinkTransfer } from "@/core/transfers";
 import { resizeAdjustments } from "@/core/importers/opening";
 
 export const SETTLEMENT_DAYS = 7;
@@ -245,6 +245,83 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
     const others = wants.filter((o) => o !== w && !taken.has(o.row.id) && o.fits.some((t) => t.id === left[0]!.id));
     if (others.length > 0) continue;
     await pair(w, left[0]!);
+  }
+  return lines;
+}
+
+/** A bank narration that says the pension system is on the other end ("…-NPS CONTRIBUTION", "NATIONAL PENSION SYS-ENPS", "NPS TRUST", "…-PROTEAN …"). */
+const PENSION_WORDS_RE = /\bE?NPS\b|NPS\s*TRUST|NPSTRUST|NATIONAL\s+PENSION|\bPROTEAN\b/i;
+/** A standing instruction collected from the account: how a monthly contribution is taken when no narration names the scheme. */
+const MANDATE_DEBIT_RE = /\bN?ACH\b|\bECS\b|\bSI\b/i;
+/** Days a bank's debit runs ahead of the contribution it pays for. */
+export const CONTRIBUTION_DAYS = 7;
+/** What a point of presence or the gateway keeps of a contribution: 0.5% and tax, at least ₹30 and tax; so 1% of it, or ₹40 if more. */
+export function contributionCharges(contribution: Dec): Dec {
+  const rel = contribution.times("0.01");
+  return rel.gt(40) ? rel : D(40);
+}
+
+/**
+ * A pension contribution is the bank's debit that paid it. The NPS statement shows what reached the account; the bank
+ * shows what left: the same, or more by what the point of presence or the payment gateway kept (₹10,000 paid, ₹9,940
+ * invested; ₹5,050 paid, ₹5,000 invested). A contribution is paired with a bank debit made up to seven days before it, of
+ * the contribution or more by at most `contributionCharges`: first the debits whose narration says the pension system, the
+ * nearest in time; then, for a contribution no such debit fits, the one mandate collection (ACH, ECS) that does. The
+ * difference becomes the payment's fees (the bank row reads amount = the contribution, fees = the charge: the same money
+ * left the bank), so the two sides carry the same amount and the charge is an expense, not money in transit. A payment whose
+ * pairing is gone (an import deleted, the link removed) gets its figure back. Returns the lines for the import's done card.
+ */
+export async function linkPensionContributionsWithBank(db: Db): Promise<string[]> {
+  const [accounts, links] = await Promise.all([repo.listAccounts(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)]);
+  const pensions = new Set(accounts.filter((a) => a.type === "nps").map((a) => a.id));
+  const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
+  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
+  let txns = await repo.allTransactions(db);
+  // a payment split for a pairing that is gone is whole again
+  for (const t of txns) {
+    if (typeof rawOf(t).contributionCharge !== "string" || linked.has(t.id)) continue;
+    const { contributionCharge: _gone, ...raw } = rawOf(t);
+    await repo.updateTransaction(db, t.id, { amount: t.amount.plus(t.fees), fees: ZERO, raw });
+  }
+  if (pensions.size === 0) return [];
+  txns = await repo.allTransactions(db);
+  const debits = txns.filter((t) => banks.has(t.accountId) && t.type === "WITHDRAWAL" && t.instrumentId === null && !linked.has(t.id));
+  const contributions = txns
+    .filter((t) => pensions.has(t.accountId) && t.type === "DEPOSIT" && t.instrumentId === null && !linked.has(t.id) && rawOf(t).mirrorOf === undefined && rawOf(t).cashless === undefined)
+    .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
+  const taken = new Set<string>();
+  const lines: string[] = [];
+  const fitsOf = (c: Transaction) =>
+    debits
+      .filter((b) => {
+        if (taken.has(b.id) || b.currency !== c.currency || b.tradeDate > c.tradeDate || b.tradeDate < addDays(c.tradeDate, -CONTRIBUTION_DAYS)) return false;
+        const paid = b.amount.plus(b.fees);
+        return paid.gte(c.amount) && paid.minus(c.amount).lte(contributionCharges(c.amount));
+      })
+      .sort((a, b) => b.tradeDate.localeCompare(a.tradeDate) || a.id.localeCompare(b.id));
+  const pair = async (c: Transaction, b: Transaction) => {
+    const paid = b.amount.plus(b.fees);
+    const charge = paid.minus(c.amount);
+    if (!charge.isZero() || !b.fees.isZero()) await repo.updateTransaction(db, b.id, { amount: c.amount, fees: charge, raw: { ...rawOf(b), contributionCharge: charge.toFixed() } });
+    await confirmTransfer(db, { fromTxnId: b.id, toTxnId: c.id, confidence: "high", note: PENSION_LINK_NOTE });
+    taken.add(b.id).add(c.id);
+    lines.push(`Pension contribution of ${c.amount.toFixed(2)} on ${c.tradeDate}: left the bank on ${b.tradeDate}${charge.gt(0) ? `, with ${charge.toFixed(2)} of charges` : ""}`);
+  };
+  // the debits that say the pension system: the nearest before the contribution; two as near as each other are not chosen between
+  for (const c of contributions) {
+    const named = fitsOf(c).filter((b) => PENSION_WORDS_RE.test(b.narration ?? ""));
+    if (named.length === 0 || (named.length > 1 && named[1]!.tradeDate === named[0]!.tradeDate && !named[1]!.amount.plus(named[1]!.fees).eq(named[0]!.amount.plus(named[0]!.fees)))) continue;
+    await pair(c, named[0]!);
+  }
+  // then the one mandate collection that fits a contribution nothing named
+  for (const c of contributions) {
+    if (taken.has(c.id)) continue;
+    const mandates = fitsOf(c).filter((b) => MANDATE_DEBIT_RE.test(b.narration ?? "") && !FUND_WORDS_RE.test(b.narration ?? ""));
+    if (mandates.length !== 1) continue;
+    const others = contributions.filter((o) => o !== c && !taken.has(o.id) && fitsOf(o).some((b) => b.id === mandates[0]!.id));
+    if (others.length > 0) continue;
+    await pair(c, mandates[0]!);
   }
   return lines;
 }

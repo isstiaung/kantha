@@ -16,7 +16,7 @@ import { attributeReportedIncome } from "@/core/income";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange, reconstructHoldings, reconstructSharingBrokers } from "@/core/holdings/reconstruct";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
-import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
+import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkPensionContributionsWithBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { absentFromSnapshot } from "@/core/holdings/snapshot";
 import type { IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -289,7 +289,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     sha256: sha,
     storedPath,
     params: parsed
-      ? { parser: read.source, files: opts.filesInPick ?? 1, ...(parsed.period ? { period: parsed.period } : {}), ...spanParam(read.rows), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), features: featuresOf(parsed) }
+      ? { parser: read.source, files: opts.filesInPick ?? 1, ...(parsed.period ? { period: parsed.period } : {}), ...(parsed.covers ? { covers: parsed.covers } : {}), ...spanParam(read.rows), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), features: featuresOf(parsed) }
       : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...spanParam(read.rows) },
     fresh,
     opening,
@@ -413,6 +413,8 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
     await balanceCashlessAccounts(db, account.id);
     // a folio's purchases and redemptions are the bank's own debits and credits
     if (account.type === "bank" || account.type === "mf_folio_set") lines.push(...(await linkFolioMoneyWithBank(db)));
+    // a pension contribution is the bank's debit that paid it, charges and all
+    if (account.type === "bank" || account.type === "nps") lines.push(...(await linkPensionContributionsWithBank(db)));
   }
   // bonds the reconstruction or a redemption changed are priced from their evidence
   if (account.type === "broker" || account.type === "bank" || account.type === "bond_platform") await priceBondsFromEvidence(db);
