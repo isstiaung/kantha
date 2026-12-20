@@ -198,6 +198,19 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
     accountType: "bank",
   },
   {
+    id: "bank-statement-jupiter",
+    cadence: { every: "month", availableAfterDays: 5 },
+    institution: "Jupiter",
+    title: "Savings account statement",
+    steps: "Jupiter app → your savings account → Statements → choose the dates → Download as Excel (XLSX). The account is held at Federal Bank; its statement is the same file.",
+    format: "XLSX",
+    range: "Since the account opened. The app gives one calendar year a file: download each year, the opening year from the day the account opened.",
+    saveAs: "banks/jupiter/AccountStatement_01-JAN-2025_to_31-DEC-2025.xlsx",
+    notes: ["Import the files as downloaded, every year together.", "Money moved to a Pot leaves this statement's balance; the Pot's own balance is not in the file."],
+    account: "Jupiter · Savings",
+    accountType: "bank",
+  },
+  {
     id: "bank-statement-boi",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "Bank of India",
@@ -735,6 +748,17 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
     guides: ["bank-statement-hdfc", "fd-advice-hdfc"],
     importOrder: 5,
   },
+  {
+    id: "jupiter-bank",
+    institution: "Jupiter",
+    title: "Jupiter (Federal Bank) savings",
+    group: "banks",
+    accountType: "bank",
+    institutionMatch: named("jupiter"),
+    narrationWords: [], // a bank's name names whoever banks there
+    guides: ["bank-statement-jupiter"],
+    importOrder: null,
+  },
 
   // Brokers
   {
@@ -1119,6 +1143,7 @@ const STATEMENT_BY_SOURCE: Readonly<Record<string, string>> = {
   "axis-bank": "bank-statement-axis",
   "canara-bank": "bank-statement-canara",
   "boi-savings": "bank-statement-boi",
+  "jupiter-bank": "bank-statement-jupiter",
   "dbs-singapore": "bank-statement-dbs",
   "hdfc-card": "card-statement-hdfc",
   "axis-card": "card-statement-axis",

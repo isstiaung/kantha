@@ -49,4 +49,6 @@ export interface Grid {
   rows: string[][];
   headerRow: number;
   sheetNames?: string[];
+  /** The rows above the header (holder, account, the period the statement says it covers), as read. Absent when there are none. */
+  preamble?: string[][];
 }

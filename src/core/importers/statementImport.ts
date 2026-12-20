@@ -9,6 +9,7 @@
 // The caller holds the ledger lock (src/core/ledgerLock.ts). Pure TS: the file's bytes come in, the archive is a callback.
 
 import type { Db } from "@/core/db/drizzle";
+import { printedPeriod } from "@/core/importers/generic/period";
 import type { Account, ImportPreset } from "@/core/db/schema";
 import { isStatementPriced, rebuildStatementPrices } from "@/core/market/statementPrices";
 import { applyPrintedTerms, isFixedIncomeKind, linkLateBookingsDetailed, priceBondsFromEvidence, rebuildAccrualPrices } from "@/core/fixedincome";
@@ -66,6 +67,8 @@ export interface ReadStatement {
   mapping: ColumnMapping | null;
   /** Rows the mapping could not read, as messages. */
   errors: string[];
+  /** The period a table statement prints above its rows (generic/period.ts): the days it covers, rows or no rows. */
+  covers?: { from: IsoDate; to: IsoDate };
 }
 
 /** Read a file as it goes into this account: a statement covering several accounts keeps this one's part. */
@@ -98,7 +101,8 @@ export async function readStatement(file: StatementFileInput, reader: Reader, ac
         ? reader.mapping
         : ({ ...(reader.preset.mapping as unknown as ColumnMapping), currency: account.currency } as ColumnMapping);
   const r = applyMapping(file.grid, mapping, { accountType: account.type });
-  return { file, reader, source: GENERIC, rows: r.rows, parsed: null, mapping, errors: r.errors.map((e) => (e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ${e.message}` : e.message)) };
+  const covers = printedPeriod(file.grid, r.rows);
+  return { file, reader, source: GENERIC, rows: r.rows, parsed: null, mapping, errors: r.errors.map((e) => (e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ${e.message}` : e.message)), ...(covers ? { covers } : {}) };
 }
 
 /** The statement's closing balance: the parser's own balance checkpoint when it has one, else the rows' running balance. */
@@ -290,7 +294,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     storedPath,
     params: parsed
       ? { parser: read.source, files: opts.filesInPick ?? 1, ...(parsed.period ? { period: parsed.period } : {}), ...(parsed.covers ? { covers: parsed.covers } : {}), ...spanParam(read.rows), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), features: featuresOf(parsed) }
-      : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...spanParam(read.rows) },
+      : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...(read.covers ? { covers: read.covers } : {}), ...spanParam(read.rows) },
     fresh,
     opening,
     checkpoint,

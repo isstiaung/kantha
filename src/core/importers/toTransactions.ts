@@ -57,6 +57,15 @@ export function checkpointFromRows(rows: readonly CanonicalRow[]): { date: IsoDa
   for (const r of withBalance) if (r.tradeDate > maxDate) maxDate = r.tradeDate;
   const sameDay = withBalance.filter((r) => r.tradeDate === maxDate);
   const chosen = descending ? sameDay[0]! : sameDay[sameDay.length - 1]!;
+  // rows the statement lists after its last printed balance (an account's closing debit is printed with none) move the
+  // balance all the same: the closing balance is that balance and those rows, on the last of their days
+  const at = rows.indexOf(chosen);
+  const after = descending ? rows.slice(0, at) : rows.slice(at + 1);
+  if (after.length > 0 && after.every((r) => r.balance === undefined && r.tradeDate >= maxDate)) {
+    const liability = statementIsLiability(rows);
+    const balance = after.reduce((sum, r) => sum.plus(liability ? signedCash(r).neg() : signedCash(r)), chosen.balance as Dec);
+    return { date: after.reduce((d, r) => (r.tradeDate > d ? r.tradeDate : d), maxDate), balance };
+  }
   return { date: maxDate, balance: chosen.balance };
 }
 

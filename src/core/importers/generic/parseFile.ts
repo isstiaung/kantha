@@ -152,9 +152,23 @@ function looksLikeNumberOrDate(c: string): boolean {
   return parseAmount(t) !== null || parseDate(t, "auto") !== null;
 }
 
-/** First non-empty row within `within` rows after `i`, or undefined. */
+/** A line ruled under a header: every filled cell is a run of one mark (asterisks, dashes, equals signs, underscores). */
+function isRuleRow(row: readonly string[]): boolean {
+  const filled = row.filter((c) => !isBlank(c));
+  return filled.length > 0 && filled.every((c) => /^([*\-=_])\1+$/.test(c.trim()));
+}
+
+/** A line of a details block ("Name: | …", "Account Number: | …"): its first filled cell is a label ending in a colon. */
+function isLabelledRow(row: readonly string[]): boolean {
+  return /:\s*$/.test(row.find((c) => !isBlank(c)) ?? "");
+}
+
+/** First non-empty row within `within` rows after `i`, or undefined. A ruled line under the header is passed over. */
 function nextFilledRow(cells: readonly (readonly string[])[], i: number, within = 2): readonly string[] | undefined {
-  for (let j = i + 1; j <= i + within && j < cells.length; j++) {
+  let seen = 0;
+  for (let j = i + 1; seen < within && j < cells.length; j++) {
+    if (isRuleRow(cells[j]!)) continue;
+    seen++;
     if (nonEmptyCount(cells[j]!) > 0) return cells[j];
   }
   return undefined;
@@ -169,7 +183,9 @@ function nextFilledRow(cells: readonly (readonly string[])[], i: number, within 
  * half as many non-empty cells and at least one date cell. Bank rows leave the
  * debit *or* credit cell blank, so "at least as many cells" is deliberately not
  * required. A second pass accepts an amount cell instead of a date (tables
- * without dates, e.g. holdings). Falls back to the first non-empty row.
+ * without dates, e.g. holdings). A row of a details block (first cell a label
+ * ending in a colon) is never the header, and a line ruled under a header
+ * (asterisks, dashes) is passed over. Falls back to the first non-empty row.
  */
 export function detectHeaderRow(cells: readonly (readonly string[])[]): number {
   const passes: ((c: string) => boolean)[] = [looksLikeDate, looksLikeNumberOrDate];
@@ -178,6 +194,8 @@ export function detectHeaderRow(cells: readonly (readonly string[])[]): number {
       const row = cells[i]!;
       const filled = row.filter((c) => !isBlank(c));
       if (filled.length < 3) continue;
+      // a details block before the table pairs labels with values ("Address Last Update On: | 12/03/2022"): not a header
+      if (isLabelledRow(row)) continue;
       const text = filled.filter(isTextCell).length;
       if (text / filled.length < 0.6) continue;
       const next = nextFilledRow(cells, i);
@@ -237,5 +255,6 @@ function toGrid(cells: string[][], headerRowOpt: number | undefined): Grid {
     while (out.length < width) out.push("");
     return out;
   });
-  return { headers, rows, headerRow };
+  const preamble = body.slice(0, headerRow).filter((r) => nonEmptyCount(r) > 0);
+  return { headers, rows, headerRow, ...(preamble.length > 0 ? { preamble } : {}) };
 }

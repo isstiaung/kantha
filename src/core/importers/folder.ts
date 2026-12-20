@@ -261,6 +261,7 @@ export const READER_GUIDES: Readonly<Record<string, string>> = {
   axis_savings_typed: "bank-statement-axis",
   canara_savings: "bank-statement-canara",
   boi_savings: "bank-statement-boi",
+  jupiter_federal: "bank-statement-jupiter",
   dbs_sg: "bank-statement-dbs",
   hdfc_card: "card-statement-hdfc",
   axis_card: "card-statement-axis",
