@@ -110,7 +110,8 @@ export function summaryAccounts(lines: readonly TextLine[]): CasAccount[] {
 
 /** Brokers whose depository participant goes by another name. */
 const PARTICIPANT_ALIASES: readonly [RegExp, RegExp][] = [
-  [/wint/i, /FOURDEGREEWATER/i],
+  // a participant that renamed itself: FourDegreeWater Services, now Wint Securities
+  [/wint/i, /FOURDEGREEWATER|\bWINT\b/i],
   [/kite|coin/i, /ZERODHA/i],
   [/upstox/i, /RKSV|UPSTOX/i],
   [/groww/i, /NEXTBILLION|GROWW/i],
@@ -122,6 +123,11 @@ export function participantMatches(participant: string, account: { institution: 
   const p = participant.toUpperCase();
   const words = `${account.institution} ${account.name}`.toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 4 && !["BANK", "LIMITED", "SECURITIES", "BROKING", "ACCOUNT", "DEMAT", "SAVINGS", "BONDS"].includes(w));
   if (words.some((w) => new RegExp(`\\b${w}\\b`).test(p))) return true;
+  // an institution typed as one word ("WintWealth") against a participant that leads with its first ("WINT SECURITIES …"),
+  // or the other way round: the leading names only, never a word further in ("Stable Money" is not "MONEYLICIOUS …")
+  const lead = p.split(/[^A-Z0-9]+/).find((w) => w.length >= 4);
+  const own = account.institution.toUpperCase().split(/[^A-Z0-9]+/).find((w) => w.length >= 4);
+  if (lead && own && (own.startsWith(lead) || lead.startsWith(own))) return true;
   return PARTICIPANT_ALIASES.some(([acc, part]) => acc.test(`${account.institution} ${account.name}`) && part.test(participant));
 }
 
