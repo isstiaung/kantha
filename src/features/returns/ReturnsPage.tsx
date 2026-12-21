@@ -2,11 +2,14 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   BENCHMARKS,
   PERIOD_KINDS,
+  cohortReport,
   periodRange,
   realisedPnl,
   returnsReport,
   type BenchmarkComparison,
   type BenchmarkId,
+  type CohortReport,
+  type CohortRow,
   type NotPriced,
   type PeriodKind,
   type ScopeReturns,
@@ -14,13 +17,13 @@ import {
   type XirrResult,
 } from "@/core/analytics";
 import type { Dec } from "@/core/model/decimal";
-import { today } from "@/core/model/dates";
+import { addDays, today } from "@/core/model/dates";
 import { useAccounts, useDbMutation, useInstruments } from "@/app/queries";
 import { BENCHMARK_IDS, resolveBenchmarks } from "@/core/analytics/benchmarks";
 import { compareWith, stopComparing } from "@/core/analytics/benchmarkChoice";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
-import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, ErrorText, Input, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS } from "@/ui/labels";
 import { ASSET_CLASS_COLORS, INK } from "@/features/dashboard/palette";
@@ -46,15 +49,36 @@ function twrPct(t: TwrResult): { value: number | null; annualised: boolean } {
   return { value: pctOf(t.cumulative), annualised: false };
 }
 
+/**
+ * What the page measures: the whole portfolio over the period (its value at the start, the money in and out, its value at the
+ * end), or what was bought in the period, each purchase from its day to today (analytics/cohort.ts).
+ */
+type View = "portfolio" | "bought";
+type Kind = PeriodKind | "CUSTOM";
+
 export function ReturnsPage() {
   const { analytics, isLoading, error: analyticsError } = useAnalytics();
   const accounts = useAccounts();
   const instruments = useInstruments();
-  const [kind, setKind] = useState<PeriodKind>("1Y");
+  const [kind, setKind] = useState<Kind>("1Y");
+  const [view, setView] = useState<View>("portfolio");
   const asOf = today();
+  // a custom window: its first and last day, both included
+  const [custom, setCustom] = useState<{ first: string; last: string }>({ first: "", last: asOf });
 
-  const range = useMemo(() => (analytics ? periodRange(kind, asOf, analytics.earliest) : null), [analytics, kind, asOf]);
-  const report = useMemo(() => (analytics && range ? returnsReport(analytics, range.from, range.to) : null), [analytics, range]);
+  // (from, to]: values at the end of `from` and of `to`, flows in between (periods.ts)
+  const range = useMemo(() => {
+    if (!analytics) return null;
+    if (kind !== "CUSTOM") return periodRange(kind, asOf, analytics.earliest);
+    if (custom.first === "" || custom.last === "" || custom.first > custom.last) return null;
+    const to = custom.last > asOf ? asOf : custom.last;
+    const inception = analytics.earliest ? addDays(analytics.earliest, -1) : asOf;
+    const wanted = addDays(custom.first, -1);
+    const from = wanted < inception ? inception : wanted > to ? to : wanted;
+    return { from, to, clamped: wanted < inception };
+  }, [analytics, kind, asOf, custom]);
+  const report = useMemo(() => (analytics && range && view === "portfolio" ? returnsReport(analytics, range.from, range.to) : null), [analytics, range, view]);
+  const cohort = useMemo(() => (analytics && range && view === "bought" ? cohortReport(analytics, addDays(range.from, 1), range.to, asOf) : null), [analytics, range, view, asOf]);
   const realised = useMemo(() => (analytics ? realisedPnl(analytics) : null), [analytics]);
 
   const accountName = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, `${a.institution} · ${a.name}`])), [accounts.data]);
@@ -62,7 +86,7 @@ export function ReturnsPage() {
 
   if (analyticsError) return loadGate([{ isPending: false, error: analyticsError }], "the returns");
   if (isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
-  if (!analytics || !report || !range || analytics.earliest === null) {
+  if (!analytics || analytics.earliest === null) {
     return (
       <>
         <PageHeader title="Returns" />
@@ -71,6 +95,79 @@ export function ReturnsPage() {
     );
   }
 
+  const header = (
+    <PageHeader
+      title="Returns"
+      subtitle={
+        range === null
+          ? "Pick the first and last day"
+          : view === "portfolio"
+            ? `${fmtDate(range.from)} to ${fmtDate(range.to)}${range.clamped ? " (from inception)" : ""} · portfolio accounts only`
+            : `Bought ${fmtDate(addDays(range.from, 1))} to ${fmtDate(range.to)}${range.clamped ? " (from inception)" : ""}, each measured to ${fmtDate(asOf)}`
+      }
+      actions={
+        <div className="flex flex-col items-end gap-1">
+          <div className="flex gap-1">
+            <Button size="sm" variant={view === "portfolio" ? "primary" : "secondary"} aria-pressed={view === "portfolio"} title="The whole portfolio over the period: its value at the start, the money in and out, its value at the end" onClick={() => setView("portfolio")}>
+              Whole portfolio over the period
+            </Button>
+            <Button size="sm" variant={view === "bought" ? "primary" : "secondary"} aria-pressed={view === "bought"} title="What was bought in the period, each purchase from its day to today" onClick={() => setView("bought")}>
+              Bought in the period
+            </Button>
+          </div>
+          <div className="flex gap-1">
+            {PERIOD_KINDS.map((k) => (
+              <Button key={k} size="sm" variant={kind === k ? "primary" : "secondary"} onClick={() => setKind(k)}>
+                {k}
+              </Button>
+            ))}
+            <Button
+              size="sm"
+              variant={kind === "CUSTOM" ? "primary" : "secondary"}
+              onClick={() => {
+                // start from the window on screen
+                if (kind !== "CUSTOM" && range) setCustom({ first: addDays(range.from, 1), last: range.to });
+                setKind("CUSTOM");
+              }}
+            >
+              Custom
+            </Button>
+          </div>
+          {kind === "CUSTOM" && (
+            <div className="flex items-center gap-1 text-[11px] text-neutral-500">
+              <Input aria-label="First day" type="date" value={custom.first} max={asOf} onChange={(e) => setCustom((c) => ({ ...c, first: e.target.value }))} className="w-36" />
+              <span>to</span>
+              <Input aria-label="Last day" type="date" value={custom.last} max={asOf} onChange={(e) => setCustom((c) => ({ ...c, last: e.target.value }))} className="w-36" />
+            </div>
+          )}
+        </div>
+      }
+    />
+  );
+
+  const realisedCard = <RealisedCard realised={realised} />;
+
+  if (range === null) {
+    return (
+      <>
+        {header}
+        <EmptyState title="Pick a window" hint="Give the first and last day of the window, the first on or before the last." />
+        {realisedCard}
+      </>
+    );
+  }
+
+  if (view === "bought") {
+    return (
+      <>
+        {header}
+        {cohort && <CohortView r={cohort} accountName={(id) => accountName.get(id) ?? id} instrumentName={(id) => instrumentName.get(id) ?? id} />}
+        {realisedCard}
+      </>
+    );
+  }
+
+  if (!report) return null;
   const p = report.portfolio;
   const twrP = twrPct(p.twr);
   // The TWR also has points on flow days between report dates; the chart shows the report dates.
@@ -83,19 +180,7 @@ export function ReturnsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Returns"
-        subtitle={`${fmtDate(range.from)} to ${fmtDate(range.to)}${range.clamped ? " (from inception)" : ""} · portfolio accounts only`}
-        actions={
-          <div className="flex gap-1">
-            {PERIOD_KINDS.map((k) => (
-              <Button key={k} size="sm" variant={kind === k ? "primary" : "secondary"} onClick={() => setKind(k)}>
-                {k}
-              </Button>
-            ))}
-          </div>
-        }
-      />
+      {header}
 
       {!hasFlowsOrValue ? (
         <EmptyState title="Nothing in the portfolio for this period" hint="Pick a longer period, or check that your investment accounts have transactions." />
@@ -152,71 +237,77 @@ export function ReturnsPage() {
         </>
       )}
 
-      <Card className="mb-4 p-4">
-        <div className="mb-2 flex items-baseline justify-between">
-          <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Realised P&amp;L by financial year</div>
-          <div className="text-[11px] text-neutral-500">FIFO, tracking-grade: not a tax computation. Equity long-term after 12 months, everything else after 36.</div>
-        </div>
-        {realised && realised.byFy.length > 0 ? (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Year</Th>
-                <Th right>Sales</Th>
-                <Th right>Short-term</Th>
-                <Th right>Long-term</Th>
-                <Th right>Total</Th>
-                <Th right>Unit fees</Th>
-                <Th>By asset class</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {[...realised.byFy].reverse().map((fy) => (
-                <tr key={fy.fy}>
-                  <Td className="font-medium">{fy.label}</Td>
-                  <Td right>{fy.sales.length}</Td>
-                  <Td right>
-                    <Money value={fy.shortTermInr} signed />
-                  </Td>
-                  <Td right>
-                    <Money value={fy.longTermInr} signed />
-                  </Td>
-                  <Td right className="font-medium">
-                    <Money value={fy.totalInr} signed />
-                  </Td>
-                  {/* units paid as fees in kind: their cost, a loss kept apart from the sales */}
-                  <Td right>{fy.unitFees.length > 0 ? <Money value={fy.unitFeesInr.neg()} signed /> : null}</Td>
-                  <Td>
-                    <div className="flex flex-wrap gap-1">
-                      {Object.entries(fy.byAssetClass).map(([cls, b]) => (
-                        <Badge key={cls} tone={b.totalInr.lt(0) ? "red" : "neutral"}>
-                          {ASSET_CLASS_LABELS[cls as keyof typeof ASSET_CLASS_LABELS] ?? cls} {fmtInrCompact(b.totalInr)}
-                        </Badge>
-                      ))}
-                    </div>
-                  </Td>
-                  <Td>{fy.unconverted + fy.unitFeesUnconverted > 0 && <Badge tone="amber">{fy.unconverted + fy.unitFeesUnconverted} without FX</Badge>}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : (
-          <div className="text-sm text-neutral-500">No disposals in portfolio accounts yet.</div>
-        )}
-        {realised && realised.warnings.length > 0 && (
-          <ul className="mt-2 text-xs text-amber-700 dark:text-amber-400">
-            {realised.warnings.slice(0, 5).map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      {realisedCard}
     </>
   );
 }
 
 // -- pieces ---------------------------------------------------------------------
+
+function RealisedCard({ realised }: { realised: ReturnType<typeof realisedPnl> | null }) {
+  return (
+    <Card className="mb-4 p-4">
+      <div className="mb-2 flex items-baseline justify-between">
+        <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Realised P&amp;L by financial year</div>
+        <div className="text-[11px] text-neutral-500">FIFO, tracking-grade: not a tax computation. Equity long-term after 12 months, everything else after 36.</div>
+      </div>
+      {realised && realised.byFy.length > 0 ? (
+        <Table>
+          <thead>
+            <tr>
+              <Th>Year</Th>
+              <Th right>Sales</Th>
+              <Th right>Short-term</Th>
+              <Th right>Long-term</Th>
+              <Th right>Total</Th>
+              <Th right>Unit fees</Th>
+              <Th>By asset class</Th>
+              <Th />
+            </tr>
+          </thead>
+          <tbody>
+            {[...realised.byFy].reverse().map((fy) => (
+              <tr key={fy.fy}>
+                <Td className="font-medium">{fy.label}</Td>
+                <Td right>{fy.sales.length}</Td>
+                <Td right>
+                  <Money value={fy.shortTermInr} signed />
+                </Td>
+                <Td right>
+                  <Money value={fy.longTermInr} signed />
+                </Td>
+                <Td right className="font-medium">
+                  <Money value={fy.totalInr} signed />
+                </Td>
+                {/* units paid as fees in kind: their cost, a loss kept apart from the sales */}
+                <Td right>{fy.unitFees.length > 0 ? <Money value={fy.unitFeesInr.neg()} signed /> : null}</Td>
+                <Td>
+                  <div className="flex flex-wrap gap-1">
+                    {Object.entries(fy.byAssetClass).map(([cls, b]) => (
+                      <Badge key={cls} tone={b.totalInr.lt(0) ? "red" : "neutral"}>
+                        {ASSET_CLASS_LABELS[cls as keyof typeof ASSET_CLASS_LABELS] ?? cls} {fmtInrCompact(b.totalInr)}
+                      </Badge>
+                    ))}
+                  </div>
+                </Td>
+                <Td>{fy.unconverted + fy.unitFeesUnconverted > 0 && <Badge tone="amber">{fy.unconverted + fy.unitFeesUnconverted} without FX</Badge>}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      ) : (
+        <div className="text-sm text-neutral-500">No disposals in portfolio accounts yet.</div>
+      )}
+      {realised && realised.warnings.length > 0 && (
+        <ul className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+          {realised.warnings.slice(0, 5).map((w, i) => (
+            <li key={i}>{w}</li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
 
 /**
  * "Compare with": each index on or off. Turning one on makes its index when there is none (a recorded decision) and fetches
@@ -430,5 +521,147 @@ function NotPricedNote({ from, to, start, end }: { from: string; to: string; sta
       ))}
       <div className="mt-1">Whatever those holdings gained before their first real price, or since their last price or exchange rate, is not measured on its own day, so the gain and return here are not reliable for them.</div>
     </div>
+  );
+}
+
+/** Gain as a share of what was put in, in percent: not annualised. */
+function gainPct(r: CohortRow): number | null {
+  return r.investedInr.gt(0) ? r.gainInr.div(r.investedInr).times(100).toNumber() : null;
+}
+
+/** "Bought in the period": what the purchases of the window cost, what they paid back and are worth today, and their XIRR. */
+function CohortView({ r, accountName, instrumentName }: { r: CohortReport; accountName: (id: string) => string; instrumentName: (id: string) => string }) {
+  const c = r.total;
+  if (c.purchases === 0 && c.valueInr.isZero() && c.flows.length === 0) {
+    return <EmptyState title="Nothing bought in this window" hint="Pick a longer window, or check that your investment accounts have purchases in it." />;
+  }
+  const none: NotPriced = { atCost: 0, atCostInr: c.valueInr.times(0), oldPrice: 0, oldPriceInr: c.valueInr.times(0) };
+  return (
+    <>
+      <div className="mb-4 grid grid-cols-4 gap-3">
+        <Tile label="XIRR of what was bought" hint="money-weighted, annualised, each purchase to today">
+          <Pct value={xirrPct(c.xirr)} reason={c.xirr.rate === null ? c.xirr.reason : undefined} />
+        </Tile>
+        <Tile label="Invested" hint={`${c.purchases} purchase${c.purchases === 1 ? "" : "s"}, charges included`}>
+          <Money value={c.investedInr} />
+        </Tile>
+        <Tile label="Worth today + received" hint={`${fmtInrCompact(c.valueInr)} held · ${fmtInrCompact(c.receivedInr)} from sales and income`}>
+          <Money value={c.valueInr.plus(c.receivedInr)} />
+        </Tile>
+        <Tile label="Gain" hint={gainPct(c) === null ? undefined : `${fmtPct(gainPct(c), 2)} of what was invested, not annualised`}>
+          <Money value={c.gainInr} signed />
+        </Tile>
+      </div>
+      <div className="mb-4 text-[11px] text-neutral-500">
+        Purchases in the window, each from its own day to today: sales of those units (first in, first out), their share of dividends and interest, and what they are worth now. Units moved between your own accounts keep their purchase; bonus and split units follow theirs. A holding bought weeks ago shows a large annualised XIRR for a small move: read the gain beside it.
+      </div>
+
+      <NotPricedNote from={r.asOf} to={r.asOf} start={none} end={r.notPriced} />
+      {(r.unpriced > 0 || r.unconverted > 0 || r.notSeparable > 0) && (
+        <div className="mb-4 flex flex-wrap gap-1">
+          {r.unpriced > 0 && <Badge tone="amber">{r.unpriced} unpriced today</Badge>}
+          {r.unconverted > 0 && <Badge tone="red">{r.unconverted} flows without FX</Badge>}
+          {r.notSeparable > 0 && (
+            <span title="An account valued as a whole (a passbook balance) cannot be split by purchase">
+              <Badge tone="amber">{r.notSeparable} purchases in accounts valued as a whole not measured</Badge>
+            </span>
+          )}
+        </div>
+      )}
+
+      <Card className="mb-4 p-4">
+        <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">By account bought in</div>
+        <CohortTable rows={r.accounts} name={(x) => accountName(x.accountId ?? "")} />
+      </Card>
+      <Card className="mb-4 p-4">
+        <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">By holding</div>
+        <CohortTable rows={r.instruments} name={(x) => instrumentName(x.instrumentId ?? "")} />
+      </Card>
+    </>
+  );
+}
+
+type CohortSortKey = "name" | "invested" | "received" | "value" | "gain" | "gainPct" | "xirr";
+
+function CohortTable({ rows, name }: { rows: CohortRow[]; name: (r: CohortRow) => string }) {
+  const [sort, setSort] = useState<{ key: CohortSortKey; dir: 1 | -1 }>({ key: "invested", dir: -1 });
+  const num = (r: CohortRow, k: CohortSortKey): number => {
+    switch (k) {
+      case "invested":
+        return r.investedInr.toNumber();
+      case "received":
+        return r.receivedInr.toNumber();
+      case "value":
+        return r.valueInr.toNumber();
+      case "gain":
+        return r.gainInr.toNumber();
+      case "gainPct":
+        return gainPct(r) ?? -Infinity;
+      case "xirr":
+        return r.xirr.rate?.toNumber() ?? -Infinity;
+      default:
+        return 0;
+    }
+  };
+  const sorted = [...rows].sort((a, b) => (sort.key === "name" ? name(a).localeCompare(name(b)) * sort.dir : (num(a, sort.key) - num(b, sort.key)) * sort.dir));
+  const toggle = (key: CohortSortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: key === "name" ? 1 : -1 }));
+  const H = ({ k, children, right = false }: { k: CohortSortKey; children: ReactNode; right?: boolean }) => (
+    <Th right={right} className="cursor-pointer select-none hover:text-neutral-900 dark:hover:text-neutral-100">
+      <button type="button" className="inline-flex items-center gap-1" onClick={() => toggle(k)}>
+        {children}
+        {sort.key === k && <span className="text-[10px]">{sort.dir === 1 ? "▲" : "▼"}</span>}
+      </button>
+    </Th>
+  );
+  if (rows.length === 0) return <div className="text-sm text-neutral-500">Nothing bought in this window.</div>;
+  return (
+    <Table>
+      <thead>
+        <tr>
+          <H k="name">Name</H>
+          <H k="invested" right>Invested</H>
+          <H k="received" right>Received</H>
+          <H k="value" right>Worth today</H>
+          <H k="gain" right>Gain</H>
+          <H k="gainPct" right>Gain %</H>
+          <H k="xirr" right>XIRR</H>
+          <Th />
+        </tr>
+      </thead>
+      <tbody>
+        {sorted.map((r) => (
+          <tr key={r.key}>
+            <Td className="w-full max-w-0">
+              <div className="truncate font-medium">{name(r)}</div>
+            </Td>
+            <Td right className="whitespace-nowrap">{fmtMoney(r.investedInr, "INR", 0)}</Td>
+            <Td right className="whitespace-nowrap">{fmtMoney(r.receivedInr, "INR", 0)}</Td>
+            <Td right className="whitespace-nowrap">{fmtMoney(r.valueInr, "INR", 0)}</Td>
+            <Td right className="whitespace-nowrap">
+              <Money value={r.gainInr} signed />
+            </Td>
+            <Td right className="whitespace-nowrap">
+              <Pct value={gainPct(r)} />
+            </Td>
+            <Td right className="whitespace-nowrap">
+              <Pct value={xirrPct(r.xirr)} reason={r.xirr.rate === null ? r.xirr.reason : undefined} />
+            </Td>
+            <Td className="whitespace-nowrap">
+              {r.unpriced > 0 && <Badge tone="red">unpriced</Badge>}
+              {r.atCost > 0 && (
+                <span title="A holding has no price yet and is counted at what was paid for it">
+                  <Badge tone="amber">at cost</Badge>
+                </span>
+              )}
+              {r.oldPrice > 0 && (
+                <span title="A holding is valued at an old price or an old exchange rate today">
+                  <Badge tone="amber">old price or exchange rate</Badge>
+                </span>
+              )}
+            </Td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
   );
 }

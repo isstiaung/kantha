@@ -9,3 +9,4 @@ export * from "./realised";
 export * from "./allocation";
 export * from "./goals";
 export * from "./returns";
+export * from "./cohort";
