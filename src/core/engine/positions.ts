@@ -21,6 +21,11 @@ export interface Lot {
   costInr: Dec | null;
   /** Bought on an Indian exchange (NSE, BSE) that day: a sale there the same day takes it first, as an intraday trade. */
   exchangeDay?: IsoDate;
+  /**
+   * Vested options (a VEST row): the strike a unit is exercised at, in the position currency; null when neither the row nor its
+   * grant says. Such a lot cost nothing: vesting brings value, it is not bought.
+   */
+  strike?: Dec | null;
 }
 
 /**
@@ -73,7 +78,8 @@ const TYPE_RANK: Record<TransactionType, number> = {
   SPLIT: 2,
   BONUS: 2,
   CORP_ACTION: 2,
-  GRANT: 2,
+  // a grant before its own day's vesting, so a vest that names no strike finds its grant's
+  GRANT: 1.75,
   VEST: 2,
   EXERCISE: 2,
   DIVIDEND: 3,
@@ -299,6 +305,8 @@ export function carryLots<L extends { txnId: string; date: string; quantity: Dec
 export class PositionBook {
   private readonly book = new Map<string, Position>();
   private moves = new InKindMoves();
+  /** Each grant's strike, by grant (`grantKeys`). */
+  private grants = new Map<string, Dec>();
   readonly warnings: string[] = [];
 
   get size(): number {
@@ -310,6 +318,7 @@ export class PositionBook {
     const copy = new PositionBook();
     for (const [key, pos] of this.book) copy.book.set(key, { ...pos, lots: pos.lots.map((l) => ({ ...l })) });
     copy.moves = this.moves.clone();
+    copy.grants = new Map(this.grants);
     return copy;
   }
 
@@ -355,11 +364,34 @@ export class PositionBook {
       case "OPENING_BALANCE":
         return this.applyOpeningBalance(txn);
       case "GRANT":
+        return this.applyGrant(txn);
       case "VEST":
+        return this.applyVest(txn);
       case "EXERCISE":
       case "EXPIRE":
-        return; // ESOP lifecycle: not booked yet
+        // not built: the options would leave the book, the shares and the money paid arrive (the transaction form does not offer these types)
+        if (txn.instrumentId !== null) this.warn(txn, `${txn.type} is not built yet: the vested options stay in the book as they were`);
+        return;
     }
+  }
+
+  // -- ESOP -------------------------------------------------------------------------------
+
+  /** A grant books nothing: it is a promise. Its strike is kept for the vests that name none. */
+  private applyGrant(txn: Transaction): void {
+    if (txn.instrumentId === null || txn.price === null) return;
+    for (const key of grantKeys(txn)) this.grants.set(key, txn.price);
+  }
+
+  /** Vested options arrive as units at no cost, each lot with its strike (the row's price, else its grant's). */
+  private applyVest(txn: Transaction): void {
+    if (txn.instrumentId === null || txn.quantity === null || !txn.quantity.gt(0)) {
+      this.warn(txn, "VEST without instrument or units ignored");
+      return;
+    }
+    const strike = txn.price ?? this.grants.get(grantKeys(txn)[0]!) ?? this.grants.get(grantKeys(txn)[1]!) ?? null;
+    if (strike === null) this.warn(txn, "VEST whose strike neither the row nor a grant gives: its options are not valued");
+    this.addLot(txn, txn.instrumentId, txn.quantity, ZERO, { strike });
   }
 
   // -- handlers --------------------------------------------------------------
@@ -502,7 +534,7 @@ export class PositionBook {
     return pos;
   }
 
-  private addLot(txn: Transaction, instrumentId: string, quantity: Dec, costNative: Dec): void {
+  private addLot(txn: Transaction, instrumentId: string, quantity: Dec, costNative: Dec, extra: Pick<Lot, "strike"> = {}): void {
     const pos = this.instrumentPosition(txn.accountId, instrumentId, txn.currency);
     if (pos.currency !== txn.currency && !costNative.isZero()) {
       this.warn(txn, `currency ${txn.currency} differs from position currency ${pos.currency}; cost basis is mixed`);
@@ -533,6 +565,7 @@ export class PositionBook {
       costNative: lotCost,
       costInr: costToInr(lotCost, txn),
       ...(day ? { exchangeDay: day } : {}),
+      ...extra,
     });
     pos.quantity = pos.quantity.plus(lotQty);
     this.recomputeCost(pos);
@@ -636,6 +669,16 @@ export class PositionBook {
   private warn(txn: Transaction, msg: string): void {
     this.warnings.push(`${txn.tradeDate} ${txn.type} ${txn.id} [${txn.accountId}]: ${msg}`);
   }
+}
+
+/**
+ * The keys a grant's strike is found by: the grant's own id in the row (`raw.grantId`, as the grants import writes it on both
+ * the GRANT and its VEST rows), then the holding's latest grant (a hand-entered vest that names none).
+ */
+export function grantKeys(t: Transaction): [string, string] {
+  const id = (t.raw as Record<string, unknown> | null)?.grantId;
+  const holding = `${t.accountId}|${t.instrumentId}`;
+  return [`${holding}|${typeof id === "string" ? id : ""}`, `${holding}|*`];
 }
 
 /** Sort and apply all transactions with tradeDate ≤ asOf (all when omitted). */

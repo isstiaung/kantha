@@ -192,8 +192,10 @@ export const fixedIncomeCreate = defineAction({
     instrumentKind: h.instrumentKind ?? null,
     notes: h.notes ?? null,
   }),
-  apply: async (db, p: HoldingCreate) => {
+  apply: async (db, p: HoldingCreate, ctx) => {
     const booked = await createFixedIncomeHolding(db, {
+      // the decision's own day: an RD books the instalments due by then, the same on a replay
+      asOf: ctx.today,
       accountId: need(await resolveAccount(db, p.account)).id,
       name: p.name,
       terms: termsFrom(p.terms),

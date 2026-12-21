@@ -100,8 +100,11 @@ export function setStoredFileReader(read: ((path: string) => Promise<Uint8Array>
 
 /**
  * Every import with a kept copy not yet read under this recording version is read from it and brought up to what its reader
- * records today (see the head of this file). An import whose copy is gone, changed, encrypted or unreadable is left as it is
- * and not tried again until the version changes. Returns how many imports changed.
+ * records today (see the head of this file). An import is marked read once its copy's bytes were in hand: read and recorded,
+ * or for a cause reading again would not change (the bytes are not the file imported, an encrypted PDF whose password is not
+ * kept, no reader for it, a reader that refuses the file); those are not tried again until the version changes. A copy whose
+ * bytes could not be had (the file system refused, the copy is not there at the moment) is tried again on the next open
+ * of the app. Returns how many imports changed.
  */
 export async function refreshFromStoredCopies(db: Db, read: ((path: string) => Promise<Uint8Array>) | null = storedFileReader): Promise<number> {
   if (!read) return 0;
@@ -112,17 +115,25 @@ export async function refreshFromStoredCopies(db: Db, read: ((path: string) => P
   let readNow = 0;
   for (const b of batches) {
     if (done.has(b.id) || !b.storedPath || !b.accountId) continue;
+    let bytes: Uint8Array;
+    try {
+      bytes = await read(b.storedPath);
+    } catch {
+      // an I/O error: not marked, so the next open reads it again
+      continue;
+    }
     done.add(b.id);
     readNow += 1;
     try {
-      const r = await readImportedFile(db, b, await read(b.storedPath));
+      const r = await readImportedFile(db, b, bytes);
       const patch = r ? recordedPatch(b, r) : null;
       if (patch) {
         await db.update(importBatches).set({ params: { ...b.params, ...patch } }).where(eq(importBatches.id, b.id));
         changed += 1;
       }
     } catch {
-      // a copy that cannot be read (moved, encrypted, a reader that throws on it) waits for the folder
+      // the bytes are there but cannot be read (encrypted, a reader that throws on them): reading them again would not
+      // change that; the folder, which can ask for a password, reads it
     }
   }
   if (readNow > 0 || memo?.version !== RECORDING_VERSION) {

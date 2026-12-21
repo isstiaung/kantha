@@ -28,7 +28,7 @@ function GapsText({ accounts }: { accounts: SourceAccount[] }) {
     if (a.gaps.length === 0) return [];
     const prefix = accounts.length > 1 ? `${a.name}: ` : "";
     const list = a.gaps.map((g) => g.label).join(", ") + (a.moreGaps > 0 ? `, and ${a.moreGaps} more` : "");
-    return [`${prefix}${a.balances ? "no statement " : "no rows "}${list}`];
+    return [`${prefix}no statement ${list}`];
   });
   if (parts.length === 0) return <span className="text-neutral-400">{accounts.some((a) => a.rows > 0) ? "none found" : "—"}</span>;
   return <span className="text-amber-700 dark:text-amber-400">{parts.join("; ")}</span>;
@@ -53,7 +53,9 @@ function GuideBlock({ id }: { id: string }) {
 
 /** "Next: 15/11/2026", or a Due / Overdue chip with the date it came due. */
 function DueText({ due }: { due: SourceDue | null }) {
-  if (!due || due.status === "not_started" || !due.nextDue) return null;
+  if (!due || due.status === "not_started") return null;
+  // a document issued only when something happens (a card's bill) with nothing since its last one: none is coming
+  if (!due.nextDue) return <span className="text-xs text-neutral-500">Next: when there is activity</span>;
   if (due.status === "up_to_date") return <span className="text-xs text-neutral-500">Next: {fmtDate(due.nextDue)}</span>;
   return (
     <span className="inline-flex items-center gap-1 text-xs text-neutral-500">
@@ -176,7 +178,7 @@ function SourceItem({ s }: { s: SourceRow }) {
                   a.gaps.map((g) => (
                     <li key={`${a.id}|${g.from}`}>
                       {s.accounts.length > 1 && `${a.name}: `}
-                      {g.label} <span className="text-neutral-500">{g.kind === "statement" ? "· no statement covers it" : "· no rows (may be a quiet month)"}</span>
+                      {g.label} <span className="text-neutral-500">· no statement covers it</span>
                     </li>
                   )),
                 )}

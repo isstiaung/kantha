@@ -3,7 +3,7 @@
 // instrument/pair and never aborts the run (best effort, degrade to the last known price).
 
 import type { Db } from "@/core/db/drizzle";
-import type { FxRate, Instrument, Price } from "@/core/db/schema";
+import type { FxRate, Instrument, Price, Transaction } from "@/core/db/schema";
 import { FxIndex } from "@/core/engine/market";
 import { addDays, nowIso, type IsoDate, type IsoTimestamp } from "@/core/model/dates";
 import { D, type Dec } from "@/core/model/decimal";
@@ -296,7 +296,8 @@ async function navOfListedFund(ctx: RunContext, instr: Instrument): Promise<{ re
 /**
  * A listed fund whose exchange feed begins after the units were first held: the feed answers for the whole range asked
  * and its first close is months later (a ticker listed, renamed or re-keyed since). Until that first close the fund is priced
- * at its NAV, which AMFI has published for every day of its life under the same ISIN; from the first close on, the traded
+ * at its NAV, which AMFI has published for every day of its life under the same ISIN, carried at the premium or discount the
+ * ledger's own trades of it paid over that day's NAV (`scaleNavToTrades`); from the first close on, the traded
  * price stands as before. Without this the days before the first close are valued at what was paid, and a period that starts
  * in them counts the whole rise since the purchase as its own gain. A fund already priced at its NAV, one with a price source
  * set by hand, and one valued by hand are left alone. An ISIN AMFI does not list is remembered and not asked again.
@@ -313,7 +314,14 @@ async function fillEarlyNav(ctx: RunContext, instr: Instrument, memo: RefreshMem
   try {
     const nav = await navOfListedFund(ctx, instr);
     const manual = await manualPriceDates(ctx.db, instr.id);
-    const rows: Price[] = (nav?.result.points ?? []).filter((p) => p.date < first && !manual.has(p.date)).map((p) => ({ instrumentId: instr.id, date: p.date, price: p.price, currency: p.currency, source: MFAPI_SOURCE_ID }));
+    // what a unit traded at on the ledger's own trade days before the first close: the NAV is carried at that day's premium or
+    // discount
+    const own = (await repo.listTransactions(ctx.db, { instrumentId: instr.id }, { limit: 1_000_000, offset: 0 })).rows;
+    const navPoints = (nav?.result.points ?? []).map((p) => ({ date: p.date, price: p.price }));
+    const scaled = scaleNavToTrades(navPoints, tradePricesBefore(own, first));
+    const rows: Price[] = (nav?.result.points ?? [])
+      .filter((p) => p.date < first && !manual.has(p.date))
+      .map((p) => ({ instrumentId: instr.id, date: p.date, price: scaled.get(p.date) ?? p.price, currency: p.currency, source: MFAPI_SOURCE_ID }));
     if (rows.length > 0) {
       await repo.upsertPrices(ctx.db, rows);
       const from = rows.reduce((m, r) => (r.date < m ? r.date : m), rows[0]!.date);
@@ -324,6 +332,43 @@ async function fillEarlyNav(ctx: RunContext, instr: Instrument, memo: RefreshMem
     // asked again at the next refresh
     ctx.note(`${instr.name}: its fund NAV before ${first} could not be fetched (${errorMessage(e)})`);
   }
+}
+
+/**
+ * The price a unit traded at on each day the ledger bought or sold the fund before `before` (the feed's first close): the
+ * day's trades' units weighted (their own price, else amount over units). Days with no units are left out.
+ */
+export function tradePricesBefore(rows: readonly Pick<Transaction, "type" | "tradeDate" | "quantity" | "price" | "amount">[], before: IsoDate): { date: IsoDate; price: Dec }[] {
+  const days = new Map<IsoDate, { value: Dec; units: Dec }>();
+  for (const t of rows) {
+    if ((t.type !== "BUY" && t.type !== "SELL") || t.tradeDate >= before || !t.quantity || !t.quantity.abs().gt(0)) continue;
+    const units = t.quantity.abs();
+    const unitPrice = t.price && t.price.gt(0) ? t.price : t.amount.abs().div(units);
+    if (!unitPrice.gt(0)) continue;
+    const d = days.get(t.tradeDate) ?? { value: D(0), units: D(0) };
+    days.set(t.tradeDate, { value: d.value.plus(unitPrice.times(units)), units: d.units.plus(units) });
+  }
+  return [...days].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([date, d]) => ({ date, price: d.value.div(d.units) }));
+}
+
+/**
+ * A listed fund's NAV carried at the premium or discount its units traded at: each NAV
+ * day is scaled by trade price ÷ NAV of the nearest of the ledger's trade days on or before it, else the nearest after it. A
+ * trade day's NAV is that day's, else the last before it, else the first after it. With no trade day, or no NAV to set one
+ * against, the NAV stands as published. Returns the scaled price by date.
+ */
+export function scaleNavToTrades(nav: readonly { date: IsoDate; price: Dec }[], trades: readonly { date: IsoDate; price: Dec }[]): Map<IsoDate, Dec> {
+  const points = [...nav].filter((p) => p.price.gt(0)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const out = new Map<IsoDate, Dec>(points.map((p) => [p.date, p.price]));
+  if (points.length === 0) return out;
+  const navOn = (date: IsoDate): Dec => ([...points].reverse().find((p) => p.date <= date) ?? points[0]!).price;
+  const ratios = trades.map((t) => ({ date: t.date, ratio: t.price.div(navOn(t.date)) }));
+  if (ratios.length === 0) return out;
+  for (const p of points) {
+    const r = [...ratios].reverse().find((x) => x.date <= p.date) ?? ratios[0]!;
+    out.set(p.date, p.price.times(r.ratio).toDecimalPlaces(6));
+  }
+  return out;
 }
 
 /**

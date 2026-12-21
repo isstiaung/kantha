@@ -57,6 +57,8 @@ export interface EngineInput {
   valuations: Valuation[];
   baseCurrency?: "INR";
   staleDays?: number;
+  /** Settings: vested, unexercised ESOP options counted in net worth (default on). Off, they are projected. */
+  esopVestedInNetWorth?: boolean;
 }
 
 export interface ValuationContext {
@@ -69,6 +71,8 @@ export interface ValuationContext {
   cashFlows: AccountCashFlowIndex;
   baseCurrency: "INR";
   staleDays?: number;
+  /** As `EngineInput.esopVestedInNetWorth`; absent = on. */
+  esopVestedInNetWorth?: boolean;
   /** Optional memo shared across calls; pass the same instance through a date sweep to skip repeated Decimal work. */
   memo?: ValuationMemo;
   /**
@@ -232,6 +236,39 @@ interface Classification {
 
 const FALLBACK_ACCOUNT_TYPE: AccountType = "bank";
 
+/**
+ * A holding's asset class: its instrument's, except an option grant's. Vested, unexercised options are equity in net worth
+ * by default, however the grant was classed when created (the form proposes "projected"); with the Settings
+ * toggle off they are projected: shown, not counted. The flows class a grant's leg by this too (analytics/flows.ts).
+ */
+export function holdingClass(instrument: Instrument, ctx: Pick<ValuationContext, "esopVestedInNetWorth">): AssetClass {
+  if (instrument.kind !== "option_grant") return instrument.assetClass;
+  if (ctx.esopVestedInNetWorth === false) return "projected";
+  return instrument.assetClass === "projected" ? "equity" : instrument.assetClass;
+}
+
+/**
+ * What vested options are worth on `date`: the fair value of a share less the strike, never below nothing, times the
+ * options, `lots` each with its own strike. The fair value per share is the grant's price that day: entered by hand on the
+ * grant (a manual price, replayed from the journal). A strike in another currency than the price is converted at
+ * the day's rate. Null, in the price's currency, when no price, an unknown strike or a missing rate leaves it unknown.
+ */
+export function vestedOptionsWorth(ctx: ValuationContext, instrumentId: string, lots: readonly { quantity: Dec; strike?: Dec | null }[], lotCurrency: string, date: IsoDate): { amount: Dec; currency: string; date: IsoDate; stale: boolean } | null {
+  const inst = ctx.instruments.get(instrumentId);
+  const fair = ctx.prices.latest(instrumentId, date, staleDaysFor(inst?.kind, ctx.staleDays ?? DEFAULT_STALE_DAYS));
+  if (!fair) return null;
+  const rate = lotCurrency === fair.currency ? null : ctx.fx.rate(lotCurrency, fair.currency, date);
+  if (lotCurrency !== fair.currency && rate === null) return null;
+  let amount = ZERO;
+  for (const lot of lots) {
+    if (lot.strike === undefined || lot.strike === null) return null;
+    const strike = rate === null ? lot.strike : lot.strike.times(rate);
+    const each = fair.price.minus(strike);
+    if (each.gt(0)) amount = amount.plus(each.times(lot.quantity));
+  }
+  return { amount, currency: fair.currency, date: fair.date, stale: fair.stale };
+}
+
 function classify(pos: Position, ctx: ValuationContext): Classification {
   const account = ctx.accounts.get(pos.accountId);
   const accountType = account?.type ?? FALLBACK_ACCOUNT_TYPE;
@@ -277,7 +314,7 @@ function classify(pos: Position, ctx: ValuationContext): Classification {
     };
   }
   return {
-    assetClass: instrument.assetClass,
+    assetClass: holdingClass(instrument, ctx),
     subClass: instrument.subClass ?? instrument.kind,
     geography: instrument.geography,
     liquidity: instrument.liquidity,
@@ -366,8 +403,8 @@ function fxUsed(valueInr: Dec | null, currency: string, date: IsoDate, ctx: Valu
 export const CASH_SWEEP = "sweep";
 
 /**
- * What a holding of an account is marked at on `date`, picked as the valuation picks it: a hand-valued instrument
- * (`manualValued`) by its latest valuation first and its price after, any other by its price first and its valuation after. A
+ * What a holding of an account is marked at on `date`, picked as the valuation picks it: the newer of its latest valuation and
+ * its latest price, the valuation when both are of one day (`manualValued` no longer orders them). A
  * price is the latest on or before the day, or for a kind whose estimates carry back (a property) the estimate that
  * stands for the day. A valuation is of the units held on its own date (`units`): `heldOn`, the units held at the end of
  * `date`, stands in when those are unknown or none. Null when neither exists (the holding is then counted at cost).
@@ -390,7 +427,13 @@ function holdingMark(ctx: ValuationContext, accountId: string, instrumentId: str
     const then = ctx.unitsOn?.(accountId, instrumentId, v.date, date) ?? null;
     return { kind: "valuation", value: v.value, units: then !== null && then.gt(0) ? then : null, date: v.date, stale: v.stale, currency: v.currency };
   };
-  return inst?.manualValued ? (fromValuation() ?? fromPrice()) : (fromPrice() ?? fromValuation());
+  // the newer figure wins, and a hand value on a tie: an old valuation typed by hand does
+  // not outrank a price the app worked out or fetched since, nor an old price a valuation typed since. Days only, so the pick
+  // is the same whatever order the rows were written in.
+  const price = fromPrice();
+  const valuation = fromValuation();
+  if (!price || !valuation) return valuation ?? price;
+  return price.date > valuation.date ? price : valuation;
 }
 
 /**
@@ -421,6 +464,15 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
 
   if (pos.instrumentId === null) {
     valueNative = pos.quantity;
+  } else if (cls.instrument?.kind === "option_grant") {
+    // vested options: their intrinsic value, never the share's price times the options
+    const worth = pos.quantity.gt(0) ? vestedOptionsWorth(ctx, pos.instrumentId, pos.lots, pos.currency, date) : null;
+    if (worth) {
+      valueNative = worth.amount;
+      currency = worth.currency;
+      priceDate = worth.date;
+      stale = worth.stale;
+    }
   } else {
     const mark = holdingMark(ctx, pos.accountId, pos.instrumentId, date);
     if (mark) {
@@ -602,6 +654,7 @@ export function buildValuationContext(input: EngineInput): ValuationContext {
     baseCurrency: input.baseCurrency ?? "INR",
   };
   if (input.staleDays !== undefined) ctx.staleDays = input.staleDays;
+  if (input.esopVestedInNetWorth !== undefined) ctx.esopVestedInNetWorth = input.esopVestedInNetWorth;
   ctx.wholeAccountClass = wholeAccountClasses(ctx, input.transactions);
   // units held on a valuation's date, from the account's own rows (valuations are few: computed when asked, remembered)
   const byAccount = new Map<string, Transaction[]>();

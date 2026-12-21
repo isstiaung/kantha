@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Instrument } from "@/core/db/schema";
 import { today } from "@/core/model/dates";
+import { moneyText } from "@/core/model/moneyInput";
 import { Button, Dialog, ErrorText, Field, Input, Select } from "@/ui/primitives";
 import { useConfirm } from "@/ui/confirm";
 import { fmtDate, fmtMoney } from "@/ui/format";
@@ -38,7 +39,7 @@ export function ManualPriceDialog({
         onSubmit={(e) => {
           e.preventDefault();
           add.mutate(
-            { instrumentId, date, price, currency },
+            { instrumentId, date, price: moneyText(price), currency },
             {
               onSuccess: () => {
                 setPrice("");

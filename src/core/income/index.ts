@@ -187,14 +187,16 @@ async function candidateCredits(db: Db): Promise<{ txn: Transaction; ownAccount:
       (t) =>
         banks.has(t.accountId) &&
         CANDIDATE_TYPES.has(t.type) &&
-        // (or one typed from the holding's own terms, booked as it arrived: a report's line takes it over)
-        (t.instrumentId === null || (isPayoutRow(t) && t.taxes.isZero())) &&
+        // (or one typed from the holding's own terms: a report's line takes it over, the report's figures standing,
+        // also from one an earlier version booked with a tax it worked back; it is read as the bank printed it)
+        (t.instrumentId === null || isPayoutRow(t)) &&
         t.flowClass !== "internal" &&
         t.amount.gt(0) &&
         !linked.has(t.id) &&
         !P2P_NARRATION_RE.test(t.narration ?? "") &&
         !BANK_INTEREST_RE.test(t.narration ?? ""),
     )
+    .map((t) => (isPayoutRow(t) ? { ...t, amount: t.amount.minus(t.taxes), taxes: ZERO } : t))
     .map((t) => ({ txn: t, ownAccount: accounts.some((o) => o.id !== t.accountId && narrationNamesAccount(t.narration, o)) }));
 }
 

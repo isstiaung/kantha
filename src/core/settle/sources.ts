@@ -12,8 +12,8 @@ import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { printedSpan } from "@/core/importers/fileCovers";
 import { READER_GUIDES } from "@/core/importers/readerGuides";
 import { writtenByApp } from "@/core/transfers/coverage";
-import { PLAN_SOURCES, guideById, sourceForAccount } from "./catalogue";
-import { sourceDue, type SourceDue } from "./due";
+import { PLAN_SOURCES, guideById, sourceForAccount, statementGuideFor } from "./catalogue";
+import { sourceDue, type ActivityEvidence, type SourceDue } from "./due";
 import { batchNamesSource, openItems, sourceState, type SourceState } from "./items";
 import { loadAccepted, movedSinceAccepted } from "./state";
 import type { PlanGroup, PlanSource } from "./types";
@@ -104,11 +104,11 @@ export interface SourceFile {
 }
 
 /**
- * A stretch that may be missing. "statement": a hole between statements that print balances (as To settle finds it).
- * "no_rows": whole calendar months with no row, between the first and last; may be a quiet month.
+ * A stretch that may be missing: a hole between statements, as To settle finds it, of an account whose document
+ * comes out every month. A month with no rows is a quiet month, not a gap.
  */
 export interface SourceGap {
-  kind: "statement" | "no_rows";
+  kind: "statement";
   from: IsoDate;
   to: IsoDate;
   /** "Jan–May 2020", "Nov 2019–Feb 2020", "3 Jan 2020 to 4 Feb 2020". */
@@ -125,7 +125,7 @@ export interface SourceAccount {
   rows: number;
   from: IsoDate | null;
   to: IsoDate | null;
-  /** Whether its statements print balances: gaps are then the statement holes, otherwise months with no rows. */
+  /** Whether its statements print balances. */
   balances: boolean;
   gaps: SourceGap[];
   /** Gap spans beyond those listed. */
@@ -173,47 +173,7 @@ export interface SourcesOverview {
 export const MAX_GAPS = 6;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const monthLabel = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
-const nextMonth = (ym: string): string => {
-  const y = Number(ym.slice(0, 4));
-  const m = Number(ym.slice(5, 7));
-  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
-};
-const lastDayOf = (ym: string): IsoDate => {
-  const y = Number(ym.slice(0, 4));
-  const m = Number(ym.slice(5, 7));
-  return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
-};
 const fmtDay = (iso: IsoDate) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
-
-/** "Mar 2020", "Jan–May 2020", "Nov 2019–Feb 2020". */
-export function monthSpanLabel(fromYm: string, toYm: string): string {
-  if (fromYm === toYm) return monthLabel(fromYm);
-  if (fromYm.slice(0, 4) === toYm.slice(0, 4)) return `${MONTHS[Number(fromYm.slice(5, 7)) - 1]}–${monthLabel(toYm)}`;
-  return `${monthLabel(fromYm)}–${monthLabel(toYm)}`;
-}
-
-/** Calendar months with no row strictly between the first and last row's months, merged into spans. */
-export function emptyMonthSpans(dates: readonly IsoDate[]): SourceGap[] {
-  if (dates.length === 0) return [];
-  const months = new Set(dates.map((d) => d.slice(0, 7)));
-  const sorted = [...months].sort();
-  const last = sorted.at(-1)!;
-  const out: SourceGap[] = [];
-  let start: string | null = null;
-  let prev: string | null = null;
-  for (let ym = nextMonth(sorted[0]!); ym < last; ym = nextMonth(ym)) {
-    if (months.has(ym)) {
-      if (start !== null) out.push({ kind: "no_rows", from: `${start}-01`, to: lastDayOf(prev!), label: monthSpanLabel(start, prev!) });
-      start = null;
-      continue;
-    }
-    if (start === null) start = ym;
-    prev = ym;
-  }
-  if (start !== null) out.push({ kind: "no_rows", from: `${start}-01`, to: lastDayOf(prev!), label: monthSpanLabel(start, prev!) });
-  return out;
-}
 
 /** Whether a batch is this source's: its account is the source's, or its parser id or file name names the source and its own account's source does not. */
 function batchIsFor(b: ImportBatch, s: PlanSource, accountSource: Map<string, PlanSource | null>, mine: ReadonlySet<string>): boolean {
@@ -292,7 +252,10 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     const rows = rowsByAccount.get(a.id) ?? [];
     const dates = rows.map((t) => t.tradeDate).sort();
     const balances = balanced.has(a.id);
-    const gaps = balances ? [...(holes.get(a.id) ?? [])].sort((x, y) => x.from.localeCompare(y.from)) : emptyMonthSpans(dates);
+    // missing statements are shown only for an account whose document comes out every month, and only the holes To settle
+    // finds on evidence: a month with no rows is a quiet month
+    const monthly = guideById(statementGuideFor(a)).cadence?.every === "month";
+    const gaps = monthly ? [...(holes.get(a.id) ?? [])].sort((x, y) => x.from.localeCompare(y.from)) : [];
     return {
       id: a.id,
       institution: a.institution,
@@ -359,8 +322,16 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     }
     const coveredByGuide: Record<string, IsoDate> = {};
     for (const [g, to] of endsOf) coveredByGuide[g] = unplaced !== null && unplaced > to ? unplaced : to;
+    // a document issued only on activity (a card's bill, the depository's monthly statement) reads what happened in the
+    // accounts it is about: the source's own, and those its files went into (a depository statement kept in the broker's)
+    const activity: Record<string, ActivityEvidence> = {};
+    for (const id of s.guides) {
+      if (!guideById(id).cadence?.activityOnly) continue;
+      const about = new Set([...mineIds, ...files.map((f) => f.accountId).filter((x): x is string => x !== null)]);
+      activity[id] = { rows: txns.filter((t) => about.has(t.accountId)), balances: checkpoints.filter((c) => c.kind === "balance" && about.has(c.accountId)) };
+    }
     const due = sourceDue(
-      { guides: s.guides.map(guideById), lastCovered: fileEnds.at(-1) ?? tos.at(-1) ?? null, coveredByGuide, closed: mine.length > 0 && mine.every((a) => a.status === "closed") },
+      { guides: s.guides.map(guideById), lastCovered: fileEnds.at(-1) ?? tos.at(-1) ?? null, coveredByGuide, activity, closed: mine.length > 0 && mine.every((a) => a.status === "closed") },
       asOf,
     );
     const row: SourceRow = {

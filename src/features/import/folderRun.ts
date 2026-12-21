@@ -3,7 +3,7 @@
 import { today } from "@/core/model/dates";
 import { placeUnder } from "@/core/importers/folder";
 import type { StatementFileInput } from "@/core/importers/statementImport";
-import { ensureImportsDir, filesUnder, readBytes, statementsDir, writeBytes } from "@/platform";
+import { ensureImportsDir, fileDay, filesUnder, readBytes, statementsDir, writeBytes } from "@/platform";
 
 /** The statements folder's files (Documents/statements), or those under the paths given (a folder chosen, files dropped). */
 export async function folderEntries(paths?: readonly string[]): Promise<{ root: string; entries: { path: string; relPath: string }[] }> {
@@ -25,4 +25,4 @@ export async function archiveStatement(file: StatementFileInput): Promise<string
   return path;
 }
 
-export { readBytes };
+export { fileDay, readBytes };

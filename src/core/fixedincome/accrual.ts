@@ -7,7 +7,8 @@
 // Unit model (price series feeds the engine's PriceIndex):
 //   FD    quantity 1, price = value of the whole deposit on the date.
 //   Bond  quantity = units held, price per unit = face value + accrued coupon per unit
-//         (no market quote is available; a VALUATION row overrides when a statement has one).
+//         (no market quote is available; a newer VALUATION wins). Units bought above or below that figure are
+//         re-priced at the yield they were bought at when the series is written from the ledger (bondYield.ts).
 
 import type { Instrument, Price } from "@/core/db/schema";
 import { D, Decimal, ONE, ZERO, type Dec } from "@/core/model/decimal";

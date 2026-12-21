@@ -23,7 +23,7 @@ export interface Acceptance {
   acceptedAt: IsoDate;
   title: string;
   kind: OpenItemKind;
-  /** What a doubt rested on when it was accepted (OpenItem.basis). */
+  /** What the item rested on when it was accepted (OpenItem.basis). */
   basis?: string;
 }
 
@@ -74,12 +74,13 @@ export async function reopenItem(db: Db, id: string): Promise<void> {
 }
 
 /**
- * Whether an item has moved since it was accepted. A doubt has moved when what it rests on changed (other units, other
- * assumed terms), not when the market moved its value. Anything else has moved when its amount changed by more than ₹1, or
- * it gained or lost one.
+ * Whether an item has moved since it was accepted. An item that says what it rests on (`basis`: the units held, the
+ * terms assumed, the last day covered, the rows unchecked, how many and how much) has moved when that changed, not when the
+ * market moved its value or the days went by. Anything else (money off a statement) has moved when its amount changed by
+ * more than ₹1, or it gained or lost one; so has an item accepted before its kind recorded a basis, as it was judged then.
  */
 export function movedSinceAccepted(a: Acceptance, item: OpenItem): boolean {
-  if (a.basis !== undefined || item.basis !== undefined) return a.basis !== item.basis;
+  if (a.basis !== undefined) return a.basis !== item.basis;
   const now = item.atStake;
   if (a.amount === null || now === null) return (a.amount === null) !== (now === null);
   if (a.currency !== now.currency) return true;

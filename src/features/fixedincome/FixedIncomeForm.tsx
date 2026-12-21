@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Account } from "@/core/db/schema";
 import { D, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
+import { moneyText, parseMoneyInput } from "@/core/model/moneyInput";
 import {
   COMPOUNDINGS,
   CONVENTIONS,
@@ -71,6 +72,8 @@ interface Draft {
   maturityAmount: string;
   /** Term an auto-renewing deposit renews by. */
   termMonths: string;
+  /** The deposit's number as the bank prints it: an RD's instalment debits carry it, so the scanner links them to this deposit. */
+  reference: string;
   /** RD schedule. */
   instalment: string;
   months: string;
@@ -109,6 +112,7 @@ function draftFrom(initial: FixedIncomeHolding | undefined, accounts: Account[])
     rounding: t?.rounding ?? "",
     maturityAmount: t?.maturityAmount?.toFixed() ?? "",
     termMonths: term ? String(term.months || "") : "",
+    reference: t?.reference ?? "",
     instalment: t?.instalment?.toFixed() ?? "",
     months: t?.months !== undefined ? String(t.months) : "",
     assumed: t?.assumed ?? (term?.assumed ? ["termMonths"] : []),
@@ -124,7 +128,7 @@ function termsFromDraft(f: Draft, initial: FixedIncomeTerms | null): FixedIncome
   const ids: Record<string, string> = {
     ...Object.fromEntries(["reference", "unit", "termMonths", "termDays"].filter((k) => carried[k] !== undefined).map((k) => [k, carried[k]!])),
     kind: f.kind,
-    principal: f.principal.replace(/[,\s]/g, ""),
+    principal: moneyText(f.principal),
     rate: f.rate.trim(),
     startDate: f.startDate,
     maturityDate: f.maturityDate,
@@ -132,6 +136,10 @@ function termsFromDraft(f: Draft, initial: FixedIncomeTerms | null): FixedIncome
     payout: f.payout,
   };
   if (f.issuer.trim()) ids.issuer = f.issuer.trim();
+  if (f.kind !== "bond") {
+    if (f.reference.trim()) ids.reference = f.reference.trim();
+    else delete ids.reference;
+  }
   if (f.platform.trim()) ids.platform = f.platform.trim();
   if (f.kind !== "bond") {
     if (f.autoRenew) {
@@ -143,17 +151,18 @@ function termsFromDraft(f: Draft, initial: FixedIncomeTerms | null): FixedIncome
     }
     if (f.convention) ids.convention = f.convention;
     if (f.rounding) ids.rounding = f.rounding;
-    if (f.maturityAmount.trim()) ids.maturityAmount = f.maturityAmount.replace(/[,\s]/g, "");
+    if (f.maturityAmount.trim()) ids.maturityAmount = moneyText(f.maturityAmount);
     if (f.assumed.length > 0) ids.assumed = f.assumed.join(",");
   }
   if (f.kind === "rd") {
-    ids.instalment = f.instalment.replace(/[,\s]/g, "");
+    ids.instalment = moneyText(f.instalment);
     ids.months = f.months.trim();
-    if (ids.instalment && /^\d+$/.test(ids.months)) ids.principal = D(ids.instalment).times(Number(ids.months)).toFixed();
+    const instalment = parseMoneyInput(f.instalment);
+    if (instalment && /^\d+$/.test(ids.months)) ids.principal = instalment.times(Number(ids.months)).toFixed();
     ids.unit = "rupee";
   }
   if (f.kind === "bond") {
-    if (f.faceValue.trim()) ids.faceValue = f.faceValue.replace(/[,\s]/g, "");
+    if (f.faceValue.trim()) ids.faceValue = moneyText(f.faceValue);
     if (f.couponRate.trim()) ids.couponRate = f.couponRate.trim();
     ids.couponFrequency = f.couponFrequency;
   }
@@ -245,7 +254,7 @@ export function FixedIncomeForm({
         <Field label="Kind">
           <Select value={f.kind} disabled={editing} onChange={(e) => set("kind", e.target.value as FixedIncomeKind)}>
             <option value="fd">Fixed deposit</option>
-            {isRd && <option value="rd">Recurring deposit</option>}
+            <option value="rd">Recurring deposit</option>
             <option value="bond">Bond / NCD / SDI</option>
           </Select>
         </Field>
@@ -269,6 +278,11 @@ export function FixedIncomeForm({
           </Select>
         </Field>
 
+        {!isBond && (
+          <Field label={isRd ? "RD number" : "Deposit number"} hint={isRd ? "As the bank prints it: its instalment debits carry it, so they are linked to this RD in Deposits found" : "Optional: as the bank prints it"}>
+            <Input value={f.reference} onChange={(e) => set("reference", e.target.value)} placeholder="optional" />
+          </Field>
+        )}
         {isRd ? (
           <>
             <Field label="Monthly instalment" hint="INR">

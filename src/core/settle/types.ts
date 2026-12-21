@@ -30,6 +30,11 @@ export interface DocumentGuide {
   urgent?: boolean;
   /** How often a fresh one is out; none: it never comes due (a one-off, a closed account). */
   cadence?: StatementCadence;
+  /**
+   * No statement exists for the app to read: the document is a receipt, an advice, a hand list or a screenshot whose figures
+   * are typed in. An account whose own document is this never has "no statement imported" said of it.
+   */
+  noReader?: true;
 }
 
 /**
@@ -38,12 +43,20 @@ export interface DocumentGuide {
  * card's billing date), not the calendar.
  */
 export interface StatementCadence {
-  every: "month" | "quarter" | "year";
+  /** "half": the FY's halves, ending 30 Sep and 31 Mar. */
+  every: "month" | "quarter" | "half" | "year";
   /** Days after a period ends until its statement can be had. */
   availableAfterDays: number;
   anchor?: "calendar" | "statement";
   /** Shown with the reminder: "or whenever you trade". */
   note?: string;
+  /**
+   * Issued only for a period something happened in: a card with no spend issues no statement. `counts` is what
+   * happening means: "units", a movement of units (a trade, a transfer of shares); "any", any row, or a balance the last
+   * statement left owing (a card's next bill comes while anything is owed). `quiet`: a statement still comes at the end of
+   * each whole such period with nothing in it (the depository's half-yearly statement, when no month had a transaction).
+   */
+  activityOnly?: { counts: "units" | "any"; quiet?: "half" };
 }
 
 export type PlanGroup = "banks" | "cards" | "broker" | "mf" | "us" | "fixed_income" | "retirement" | "gold" | "checkpoints";
@@ -143,8 +156,10 @@ export interface OpenItem {
   /** For a plan entry: the source. */
   sourceId?: string;
   /**
-   * What a doubt rests on (the instrument and the units held, the terms assumed). An acceptance of a doubt holds while this
-   * is unchanged, whatever the market does to its value; without it, an acceptance holds while the amount stays within ₹1.
+   * What the item rests on: a doubt's instrument and units held, or the terms assumed; "behind", the last day covered;
+   * "no statement imported", the rows; a hole, its days and what bridged them; a list, how many and how much; units off, the
+   * units. An acceptance holds while this is unchanged, whatever the market does to a value; without it (money off a
+   * statement), while the amount stays within ₹1.
    */
   basis?: string;
 }

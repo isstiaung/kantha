@@ -21,6 +21,7 @@ import { allDepositChecks, printedValueBasis, termsOf } from "@/core/fixedincome
 import { loadEngineInput } from "./load";
 import { estimatesCarryBack, staleDaysFor } from "@/core/engine/market";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
+import { settlementDay } from "./exchangeHolidays";
 
 export { loadEngineInput } from "./load";
 export { ledgerBalance, plugToReach } from "./balance";
@@ -199,13 +200,14 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     let engine = [...holders].reduce((q, id) => q.plus(book.get(instrumentKey(id, cp.instrumentId!))?.quantity ?? ZERO), ZERO);
     let note: string | undefined;
     if (holders.size > 1 && !engine.eq(pos?.quantity ?? ZERO)) note = "counts what the accounts sharing this demat hold";
-    // a depository statement "as on" a date has not seen that date's trades, which settle the next day (T+1)
+    // a depository statement "as on" a date has not seen the trades that settle after it
     if (cp.source === "nsdl_cdsl_cas") {
-      // a trade settles on its next weekday: one on or before the statement date that settles after it is not in it yet
-      const sameDay = e.txns.filter((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.tradeDate <= cp.date && nextWeekday(t.tradeDate) > cp.date && (t.type === "BUY" || t.type === "SELL"));
+      // a trade settles one settlement day later (two before 27 Jan 2023), skipping weekends, exchange holidays and days the
+      // clearing house does not settle: one on or before the statement date that settles after it is not in it yet
+      const sameDay = e.txns.filter((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.tradeDate <= cp.date && settlementDay(t.tradeDate) > cp.date && (t.type === "BUY" || t.type === "SELL"));
       if (sameDay.length > 0) {
         engine = sameDay.reduce((q, t) => (t.type === "BUY" ? q.minus(t.quantity ?? ZERO) : q.plus(t.quantity ?? ZERO)), engine);
-        note = "the day's own trades settle the next day, so the statement has not seen them; they are left out here";
+        note = "trades settling after the statement date (one settlement day after the trade, two before 27 Jan 2023) are not in it yet; they are left out here";
       }
     }
     // a bond that repaid part of its principal: the ledger books the repayment as units redeemed at face, while the
@@ -285,13 +287,6 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     status: diff === null ? "warn" : statusFor(diff, statement, CASH_TOLERANCE),
     ...(note !== undefined ? { note } : {}),
   };
-}
-
-/** The next Monday-to-Friday after a date: when a trade on that date settles (T+1). */
-function nextWeekday(date: IsoDate): IsoDate {
-  let d = addDaysIso(date, 1);
-  for (let dow = new Date(`${d}T00:00:00Z`).getUTCDay(); dow === 0 || dow === 6; dow = new Date(`${d}T00:00:00Z`).getUTCDay()) d = addDaysIso(d, 1);
-  return d;
 }
 
 /** Instrument kinds a depository holds: what its statement lists when the demat holds it. */

@@ -40,7 +40,7 @@ import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useImportPresets, useInstruments } from "@/app/queries";
-import { ensureImportsDir, pickFiles, pickFolder, readBytes, statementsDir, writeBytes } from "@/platform";
+import { ensureImportsDir, fileDay, pickFiles, pickFolder, readBytes, statementsDir, writeBytes } from "@/platform";
 import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { GridPreview, MappingEditor } from "./MappingEditor";
@@ -81,6 +81,8 @@ interface LoadedFile {
   /** Password of an encrypted PDF, kept in memory only for re-parsing during this import. */
   password?: string;
   parseError?: string;
+  /** The file's own day (its date on disk), recorded with its import. */
+  day?: string;
 }
 
 interface PasswordPrompt {
@@ -112,7 +114,7 @@ interface Partitioned {
   duplicates: HashedRow[];
   /** Latest closing balance across all files. */
   checkpoint: FilePartition["checkpoint"];
-  /** Balance before the earliest row, when the account has nothing on the ledger up to that date. */
+  /** Balance before the earliest row: what the ledger the day before must reach; the import plugs any difference. */
   opening: { date: string; balance: import("@/core/model/decimal").Dec; firstRowDate: string; alreadyOnLedger: boolean } | null;
   /** Opening balances recorded earlier that these rows reach back over; re-derived after import. */
   priorPlugs: OpeningPlug[];
@@ -169,9 +171,6 @@ export function ImportPage() {
   const [presetName, setPresetName] = useState("");
   const [partitioned, setPartitioned] = useState<Partitioned | null>(null);
   const [showDupes, setShowDupes] = useState(false);
-  const [recordOpening, setRecordOpening] = useState(true);
-  /** Breaks in the statement chain become balance adjustments at the statements' own dates. */
-  const [recordGaps, setRecordGaps] = useState(true);
   const [busy, setBusy] = useState(false);
   useGuardWhileRunning("The import", busy);
   const [error, setError] = useState<unknown>(null);
@@ -199,7 +198,9 @@ export function ImportPage() {
   /** Parse one file, prompting for a PDF password as needed. Never throws for a bad file: the error rides on the LoadedFile. */
   async function loadOne(path: string, opts: LoadGridOptions): Promise<LoadedFile> {
     const bytes = await readBytes(path);
-    const filename = path.split("/").pop() ?? path;
+    const filename = path.split(/[\\/]/).pop() ?? path;
+    const onDisk = await fileDay(path).catch(() => null);
+    const day = onDisk ? (onDisk < today() ? onDisk : today()) : undefined;
     const empty: Grid = { headers: [], rows: [], headerRow: 0 };
     let password = opts.password ?? lastPassword.current;
     let triedRemembered = false;
@@ -208,7 +209,7 @@ export function ImportPage() {
         const loaded = await loadGrid(bytes, filename, { pdf: { preferHeaders: headerSignatures(account?.type) }, ...opts, ...(password !== undefined ? { password } : {}) });
         if (password !== undefined) lastPassword.current = password;
         setPwPrompt(null);
-        return { path, filename, bytes, grid: loaded.grid, kind: loaded.kind, warnings: loaded.warnings, ...(password !== undefined ? { password } : {}) };
+        return { path, filename, bytes, grid: loaded.grid, kind: loaded.kind, warnings: loaded.warnings, ...(password !== undefined ? { password } : {}), ...(day ? { day } : {}) };
       } catch (e) {
         if (!(e instanceof PdfPasswordError)) {
           setPwPrompt(null);
@@ -347,67 +348,92 @@ export function ImportPage() {
     try {
       const paths = await pickFiles({ multiple: true, extensions: EXTENSIONS, title: "Choose one or more statement exports" });
       if (paths.length === 0) return;
-      const presetMapping = preset?.mapping as ColumnMapping | undefined;
-      // PDFs find their own header row; a preset's headerRow only applies to sheet/CSV files.
-      const opts: LoadGridOptions = presetMapping ? { headerRow: presetMapping.headerRow, sheet: presetMapping.sheet } : {};
-      const loadedFiles: LoadedFile[] = [];
-      for (const path of [...paths].sort()) {
-        const isPdfPath = /\.pdf$/i.test(path);
-        loadedFiles.push(await loadOne(path, isPdfPath ? { sheet: opts.sheet } : opts));
-      }
-      // The password served this pick; each LoadedFile keeps its own for re-parsing.
-      lastPassword.current = undefined;
-      let lead = loadedFiles.find((f) => !f.parseError);
-      if (!lead) throw new Error(loadedFiles[0]?.parseError ?? "Could not read the selected files");
-      setFiles(loadedFiles);
-      // A saved preset means the user already decided this is a flat table; otherwise ask the bespoke parsers first.
-      // One parser serves the whole pick: the one most of the files are recognised as (a stray Tax P&L among
-      // tradebooks is then the odd one out, whatever the filenames sort to).
-      if (!presetMapping) {
-        const perFile: { file: LoadedFile; dets: Detection[] }[] = [];
-        for (const f of loadedFiles) {
-          if (f.parseError) continue;
-          perFile.push({ file: f, dets: await detectAll({ filename: f.filename, bytes: f.bytes, grid: f.grid, ...(f.password !== undefined ? { password: f.password } : {}) }) });
-        }
-        setFileDetections(Object.fromEntries(perFile.map((p) => [p.file.path, p.dets])));
-        // a file no bespoke parser recognises votes for the column mapper (a bank's statements with one deposit summary among them stay a bank pick)
-        const votes = new Map<string, number>();
-        for (const { dets } of perFile) {
-          const best = dets[0];
-          const id = best && best.confidence >= BESPOKE_MIN_CONFIDENCE ? best.parser.id : "generic";
-          votes.set(id, (votes.get(id) ?? 0) + 1);
-        }
-        const leadId = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-        if (leadId && leadId !== "generic") {
-          const leadEntry = perFile.find((p) => p.dets[0]?.parser.id === leadId) ?? perFile[0];
-          const dets = leadEntry?.dets ?? [];
-          setDetections(dets);
-          const best = dets[0];
-          if (best && best.confidence >= BESPOKE_MIN_CONFIDENCE) {
-            await parseWith(best.parser, loadedFiles, account);
-            setStep("map");
-            return;
-          }
-        } else {
-          // the mapper leads: its headers come from a file the mapper owns, not from a stray bespoke file that sorts first
-          const generic = perFile.find((p) => !(p.dets[0] && p.dets[0].confidence >= BESPOKE_MIN_CONFIDENCE)) ?? perFile[0];
-          if (generic) lead = generic.file;
-          setDetections(generic?.dets ?? []);
-        }
-      }
-      const recognised = presetMapping ? null : matchBuiltinPreset(lead.grid, { accountType: account.type });
-      setBuiltin(recognised);
-      setMapping(
-        presetMapping ??
-          (recognised ? toColumnMapping(recognised, lead.grid, account.currency) : suggestMapping(lead.grid, { accountType: account.type, currency: account.currency })),
-      );
-      if (!presetMapping) setPresetName(recognised ? recognised.label : `${account.institution} ${lead.filename.split(".").pop()?.toUpperCase() ?? ""}`.trim());
-      setStep("map");
+      await loadPaths(paths, account);
     } catch (e) {
       setError(e);
     } finally {
       setBusy(false);
     }
+  }
+
+  // a file the folder import sends here to be imported by hand (a line its reader could not read, a guessed layout):
+  // it opens once its account is chosen
+  const [fromFolder, setFromFolder] = useState<string | null>(null);
+  function openFromFolder(path: string, intoAccount: string | null) {
+    setFolder(false);
+    if (intoAccount) setAccountId(intoAccount);
+    setFromFolder(path);
+  }
+  useEffect(() => {
+    if (!fromFolder || !account || step !== "pick" || busy) return;
+    const path = fromFolder;
+    setFromFolder(null);
+    setError(null);
+    setBusy(true);
+    void loadPaths([path], account)
+      .catch((e: unknown) => setError(e))
+      .finally(() => setBusy(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromFolder, account, step, busy]);
+
+  /** Read the chosen files for the account: the parser that claims them, else the column mapping, and on to the mapping step. */
+  async function loadPaths(paths: readonly string[], account: Account) {
+    const presetMapping = preset?.mapping as ColumnMapping | undefined;
+    // PDFs find their own header row; a preset's headerRow only applies to sheet/CSV files.
+    const opts: LoadGridOptions = presetMapping ? { headerRow: presetMapping.headerRow, sheet: presetMapping.sheet } : {};
+    const loadedFiles: LoadedFile[] = [];
+    for (const path of [...paths].sort()) {
+      const isPdfPath = /\.pdf$/i.test(path);
+      loadedFiles.push(await loadOne(path, isPdfPath ? { sheet: opts.sheet } : opts));
+    }
+    // The password served this pick; each LoadedFile keeps its own for re-parsing.
+    lastPassword.current = undefined;
+    let lead = loadedFiles.find((f) => !f.parseError);
+    if (!lead) throw new Error(loadedFiles[0]?.parseError ?? "Could not read the selected files");
+    setFiles(loadedFiles);
+    // A saved preset means the user already decided this is a flat table; otherwise ask the bespoke parsers first.
+    // One parser serves the whole pick: the one most of the files are recognised as (a stray Tax P&L among
+    // tradebooks is then the odd one out, whatever the filenames sort to).
+    if (!presetMapping) {
+      const perFile: { file: LoadedFile; dets: Detection[] }[] = [];
+      for (const f of loadedFiles) {
+        if (f.parseError) continue;
+        perFile.push({ file: f, dets: await detectAll({ filename: f.filename, bytes: f.bytes, grid: f.grid, ...(f.password !== undefined ? { password: f.password } : {}) }) });
+      }
+      setFileDetections(Object.fromEntries(perFile.map((p) => [p.file.path, p.dets])));
+      // a file no bespoke parser recognises votes for the column mapper (a bank's statements with one deposit summary among them stay a bank pick)
+      const votes = new Map<string, number>();
+      for (const { dets } of perFile) {
+        const best = dets[0];
+        const id = best && best.confidence >= BESPOKE_MIN_CONFIDENCE ? best.parser.id : "generic";
+        votes.set(id, (votes.get(id) ?? 0) + 1);
+      }
+      const leadId = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (leadId && leadId !== "generic") {
+        const leadEntry = perFile.find((p) => p.dets[0]?.parser.id === leadId) ?? perFile[0];
+        const dets = leadEntry?.dets ?? [];
+        setDetections(dets);
+        const best = dets[0];
+        if (best && best.confidence >= BESPOKE_MIN_CONFIDENCE) {
+          await parseWith(best.parser, loadedFiles, account);
+          setStep("map");
+          return;
+        }
+      } else {
+        // the mapper leads: its headers come from a file the mapper owns, not from a stray bespoke file that sorts first
+        const generic = perFile.find((p) => !(p.dets[0] && p.dets[0].confidence >= BESPOKE_MIN_CONFIDENCE)) ?? perFile[0];
+        if (generic) lead = generic.file;
+        setDetections(generic?.dets ?? []);
+      }
+    }
+    const recognised = presetMapping ? null : matchBuiltinPreset(lead.grid, { accountType: account.type });
+    setBuiltin(recognised);
+    setMapping(
+      presetMapping ??
+        (recognised ? toColumnMapping(recognised, lead.grid, account.currency) : suggestMapping(lead.grid, { accountType: account.type, currency: account.currency })),
+    );
+    if (!presetMapping) setPresetName(recognised ? recognised.label : `${account.institution} ${lead.filename.split(".").pop()?.toUpperCase() ?? ""}`.trim());
+    setStep("map");
   }
 
   /** Run one bespoke parser over every file; per-file failures are reported, not thrown. */
@@ -535,7 +561,7 @@ export function ImportPage() {
       }
       let best: FilePartition["checkpoint"] = null;
       for (const p of parts) if (p.checkpoint && (!best || p.checkpoint.date > best.date)) best = p.checkpoint;
-      // Opening balance implied by the statement's first row; only offered when the ledger is empty up to that date.
+      // Opening balance implied by the earliest statement's first row: shown, and plugged by the import's one rule.
       let opening: Partitioned["opening"] = null;
       let earliest: ReturnType<typeof openingBalanceFromRows> = null;
       for (const f of applied) {
@@ -545,7 +571,6 @@ export function ImportPage() {
       if (earliest) {
         const prior = await repo.listTransactions(db, { accountId: account.id, to: earliest.firstRowDate }, { limit: 1, offset: 0 });
         opening = { ...earliest, alreadyOnLedger: prior.total > 0 };
-        setRecordOpening(prior.total === 0 && !earliest.balance.isZero());
       }
       const fresh = parts.flatMap((p) => p.fresh);
       let earliestFresh: string | null = null;
@@ -586,27 +611,24 @@ export function ImportPage() {
         await writeBytes(storedPath, f.bytes);
         return storedPath;
       };
-      // each file through the one commit path the folder import uses too (statementImport.ts); the opening balance rides with
-      // the first committed file (commitImport hashes it under its own source so a re-import skips it)
-      let opening = recordOpening && partitioned.opening && !partitioned.opening.alreadyOnLedger ? partitioned.opening : null;
+      // each file through the one commit path the folder import uses too (statementImport.ts): each records the opening balance
+      // its own rows imply, plugged where the ledger does not reach it; the page gives none of its own
       const outcomes: StatementOutcome[] = [];
       for (const part of partitioned.files) {
         const parsed = parser ? (parsedFiles.find((p) => p.path === part.file.path)?.result ?? null) : null;
         const rows = applied?.find((f) => f.file.path === part.file.path)?.rows ?? [];
-        const file: StatementFileInput = { filename: part.file.filename, bytes: part.file.bytes, sha256: await sha256HexBytes(part.file.bytes), grid: part.file.grid, ...(part.file.password !== undefined ? { password: part.file.password } : {}) };
+        const file: StatementFileInput = { filename: part.file.filename, bytes: part.file.bytes, sha256: await sha256HexBytes(part.file.bytes), grid: part.file.grid, ...(part.file.password !== undefined ? { password: part.file.password } : {}), ...(part.file.day ? { day: part.file.day } : {}) };
         const read: ReadStatement = { file, reader, source: parser?.id ?? SOURCE, rows, parsed, mapping: parser ? null : mapping, errors: [] };
-        const o = await commitStatement(db, account, read, { archive, opening, filesInPick: partitioned.files.length });
-        if (o.commit) opening = null;
+        const o = await commitStatement(db, account, read, { archive, filesInPick: partitioned.files.length });
         outcomes.push(o);
       }
       const results = outcomes.flatMap((o) => (o.commit ? [o.commit] : []));
-      // then the follow-ups, once for the pick: the statement chain over all its files, deposits, income, redemptions,
+      // then the follow-ups, once for the pick: a statement's own differences, deposits, income, redemptions,
       // reconstruction, the app's own steps after an import and the saved decisions this import lets through
       const follow = await afterStatements(db, account, {
         committed: results.length > 0,
         changed: outcomes.some(changedLedger),
         pick: { files: (applied ?? []).map((f) => ({ name: f.file.filename, rows: f.rows })), committed: results.length > 0 },
-        recordGaps,
       });
       const r = {
         inserted: results.reduce((n, x) => n + x.inserted, 0),
@@ -676,7 +698,7 @@ export function ImportPage() {
       </ol>
       <ErrorText error={error} />
 
-      {step === "pick" && folder !== false && <FolderImport paths={folder} onClose={() => setFolder(false)} />}
+      {step === "pick" && folder !== false && <FolderImport paths={folder} onClose={() => setFolder(false)} onOpenFile={openFromFolder} />}
 
       {step === "pick" && folder === false && (
         <Card className="p-5">
@@ -702,6 +724,11 @@ export function ImportPage() {
               </Select>
             </Field>
           </div>
+          {fromFolder && (
+            <div className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+              From the folder: {fromFolder.split(/[\\/]/).pop()}. Choose the account it goes into; it opens as soon as you do.
+            </div>
+          )}
           <div className="mt-4 flex items-center gap-3">
             <Button variant="primary" disabled={!account || busy} onClick={chooseFile}>
               Choose file…
@@ -837,7 +864,9 @@ export function ImportPage() {
                       Some of these statements overlap in dates. Overlapping rows in different formats can land twice (the import tells them apart only by their printed text), which is a duplicate, not a gap: nothing is adjusted for them. Import one format per period instead.
                     </div>
                   ) : (
-                    <Checkbox label="After importing, record the difference at each statement balance the ledger cannot reach, so the account follows the bank's figures (a gap that a later statement fills is re-derived to zero)" checked={recordGaps} onChange={(e) => setRecordGaps(e.target.checked)} />
+                    <div className="text-neutral-600">
+                      Each statement's opening balance is recorded with it: where the ledger the day before does not reach it, the difference is booked on that day as an opening balance, and worked out again as statements come in, so a missing month that arrives later brings it to nothing.
+                    </div>
                   )}
                 </div>
               </div>
@@ -955,24 +984,20 @@ export function ImportPage() {
           )}
           {partitioned.opening && partitioned.fresh.length > 0 && (
             <Card className="p-3 text-xs">
-              {partitioned.opening.alreadyOnLedger ? (
-                <span className="text-neutral-500">
-                  The statement implies a balance of {fmtMoney(partitioned.opening.balance, currency)} before {fmtDate(partitioned.opening.firstRowDate)}; the ledger already has entries up to then, so nothing is added.
-                </span>
-              ) : (
-                <Checkbox
-                  label={`Record an opening balance of ${fmtMoney(partitioned.opening.balance, currency)} on ${fmtDate(partitioned.opening.date)} (implied by the first row; needed for the balance to reconcile)`}
-                  checked={recordOpening}
-                  onChange={(e) => setRecordOpening(e.target.checked)}
-                />
-              )}
+              <span className="text-neutral-500">
+                The statement shows a balance of {fmtMoney(partitioned.opening.balance, currency)} before {fmtDate(partitioned.opening.firstRowDate)}.{" "}
+                {partitioned.opening.alreadyOnLedger
+                  ? "Where the ledger up to then does not reach it, the difference is booked as an opening balance on the day before, and worked out again as statements come in."
+                  : `It is booked as the opening balance on ${fmtDate(partitioned.opening.date)}, and worked out again if earlier statements come in.`}{" "}
+                A statement whose own rows do not add up to the balance it prints gets a balance adjustment, listed on To settle.
+              </span>
             </Card>
           )}
           {partitioned.priorPlugs.length > 0 && partitioned.fresh.length > 0 && (
             <Card className="p-3 text-xs text-neutral-600">
               These rows reach back before {partitioned.priorPlugs.length === 1 ? "an opening balance" : `${partitioned.priorPlugs.length} opening balances`} recorded from a later statement (
               {partitioned.priorPlugs.map((p) => `${fmtMoney(p.impliedBalance, p.currency)} before ${fmtDate(p.firstRowDate ?? p.date)}`).join("; ")}). After the import each one is recomputed:
-              zero when the statements join up, otherwise the difference, labelled so.
+              removed when the statements join up, otherwise the difference, labelled so.
             </Card>
           )}
           {partitioned.fresh.length === 0 ? (
@@ -1048,7 +1073,7 @@ export function ImportPage() {
             {result.holdingCheckpoints ? `, ${result.holdingCheckpoints} holding checkpoint${result.holdingCheckpoints === 1 ? "" : "s"}` : ""}
             {result.instrumentsCreated ? `, created ${result.instrumentsCreated} new instrument${result.instrumentsCreated === 1 ? "" : "s"}` : ""}
             {result.termsUpdated ? `, replaced the terms of ${result.termsUpdated} deposit${result.termsUpdated === 1 ? "" : "s"} with the bank's printed ones` : ""}
-            {result.gaps ? `, recorded ${result.gaps} balance adjustment${result.gaps === 1 ? "" : "s"} where the statements left gaps` : ""}
+            {result.gaps ? `, recorded ${result.gaps} balance adjustment${result.gaps === 1 ? "" : "s"} where a statement's rows do not add up to the balance it prints (listed on To settle)` : ""}
             {result.mirrorsReplaced ? `, replaced ${result.mirrorsReplaced} created counterpart${result.mirrorsReplaced === 1 ? "" : "s"} with the statement's own rows` : ""}
             {result.mirrorsDropped ? `, removed ${result.mirrorsDropped} created counterpart${result.mirrorsDropped === 1 ? "" : "s"} the statement does not show (their other sides are unmatched again)` : ""}
             {result.incomeReported ? `, noted ${result.incomeReported} reported dividend / interest payment${result.incomeReported === 1 ? "" : "s"}` : ""}

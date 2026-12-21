@@ -7,39 +7,48 @@
 //
 // A credit is a period's interest when it is within 5% of what the terms give: principal × rate ÷ periods a year, or, for a
 // monthly payout, the quarter's interest discounted to the month (principal × ((1 + rate ÷ 4)^(1/3) − 1), as Indian banks pay
-// monthly interest); or nine tenths of either, which is the interest less 10% tax deducted at source (booked at the terms'
-// figure, the difference as `taxes`, so the cash is what the bank received). The credits of one sender (the bank account, the
-// words of the narration and its bank code, references and month names left out) that fit, no two nearer than a period less
-// ten days, are the deposit's when there are at least three of them, or the narration names the issuer or the platform. A
-// deposit has one sender: the one with the most such credits. One smaller credit from that sender before the first, between
-// half and double the interest of the days since the deposit started, is the first broken period's. The deposit's interest
-// already booked otherwise (a credit the user typed as its interest, a report's line matched) is a period it has: no credit
-// nearer to it than a period less ten days is taken, and it counts among its sender's credits, toward the three and the most.
+// monthly interest). It is booked exactly as it arrived: no tax is read into a smaller credit (a credit nine tenths
+// of the interest is not taken to be the interest less tax). The credits of one sender (the bank
+// account, the words of the narration and its bank code, references and month names left out) that fit, no two nearer than a
+// period less ten days, are the deposit's on their own only when the narration names the issuer or the platform. Credits from
+// a sender that names neither, at least three of them, are a suggestion on To settle ("these credits look like the interest
+// of …"): the user confirms the sender (its credits are typed, now and whenever it pays again) or rejects it (never suggested
+// for that deposit again); both are recorded decisions a replay applies again (payoutVerdicts.ts). A sender whose credits the
+// user typed as the deposit's interest by hand, or a report's line was matched to, is one they confirmed. Of two senders that
+// could be the deposit's, the one that names the issuer or the platform wins, whatever the other's count; of two that both
+// name it, the one with more credits, then the one that started paying first. A sender the deposit has (named, confirmed, or
+// typed by hand) is trusted: its credit on the deposit's payout schedule (within ten days of a day it was paid on, moved by whole
+// periods, one a period, below the principal) is that period's interest at whatever arrived, as when tax starts being deducted
+// at source and 903 becomes 813; the 5% band only decides whether an unconfirmed sender is suggested. One smaller credit from the deposit's sender
+// before the first, between half and double the interest of the days since the deposit started, is the first broken period's.
+// The deposit's interest already booked otherwise (a credit the user typed as its interest, a report's line matched) is a
+// period it has: no credit nearer to it than a period less ten days is taken.
 //
-// A credit that is the interest as the terms give it is preferred to one read as the interest less tax: every deposit
-// first takes the credits that fit as they are, oldest deposit first, and only then the ones read less tax. Of two credits of
-// one sender on one day, the one nearer the terms' figure is taken. Each credit goes to one deposit, so two deposits of the same
-// terms paid on the same day each get one credit a period; which of two equal credits is which deposit's follows the order the
-// bank printed them: the figures are the same either way.
+// Of two credits of one sender on one day, the one nearer the terms' figure is taken. Each credit goes to one deposit, so two
+// deposits of the same terms paid on the same day each get one credit a period; which of two equal credits is which deposit's
+// follows the order the bank printed them: the figures are the same either way.
 //
 // The bank row becomes INTEREST of the deposit (as a dividend's credit becomes DIVIDEND of its share): the money stays in
 // the bank exactly as printed, the income counts in the deposit's return, and the deposit is valued from what it actually
 // paid. Everything is worked out again at each run from the rows as they are: a row this rule typed that no longer
-// follows (the deposit deleted, its terms corrected) is what the bank printed again. A row the user has since changed by hand
+// follows (the deposit deleted, its terms corrected, its sender not confirmed) is what the bank printed again; one an earlier
+// version booked at a figure with a tax worked back is booked again at what arrived. A row the user has since changed by hand
 // is left as they made it, except that its cash is kept at what the bank printed. A credit the bank's own type rule had read
 // as interest (a preset's "FD INT") is read too, and goes back to that when released. A credit that a transfer between the
 // user's own accounts would claim is left to the Transfers page, whichever statement came first.
 //
 // A bond's coupons, the same way. A bond held on a platform, or in a demat no report has yet listed coupons for, pays
-// its coupons to the bank under its issuer's name. A credit is the bond's coupon when its narration names the issuer (the
-// distinctive words of the bond's or the issuer's name, or the words the coupons a report attributed to it share), it
-// lands within four days of one of the bond's coupon dates (counted back from its maturity by its coupon frequency, as bonds
-// are scheduled), and it is between half and one and a quarter times the coupon the terms give on the units then held: the
-// rate on record may be the yield the platform quoted, tax may have been deducted, a month may be short; a principal
-// instalment or a one-rupee test credit is far outside. Of all the credits and coupon dates that could go together, the
-// nearest date goes first, then the nearest amount; a coupon date takes one credit, and a date the bond already has a coupon
-// for (a report's line, a redemption's coupon) takes none. The coupon is booked as received (no tax is worked back: the gross
-// is not known). A reported line that later names the same credit takes it over, with its gross and its tax.
+// its coupons to the bank under its issuer's name. A credit is the bond's coupon when it lands within four days of one of the
+// bond's coupon dates (counted back from its maturity by its coupon frequency, as bonds are scheduled) and it is between half
+// and one and a quarter times the coupon the terms give on the units then held: the rate on record may be the yield the
+// platform quoted, tax may have been deducted, a month may be short; a principal instalment or a one-rupee test credit is far
+// outside. It is typed on its own when its narration names the issuer or the platform (the distinctive words of the bond's or
+// the issuer's name, the words the coupons a report attributed to it share, or the platform's name), or the user
+// confirmed its sender; credits of a sender that names neither, on at least three coupon dates, are a suggestion on To settle
+// as a deposit's are. Of all the credits and coupon dates that could go together, the nearest date goes first, then the
+// nearest amount; a coupon date takes one credit, and a date the bond already has a coupon for (a report's line, a
+// redemption's coupon) takes none. The coupon is booked as received (no tax is worked back: the gross is not known). A
+// reported line that later names the same credit takes it over, with its gross and its tax.
 
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Account, type Instrument, type Transaction } from "@/core/db/schema";
@@ -54,18 +63,17 @@ import { buildPositionBook } from "@/core/engine/positions";
 import { expectedCoupon, nameWords, narrationNames, partyWords } from "@/core/holdings/redemptions";
 import { addMonths, monthsPerPeriod, periodsPerYear } from "./accrual";
 import { carriesPayoutMark, isPayoutRow, PAYOUT_MARK, PAYOUT_PRINTED, PAYOUT_PRIOR_TYPE, printedTypeOf } from "./paidToBank";
+import { loadPayoutVerdicts, verdictIndex, type PayoutVerdictRow } from "./payoutVerdicts";
 import { rebuildAccrualPrices } from "./book";
 import { termsOf, type FixedIncomeTerms } from "./terms";
 
 export { PAYOUT_MARK } from "./paidToBank";
 /** How far a credit may be from what the terms give: the issuer's rounding and its small adjustments. */
 const FIT = D("0.05");
-/** Tax deducted at source on a deposit's interest. */
-const TDS = D("0.1");
 /** Days a credit may come after the deposit ends, and how much nearer than a period two credits of one deposit may be. */
 const GRACE_DAYS = 10;
-/** Credits from one sender that fit before they are taken for the deposit's, when nothing names the issuer. */
-const MIN_SERIES = 3;
+/** Credits (coupon dates, for a bond) from one sender that fit before they are suggested, when nothing names the issuer. */
+export const MIN_SERIES = 3;
 /** Days a bond's coupon may land from its coupon date (a weekend, a holiday, a payer a few days early). */
 const COUPON_DAYS = 4;
 /** A coupon credit against the coupon the terms give: the rate on record may be a yield, tax may be deducted, a month short. */
@@ -91,37 +99,26 @@ export function expectedPayouts(t: PayingTerms): Dec[] {
 
 const fits = (credit: Dec, expected: Dec) => credit.minus(expected).abs().lte(expected.times(FIT));
 
-/** How a credit fits a period's interest: booked as `amount` and `taxes`; `taxed` when read as the interest less tax; `off` how far it is, as a share. */
+/** How a credit fits a period's interest: booked as `amount` (what arrived); `off` how far it is from the nearer figure, as a share. */
 interface Fit {
   amount: Dec;
-  taxes: Dec;
-  taxed: boolean;
   off: Dec;
 }
 
-function fitOf(net: Dec, t: PayingTerms, allowTaxed = true): Fit | null {
-  const expected = expectedPayouts(t);
-  let plain: Dec | null = null;
-  for (const e of expected) {
+function fitOf(net: Dec, t: PayingTerms): Fit | null {
+  let off: Dec | null = null;
+  for (const e of expectedPayouts(t)) {
     if (!fits(net, e)) continue;
-    const off = net.minus(e).abs().div(e);
-    if (plain === null || off.lt(plain)) plain = off;
+    const o = net.minus(e).abs().div(e);
+    if (off === null || o.lt(off)) off = o;
   }
-  if (plain !== null) return { amount: net, taxes: ZERO, taxed: false, off: plain };
-  if (!allowTaxed) return null;
-  for (const e of expected) {
-    const less = e.times(ONE.minus(TDS));
-    if (!fits(net, less)) continue;
-    const gross = e.toDecimalPlaces(2);
-    if (gross.gt(net)) return { amount: gross, taxes: gross.minus(net), taxed: true, off: net.minus(less).abs().div(less) };
-  }
-  return null;
+  return off === null ? null : { amount: net, off };
 }
 
-/** How a credit of `net` is booked as a period's interest, or null when it is not one. */
+/** How a credit of `net` is booked as a period's interest (as it arrived, no tax), or null when it is not one. */
 export function asPayout(net: Dec, t: PayingTerms): { amount: Dec; taxes: Dec } | null {
   const f = fitOf(net, t);
-  return f && { amount: f.amount, taxes: f.taxes };
+  return f && { amount: f.amount, taxes: ZERO };
 }
 
 /** A bank's branch code (IFSC): its first four letters say the bank. */
@@ -139,6 +136,12 @@ export function senderKey(t: Pick<Transaction, "accountId" | "narration">): stri
   return `${t.accountId}|${words.join(" ")}`;
 }
 
+/** A sender key's two parts: the bank account it paid into, and the narration's words. */
+export function senderParts(sender: string): { accountId: string; words: string } {
+  const at = sender.indexOf("|");
+  return at < 0 ? { accountId: sender, words: "" } : { accountId: sender.slice(0, at), words: sender.slice(at + 1) };
+}
+
 const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
 const printed = (t: Transaction) => `${t.tradeDate}|${t.narration ?? ""}|${t.sourceRowHash ?? ""}`;
 const byPrinted = (a: Transaction, b: Transaction) => (printed(a) < printed(b) ? -1 : printed(a) > printed(b) ? 1 : a.id.localeCompare(b.id));
@@ -152,8 +155,13 @@ function unmarked(t: Transaction): Record<string, unknown> {
 }
 
 /** The credit as the bank printed it: what arrived, typed as it was before the rule typed it. */
+function printedView(t: Transaction): Transaction {
+  return { ...t, type: printedTypeOf(t), instrumentId: null, amount: t.amount.minus(t.taxes), taxes: ZERO, raw: unmarked(t) };
+}
+
 async function asPrinted(db: Db, t: Transaction): Promise<Transaction> {
-  return repo.updateTransaction(db, t.id, { type: printedTypeOf(t), instrumentId: null, amount: t.amount.minus(t.taxes), taxes: ZERO, raw: unmarked(t) });
+  const v = printedView(t);
+  return repo.updateTransaction(db, t.id, { type: v.type, instrumentId: null, amount: v.amount, taxes: ZERO, raw: v.raw });
 }
 
 /** Before a deposit is deleted: the bank credits typed as its interest are plain deposits again, so nothing of the bank's is held by it. */
@@ -173,8 +181,8 @@ interface Booked {
 }
 
 /**
- * A row the rule typed that the user has since typed a plain deposit again keeps the tax the rule worked back, and a plain
- * deposit's cash is its whole amount: the bank would show more than it printed. Such a row is given what the bank printed,
+ * A row the rule typed that the user has since typed a plain deposit again keeps the tax an earlier version worked back, and a
+ * plain deposit's cash is its whole amount: the bank would show more than it printed. Such a row is given what the bank printed,
  * when its figures are still the rule's (a figure the user changed is theirs). The account's cash changes with it, so a
  * statement gap's adjustment after the row, sized on the wrong cash, is sized again: the account reaches its statement's
  * balance. Returns whether any row was corrected.
@@ -198,10 +206,10 @@ async function keepPrintedCash(db: Db, txns: Transaction[], banks: Set<string>):
  * Credits a transfer between the user's own accounts would claim, left for the Transfers page: the pair the page
  * offers would be confirmed on its own, or the credit names the paying account (a collection mandate excepted). A row this rule
  * typed is no transfer leg to that page, so one with a debit of what it brought in another account within the transfer window
- * is given back as printed first: the answer is then the same whichever statement came first. Returns the claimed credits'
- * ids and the rows given back (as they were before).
+ * is given back as printed first (`write`; else only read so): the answer is then the same whichever statement came first.
+ * Returns the claimed credits' ids and the rows given back (as they were before).
  */
-async function transfersInWaiting(db: Db, txns: Transaction[], banks: Set<string>, linked: Set<string>): Promise<{ claimed: Set<string>; given: Map<string, Transaction> }> {
+async function transfersInWaiting(db: Db, txns: Transaction[], banks: Set<string>, linked: Set<string>, write: boolean): Promise<{ claimed: Set<string>; given: Map<string, Transaction> }> {
   const given = new Map<string, Transaction>();
   const typed = txns.filter((t) => banks.has(t.accountId) && isPayoutRow(t) && printedTypeOf(t) === "DEPOSIT" && !linked.has(t.id));
   if (typed.length > 0) {
@@ -211,7 +219,7 @@ async function transfersInWaiting(db: Db, txns: Transaction[], banks: Set<string
       const view: Transaction = { ...t, type: "DEPOSIT", instrumentId: null, amount: cashOf(t), taxes: ZERO };
       if (outs.some((o) => o.accountId !== t.accountId && Math.abs(daysBetween(o.tradeDate, t.tradeDate)) <= DEFAULT_MAX_DAYS && matchAmount(o, view, fx, DEFAULT_FX_TOLERANCE_PCT) !== null)) given.set(t.id, t);
     }
-    for (const t of given.values()) await asPrinted(db, t);
+    if (write) for (const t of given.values()) await asPrinted(db, t);
   }
   const claimed = new Set<string>();
   for (const s of await suggestTransfers(db)) {
@@ -226,8 +234,8 @@ interface Picked {
   fit: Fit;
 }
 
-/** Of two picks, the better: the interest as the terms give it before the interest less tax, then the nearer figure, then the bank's order. */
-const better = (a: Picked, b: Picked) => (a.fit.taxed !== b.fit.taxed ? !a.fit.taxed : !a.fit.off.eq(b.fit.off) ? a.fit.off.lt(b.fit.off) : byPrinted(a.c, b.c) < 0);
+/** Of two picks, the better: the nearer figure, then the bank's order. */
+const better = (a: Picked, b: Picked) => (!a.fit.off.eq(b.fit.off) ? a.fit.off.lt(b.fit.off) : byPrinted(a.c, b.c) < 0);
 
 /**
  * One sender's credits that are a deposit's, no two nearer than `minGap` days, alongside those it already has (`fixed`). Of a
@@ -256,53 +264,56 @@ interface PayingDeposit {
   terms: PayingTerms;
   until: IsoDate;
   minGap: number;
-  sender?: string;
+  /** The senders whose credits it takes this run: those the user confirmed, and the one naming the issuer or the platform. */
+  senders: Set<string>;
   /** The credits this run takes for it. */
   series: Picked[];
   /** Its interest already booked otherwise (typed by hand, a report's line): the periods it has, which take no other credit. */
   occupied: Picked[];
-  /** Of those in a bank, how many each sender paid. */
+  /** Of those in a bank, how many each sender paid: a sender the user (or a report) said pays it. */
   byHand: Map<string, number>;
 }
 
-/**
- * Type the bank credits that are payout deposits' interest and bonds' coupons, and undo what no longer follows.
- * Returns the lines for the import's done card.
- */
-/**
- * The fixed-income holdings that rows about to be deleted belong to (their interest credits, their own rows), so their valued
- * series (which stands on the credits it sees) can be written again once the rows are gone: `revalueAfterDeletion`.
- */
-export async function holdingsOfRows(db: Db, rows: readonly Transaction[]): Promise<string[]> {
-  const ids = [...new Set(rows.map((t) => t.instrumentId).filter((id): id is string => id !== null))];
-  const out: string[] = [];
-  for (const id of ids) {
-    const inst = await repo.getInstrument(db, id);
-    if (inst && termsOf(inst)) out.push(id);
-  }
-  return out;
+/** Credits from one sender that look like a holding's interest or coupons, for the user to confirm on To settle. */
+export interface PayoutSuggestion {
+  instrumentId: string;
+  /** A deposit's interest, or a bond's coupons. */
+  holding: "deposit" | "bond";
+  /** `senderKey` of the credits. */
+  sender: string;
+  /** The bank account they arrived in. */
+  accountId: string;
+  /** In the bank's order. */
+  credits: Transaction[];
+  total: Dec;
+  currency: string;
 }
 
-/** Writes the valued series of each holding again that is still there, after rows of it went (a bank import, an account, a row). */
-export async function revalueAfterDeletion(db: Db, instrumentIds: readonly string[]): Promise<void> {
-  for (const id of instrumentIds) {
-    const inst = await repo.getInstrument(db, id);
-    if (inst && termsOf(inst)) await rebuildAccrualPrices(db, inst);
-  }
+interface PlanInput {
+  accounts: readonly Account[];
+  instruments: readonly Instrument[];
+  /** Every row, rows the run gives back read as printed. */
+  txns: readonly Transaction[];
+  /** Transfer legs and credits a reported line has. */
+  linked: ReadonlySet<string>;
+  /** Credits a transfer between own accounts would claim. */
+  claimed: ReadonlySet<string>;
+  verdicts: readonly PayoutVerdictRow[];
 }
 
-export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
-  const [accounts, instruments, read, links, reported] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks), repo.allReportedIncome(db)]);
+interface Plan {
+  /** The credits read, in the bank's order. */
+  credits: Transaction[];
+  /** What each credit the rule types is booked as. */
+  plan: Map<string, Booked>;
+  suggestions: PayoutSuggestion[];
+}
+
+/** What the rule makes of the rows as they are: what it types, and what it can only suggest. Pure: nothing is written. */
+function planPayouts(input: PlanInput): Plan {
+  const { accounts, instruments, txns, linked, claimed } = input;
+  const { accepted, rejected } = verdictIndex(input.verdicts);
   const banks = new Set(accounts.filter((a: Account) => a.type === "bank").map((a) => a.id));
-  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
-  // a credit a reported line was matched to is that line's: never this rule's to type or to undo
-  for (const r of reported) if (r.matchedTxnId) linked.add(r.matchedTxnId);
-  // rows corrected to the bank's cash (and the adjustments sized again with them) are read as they are now
-  const loaded = (await keepPrintedCash(db, read, banks)) ? await repo.allTransactions(db) : read;
-  const { claimed, given } = await transfersInWaiting(db, loaded, banks, linked);
-  // the rows given back are read again: they are what the bank printed now
-  const txns: Transaction[] = [];
-  for (const t of loaded) txns.push(given.has(t.id) ? ((await repo.getTransaction(db, t.id)) ?? t) : t);
   const own = new Map<string, Transaction[]>();
   for (const t of txns) if (t.instrumentId) own.set(t.instrumentId, [...(own.get(t.instrumentId) ?? []), t]);
   const mine = isPayoutRow;
@@ -317,6 +328,8 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
         (mine(t) || (t.instrumentId === null && (t.type === "DEPOSIT" || t.type === "INTEREST") && !carriesPayoutMark(t) && rawOf(t).mirrorOf === undefined)),
     )
     .sort(byPrinted);
+  const senders = new Map(credits.map((c) => [c.id, senderKey(c)]));
+  const senderOf = (c: Transaction) => senders.get(c.id) ?? senderKey(c);
 
   // payout deposits held outside a bank account (a bank's own deposit is read from its statement by its number), oldest first
   const deposits: PayingDeposit[] = [];
@@ -330,15 +343,15 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
     const minGap = Math.round(30.4375 * monthsPerPeriod(terms.payout)) - GRACE_DAYS;
     // its interest the rule did not type (the user typed it, a report's line was matched to it): a period it has been paid for
     const paid = held.filter((t) => t.type === "INTEREST");
-    const occupied = paid.map((c) => ({ c, fit: { amount: c.amount, taxes: c.taxes, taxed: false, off: ZERO } }));
+    const occupied = paid.map((c) => ({ c, fit: { amount: c.amount, off: ZERO } }));
     const byHand = new Map<string, number>();
     for (const t of paid) if (banks.has(t.accountId)) byHand.set(senderKey(t), (byHand.get(senderKey(t)) ?? 0) + 1);
-    deposits.push({ instrument: i, terms, until: closed !== undefined && closed < terms.maturityDate ? closed : terms.maturityDate, minGap, series: [], occupied, byHand });
+    deposits.push({ instrument: i, terms, until: closed !== undefined && closed < terms.maturityDate ? closed : terms.maturityDate, minGap, senders: new Set(), series: [], occupied, byHand });
   }
   deposits.sort((a, b) => a.terms.startDate.localeCompare(b.terms.startDate) || a.instrument.name.localeCompare(b.instrument.name) || a.instrument.id.localeCompare(b.instrument.id));
 
   // a credit the user has since typed otherwise is theirs, and still one the sender paid: taking one out does not leave the
-  // others too few to be the deposit's
+  // others too few to be suggested
   const takenBack = new Map<string, number>();
   for (const t of txns) {
     const of = rawOf(t)[PAYOUT_MARK];
@@ -346,59 +359,93 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
   }
   const plan = new Map<string, Booked>();
   const inLife = (d: PayingDeposit) => credits.filter((c) => !plan.has(c.id) && c.currency === d.instrument.currency && c.tradeDate > d.terms.startDate && daysBetween(d.until, c.tradeDate) <= GRACE_DAYS);
-  const bySenderOf = (rows: Transaction[]) => {
+  const bySenderOf = (rows: Transaction[]): [string, Transaction[]][] => {
     const m = new Map<string, Transaction[]>();
     for (const c of rows) m.set(senderKey(c), [...(m.get(senderKey(c)) ?? []), c]);
-    return m;
+    return [...m].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   };
-  const book = (d: PayingDeposit, picks: Picked[]) => {
-    for (const { c, fit } of picks) if (!plan.has(c.id)) plan.set(c.id, { instrumentId: d.instrument.id, amount: fit.amount, taxes: fit.taxes });
+  const book = (d: PayingDeposit, key: string, picks: Picked[]) => {
+    d.senders.add(key);
+    d.series.push(...picks);
+    for (const { c, fit } of picks) if (!plan.has(c.id)) plan.set(c.id, { instrumentId: d.instrument.id, amount: fit.amount, taxes: ZERO });
   };
-  /** One sender's credits for the deposit, beside the periods it already has (those of `fixed` it is not taking are left out). */
-  const freshSeries = (d: PayingDeposit, rows: Transaction[], allowTaxed: boolean, fixed: readonly Picked[]) => {
-    const had = new Set(d.occupied.map((x) => x.c.id));
-    return seriesOf(rows, (c) => fitOf(cashOf(c), d.terms, allowTaxed), d.minGap, [...d.occupied, ...fixed]).filter((x) => !had.has(x.c.id));
+  /** One sender's credits for the deposit, beside the periods it already has and those it takes this run: the new ones only. */
+  const freshSeries = (d: PayingDeposit, rows: Transaction[]) => {
+    const had = new Set([...d.occupied, ...d.series].map((x) => x.c.id));
+    return seriesOf(rows, (c) => fitOf(cashOf(c), d.terms), d.minGap, [...d.occupied, ...d.series]).filter((x) => !had.has(x.c.id));
   };
-  /**
-   * The deposit's sender and its credits, of those still free: the sender with the most credits that fit, its interest typed by
-   * hand counted; of as many, the one that started paying first.
-   */
-  const chooseSender = (d: PayingDeposit, allowTaxed: boolean) => {
-    let best: { key: string; series: Picked[]; count: number } | null = null;
-    for (const [key, rows] of [...bySenderOf(inLife(d))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      const series = freshSeries(d, rows, allowTaxed, []);
-      const named = series.some(({ c }) => [d.terms.issuer, d.terms.platform].some((n) => n !== undefined && n.trim() !== "" && narrationNamesInstitution(c.narration, n)));
-      const byHand = d.byHand.get(key) ?? 0;
-      if (series.length === 0 || (series.length + byHand + (takenBack.get(`${d.instrument.id}|${key}`) ?? 0) < MIN_SERIES && !named)) continue;
-      const count = series.length + byHand;
-      if (!best || count > best.count || (count === best.count && series[0]!.c.tradeDate < best.series[0]!.c.tradeDate)) best = { key, series, count };
-    }
-    if (!best) return;
-    d.sender = best.key;
-    d.series = best.series;
-    book(d, best.series);
-  };
-  // first the credits that are the interest as the terms give it, every deposit, oldest first
-  for (const d of deposits) chooseSender(d, false);
-  // then those read as the interest less tax: from the sender a deposit already has, else as a sender of their own
+  const namesHolder = (terms: FixedIncomeTerms, c: Transaction) => [terms.issuer, terms.platform].some((n) => n !== undefined && n.trim() !== "" && narrationNamesInstitution(c.narration, n));
+
   for (const d of deposits) {
-    if (d.sender === undefined) {
-      chooseSender(d, true);
-      continue;
+    const id = d.instrument.id;
+    const paying = bySenderOf(inLife(d)).filter(([key]) => !rejected(id, key));
+    // the senders the user said pay it: confirmed on To settle, or whose credits they typed as its interest (or a report's line
+    // was matched to)
+    for (const [key, rows] of paying) {
+      if (!accepted(id, key) && !d.byHand.has(key)) continue;
+      const series = freshSeries(d, rows);
+      // its sender whatever this run takes from it: its credits on the schedule are trusted below
+      d.senders.add(key);
+      if (series.length > 0) book(d, key, series);
     }
-    const rows = inLife(d).filter((c) => senderKey(c) === d.sender);
-    d.series = freshSeries(d, rows, true, d.series);
-    book(d, d.series);
+    // the sender whose narration names the issuer or the platform, whatever another's count; of several, the one with the
+    // most credits, then the one that started paying first
+    let best: { key: string; series: Picked[] } | null = null;
+    for (const [key, rows] of paying) {
+      if (d.senders.has(key)) continue;
+      const series = freshSeries(d, rows);
+      if (series.length === 0 || !series.some(({ c }) => namesHolder(d.terms, c))) continue;
+      if (!best || series.length > best.series.length || (series.length === best.series.length && series[0]!.c.tradeDate < best.series[0]!.c.tradeDate)) best = { key, series };
+    }
+    if (best) book(d, best.key, best.series);
   }
-  // the first, broken period: one smaller credit from the same sender before the first one it has
+  // a sender it has is trusted: its credit on the deposit's payout schedule is the period's
+  // interest at whatever arrived (tax deducted at source from some month on, a short month paid by its days), never with a tax
+  // worked back. On the schedule: within ten days of a day the deposit was paid on (a credit that fits the terms, or interest it
+  // already has), moved by whole periods; a period it has is not paid twice; and below its principal, which is the money
+  // coming back, not interest. Every deposit's credits that fit its terms are taken first, so one sender paying two deposits
+  // gives each its own; of a period's credits, the one nearest the schedule, then nearest the terms' figure, is taken.
   for (const d of deposits) {
-    if (d.sender === undefined || d.series.length === 0) continue;
+    if (d.senders.size === 0) continue;
+    const months = monthsPerPeriod(d.terms.payout);
+    const period = 30.4375 * months;
+    const anchors = [...d.series, ...d.occupied].map((x) => x.c.tradeDate);
+    if (anchors.length === 0) continue;
+    const offSchedule = (date: IsoDate): number => {
+      let best = Infinity;
+      for (const a of anchors) {
+        const k0 = Math.round(daysBetween(a, date) / period);
+        for (const k of [k0 - 1, k0, k0 + 1]) best = Math.min(best, Math.abs(daysBetween(addMonths(a, k * months), date)));
+      }
+      return best;
+    };
+    const expected = expectedPayouts(d.terms)[0]!;
+    const open = inLife(d)
+      .filter((c) => d.senders.has(senderOf(c)) && cashOf(c).lt(d.terms.principal))
+      .map((c) => ({ c, days: offSchedule(c.tradeDate), off: cashOf(c).minus(expected).abs().div(expected) }))
+      .filter((x) => x.days <= GRACE_DAYS)
+      .sort((x, y) => x.days - y.days || x.off.cmp(y.off) || byPrinted(x.c, y.c));
+    const chosen = [...d.series, ...d.occupied].map((x) => x.c.tradeDate);
+    const extra: Picked[] = [];
+    for (const x of open) {
+      if (!chosen.every((t) => Math.abs(daysBetween(t, x.c.tradeDate)) >= d.minGap)) continue;
+      chosen.push(x.c.tradeDate);
+      extra.push({ c: x.c, fit: { amount: cashOf(x.c), off: x.off } });
+    }
+    if (extra.length > 0) {
+      d.series.push(...extra);
+      for (const { c } of extra) plan.set(c.id, { instrumentId: d.instrument.id, amount: cashOf(c), taxes: ZERO });
+    }
+  }
+  // the first, broken period: one smaller credit from a sender it has, before the first credit it has
+  for (const d of deposits) {
+    if (d.senders.size === 0 || d.series.length === 0) continue;
     const first = [...d.series, ...d.occupied].reduce((m, x) => (byPrinted(x.c, m.c) < 0 ? x : m)).c;
     const { terms } = d;
     const whole = expectedPayouts(terms).reduce((m, e) => (e.gt(m) ? e : m), ZERO);
     const proRata = (c: Transaction) => terms.principal.times(terms.rate.div(100)).times(daysBetween(terms.startDate, c.tradeDate)).div(365);
     const stub = inLife(d)
-      .filter((c) => senderKey(c) === d.sender && c.tradeDate < first.tradeDate && cashOf(c).lt(whole) && cashOf(c).gte(proRata(c).div(2)) && cashOf(c).lte(proRata(c).times(2)))
+      .filter((c) => d.senders.has(senderKey(c)) && c.tradeDate < first.tradeDate && cashOf(c).lt(whole) && cashOf(c).gte(proRata(c).div(2)) && cashOf(c).lte(proRata(c).times(2)))
       .sort((a, b) => cashOf(a).minus(proRata(a)).abs().cmp(cashOf(b).minus(proRata(b)).abs()) || byPrinted(a, b))[0];
     if (stub) plan.set(stub.id, { instrumentId: d.instrument.id, amount: cashOf(stub), taxes: ZERO });
   }
@@ -441,12 +488,12 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
       shared = both(shared, w);
     }
     const words = [...((shared as Set<string> | null) ?? [])].filter((w) => !(common as Set<string> | null)?.has(w));
-    if (names.length === 0 && words.length === 0) continue;
+    const platform = terms.platform?.trim() ?? "";
     bonds.push({
       instrument: i,
       terms,
       dates,
-      paidBy: (narration) => names.some((w) => narrationNames(narration, w)) || (words.length > 0 && words.every((w) => partyWords(narration).has(w))),
+      paidBy: (narration) => names.some((w) => narrationNames(narration, w)) || (words.length > 0 && words.every((w) => partyWords(narration).has(w))) || (platform !== "" && narrationNamesInstitution(narration, platform)),
       held: (before) =>
         buildPositionBook(rows, addDays(before, -1))
           .positions()
@@ -469,31 +516,146 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
       if (nearest) couponTaken.add(`${bond.instrument.id}|${nearest.date}`);
     }
   }
-  // every credit and coupon date that could go together; the nearest date first, then the nearest amount, then the bank's order
-  const pairs: { c: Transaction; b: number; date: IsoDate; days: number; off: Dec }[] = [];
-  for (const c of credits) {
-    if (plan.has(c.id)) continue;
-    for (const [b, bond] of bonds.entries()) {
-      if (c.currency !== bond.instrument.currency || !bond.paidBy(c.narration)) continue;
-      for (const date of bond.dates) {
-        const days = Math.abs(daysBetween(date, c.tradeDate));
-        if (days > COUPON_DAYS || couponTaken.has(`${bond.instrument.id}|${date}`)) continue;
-        const held = bond.held(date < c.tradeDate ? date : c.tradeDate);
-        if (!held.gt(0)) continue;
-        const expected = expectedCoupon(bond.terms, held, date);
-        const net = cashOf(c);
-        if (!expected.gt(0) || net.lt(expected.times(COUPON_LOW)) || net.gt(expected.times(COUPON_HIGH))) continue;
-        pairs.push({ c, b, date, days, off: net.div(expected).minus(ONE).abs() });
+  type Pair = { c: Transaction; b: number; date: IsoDate; days: number; off: Dec };
+  /** Every free credit and coupon date of the bonds that could go together, of the credits `which` lets through. */
+  const pairsOf = (which: (c: Transaction, bond: Bond) => boolean, only?: number): Pair[] => {
+    const pairs: Pair[] = [];
+    for (const c of credits) {
+      if (plan.has(c.id)) continue;
+      for (const [b, bond] of bonds.entries()) {
+        if ((only !== undefined && b !== only) || c.currency !== bond.instrument.currency || !which(c, bond) || rejected(bond.instrument.id, senderOf(c))) continue;
+        for (const date of bond.dates) {
+          const days = Math.abs(daysBetween(date, c.tradeDate));
+          if (days > COUPON_DAYS || couponTaken.has(`${bond.instrument.id}|${date}`)) continue;
+          const held = bond.held(date < c.tradeDate ? date : c.tradeDate);
+          if (!held.gt(0)) continue;
+          const expected = expectedCoupon(bond.terms, held, date);
+          const net = cashOf(c);
+          if (!expected.gt(0) || net.lt(expected.times(COUPON_LOW)) || net.gt(expected.times(COUPON_HIGH))) continue;
+          pairs.push({ c, b, date, days, off: net.div(expected).minus(ONE).abs() });
+        }
       }
     }
-  }
-  pairs.sort((x, y) => x.days - y.days || x.off.cmp(y.off) || byPrinted(x.c, y.c) || x.b - y.b || x.date.localeCompare(y.date));
-  for (const p of pairs) {
+    // the nearest date first, then the nearest amount, then the bank's order
+    return pairs.sort((x, y) => x.days - y.days || x.off.cmp(y.off) || byPrinted(x.c, y.c) || x.b - y.b || x.date.localeCompare(y.date));
+  };
+  // a credit that names the issuer or the platform, or whose sender the user confirmed, is the coupon on its own
+  for (const p of pairsOf((c, bond) => bond.paidBy(c.narration) || accepted(bond.instrument.id, senderOf(c)))) {
     const key = `${bonds[p.b]!.instrument.id}|${p.date}`;
     if (plan.has(p.c.id) || couponTaken.has(key)) continue;
     couponTaken.add(key);
     plan.set(p.c.id, { instrumentId: bonds[p.b]!.instrument.id, amount: cashOf(p.c), taxes: ZERO });
   }
+
+  // what is left to suggest: a deposit with no sender of its own, the sender whose credits fit it most often (at least three)
+  const suggestions: PayoutSuggestion[] = [];
+  const suggested = new Set<string>();
+  const suggest = (instrumentId: string, holding: PayoutSuggestion["holding"], sender: string, rows: Transaction[], currency: string) => {
+    const sorted = [...rows].sort(byPrinted);
+    for (const c of sorted) suggested.add(c.id);
+    suggestions.push({ instrumentId, holding, sender, accountId: senderParts(sender).accountId, credits: sorted, total: sorted.reduce((s, c) => s.plus(cashOf(c)), ZERO), currency });
+  };
+  for (const d of deposits) {
+    if (d.senders.size > 0) continue;
+    const id = d.instrument.id;
+    let best: { key: string; series: Picked[]; count: number } | null = null;
+    for (const [key, rows] of bySenderOf(inLife(d).filter((c) => !suggested.has(c.id)))) {
+      if (rejected(id, key)) continue;
+      const series = freshSeries(d, rows);
+      const count = series.length + (takenBack.get(`${id}|${key}`) ?? 0);
+      if (series.length === 0 || count < MIN_SERIES) continue;
+      if (!best || count > best.count || (count === best.count && series[0]!.c.tradeDate < best.series[0]!.c.tradeDate)) best = { key, series, count };
+    }
+    if (best) suggest(id, "deposit", best.key, best.series.map((x) => x.c), d.instrument.currency);
+  }
+  // a bond, the sender whose credits fit the most of its coupon dates (at least three), one credit a date
+  for (const [b, bond] of bonds.entries()) {
+    const id = bond.instrument.id;
+    const bySender = new Map<string, Pair[]>();
+    for (const p of pairsOf((c) => !suggested.has(c.id) && !bond.paidBy(c.narration) && !accepted(id, senderOf(c)), b)) bySender.set(senderOf(p.c), [...(bySender.get(senderOf(p.c)) ?? []), p]);
+    let best: { key: string; rows: Transaction[]; count: number } | null = null;
+    for (const [key, pairs] of [...bySender].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
+      const dates = new Set<string>();
+      const rows: Transaction[] = [];
+      for (const p of pairs) {
+        if (p.b !== b || dates.has(p.date) || rows.some((c) => c.id === p.c.id)) continue;
+        dates.add(p.date);
+        rows.push(p.c);
+      }
+      const count = rows.length + (takenBack.get(`${id}|${key}`) ?? 0);
+      if (rows.length === 0 || count < MIN_SERIES) continue;
+      const first = (r: Transaction[]) => r.reduce((m, c) => (c.tradeDate < m ? c.tradeDate : m), r[0]!.tradeDate);
+      if (!best || count > best.count || (count === best.count && first(rows) < first(best.rows))) best = { key, rows, count };
+    }
+    if (best) suggest(id, "bond", best.key, best.rows, bond.instrument.currency);
+  }
+  return { credits, plan, suggestions };
+}
+
+/** The rows the rule reads, as they are, with the credits a reported line or a transfer has set aside. */
+async function readState(db: Db) {
+  const [accounts, instruments, read, links, reported, verdicts] = await Promise.all([
+    repo.listAccounts(db),
+    repo.listInstruments(db),
+    repo.allTransactions(db),
+    db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
+    repo.allReportedIncome(db),
+    loadPayoutVerdicts(db),
+  ]);
+  const banks = new Set(accounts.filter((a: Account) => a.type === "bank").map((a) => a.id));
+  const linked = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
+  // a credit a reported line was matched to is that line's: never this rule's to type or to undo
+  for (const r of reported) if (r.matchedTxnId) linked.add(r.matchedTxnId);
+  return { accounts, instruments, read, banks, linked, verdicts };
+}
+
+/**
+ * Credits from a sender that names neither the issuer nor the platform, that look like a deposit's interest or a bond's
+ * coupons, waiting for the user's word on To settle. Reads only: the rows a run would give back are read as printed.
+ */
+export async function listPayoutSuggestions(db: Db): Promise<PayoutSuggestion[]> {
+  const { accounts, instruments, read, banks, linked, verdicts } = await readState(db);
+  const { claimed, given } = await transfersInWaiting(db, read, banks, linked, false);
+  const txns = read.map((t) => (given.has(t.id) ? printedView(t) : t));
+  return planPayouts({ accounts, instruments, txns, linked, claimed, verdicts }).suggestions;
+}
+
+/**
+ * The fixed-income holdings that rows about to be deleted belong to (their interest credits, their own rows), so their valued
+ * series (which stands on the credits it sees) can be written again once the rows are gone: `revalueAfterDeletion`.
+ */
+export async function holdingsOfRows(db: Db, rows: readonly Transaction[]): Promise<string[]> {
+  const ids = [...new Set(rows.map((t) => t.instrumentId).filter((id): id is string => id !== null))];
+  const out: string[] = [];
+  for (const id of ids) {
+    const inst = await repo.getInstrument(db, id);
+    if (inst && termsOf(inst)) out.push(id);
+  }
+  return out;
+}
+
+/** Writes the valued series of each holding again that is still there, after rows of it went (a bank import, an account, a row). */
+export async function revalueAfterDeletion(db: Db, instrumentIds: readonly string[]): Promise<void> {
+  for (const id of instrumentIds) {
+    const inst = await repo.getInstrument(db, id);
+    if (inst && termsOf(inst)) await rebuildAccrualPrices(db, inst);
+  }
+}
+
+/**
+ * Type the bank credits that are payout deposits' interest and bonds' coupons, and undo what no longer follows.
+ * Returns the lines for the import's done card (with what waits for the user's word on To settle).
+ */
+export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
+  const { accounts, instruments, read, banks, linked, verdicts } = await readState(db);
+  // rows corrected to the bank's cash (and the adjustments sized again with them) are read as they are now
+  const loaded = (await keepPrintedCash(db, read, banks)) ? await repo.allTransactions(db) : read;
+  const { claimed, given } = await transfersInWaiting(db, loaded, banks, linked, true);
+  // the rows given back are read again: they are what the bank printed now
+  const txns: Transaction[] = [];
+  for (const t of loaded) txns.push(given.has(t.id) ? ((await repo.getTransaction(db, t.id)) ?? t) : t);
+  const { credits, plan, suggestions } = planPayouts({ accounts, instruments, txns, linked, claimed, verdicts });
+  const mine = isPayoutRow;
 
   const changed = new Set<string>();
   const found = new Map<string, { n: number; total: Dec }>();
@@ -531,5 +693,11 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
     const i = byId.get(id);
     if (i) await rebuildAccrualPrices(db, i);
   }
-  return [...found].map(([id, f]) => `${byId.get(id)?.name ?? "A holding"}: ${f.n} interest payment${f.n === 1 ? "" : "s"} found in the bank (${f.total.toFixed(2)})`);
+  const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${a.name}`]));
+  return [
+    ...[...found].map(([id, f]) => `${byId.get(id)?.name ?? "A holding"}: ${f.n} interest payment${f.n === 1 ? "" : "s"} found in the bank (${f.total.toFixed(2)})`),
+    ...suggestions.map(
+      (s) => `${byId.get(s.instrumentId)?.name ?? "A holding"}: ${s.credits.length} credit${s.credits.length === 1 ? "" : "s"} in ${accountName.get(s.accountId) ?? "a bank account"} look like its ${s.holding === "bond" ? "coupons" : "interest"} (${s.total.toFixed(2)}); confirm or reject them on To settle`,
+    ),
+  ];
 }

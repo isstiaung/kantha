@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Account, Instrument, Transaction } from "@/core/db/schema";
 import { D, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
+import { parseMoneyInput } from "@/core/model/moneyInput";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import type { TransactionInput } from "@/core/repo";
 import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
@@ -26,20 +27,35 @@ interface Draft {
   notes: string;
 }
 
-/** A number as people type it: "₹5,678.91", "1,00,000", " 70 ". Null while it is not one yet ("", ".", "-"). */
+/** A number as people type it: "₹5,678.91", "Rs. 1,00,000", " 35 ". Null while it is not one yet ("", ".", "-"). The one reading every form shares. */
 export function toDec(s: string): Dec | null {
-  const t = s.replace(/[₹,\s]/g, "").replace(/^Rs\.?/i, "");
-  if (t === "" || !/^-?\d*\.?\d+$|^-?\d+\.$/.test(t)) return null;
-  try {
-    return D(t);
-  } catch {
-    return null;
-  }
+  return parseMoneyInput(s);
+}
+
+/** ESOP lifecycle types: the engine does not book them yet (enums.ts). */
+const ESOP_TYPES = new Set<TransactionType>(["GRANT", "VEST", "EXERCISE", "EXPIRE"]);
+
+/**
+ * The types the form offers: the ESOP lifecycle types are left out of a new row until ESOP is built, as
+ * nothing would count them; a row already of one of them keeps its own type, so editing it never changes what it is.
+ */
+export function typesOffered(current?: TransactionType): TransactionType[] {
+  return TRANSACTION_TYPES.filter((t) => !ESOP_TYPES.has(t) || t === current);
 }
 
 /** Whether a row of this type may carry a negative amount (enums.ts TRANSACTION_TYPES): a cash opening balance or adjustment, a fee or tax. */
 export function signedAmount(type: TransactionType, instrumentId: string): boolean {
   return type === "FEE" || type === "TAX" || (type === "OPENING_BALANCE" && !instrumentId);
+}
+
+/**
+ * A fee or tax entered below zero is money given back (enums.ts: the one sanctioned negative, cash +|amount|); the form says so under
+ * the amount, so a minus typed by mistake is seen before it is saved. Null for anything else.
+ */
+export function refundHint(type: TransactionType, amount: string): string | null {
+  if (type !== "FEE" && type !== "TAX") return null;
+  const a = toDec(amount);
+  return a !== null && a.isNegative() ? `Recorded as a refund: ${type === "FEE" ? "a fee" : "a tax"} given back` : null;
 }
 
 export function TransactionForm({
@@ -161,7 +177,7 @@ export function TransactionForm({
         </Field>
         <Field label="Type">
           <Select value={f.type} onChange={(e) => set("type", e.target.value as TransactionType)}>
-            {TRANSACTION_TYPES.map((t) => (
+            {typesOffered(initial?.type).map((t) => (
               <option key={t} value={t}>
                 {txnTypeLabel(t)}
               </option>
@@ -188,7 +204,7 @@ export function TransactionForm({
         <Field label="Price">
           <Input inputMode="decimal" value={f.price} onChange={(e) => setLinked("price", e.target.value)} placeholder="1500.50" />
         </Field>
-        <Field label="Amount (gross)" hint={typed.amount && computedAmount && toDec(f.amount) && !toDec(f.amount)!.eq(D(computedAmount)) ? `quantity × price = ${computedAmount}` : "filled from quantity × price; type a total to override"}>
+        <Field label="Amount (gross)" hint={refundHint(f.type, f.amount) ?? (typed.amount && computedAmount && toDec(f.amount) && !toDec(f.amount)!.eq(D(computedAmount)) ? `quantity × price = ${computedAmount}` : "filled from quantity × price; type a total to override")}>
           <Input inputMode="decimal" value={f.amount} onChange={(e) => setLinked("amount", e.target.value)} placeholder="quantity × price" />
         </Field>
         <Field label="Fees">

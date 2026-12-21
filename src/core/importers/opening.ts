@@ -1,13 +1,19 @@
 // Opening-balance plugs.
 //
-// A bank statement that starts mid-history implies a balance before its first row. The import
-// records it as an OPENING_BALANCE cash row dated the day before, tagged with the balance it
-// reproduces (`raw.impliedBalance`) and the statement's first row date (`raw.firstRowDate`).
-// Statements arrive newest-first in practice (a portal's 3-year window now, e-mailed monthly
-// statements or a branch printout later), so when rows dated on/before a plug land on the
-// ledger, every such plug is re-derived: plug = implied balance − ledger cash just before it.
-// A zero plug stays as a zero row (the statements join up; deleting the older import later re-derives
-// it); a non-zero one is the visible gap.
+// A bank statement implies a balance before its first row. Every import of one records it with
+// the import (`import_batches.params.opening`: the day before the first row, the balance, the
+// first row's day), whatever the ledger already holds: that is the statement's start. Whenever
+// the ledger the day before a start does not reach its balance, the difference is an
+// OPENING_BALANCE cash row on that day, tagged with the balance it reproduces
+// (`raw.impliedBalance`), the statement's first row date (`raw.firstRowDate`) and the start it
+// plugs (`raw.statementStart`). The plugs are re-derived from the starts whenever rows dated
+// on/before them come or go: written where a difference appears, sized again, removed where the
+// ledger reaches the balance by itself. One rule, so the same statements give the same ledger in
+// any order and any grouping: statements arrive newest-first in practice (a
+// portal's 3-year window now, e-mailed monthly statements or a branch printout later).
+//
+// Plugs from before starts were recorded (one per account, written only when nothing preceded the statement,
+// and kept at zero once the statements joined up) carry no start: they are re-derived as before.
 
 import type { Db } from "@/core/db/drizzle";
 import type { Account, Transaction } from "@/core/db/schema";
@@ -17,7 +23,6 @@ import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { ledgerBalance, plugToReach } from "@/core/reconcile/balance";
-import { hashRows, legacyHashRows, type HashedRow } from "./hash";
 import type { CanonicalRow } from "./types";
 
 export interface ImpliedOpening {
@@ -50,16 +55,33 @@ export function openingRow(o: ImpliedOpening, currency: string): CanonicalRow {
   };
 }
 
-/** Hashed under `<source>:opening` so a re-import of the same statement skips it; null when already recorded. */
-export async function hashedOpeningRow(db: Db, source: string, accountId: string, o: ImpliedOpening, currency: string): Promise<HashedRow | null> {
-  const row = openingRow(o, currency);
-  const [hash] = await hashRows(`${source}:opening`, accountId, [row]);
-  if (!hash) return null;
-  // a plug stored under the legacy identity is the same plug
-  const [legacy] = await legacyHashRows(`${source}:opening`, accountId, [row]);
-  if ((await repo.existingHashes(db, [hash, ...(legacy ?? [])])).size > 0) return null;
-  return { row, hash };
+/** Where an import records the balance its statement implies before its first row. */
+export const OPENING_PARAM = "opening";
+
+/** A statement's start as its import records it. */
+export interface StatementStart {
+  /** The day before the statement's first row: the plug's day. */
+  date: IsoDate;
+  /** The balance the statement implies before its first row, on its own basis (amount owed on a card). */
+  balance: Dec;
+  firstRowDate: IsoDate;
+  currency: string;
 }
+
+/** The batch params that record a statement's start. */
+export function openingParam(o: ImpliedOpening, currency: string): Record<string, unknown> {
+  return { [OPENING_PARAM]: { date: o.date, balance: o.balance.toFixed(), firstRowDate: o.firstRowDate, currency, ...(o.liability ? { liability: true } : {}) } };
+}
+
+/** The start an import recorded, or null (an import of a file with no running balance, or one made before starts were recorded). */
+export function statementStartOf(params: Record<string, unknown>): StatementStart | null {
+  const o = params[OPENING_PARAM] as { date?: unknown; balance?: unknown; firstRowDate?: unknown; currency?: unknown } | undefined;
+  if (!o || typeof o !== "object" || typeof o.date !== "string" || typeof o.balance !== "string" || typeof o.firstRowDate !== "string" || typeof o.currency !== "string") return null;
+  return { date: o.date, balance: D(o.balance), firstRowDate: o.firstRowDate, currency: o.currency };
+}
+
+/** Two imports of statements starting on one day at one balance are one start: one plug. */
+const startKey = (s: Pick<StatementStart, "date" | "balance" | "currency">): string => `${s.date}|${s.currency}|${s.balance.toFixed()}`;
 
 export interface OpeningPlug {
   id: string;
@@ -96,7 +118,7 @@ export interface PlugChange {
   /** Ledger cash just before the plug, from everything else on the account. */
   ledger: Dec;
   before: Dec;
-  /** Zero when the statements join up: the row stays (at zero) so a later deletion of the older statement can bring it back. */
+  /** Zero when the statements join up: a statement's plug is then removed (a plug that carries no start stays at zero). */
   after: Dec;
 }
 
@@ -105,34 +127,130 @@ function ledgerOn(txns: readonly Transaction[], account: Pick<Account, "id" | "t
   return ledgerBalance(buildPositionBook(txns.filter((t) => t.id !== excludeId), date), account, currency);
 }
 
+/** A row the rule below wrote for a statement's start, as written (not changed by hand since: a changed one is the user's). */
+function startOfRow(t: Transaction): string | null {
+  const key = (t.raw as Record<string, unknown> | null)?.statementStart;
+  return typeof key === "string" ? key : null;
+}
+
+type PlugItem = { kind: "plug"; row: Transaction } | { kind: "start"; key: string; start: StatementStart; owner: string; row: Transaction | null };
+
 /**
- * Re-derive every cash plug on the account dated on/after `from`, oldest first, so that the
- * ledger just before each plug plus the plug equals the balance its statement showed.
+ * Re-derive every cash plug on the account dated on/after `from`, oldest first, so that the ledger just before each plug plus
+ * the plug equals the balance its statement showed. The statements' starts recorded with the imports are plugged where
+ * the ledger does not reach them and nowhere else: a plug is written where a difference appears and removed where it is gone.
+ * Plugs written otherwise (an adjustment to a printed balance; a closing write-off; a plug of an earlier version; one the
+ * user set) are sized again and kept. Of plugs on one day, those are sized first and the statements' starts after them, by
+ * their balance: each over what precedes it, so the result does not depend on the order the rows were written in.
  * Returns what changed; untouched plugs are not listed.
  */
 export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoDate): Promise<PlugChange[]> {
-  const plugs = await openingPlugsFrom(db, accountId, from);
-  if (plugs.length === 0) return [];
   const account = (await repo.listAccounts(db)).find((a) => a.id === accountId);
   if (!account) throw new Error("Account not found");
+  // the starts on/after `from`, one per day and balance: the earliest import holding it writes its plug
+  const starts = new Map<string, { start: StatementStart; owner: string }>();
+  const batches = (await repo.listImportBatches(db)).filter((b) => b.accountId === accountId).sort((a, b) => (a.importedAt < b.importedAt ? -1 : a.importedAt > b.importedAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const b of batches) {
+    const s = statementStartOf(b.params);
+    if (!s || s.date < from) continue;
+    const key = startKey({ ...s, currency: s.currency || account.currency });
+    if (!starts.has(key)) starts.set(key, { start: { ...s, currency: s.currency || account.currency }, owner: b.id });
+  }
   let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
+  const plugRows = txns.filter((t) => isCashPlug(t) && t.tradeDate >= from);
+  if (plugRows.length === 0 && starts.size === 0) return [];
   const changes: PlugChange[] = [];
-  for (const plug of plugs) {
-    const ledger = ledgerOn(txns, account, plug.currency, plug.date, plug.id);
-    const after = plugToReach(account, plug.impliedBalance, ledger);
-    if (after.eq(plug.amount)) continue;
-    const base = { date: plug.date, currency: plug.currency, impliedBalance: plug.impliedBalance, ledger, before: plug.amount };
-    const row = txns.find((t) => t.id === plug.id);
-    const kind = (row?.raw as Record<string, unknown> | null)?.adjustment;
-    // an adjustment keeps saying what it is; an opening plug says what it covers now
-    const narration =
-      kind === "statement_gap" || kind === "closed"
-        ? (row?.narration ?? null)
-        : after.isZero()
-          ? `${openingNarration(plug)} (the earlier statements reach exactly this balance: nothing to add)`
-          : `${openingNarration(plug)} (statement shows ${plug.impliedBalance.toFixed(2)}, earlier rows reach ${ledger.toFixed(2)})`;
-    const updated = await repo.updateTransaction(db, plug.id, { amount: after, ...(narration !== null ? { narration } : {}) });
-    txns = txns.map((t) => (t.id === plug.id ? updated : t));
+
+  // a start's row as written goes with its start; one the user changed (its day or the balance it reaches) is theirs:
+  // sized again like any other plug, and its start is not plugged a second time
+  const items: PlugItem[] = [];
+  const held = new Map<string, Transaction>();
+  for (const t of plugRows) {
+    const key = startOfRow(t);
+    const s = key !== null ? starts.get(key) : undefined;
+    if (key !== null && s && !held.has(key) && t.tradeDate === s.start.date && asPlug(t).impliedBalance.eq(s.start.balance)) held.set(key, t);
+    else if (key !== null && s && held.has(key)) {
+      // the same start plugged twice (never written so; a guard): the second row goes
+      await repo.deleteTransaction(db, t.id);
+      txns = txns.filter((x) => x.id !== t.id);
+      changes.push({ date: t.tradeDate, currency: t.currency, impliedBalance: s.start.balance, ledger: ZERO, before: t.amount, after: ZERO });
+    } else {
+      items.push({ kind: "plug", row: t });
+      if (key !== null && s) starts.delete(key);
+    }
+  }
+  for (const [key, s] of starts) items.push({ kind: "start", key, start: s.start, owner: s.owner, row: held.get(key) ?? null });
+  const dayOf = (x: PlugItem) => (x.kind === "plug" ? x.row.tradeDate : x.start.date);
+  // by day; on one day the other plugs (in the order the ledger lists them) before the starts, the starts by balance
+  const order = new Map(items.map((x, i) => [x, i]));
+  items.sort((x, y) => {
+    const d = dayOf(x).localeCompare(dayOf(y));
+    if (d !== 0) return d;
+    if (x.kind !== y.kind) return x.kind === "plug" ? -1 : 1;
+    if (x.kind === "start" && y.kind === "start") return x.start.balance.cmp(y.start.balance) || x.key.localeCompare(y.key);
+    return order.get(x)! - order.get(y)!;
+  });
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const date = dayOf(item);
+    // the plugs of the starts sized after this one on its day are not counted under it
+    const later = new Set(items.slice(i + 1).filter((x): x is PlugItem & { kind: "start" } => x.kind === "start" && x.row !== null && x.start.date === date).map((x) => x.row!.id));
+    const view = later.size > 0 ? txns.filter((t) => !later.has(t.id)) : txns;
+    if (item.kind === "plug") {
+      const plug = asPlug(item.row);
+      const ledger = ledgerOn(view, account, plug.currency, plug.date, plug.id);
+      const after = plugToReach(account, plug.impliedBalance, ledger);
+      if (after.eq(plug.amount)) continue;
+      const kind = (item.row.raw as Record<string, unknown> | null)?.adjustment;
+      // an adjustment keeps saying what it is; an opening plug says what it covers now
+      const narration =
+        kind === "statement_gap" || kind === "closed"
+          ? item.row.narration
+          : after.isZero()
+            ? `${openingNarration(plug)} (the earlier statements reach exactly this balance: nothing to add)`
+            : `${openingNarration(plug)} (statement shows ${plug.impliedBalance.toFixed(2)}, earlier rows reach ${ledger.toFixed(2)})`;
+      const updated = await repo.updateTransaction(db, plug.id, { amount: after, ...(narration !== null ? { narration } : {}) });
+      txns = txns.map((t) => (t.id === plug.id ? updated : t));
+      changes.push({ date: plug.date, currency: plug.currency, impliedBalance: plug.impliedBalance, ledger, before: plug.amount, after });
+      continue;
+    }
+    const { start } = item;
+    const ledger = ledgerOn(view, account, start.currency, start.date, item.row?.id ?? "");
+    const after = plugToReach(account, start.balance, ledger);
+    const before = item.row?.amount ?? ZERO;
+    if (after.eq(before) && (item.row !== null || after.isZero())) continue;
+    const base = { date: start.date, currency: start.currency, impliedBalance: start.balance, ledger, before };
+    if (after.isZero()) {
+      // the ledger reaches the statement's balance by itself: nothing to plug
+      await repo.deleteTransaction(db, item.row!.id);
+      txns = txns.filter((t) => t.id !== item.row!.id);
+      changes.push({ ...base, after });
+      continue;
+    }
+    const narration = ledger.isZero() ? openingNarration(start) : `${openingNarration(start)} (statement shows ${start.balance.toFixed(2)}, earlier rows reach ${ledger.toFixed(2)})`;
+    if (item.row) {
+      const updated = await repo.updateTransaction(db, item.row.id, { amount: after, narration });
+      txns = txns.map((t) => (t.id === updated.id ? updated : t));
+    } else {
+      const created = await repo.createTransaction(db, {
+        accountId,
+        instrumentId: null,
+        type: "OPENING_BALANCE",
+        tradeDate: start.date,
+        quantity: null,
+        price: null,
+        amount: after,
+        fees: ZERO,
+        taxes: ZERO,
+        currency: start.currency,
+        narration,
+        notes: null,
+        importBatchId: item.owner,
+        raw: { impliedBalance: start.balance.toFixed(), firstRowDate: start.firstRowDate, statementStart: item.key },
+      });
+      txns = [...txns, created].sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : 0));
+    }
     changes.push({ ...base, after });
   }
   return changes;
@@ -177,12 +295,13 @@ export interface StatementAdjustment {
 }
 
 /**
- * Accept the bank's figure wherever the ledger cannot reach it: at every balance
- * checkpoint of the account, in date order, where the ledger through that day differs from the
- * statement, a cash plug for the difference is written on that day, tagged like an opening plug
- * (`raw.impliedBalance`) so a statement that fills the gap later re-derives it to zero.
- * Checkpoints the ledger already matches get nothing. Idempotent: a day that has a plug keeps it
- * and is re-derived instead.
+ * Accept the bank's figure wherever the ledger cannot reach it: at every balance checkpoint of the account, in date order,
+ * where the ledger through that day differs from the statement, a cash plug for the difference is written on that day, tagged
+ * like an opening plug (`raw.impliedBalance`) so a row that fills the difference later re-derives it to zero. Checkpoints the
+ * ledger already matches get nothing. With every statement's start plugged what is left is a difference inside a
+ * statement; it runs after every import of a statement with running balances, and adjustments the ledger no longer needs are
+ * removed, so the account's adjustments do not depend on the order or grouping of its imports. Idempotent: a day that has
+ * another plug keeps it and is re-derived instead.
  */
 export async function adjustToStatementCheckpoints(db: Db, accountId: string): Promise<StatementAdjustment[]> {
   const account = (await repo.listAccounts(db)).find((a) => a.id === accountId);
@@ -193,11 +312,13 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
   if (checkpoints.length === 0) return [];
   const out: StatementAdjustment[] = [];
   let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
-  const plugOn = new Set(txns.filter(isCashPlug).map((t) => t.tradeDate));
+  // a statement's opening plug on the same day is sized after the day's other plugs (rederiveOpeningPlugs): it neither stands in
+  // for an adjustment nor counts under one, so the result does not depend on which statement came first
+  const plugOn = new Set(txns.filter((t) => isCashPlug(t) && startOfRow(t) === null).map((t) => t.tradeDate));
   for (const cp of checkpoints) {
     if (plugOn.has(cp.date)) continue;
     // the same rule Reconcile reads the account by: a card reads as amount owed
-    const ledger = ledgerOn(txns, account, cp.currency, cp.date, "");
+    const ledger = ledgerOn(txns.filter((t) => !(t.tradeDate === cp.date && startOfRow(t) !== null)), account, cp.currency, cp.date, "");
     const amount = plugToReach(account, cp.value!, ledger);
     if (amount.abs().lte("0.005")) continue;
     const created = await repo.createTransaction(db, {
@@ -211,7 +332,7 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
       fees: ZERO,
       taxes: ZERO,
       currency: cp.currency,
-      narration: `Balance adjustment to the statement of ${cp.date} (statement shows ${cp.value!.toFixed(2)}, the ledger reaches ${ledger.toFixed(2)}: a gap in the statements)`,
+      narration: `Balance adjustment to the statement of ${cp.date} (statement shows ${cp.value!.toFixed(2)}, the ledger reaches ${ledger.toFixed(2)}: the statement's rows do not add up to it)`,
       notes: null,
       importBatchId: cp.importBatchId ?? null,
       raw: { impliedBalance: cp.value!.toFixed(), firstRowDate: cp.date, adjustment: "statement_gap" },
@@ -222,7 +343,17 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
   }
   // earlier plugs may shift what later ones have to cover
   await rederiveOpeningPlugs(db, accountId, checkpoints[0]!.date);
-  return out;
+  // an adjustment the ledger now reaches without (the row it stood for is in, or another adjustment written above covers it) goes:
+  // the account's adjustments are those its balances need now, whatever the order the files came in
+  const zero = (await repo.listTransactions(db, { accountId, type: "OPENING_BALANCE" }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => isCashPlug(t) && (t.raw as Record<string, unknown> | null)?.adjustment === "statement_gap" && t.amount.isZero());
+  for (const t of zero) await repo.deleteTransaction(db, t.id);
+  const gone = new Set(zero.map((t) => t.tradeDate));
+  return out.filter((a) => !gone.has(a.date));
+}
+
+/** Whether the account holds an import of a statement with running balances: one whose start is recorded. */
+export async function hasStatementStarts(db: Db, accountId: string): Promise<boolean> {
+  return (await repo.listImportBatches(db)).some((b) => b.accountId === accountId && statementStartOf(b.params) !== null);
 }
 
 /**

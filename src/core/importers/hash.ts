@@ -43,8 +43,17 @@ export function dedupeSource(source: string): string {
 /** Rows of Zerodha's account (demat AMC, DP charges, gateway fees) that its funds statement and its Tax P&L both list. */
 export const ZERODHA_ACCOUNT_LINES = "zerodha_account_lines";
 
-/** The fields that make two rows "the same transaction" for dedupe purposes. */
+/**
+ * The fields that make two rows "the same transaction" for dedupe purposes. A row that prints the account's running balance is
+ * pinned by it: the same day, direction, amount and balance are the same moment of the account, whatever the narration says
+ * (two downloads of one statement break a long narration at different places). A row with no balance keeps its narration.
+ */
 function identityParts(row: CanonicalRow): [string, string, string, string, string] {
+  return [row.tradeDate, identityDirection(row.type), row.amount.toFixed(), row.balance !== undefined ? "" : (row.narration ?? ""), row.balance?.toFixed() ?? ""];
+}
+
+/** The older identity: the narration counted on a row with a running balance too. */
+function narratedIdentityParts(row: CanonicalRow): [string, string, string, string, string] {
   return [row.tradeDate, identityDirection(row.type), row.amount.toFixed(), row.narration ?? "", row.balance?.toFixed() ?? ""];
 }
 
@@ -57,9 +66,19 @@ export function hashRow(source: string, accountId: string, row: CanonicalRow, oc
   return sha256Hex(JSON.stringify([dedupeSource(source), accountId, ...identityParts(row), occurrence]));
 }
 
+/** The older hash of a row (its narration in the identity even with a running balance); the same as `hashRow` for a row without one. */
+export function narratedHashRow(source: string, accountId: string, row: CanonicalRow, occurrence: number): Promise<string> {
+  return sha256Hex(JSON.stringify([dedupeSource(source), accountId, ...narratedIdentityParts(row), occurrence]));
+}
+
 /** The identity of a row as `hashRows` numbers it: rows with the same key in one file are told apart by occurrence. */
 export function identityKey(row: CanonicalRow): string {
   return JSON.stringify(identityParts(row));
+}
+
+/** The identity of a row as `hashRows` numbered it while the narration always counted. */
+export function narratedIdentityKey(row: CanonicalRow): string {
+  return JSON.stringify(narratedIdentityParts(row));
 }
 
 /**
@@ -106,6 +125,17 @@ export async function legacyHashRows(source: string, accountId: string, rows: re
       const k = seen.get(key) ?? 0;
       seen.set(key, k + 1);
       out[i]!.push(await legacyHashRow(src, accountId, row, k));
+    }
+  }
+  // a row with a running balance stored under the older identity carries its narration in its hash: numbered within the file as then
+  if (rows.some((r) => r.balance !== undefined)) {
+    const seen = new Map<string, number>();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const key = narratedIdentityKey(row);
+      const k = seen.get(key) ?? 0;
+      seen.set(key, k + 1);
+      if (row.balance !== undefined) out[i]!.push(await narratedHashRow(row.dedupeAs ?? source, accountId, row, k));
     }
   }
   return out;

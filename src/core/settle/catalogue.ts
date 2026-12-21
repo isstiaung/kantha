@@ -6,14 +6,21 @@
 // holdings are rebuilt from the Tax P&L and checked against the depository CAS.
 
 import type { AccountType } from "@/core/model/enums";
+import { loadPrivateGuideText, withPrivateText } from "./privateText";
 import type { DocumentGuide, PlanGroup, PlanSource } from "./types";
+
+/** The guides' general wording, before any text of your own (privateText.ts). */
+export function generalGuides(): readonly DocumentGuide[] {
+  return GENERAL_GUIDES;
+}
 
 // -- Document guides ----------------------------------------------------------------------------------------------------
 
 const PDF_PASSWORD = "If the PDF has a password, the app asks for it at import and never stores it.";
 const FULL_HISTORY = "The dates the item names. For a full history, every FY since the account opened.";
 
-export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
+// The general wording. Your own notes can stand in for a guide's text (privateText.ts).
+const GENERAL_GUIDES: readonly DocumentGuide[] = [
   // Zerodha
   {
     id: "zerodha-funds-statement",
@@ -86,7 +93,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   // Holdings and mutual funds
   {
     id: "depository-cas",
-    cadence: { every: "month", availableAfterDays: 15, note: "Emailed around the 10th–15th of the next month." },
+    cadence: { every: "month", availableAfterDays: 15, note: "Emailed around the 10th–15th of the next month after a month with a transaction; half-yearly (to 30 Sep and 31 Mar) when none.", activityOnly: { counts: "units", quiet: "half" } },
     institution: "CDSL / NSDL",
     title: "Consolidated account statement (demat CAS)",
     steps:
@@ -240,7 +247,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   // Card statements
   {
     id: "card-statement-hdfc",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
     institution: "HDFC Bank",
     title: "Credit card statement",
     steps: "HDFC NetBanking → Cards → Credit Cards → Enquire → View Statement → each month the item names → Download. Or mycards.hdfcbank.com → Statements. Months the site no longer lists: the monthly statement emails.",
@@ -253,7 +260,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "card-statement-axis",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
     institution: "Axis Bank",
     title: "Credit card statement",
     steps: "Axis NetBanking or Axis Mobile → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
@@ -266,7 +273,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "card-statement-amex",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
     institution: "American Express",
     title: "Card statement",
     steps: "americanexpress.com/in → Log in → Statements & Activity → choose the statement period → Download → CSV (or PDF). Repeat for each month.",
@@ -279,7 +286,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "card-statement-icici",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
     institution: "ICICI Bank",
     title: "Amazon Pay credit card statement",
     steps: "ICICI NetBanking or iMobile Pay → Cards → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
@@ -292,7 +299,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "card-statement-sbi",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card." },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
     institution: "SBI Card",
     title: "Credit card statement",
     steps: "sbicard.com or the SBI Card app → Log in → Statements → each month the item names → Download. Months the site no longer lists: the monthly statement emails.",
@@ -307,6 +314,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   // Deposits and bonds
   {
     id: "fd-advice",
+    noReader: true,
     institution: "The bank or NBFC",
     title: "Deposit advice (FD receipt)",
     steps: "NetBanking or the app → Deposits (Fixed or Term deposits) → open the deposit → View details or Download advice. Or the advice emailed or handed over when the deposit was opened.",
@@ -350,6 +358,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "fd-advice-canara",
+    noReader: true,
     institution: "Canara Bank",
     title: "Deposit advice (FD receipt)",
     steps: "Canara NetBanking (or the ai1 app) → Accounts → Deposit accounts → the deposit → Account details → Download the deposit receipt. Or ask the branch for the deposit advice.",
@@ -361,6 +370,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "fd-advice-boi",
+    noReader: true,
     institution: "Bank of India",
     title: "Deposit advice (FD receipt)",
     steps: "BOI Star Connect NetBanking → Accounts → Term Deposits → the deposit → Account details → Download the deposit advice. Or ask the branch for it.",
@@ -435,6 +445,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "stable-fd-receipts",
+    noReader: true,
     institution: "Stable Money (partner banks and NBFCs)",
     title: "FD receipts",
     steps:
@@ -518,6 +529,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "company-fd-statement",
+    noReader: true,
     institution: "The company",
     title: "FD statement and interest certificate",
     steps:
@@ -566,6 +578,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "digital-gold-statement",
+    noReader: true,
     institution: "SafeGold / MMTC-PAMP / Augmont",
     title: "Digital gold transaction statement",
     steps:
@@ -584,6 +597,7 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
   },
   {
     id: "physical-gold-list",
+    noReader: true,
     institution: "You",
     title: "Physical gold inventory",
     steps:
@@ -631,6 +645,8 @@ export const DOCUMENT_GUIDES: readonly DocumentGuide[] = [
     notes: [PDF_PASSWORD],
   },
 ];
+
+export const DOCUMENT_GUIDES: readonly DocumentGuide[] = withPrivateText(GENERAL_GUIDES, loadPrivateGuideText());
 
 const GUIDES_BY_ID: ReadonlyMap<string, DocumentGuide> = new Map(DOCUMENT_GUIDES.map((g) => [g.id, g]));
 

@@ -54,15 +54,17 @@ export function useEngineInput() {
   return useQuery({
     queryKey: keys.engineInput,
     queryFn: async () => {
-      const [transactions, instruments, accounts, prices, fxRates, valuations] = await Promise.all([
+      const [transactions, instruments, accounts, prices, fxRates, valuations, settings] = await Promise.all([
         repo.allTransactions(db),
         repo.listInstruments(db),
         repo.listAccounts(db),
         repo.allPrices(db),
         repo.allFxRates(db),
         repo.allValuations(db),
+        repo.getAppSettings(db),
       ]);
-      return { transactions, instruments, accounts, prices, fxRates, valuations };
+      // the Settings toggle governs whether vested options count in net worth
+      return { transactions, instruments, accounts, prices, fxRates, valuations, esopVestedInNetWorth: settings.esopVestedInNetWorth };
     },
   });
 }

@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { ZERO, type Dec } from "@/core/model/decimal";
 import { today, daysBetween } from "@/core/model/dates";
 import { Badge, Button, Dialog, EmptyState, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtPct, fmtQty } from "@/ui/format";
@@ -9,6 +8,7 @@ import { useCreateFixedIncome, useFixedIncomeHoldings, useUpdateFixedIncome, typ
 import { DepositsFound } from "./DepositsFound";
 import { conventionSummary, rateAssumed, renewalSummary } from "./labels";
 import { isAssumed } from "@/core/fixedincome";
+import { fixedIncomeTotals } from "@/core/fixedincome/principal";
 
 /** "(assumed)" after a value no bank figure gave: shown so it can be checked and edited. */
 function Assumed({ show }: { show: boolean }) {
@@ -46,18 +46,8 @@ export function FixedIncomePage() {
   const holdings = data.data?.holdings ?? [];
   const accounts = data.data?.accounts ?? [];
   const rows = useMemo(() => holdings.filter((h) => showClosed || h.status !== "closed"), [holdings, showClosed]);
-  // the rows' own figures added up, one line per currency (a USD bond is never added to rupees); a holding with no value today
-  // (terms incomplete) is left out of both sums, so its principal never reads as negative interest
-  const totals = useMemo(() => {
-    const live = holdings.filter((h) => h.status === "active" || h.status === "matured");
-    const byCurrency = new Map<string, { principal: Dec; value: Dec }>();
-    for (const h of live) {
-      if (!h.valueToday) continue;
-      const c = byCurrency.get(h.instrument.currency) ?? { principal: ZERO, value: ZERO };
-      byCurrency.set(h.instrument.currency, { principal: c.principal.plus(h.terms?.principal ?? h.cost), value: c.value.plus(h.valueToday) });
-    }
-    return { count: live.length, left: live.filter((h) => !h.valueToday).length, byCurrency: [...byCurrency.entries()].sort(([a], [b]) => (a === "INR" ? -1 : b === "INR" ? 1 : a.localeCompare(b))) };
-  }, [holdings]);
+  // added up in core: principal is what was paid in so far; one line per currency; a holding with no value today is left out
+  const totals = useMemo(() => fixedIncomeTotals(holdings.map((h) => ({ currency: h.instrument.currency, status: h.status, principal: h.principalPaid, valueToday: h.valueToday }))), [holdings]);
 
   function submit(out: FixedIncomeFormOutput) {
     if (editing === "new") {
@@ -99,26 +89,26 @@ export function FixedIncomePage() {
             <div className="num font-medium">{totals.count}</div>
           </div>
           <div>
-            <div className="text-xs text-neutral-500">Principal</div>
-            {totals.byCurrency.map(([c, t]) => (
-              <div key={c} className="num font-medium">
-                {fmtMoney(t.principal, c)}
+            <div className="text-xs text-neutral-500" title="What was paid in so far: a bond's cost, an RD's instalments paid, a deposit's principal">Principal</div>
+            {totals.byCurrency.map((t) => (
+              <div key={t.currency} className="num font-medium">
+                {fmtMoney(t.principal, t.currency)}
               </div>
             ))}
           </div>
           <div>
             <div className="text-xs text-neutral-500">Accrued value today</div>
-            {totals.byCurrency.map(([c, t]) => (
-              <div key={c} className="num font-medium">
-                {fmtMoney(t.value, c)}
+            {totals.byCurrency.map((t) => (
+              <div key={t.currency} className="num font-medium">
+                {fmtMoney(t.value, t.currency)}
               </div>
             ))}
           </div>
           <div>
             <div className="text-xs text-neutral-500">Accrued interest</div>
-            {totals.byCurrency.map(([c, t]) => (
-              <div key={c} className="num font-medium">
-                {fmtMoney(t.value.minus(t.principal), c)}
+            {totals.byCurrency.map((t) => (
+              <div key={t.currency} className="num font-medium">
+                {fmtMoney(t.interest, t.currency)}
               </div>
             ))}
           </div>
@@ -166,7 +156,7 @@ export function FixedIncomePage() {
                 </Td>
                 <Td className="whitespace-nowrap">{KIND_LABELS[h.instrument.kind]}</Td>
                 <Td className="whitespace-nowrap">{h.account ? `${h.account.institution} · ${h.account.name}` : "—"}</Td>
-                <Td right>{fmtMoney(h.terms?.principal ?? h.cost, h.instrument.currency, 0)}</Td>
+                <Td right>{h.status === "closed" ? <span className="text-neutral-400">—</span> : fmtMoney(h.principalPaid, h.instrument.currency, 0)}</Td>
                 <Td right>
                   {h.terms ? fmtPct(h.terms.rate.toNumber(), 2) : "—"}
                   {h.terms && <Assumed show={rateAssumed(h.terms)} />}

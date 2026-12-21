@@ -15,10 +15,13 @@ export interface TransactionFilter {
   to?: IsoDate;
   search?: string;
   importBatchId?: string;
+  /** Only these rows (a click-through from a total to the rows it adds up); an empty list matches none. */
+  ids?: readonly string[];
 }
 
 function whereFor(f: TransactionFilter): SQL | undefined {
   const conds: SQL[] = [];
+  if (f.ids) conds.push(f.ids.length ? inArray(transactions.id, [...f.ids]) : sql`0`);
   if (f.accountId) conds.push(eq(transactions.accountId, f.accountId));
   if (f.instrumentId) conds.push(eq(transactions.instrumentId, f.instrumentId));
   if (f.type) conds.push(eq(transactions.type, f.type));
@@ -96,7 +99,8 @@ export async function insertTransactions(db: Db, rows: NewTransaction[]): Promis
 }
 
 export async function updateTransaction(db: Db, id: string, patch: Partial<TransactionInput>): Promise<Transaction> {
-  await db.update(transactions).set(patch).where(eq(transactions.id, id));
+  // nothing changed (an edit saved as it was): nothing to write
+  if (Object.values(patch).some((v) => v !== undefined)) await db.update(transactions).set(patch).where(eq(transactions.id, id));
   return (await getTransaction(db, id))!;
 }
 

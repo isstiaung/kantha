@@ -24,7 +24,8 @@
 //   merger DEPOSIT            old scheme*       new scheme        qty x price on the day (else its cost)
 //   merger WITHDRAWAL         old scheme        new scheme*       qty x price on the day (else its cost)
 //   demerger DEPOSIT          (no parent named on the row)        never a flow
-//   REWARD, SPLIT, BONUS, CORP_ACTION, GRANT, VEST, EXERCISE, EXPIRE   never flows (return, not money)
+//   VEST (ESOP)               world             instrument        the options' intrinsic value that day
+//   REWARD, SPLIT, BONUS, CORP_ACTION, GRANT, EXERCISE, EXPIRE   never flows (return, not money)
 //
 // * a counterpart leg: the other scheme of a merger, classed as that holding for every scope but never inside a single
 //   holding's scope, so the move is counted once on each side, each at its own scheme's price.
@@ -53,12 +54,14 @@ import {
   defaultAssetClassForAccount,
   externalCashDelta,
   geographyForCountry,
+  holdingClass,
   unitsWorthOn,
+  vestedOptionsWorth,
   wholeAccountClasses,
   type ValuationContext,
 } from "@/core/engine/valuation";
 import { estimatesCarryBack } from "@/core/engine/market";
-import { InKindMoves } from "@/core/engine/positions";
+import { InKindMoves, grantKeys } from "@/core/engine/positions";
 import { scopeValue, type AnalyticsContext } from "./context";
 import type { Scope } from "./scope";
 import type { CashFlow } from "./xirr";
@@ -239,7 +242,8 @@ class LegClassifier {
     if (al !== undefined) return al;
     const type = this.ctx.accounts.get(leg.accountId)?.type ?? "bank";
     if (leg.kind === "cash") return type === "credit_card" ? "liability" : "cash";
-    return this.instrument(leg)?.assetClass ?? defaultAssetClassForAccount(type);
+    const instrument = this.instrument(leg);
+    return instrument ? holdingClass(instrument, this.ctx) : defaultAssetClassForAccount(type);
   }
 
   geography(leg: Leg): Geography {
@@ -336,12 +340,14 @@ export function movementOf(t: Transaction): Movement | null {
     }
     case "OPENING_BALANCE":
       return inst ? { from: WORLD, to: inst, amount: inKind && t.amount.isZero() ? null : t.amount, ...(inKind ? { atMarket: true as const } : {}) } : { from: WORLD, to: cash, amount: t.amount };
+    case "VEST":
+      // vesting is value arriving, like pay in kind, not a gain: counted in at what the options are worth that day
+      return inst && inKind ? { from: WORLD, to: inst, amount: null } : null;
     case "REWARD":
     case "SPLIT":
     case "BONUS":
     case "CORP_ACTION":
     case "GRANT":
-    case "VEST":
     case "EXERCISE":
     case "EXPIRE":
       return null;
@@ -362,9 +368,29 @@ function dayRate(ctx: ValuationContext, currency: string, date: IsoDate): Dec | 
 }
 
 /** What units crossing in kind on a row are worth that day, by the value the valuation gives them, in their own currency. */
-function worthOf(ctx: ValuationContext, t: Transaction): { amount: Dec; currency: string } | null {
+function worthOf(ctx: ValuationContext, t: Transaction, txns: readonly Transaction[]): { amount: Dec; currency: string } | null {
   if (!t.instrumentId || t.quantity === null) return null;
+  if (t.type === "VEST") {
+    // the options' intrinsic value, at the strike the position book gives the lot (the row's, else its grant's)
+    const strike = t.price ?? grantStrike(txns, t);
+    return vestedOptionsWorth(ctx, t.instrumentId, [{ quantity: t.quantity.abs(), strike }], t.currency, t.tradeDate);
+  }
   return unitsWorthOn(ctx, t.accountId, t.instrumentId, t.quantity.abs(), t.tradeDate);
+}
+
+/** A vest's grant's strike, found as the position book finds it (`grantKeys`): the grant it names, else the holding's latest. */
+function grantStrike(txns: readonly Transaction[], vest: Transaction): Dec | null {
+  const [own, latest] = grantKeys(vest);
+  let byId: Dec | null = null;
+  let last: Dec | null = null;
+  for (const t of txns) {
+    if (t.tradeDate > vest.tradeDate) break;
+    if (t.type !== "GRANT" || t.price === null) continue;
+    const [k, holding] = grantKeys(t);
+    if (k === own) byId = t.price;
+    if (holding === latest) last = t.price;
+  }
+  return byId ?? last;
 }
 
 /**
@@ -403,7 +429,7 @@ function pairedMoves(txns: readonly Transaction[], from: IsoDate, to: IsoDate): 
  */
 function pairFigure(ctx: ValuationContext, out: Transaction, into: Transaction): { amountNative: Dec; currency: string; rate: Dec } | null {
   for (const t of [out, into]) {
-    const w = worthOf(ctx, t);
+    const w = worthOf(ctx, t, []);
     if (w === null || w.amount.isZero()) continue;
     const rate = dayRate(ctx, w.currency, t.tradeDate);
     if (rate !== null) return { amountNative: w.amount, currency: w.currency, rate };
@@ -462,7 +488,7 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     let amountNative = mv.amount;
     let currency = t.currency;
     let atDayRate = false;
-    const worth = amountNative === null || mv.atMarket ? worthOf(a.ctx, t) : null;
+    const worth = amountNative === null || mv.atMarket ? worthOf(a.ctx, t, a.txns) : null;
     let twrWorth: typeof worth = null;
     if (amountNative === null || (mv.atMarket && worth && (acquiredEarlier(t) || estimatesCarryBack(a.ctx.instruments.get(t.instrumentId ?? "")?.kind)))) {
       if (worth) {

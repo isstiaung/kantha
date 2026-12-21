@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useDb } from "@/app/DbProvider";
+import { instrumentsWithEvents, offersEvents } from "@/core/fundevents/withEvents";
 import type { Instrument } from "@/core/db/schema";
 import type * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { useDbMutation, useInstruments } from "@/app/queries";
 import { Badge, Button, Dialog, EmptyState, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
-import { InstrumentForm } from "./InstrumentForm";
+import { InstrumentForm, type GrantFairValue } from "./InstrumentForm";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { FundEventsDialog } from "./FundEventsDialog";
 import { useAutoPrices } from "@/features/market/hooks";
@@ -14,6 +17,9 @@ import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 
 export function InstrumentsPage() {
   const instruments = useInstruments();
+  const { db } = useDb();
+  // funds get the Events button, and so does any holding an event already names
+  const withEvents = useQuery({ queryKey: ["fundEvents", "instruments"], queryFn: () => instrumentsWithEvents(db) });
   const [editing, setEditing] = useState<Instrument | "new" | null>(null);
   const [q, setQ] = useState("");
   const [deleting, setDeleting] = useState<Instrument | null>(null);
@@ -33,8 +39,13 @@ export function InstrumentsPage() {
     );
 
   // each is a decision, kept in the journal for a replay
-  const create = useDbMutation((db, input: repo.InstrumentInput) => perform(db, "instrument.create", input));
-  const update = useDbMutation((db, a: { id: string; patch: Partial<repo.InstrumentInput> }) => perform(db, "instrument.update", a));
+  // an option grant's fair value per share typed on its form is its manual price for that day, journalled as one
+  const fairValueOf = async (db: Parameters<typeof perform>[0], instrument: Instrument, fair: GrantFairValue | undefined) => {
+    if (fair) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: fair.date, price: fair.price, currency: instrument.currency });
+    return instrument;
+  };
+  const create = useDbMutation(async (db, a: { input: repo.InstrumentInput; fair?: GrantFairValue }) => fairValueOf(db, await perform(db, "instrument.create", a.input), a.fair));
+  const update = useDbMutation(async (db, a: { id: string; patch: Partial<repo.InstrumentInput>; fair?: GrantFairValue }) => fairValueOf(db, await perform(db, "instrument.update", { id: a.id, patch: a.patch }), a.fair));
   const remove = useDbMutation((db, id: string) => perform(db, "instrument.delete", { id }));
   // a saved instrument with a feed gets its prices in the background
   const autoPrices = useAutoPrices();
@@ -107,9 +118,11 @@ export function InstrumentsPage() {
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => openEvents(i.id)} title="What the fund did to this holding that no trade shows: payouts, side pockets, mergers">
-                      Events
-                    </Button>
+                    {offersEvents(i, withEvents.data ?? new Set()) && (
+                      <Button size="sm" variant="ghost" onClick={() => openEvents(i.id)} title="What the fund did to this holding that no trade shows: payouts, side pockets, mergers">
+                        Events
+                      </Button>
+                    )}
                     <Button size="sm" variant="ghost" onClick={() => setEditing(i)}>
                       Edit
                     </Button>
@@ -149,9 +162,9 @@ export function InstrumentsPage() {
             pending={create.isPending || update.isPending}
             error={create.error ?? update.error}
             onCancel={() => setEditing(null)}
-            onSubmit={(input) => {
+            onSubmit={(input, fair) => {
               if (editing === "new")
-                create.mutate(input, {
+                create.mutate({ input, ...(fair ? { fair } : {}) }, {
                   onSuccess: (created) => {
                     setEditing(null);
                     autoPrices.fetchNew([created.id]);
@@ -160,7 +173,7 @@ export function InstrumentsPage() {
               else {
                 const before = editing;
                 update.mutate(
-                  { id: editing.id, patch: input },
+                  { id: editing.id, patch: input, ...(fair ? { fair } : {}) },
                   {
                     onSuccess: (after) => {
                       setEditing(null);

@@ -5,6 +5,14 @@ import type { InstrumentInput } from "@/core/repo";
 import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
+import { parseMoneyInput } from "@/core/model/moneyInput";
+import { isIsoDate, today } from "@/core/model/dates";
+
+/** An ESOP grant's fair value per share as typed on its form: saved as the grant's price for that day. */
+export interface GrantFairValue {
+  date: string;
+  price: string;
+}
 
 /** Sensible defaults when the user picks a kind. */
 const KIND_DEFAULTS: Record<InstrumentKind, Partial<InstrumentInput>> = {
@@ -31,7 +39,7 @@ export function InstrumentForm({
   error,
 }: {
   initial?: Instrument;
-  onSubmit: (input: InstrumentInput) => void;
+  onSubmit: (input: InstrumentInput, fairValue?: GrantFairValue) => void;
   onCancel: () => void;
   pending?: boolean;
   error?: unknown;
@@ -61,12 +69,17 @@ export function InstrumentForm({
     set("identifiers", next);
   };
   const nul = (s: string | null | undefined) => (s && s.trim() ? s.trim() : null);
+  // an option grant's fair value per share: what its vested options are worth over the strike
+  const [fair, setFair] = useState<{ price: string; date: string }>({ price: "", date: today() });
+  const fairPrice = fair.price.trim() ? parseMoneyInput(fair.price) : null;
+  const fairError = f.kind === "option_grant" && fair.price.trim() !== "" && (fairPrice === null || fairPrice.lt(0) || !isIsoDate(fair.date)) ? "Fair value: a figure of 0 or more and a date" : null;
 
   return (
     <form
       className="flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault();
+        if (fairError) return;
         onSubmit({
           ...f,
           symbol: nul(f.symbol),
@@ -75,7 +88,7 @@ export function InstrumentForm({
           subClass: nul(f.subClass),
           priceSource: nul(f.priceSource),
           notes: nul(f.notes),
-        });
+        }, f.kind === "option_grant" && fairPrice !== null ? { date: fair.date, price: fairPrice.toFixed() } : undefined);
       }}
     >
       <div className="grid grid-cols-3 gap-3">
@@ -155,6 +168,16 @@ export function InstrumentForm({
             </Select>
           </Field>
         )}
+        {f.kind === "option_grant" && (
+          <>
+            <Field label="Fair value per share" hint={`In ${f.currency ?? "the grant's currency"}; vested options count at this less the strike`}>
+              <Input inputMode="decimal" value={fair.price} onChange={(e) => setFair((p) => ({ ...p, price: e.target.value }))} />
+            </Field>
+            <Field label="Fair value as of">
+              <Input type="date" value={fair.date} onChange={(e) => setFair((p) => ({ ...p, date: e.target.value }))} />
+            </Field>
+          </>
+        )}
         <Field label="Yahoo symbol" hint="INFY.NS, AAPL">
           <Input value={ids.yahoo ?? ""} onChange={(e) => setId("yahoo", e.target.value)} />
         </Field>
@@ -163,14 +186,14 @@ export function InstrumentForm({
         </Field>
       </div>
       <Checkbox
-        label="Manually valued (no market price — value comes from valuations you enter)"
+        label="No price feed: valued at the prices you add on Market data (Add manual price)"
         checked={!!f.manualValued}
         onChange={(e) => set("manualValued", e.target.checked)}
       />
       <Field label="Notes">
         <Textarea value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
       </Field>
-      <ErrorText error={error} />
+      <ErrorText error={fairError ?? error} />
       <div className="flex justify-end gap-2 pt-1">
         <Button onClick={onCancel}>Cancel</Button>
         <Button variant="primary" type="submit" disabled={pending}>

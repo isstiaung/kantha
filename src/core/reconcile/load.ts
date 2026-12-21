@@ -15,5 +15,5 @@ export async function loadEngineInput(db: Db): Promise<EngineInput> {
     repo.allValuations(db),
     repo.getAppSettings(db),
   ]);
-  return { transactions, instruments, accounts, prices, fxRates, valuations, baseCurrency: "INR", staleDays: settings.staleDays };
+  return { transactions, instruments, accounts, prices, fxRates, valuations, baseCurrency: "INR", staleDays: settings.staleDays, esopVestedInNetWorth: settings.esopVestedInNetWorth };
 }

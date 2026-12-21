@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { guideById, settleList, type OpenItem, type OpenItemKind, type Settler } from "@/core/settle";
 import { perform } from "@/core/decisions";
+import { payoutSuggestionOf } from "@/core/fixedincome/payoutSuggestions";
 import { Badge, Button, Card, Dialog, ErrorText, Field, Textarea } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { GuideDetails } from "./GuideDetails";
@@ -62,7 +63,9 @@ function SettlerView({ s }: { s: Settler }) {
   );
 }
 
-function ItemRow({ item, onAccept, onApply }: { item: OpenItem; onAccept: (i: OpenItem) => void; onApply: (i: OpenItem) => void }) {
+function ItemRow({ item, onAccept, onApply, onPayout }: { item: OpenItem; onAccept: (i: OpenItem) => void; onApply: (i: OpenItem) => void; onPayout?: (i: OpenItem, yes: boolean) => void }) {
+  // credits that look like a holding's interest: the user says whether they are
+  const payout = onPayout && payoutSuggestionOf(item) !== null;
   return (
     <li className="flex gap-3 border-b border-neutral-100 py-2.5 last:border-0 dark:border-neutral-800">
       <div className="w-20 shrink-0 pt-0.5">
@@ -91,6 +94,16 @@ function ItemRow({ item, onAccept, onApply }: { item: OpenItem; onAccept: (i: Op
             <Button size="sm" variant="primary" onClick={() => onApply(item)}>
               Apply…
             </Button>
+          )}
+          {payout && (
+            <>
+              <Button size="sm" variant="primary" onClick={() => onPayout(item, true)} title="Book these credits, and later ones from this sender, as this holding's income">
+                Yes, they are
+              </Button>
+              <Button size="sm" onClick={() => onPayout(item, false)} title="Leave them plain credits and do not suggest this sender for this holding again">
+                No
+              </Button>
+            </>
           )}
           <Link to={item.route + (item.routeSearch ?? "")}>
             <Button size="sm">{item.routeLabel ?? ROUTE_LABEL[item.route]}</Button>
@@ -138,6 +151,14 @@ export function SettleList({ asOf }: { asOf: string }) {
     },
   });
 
+  const payout = useMutation({
+    mutationFn: ({ item, yes }: { item: OpenItem; yes: boolean }) => perform(db, yes ? "payout.accept" : "payout.reject", payoutSuggestionOf(item)!),
+    onSuccess: (text) => {
+      setMessage(text);
+      void qc.invalidateQueries();
+    },
+  });
+
   const data = list.data;
   const open = data?.open ?? [];
   const shown = showAll ? open : open.slice(0, SHOWN);
@@ -163,7 +184,7 @@ export function SettleList({ asOf }: { asOf: string }) {
           </div>
         )}
       </div>
-      <ErrorText error={list.error ?? reopen.error} />
+      <ErrorText error={list.error ?? reopen.error ?? payout.error} />
       {message && <div className="mb-2 text-xs text-green-700 dark:text-green-400">{message}</div>}
       {list.isLoading && <div className="text-sm text-neutral-500">Working out what is open…</div>}
 
@@ -171,7 +192,7 @@ export function SettleList({ asOf }: { asOf: string }) {
       {open.length > 0 && (
         <ul>
           {shown.map((item) => (
-            <ItemRow key={item.id} item={item} onAccept={setAccepting} onApply={setApplying} />
+            <ItemRow key={item.id} item={item} onAccept={setAccepting} onApply={setApplying} onPayout={(i, yes) => payout.mutate({ item: i, yes })} />
           ))}
         </ul>
       )}

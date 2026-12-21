@@ -5,12 +5,14 @@
 import { MANUAL_SOURCE } from "@/core/market/types";
 import type { Db } from "@/core/db/drizzle";
 import type { Checkpoint, Instrument, Price, Transaction } from "@/core/db/schema";
-import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
+import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, minDate, today as todayIso, type IsoDate } from "@/core/model/dates";
 import type { InstrumentKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { depositValueOn, unitValueOn, accrualPriceSeriesFor, priceDecimals, fitConvention, maturityGap, maturityValue, monthsPerPeriod, periodEnds, rdInstalmentDates, settleRate, yearFractionBy } from "./accrual";
 import { buildPositionBook } from "@/core/engine/positions";
+import { rdInstalmentsToBook } from "./rdBooking";
+import { atPurchaseYield } from "./bondYield";
 import { couponCreditsPerUnit, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, observedCouponSeries } from "./bondEvidence";
 import { conventionOf, depositTerm, markAssumed, rolledMaturity, serialiseTerms, termsOf, withTerms, type FixedIncomeTerms, parseTerms, referenceMatches } from "./terms";
 
@@ -33,6 +35,8 @@ export interface NewFixedIncomeHolding {
   /** Use "sdi" for Wint-style securitised debt; otherwise derived from terms.kind. */
   instrumentKind?: Extract<InstrumentKind, "fd" | "bond" | "sdi">;
   notes?: string | null;
+  /** The day it is added (a decision's own day): an RD books the instalments due by it. Today when not given. */
+  asOf?: IsoDate;
 }
 
 export interface BookedHolding {
@@ -202,32 +206,41 @@ export async function createFixedIncomeHolding(db: Db, input: NewFixedIncomeHold
     exchange: null,
     currency,
     assetClass: "debt",
-    subClass: t.kind === "fd" ? "FD" : kind === "sdi" ? "SDIs" : "Bonds",
+    subClass: t.kind === "fd" ? "FD" : t.kind === "rd" ? "RD" : kind === "sdi" ? "SDIs" : "Bonds",
     geography: "india",
-    liquidity: t.kind === "fd" ? "locked" : "illiquid",
+    liquidity: t.kind === "fd" || t.kind === "rd" ? "locked" : "illiquid",
     identifiers: serialiseTerms(t),
     priceSource: "accrual",
-    // a statement VALUATION overrides the accrual; manualValued makes the engine look there first and fall back to the accrual price series.
+    // valued from its accrual series; a valuation typed by hand wins while it is newer than the series' latest day
     manualValued: true,
     notes: input.notes ?? null,
   });
   const tradeDate = input.tradeDate ?? t.startDate;
-  const transaction = await repo.createTransaction(db, {
-    accountId: input.accountId,
-    instrumentId: instrument.id,
-    type: input.booking === "buy" ? "BUY" : "OPENING_BALANCE",
-    tradeDate,
-    quantity,
-    price: t.principal.div(quantity),
-    amount: t.principal,
-    fees: ZERO,
-    taxes: ZERO,
-    currency,
-    narration: `${t.kind === "fd" ? "FD" : "Bond"} ${input.name}${t.issuer ? ` (${t.issuer})` : ""}`,
-    notes: null,
-  });
+  // an RD added by hand: one row of rupee units per instalment paid by the day it was added, never the whole schedule at once
+  const rows =
+    t.kind === "rd"
+      ? rdInstalmentsToBook(t, input.asOf ?? todayIso()).map((x) => ({ tradeDate: x.date, quantity: x.amount, price: ONE, amount: x.amount, narration: `RD ${input.name}: instalment ${x.n} of ${t.months ?? "?"}` }))
+      : [{ tradeDate, quantity, price: t.principal.div(quantity), amount: t.principal, narration: `${t.kind === "fd" ? "FD" : "Bond"} ${input.name}${t.issuer ? ` (${t.issuer})` : ""}` }];
+  let transaction: Transaction | null = null;
+  for (const r of rows) {
+    const written = await repo.createTransaction(db, {
+      accountId: input.accountId,
+      instrumentId: instrument.id,
+      type: input.booking === "buy" ? "BUY" : "OPENING_BALANCE",
+      tradeDate: r.tradeDate,
+      quantity: r.quantity,
+      price: r.price,
+      amount: r.amount,
+      fees: ZERO,
+      taxes: ZERO,
+      currency,
+      narration: r.narration,
+      notes: null,
+    });
+    transaction ??= written;
+  }
   const priceRows = await rebuildAccrualPrices(db, instrument);
-  return { instrument, transaction, priceRows };
+  return { instrument, transaction: transaction!, priceRows };
 }
 
 /** Replace terms (and optionally name/ISIN) and rewrite the accrual series. */
@@ -288,6 +301,8 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
   let rows = accrualPriceSeriesFor(terms, instrument.id, instrument.currency, terms.startDate, terms.maturityDate);
   const payout = !(terms.payout === "cumulative" || terms.payout === "at_maturity");
   const coupons = terms.kind === "bond" ? couponCreditsPerUnit(instrument.id, own).filter((c) => c.date > terms.startDate && c.date <= terms.maturityDate) : [];
+  // the first day a bond's printed value (a market figure) takes over from the model, if one does
+  let firstPrinted: IsoDate | null = null;
   if (coupons.length > 0) {
     // a bond valued from the coupons it actually paid, like a payout deposit
     rows = observedCouponSeries(terms, rows, coupons);
@@ -316,8 +331,16 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
     });
     // a bond's printed value is a market figure, taken as is; a deposit's may be a balance that only steps at its credit dates
     rows = anchorAccrualSeries(terms, rows, terms.kind === "bond" ? anchors : accruedAnchors(terms, anchors));
+    if (terms.kind === "bond") firstPrinted = anchors.reduce<IsoDate | null>((m, a) => (m === null || a.date < m ? a.date : m), null);
   }
-  rows = [...beforeTheTerm(terms, instrument, own, rows), ...rows];
+  if (terms.kind === "bond") {
+    // units bought above or below the series' figure are worth what was paid, growing at the yield it bought,
+    // up to the first value a statement printed, which is taken as is from its day on
+    const yielded = atPurchaseYield(terms, rows, own, coupons, priceDecimals(terms));
+    const before = rows;
+    rows = firstPrinted === null ? yielded : yielded.map((r, i) => (r.date < firstPrinted! ? r : before[i]!));
+  }
+  rows = [...beforeTheTerm(terms, instrument, own, rows, terms.kind === "fd" ? await repo.allCheckpoints(db) : []), ...rows];
   // a price the user typed for a day stands: the series leaves that day alone
   const typed = new Set((await repo.pricesFor(db, instrument.id)).filter((p) => p.source === MANUAL_SOURCE).map((p) => p.date));
   if (typed.size > 0) rows = rows.filter((r) => !typed.has(r.date));
@@ -325,6 +348,21 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
   await repo.deletePricesBySource(db, instrument.id, "accrual");
   if (rows.length > 0) await repo.upsertPrices(db, rows);
   return rows.length;
+}
+
+/**
+ * After rows of an account are written: the series of every bond with terms the account has rows of is written again, since a
+ * bond's value rests on what its units cost and a purchase or sale changes that. Returns how many were written.
+ */
+export async function rebuildBondsOf(db: Db, accountId: string): Promise<number> {
+  const ids = new Set((await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows.map((t) => t.instrumentId).filter((id): id is string => id !== null));
+  let n = 0;
+  for (const i of await repo.listInstruments(db)) {
+    if ((i.kind !== "bond" && i.kind !== "sdi") || !ids.has(i.id) || !termsOf(i)) continue;
+    await rebuildAccrualPrices(db, i);
+    n++;
+  }
+  return n;
 }
 
 /**
@@ -336,7 +374,7 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
  * principal no less than what was paid in. Anything else (an instalment, a part withdrawal, interest paid out, a principal
  * that fell) has a history this cannot tell, and stays as it was.
  */
-function beforeTheTerm(terms: FixedIncomeTerms, instrument: Instrument, own: readonly Transaction[], rows: readonly Price[]): Price[] {
+function beforeTheTerm(terms: FixedIncomeTerms, instrument: Instrument, own: readonly Transaction[], rows: readonly Price[], checkpoints: readonly Checkpoint[]): Price[] {
   if (terms.kind !== "fd") return [];
   const first = rows[0];
   if (!first || first.date !== terms.startDate) return [];
@@ -344,15 +382,38 @@ function beforeTheTerm(terms: FixedIncomeTerms, instrument: Instrument, own: rea
   const [opened] = before;
   if (before.length !== 1 || !opened || (opened.type !== "BUY" && opened.type !== "OPENING_BALANCE")) return [];
   if (!opened.quantity || !opened.quantity.gt(0) || !opened.amount.gt(0)) return [];
-  const paid = opened.amount.div(opened.quantity);
+  const units = opened.quantity;
+  const paid = opened.amount.div(units);
   if (first.price.lt(paid)) return [];
-  const days = daysBetween(opened.tradeDate, terms.startDate);
-  if (days <= 0) return [];
-  const ratio = first.price.div(paid);
+  if (daysBetween(opened.tradeDate, terms.startDate) <= 0) return [];
+  // the values the bank printed for the deposit between the opening and the term: the path passes
+  // through each, a unit's share of it (the units the one opening row holds). A day with two printed values that disagree
+  // tells nothing for certain and is no point of the path; the rule reads the set of prints, not their order.
+  const byDay = new Map<IsoDate, Dec[]>();
+  for (const c of checkpoints) {
+    if (c.kind !== "holding" || c.instrumentId !== instrument.id || !c.value || !c.value.gt(0)) continue;
+    if (c.date <= opened.tradeDate || c.date >= terms.startDate) continue;
+    byDay.set(c.date, [...(byDay.get(c.date) ?? []), c.value]);
+  }
+  const printed = [...byDay.entries()]
+    .filter(([, vs]) => vs.every((v) => v.eq(vs[0]!)))
+    .map(([date, vs]) => ({ date, price: vs[0]!.div(units) }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const points = [{ date: opened.tradeDate, price: paid }, ...printed, { date: terms.startDate, price: first.price }];
   const places = priceDecimals(terms);
   const out: Price[] = [];
-  for (let k = 0; k < days; k++) {
-    out.push({ instrumentId: instrument.id, date: addDays(opened.tradeDate, k), price: paid.times(ratio.pow(D(k).div(days))).toDecimalPlaces(places), currency: instrument.currency, source: "accrual" });
+  // between two points, the one rate that joins them (value on day k of n = from × (to ÷ from)^(k/n)); a day's factor is
+  // taken once a stretch and multiplied along, not raised to a power each day (forty digits: the drift is far below a paisa)
+  for (let s = 0; s + 1 < points.length; s++) {
+    const from = points[s]!;
+    const to = points[s + 1]!;
+    const n = daysBetween(from.date, to.date);
+    const step = to.price.div(from.price).pow(ONE.div(n));
+    let value = from.price;
+    for (let k = 0; k < n; k++) {
+      out.push({ instrumentId: instrument.id, date: addDays(from.date, k), price: value.toDecimalPlaces(places), currency: instrument.currency, source: "accrual" });
+      value = value.times(step);
+    }
   }
   return out;
 }
@@ -493,7 +554,8 @@ export function depositChecks(instrument: Pick<Instrument, "id" | "name" | "kind
     const by = closure ? closure.date : minDate(addDays(asOf, -10), t.maturityDate);
     const due = rdInstalmentDates(t).filter((d) => d <= by).length;
     const expected = t.instalment.times(due);
-    const ledger = own.filter((x) => x.type === "BUY" && x.tradeDate <= by).reduce((s, x) => s.plus(x.quantity ?? x.amount), ZERO);
+    // an instalment is a purchase of rupee units, or, for an RD added by hand from another account, its opening balance
+    const ledger = own.filter((x) => (x.type === "BUY" || (x.type === "OPENING_BALANCE" && x.instrumentId !== null)) && x.tradeDate <= by).reduce((s, x) => s.plus(x.quantity ?? x.amount), ZERO);
     if (!ledger.eq(expected) && due > 0) {
       const missing = expected.minus(ledger).div(t.instalment);
       out.push({
@@ -553,8 +615,9 @@ export function anchorAccrualSeries(t: FixedIncomeTerms, rows: Price[], anchors:
  */
 export async function holdingValueOn(db: Db, instrument: Instrument, quantity: Dec, asOf: IsoDate): Promise<Dec | null> {
   const prices = (await repo.pricesFor(db, instrument.id)).filter((p) => p.date <= asOf).sort((a, b) => b.date.localeCompare(a.date));
-  if (prices[0]) return prices[0].price.times(quantity);
   const v = (await repo.allValuations(db)).filter((x) => x.instrumentId === instrument.id && x.date <= asOf).sort((a, b) => b.date.localeCompare(a.date))[0];
+  // the newer of the two, a valuation on a tie, as the engine picks
+  if (prices[0] && (!v || prices[0].date > v.date)) return prices[0].price.times(quantity);
   if (v) return v.value;
   const t = termsOf(instrument);
   return t ? unitValueOn(t, asOf).times(quantity) : null;

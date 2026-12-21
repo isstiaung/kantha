@@ -6,9 +6,14 @@ import type { Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
 import type { Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
+import { settlementDay } from "@/core/reconcile/exchangeHolidays";
 
-/** Trades settle the next day (T+1): a depository statement "as on" a date has not seen that date's buys and sells. */
-export const unsettledOn = (t: Transaction, date: IsoDate): boolean => t.tradeDate === date && (t.type === "BUY" || t.type === "SELL");
+/**
+ * A buy or sell made on or before `date` that settles after it: a depository statement "as on" `date` has not seen it. A
+ * trade settles one settlement day later (two before 27 Jan 2023), past weekends, exchange holidays and days the clearing
+ * house does not settle, the rule Reconcile reads a statement by.
+ */
+export const unsettledOn = (t: Transaction, date: IsoDate): boolean => (t.type === "BUY" || t.type === "SELL") && t.tradeDate <= date && settlementDay(t.tradeDate) > date;
 
 /** The instruments an account holds in demat, settled, on `date` that a complete statement of that day does not list. */
 export function absentFromSnapshot(txns: readonly Transaction[], accountId: string, date: IsoDate, listed: ReadonlySet<string>): { instrumentId: string; quantity: Dec }[] {

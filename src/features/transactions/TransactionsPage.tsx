@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router";
 import type { Transaction } from "@/core/db/schema";
 import { perform } from "@/core/decisions";
 import type * as repo from "@/core/repo";
@@ -6,13 +7,14 @@ import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
 import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, Select, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
+import { cashDirection } from "@/core/engine/cashDirection";
 import { TransactionForm } from "./TransactionForm";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
 
 const PAGE = 100;
-// Types whose positive amount adds to the account (enums.ts TRANSACTION_TYPES): an opening balance is cash +amount, so a negative one
-// (a card's amount owed, an overdrawn start, a gap adjustment down) reads "−" and a positive one "+".
+// Types shown with the money-in colour. The "+" or "−" itself follows the row's cash effect (core cashDirection, enums.ts conventions):
+// a negative opening balance (a card's amount owed, a gap adjustment down) reads "−", a row that moves no cash has no sign.
 const CREDIT_TYPES = new Set<TransactionType>(["SELL", "DIVIDEND", "INTEREST", "COUPON", "DEPOSIT", "CARD_PAYMENT", "MATURITY", "OPENING_BALANCE"]);
 
 /** Cash plugs the app wrote read as what they are, not as "OPENING_BALANCE". */
@@ -22,11 +24,23 @@ function plugLabel(t: { type: string; raw: Record<string, unknown> | null }): st
   return kind === "statement_gap" ? "Adjustment" : kind === "closed" ? "Write-off" : null;
 }
 
+/** What another page passes when it opens this one on the rows behind a figure (the Accounts page's money in). */
+export interface TransactionsRowsState {
+  ids: string[];
+  /** What the rows are, in words: "Interest · Savings · 1 Apr 2026 to 31 Mar 2027". */
+  label: string;
+  accountId?: string;
+  from?: string;
+  to?: string;
+}
+
 export function TransactionsPage() {
   const [ask, confirmDialog] = useConfirm();
   const accounts = useAccounts();
   const instruments = useInstruments();
-  const [filter, setFilter] = useState<repo.TransactionFilter>({});
+  const opened = useLocation().state as TransactionsRowsState | null;
+  const [rowsLabel, setRowsLabel] = useState<string | null>(Array.isArray(opened?.ids) ? opened!.label : null);
+  const [filter, setFilter] = useState<repo.TransactionFilter>(() => (Array.isArray(opened?.ids) ? { ids: opened!.ids, accountId: opened!.accountId, from: opened!.from, to: opened!.to } : {}));
   const [offset, setOffset] = useState(0);
   const [sort, setSort] = useState<SortState<repo.TransactionSortKey>>({ by: "tradeDate", dir: "desc" });
   const txns = useTransactions(filter, { limit: PAGE, offset, sort });
@@ -92,6 +106,21 @@ export function TransactionsPage() {
         <Input aria-label="Search narration" placeholder="Search narration…" value={filter.search ?? ""} onChange={(e) => setF({ search: e.target.value || undefined })} className="min-w-44 flex-1" />
       </div>
 
+      {filter.ids && rowsLabel !== null ? (
+        <div className="mb-3 flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+          <span>Only the rows of {rowsLabel}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setRowsLabel(null);
+              setF({ ids: undefined });
+            }}
+          >
+            Show all rows
+          </Button>
+        </div>
+      ) : null}
       {remove.error ? (
         <div className="mb-3">
           <ErrorText error={remove.error} />
@@ -130,6 +159,7 @@ export function TransactionsPage() {
                 const a = accountById.get(t.accountId);
                 const i = t.instrumentId ? instrumentById.get(t.instrumentId) : undefined;
                 const credit = CREDIT_TYPES.has(t.type);
+                const cash = cashDirection(t);
                 return (
                   <tr key={t.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                     <Td className="num whitespace-nowrap">{fmtDate(t.tradeDate)}</Td>
@@ -154,9 +184,16 @@ export function TransactionsPage() {
                     </Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(t.quantity)}</Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{t.price ? fmtMoney(t.price, t.currency, 2) : "—"}</Td>
-                    <Td right className={`whitespace-nowrap ${credit !== t.amount.isNegative() ? "text-emerald-700 dark:text-emerald-400" : ""}`}>
-                      {credit !== t.amount.isNegative() ? "+" : "−"}
-                      {fmtMoney(t.amount.abs(), t.currency)}
+                    <Td right className={`whitespace-nowrap ${cash === "in" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>
+                      {cash === "none" ? (
+                        // a holding moved in or out in kind (or a split, a reward): its cost, and no money moved
+                        <span title="No money moved: this is the holding's cost">{fmtMoney(t.amount.abs(), t.currency)}</span>
+                      ) : (
+                        <>
+                          {cash === "in" ? "+" : "−"}
+                          {fmtMoney(t.amount.abs(), t.currency)}
+                        </>
+                      )}
                       {!t.fees.plus(t.taxes).isZero() && (
                         <div className="text-[11px] font-normal text-neutral-500">fees+tax {fmtMoney(t.fees.plus(t.taxes), t.currency)}</div>
                       )}

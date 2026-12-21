@@ -8,6 +8,7 @@ import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { buildPositions } from "@/core/engine/positions";
 import { perform } from "@/core/decisions";
+import { principalPaid } from "@/core/fixedincome/principal";
 import {
   depositChecks,
   isFixedIncomeKind,
@@ -29,6 +30,8 @@ export interface FixedIncomeHolding {
   quantity: Dec;
   /** Open-lot cost in the instrument currency. */
   cost: Dec;
+  /** What was paid in so far: a bond's cost, an RD's instalments paid, a deposit's principal. */
+  principalPaid: Dec;
   /** quantity × per-unit accrual value today; null without terms. */
   valueToday: Dec | null;
   /** quantity × per-unit maturity value; null without terms. */
@@ -64,6 +67,7 @@ export function useFixedIncomeHoldings() {
           const mine = positions.filter((p) => p.instrumentId === instrument.id);
           const quantity = mine.reduce((acc, p) => acc.plus(p.quantity), ZERO);
           const cost = mine.reduce((acc, p) => acc.plus(p.costNative), ZERO);
+          const paid = principalPaid(mine, instrument.id);
           const accountId = (mine.find((p) => !p.quantity.isZero()) ?? mine[0])?.accountId;
           const account = accounts.find((a) => a.id === accountId) ?? null;
           const terms = termsOf(instrument);
@@ -75,6 +79,7 @@ export function useFixedIncomeHoldings() {
             account,
             quantity,
             cost,
+            principalPaid: paid,
             valueToday: engineValues.get(instrument.id) ?? (terms ? unitValueOn(terms, asOf).times(quantity) : null),
             atMaturity: terms ? (terms.kind === "rd" || terms.unit === "rupee" ? maturityValue(terms) : maturityValue(terms).times(quantity)) : null,
             nextEvent: terms ? nextEventAfter(terms, asOf) : null,

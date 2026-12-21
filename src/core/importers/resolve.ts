@@ -22,6 +22,9 @@ import { CASH_SWEEP } from "@/core/engine/valuation";
 import type { InstrumentRef } from "./toTransactions";
 import type { InstrumentSeen } from "./bespoke/types";
 import { referenceMatches } from "@/core/fixedincome/terms";
+import { refetchAfterEdit } from "@/core/market/autofetch";
+import { getMarketSettings, MARKET_SETTINGS_KEY } from "@/core/market/refresh";
+import { clearFeedPrices } from "@/core/market/store";
 
 export interface ResolveDefaults {
   kind: InstrumentKind;
@@ -35,6 +38,12 @@ export interface ResolveDefaults {
   priceSource?: string;
   /** Seed for `instruments.identifiers` (fixed-income terms, source keys). */
   identifiers?: Record<string, string>;
+  /**
+   * The file says the reference is a fund's units, not an exchange-traded fund's: the broker's MF segment, a
+   * fund statement (a registrar's, a depository's folio section, a fund platform's), or a scheme name with a plan or an option in it. An
+   * instrument the app guessed as an ETF from its ISIN becomes a fund on meeting it.
+   */
+  fundEvidence?: boolean;
 }
 
 /** Per-row facts a parser knows that refine the defaults (Zerodha segment, strike currency, FD terms…). */
@@ -88,6 +97,17 @@ export function kindFromIsin(isin: string, ctx: { traded: boolean; symbol?: stri
   return undefined;
 }
 
+/**
+ * A scheme name that names a mutual fund's plan or option ("… - DIRECT PLAN - GROWTH", "Regular Plan IDCW"): an exchange-traded
+ * fund has neither.
+ */
+export const FUND_SCHEME_RE = /\b(?:direct|regular)\s+plan\b|\bgrowth\b|\bidcw\b/i;
+
+/** Whether a reference's name or symbol is a fund scheme's (`FUND_SCHEME_RE`). */
+export function namesFundScheme(ref: { symbol?: string | null; name?: string | null }): boolean {
+  return FUND_SCHEME_RE.test(`${ref.symbol ?? ""} ${ref.name ?? ""}`);
+}
+
 /** Fixed income, whoever read it: a deposit summary in a bank statement is an FD as much as a Stable Money export is. */
 function fixedIncomeDefaults(hint: ResolveHint): ResolveDefaults {
   const kind: InstrumentKind = hint.kind === "bond" || hint.kind === "sdi" ? hint.kind : "fd";
@@ -112,13 +132,15 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
     case "zerodha_tradebook":
     case "zerodha_taxpnl":
     case "nsdl_cdsl_cas": {
-      // Zerodha's MF segment or an explicit MF kind (an NSDL CAS folio section): fund units, not a traded ETF.
-      const mfSegment = (hint.segment ?? "").toUpperCase() === "MF" || hint.kind === "mf";
+      // Zerodha's MF segment, an explicit MF kind (an NSDL CAS folio section), or a scheme name with a plan or an option in it:
+      // fund units, not a traded ETF.
+      const isFundIsin = !hint.isin || hint.isin.trim().toUpperCase().startsWith("INF");
+      const mfSegment = (hint.segment ?? "").toUpperCase() === "MF" || hint.kind === "mf" || (isFundIsin && namesFundScheme(hint));
       let kind: InstrumentKind = mfSegment ? "mf" : "equity";
       const fromIsin = hint.isin ? kindFromIsin(hint.isin, { traded: !mfSegment, ...(hint.symbol ? { symbol: hint.symbol } : {}), ...(hint.name ? { name: hint.name } : {}) }) : undefined;
       if (fromIsin) kind = fromIsin;
       const assetClass: AssetClass = kind === "sgb" ? "gold" : kind === "bond" ? "debt" : "equity";
-      const d: ResolveDefaults = { kind, currency: "INR", assetClass, geography: "india", ...(kind === "bond" ? { subClass: "Bonds" } : {}) };
+      const d: ResolveDefaults = { kind, currency: "INR", assetClass, geography: "india", ...(kind === "bond" ? { subClass: "Bonds" } : {}), ...(kind === "mf" ? { fundEvidence: true } : {}) };
       const exchange = hint.exchange ?? (kind === "mf" ? undefined : "NSE");
       if (exchange) d.exchange = exchange;
       return d;
@@ -130,7 +152,8 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
     case "zerodha_coin":
     case "cams_cas":
       // AMFI category (equity vs debt vs hybrid) is not in the statement; equity is the common case, user adjusts debt funds.
-      return { kind: "mf", currency: "INR", assetClass: "equity", geography: "india" };
+      // A fund statement: its schemes are funds
+      return { kind: "mf", currency: "INR", assetClass: "equity", geography: "india", fundEvidence: true };
     case "indmoney_us_stocks":
       return { kind: "equity", currency: "USD", assetClass: "equity", geography: "us", exchange: hint.exchange ?? "US" };
     case "equitylist_grants": {
@@ -217,7 +240,8 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
     if (symbol && !hit.symbol) patch.symbol = symbol;
     const updated = Object.keys(patch).length ? await repo.updateInstrument(db, hit.id, patch) : hit;
     for (const raw of [symbol, name]) if (raw) await repo.saveAlias(db, source, raw, hit.id);
-    return updated;
+    // a fund the app took for an exchange-traded one from its ISIN is a fund once a file says so
+    return defaults.fundEvidence ? rekindAsFund(db, updated) : updated;
   };
 
   if (isin) {
@@ -286,6 +310,65 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
     identifiers: { ...(defaults.identifiers ?? {}), ...(isin && seenOn ? { isinSeen: seenOn } : {}) },
   });
   return remember(created);
+}
+
+/**
+ * Whether the user set this instrument's kind: they made it by hand (instrument.create) or changed its kind (instrument.update),
+ * a decision about its ISIN, applied or waiting for a replay. The evidence in a file never overrides that.
+ */
+async function kindSetByHand(db: Db, i: Instrument): Promise<boolean> {
+  const isin = i.isin?.trim().toUpperCase();
+  if (!isin) return true;
+  for (const d of await repo.listDecisions(db)) {
+    const p = d.payload as { isin?: unknown; instrument?: { isin?: unknown }; patch?: { kind?: unknown } } | null;
+    if (d.kind === "instrument.create" && typeof p?.isin === "string" && p.isin.trim().toUpperCase() === isin) return true;
+    if (d.kind === "instrument.update" && p?.patch?.kind !== undefined && typeof p.instrument?.isin === "string" && p.instrument.isin.trim().toUpperCase() === isin) return true;
+  }
+  return false;
+}
+
+/**
+ * An instrument made as an exchange-traded fund because its fund ISIN (INF…) was met on an exchange's statement becomes a fund
+ * (kind mf, priced by its NAV, no exchange) when a file says it is one (`ResolveDefaults.fundEvidence`), unless the user set its
+ * kind. Its exchange prices go, and what the refresh remembers of fetching them, so the next refresh takes its NAV history in
+ * full (as a hand change of the feed does). The kind then follows the evidence, not the order the files came in.
+ */
+export async function rekindAsFund(db: Db, i: Instrument): Promise<Instrument> {
+  if (i.kind !== "etf" || !i.isin?.trim().toUpperCase().startsWith("INF") || (await kindSetByHand(db, i))) return i;
+  const after = await repo.updateInstrument(db, i.id, { kind: "mf", exchange: null });
+  if (refetchAfterEdit(i, after)) {
+    await clearFeedPrices(db, i.id);
+    const settings = await getMarketSettings(db);
+    const drop = (m: Record<string, string> | undefined) => (m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== i.id)) : m);
+    await repo.setSetting(db, MARKET_SETTINGS_KEY, { ...settings, backfilled: drop(settings.backfilled), eventsFrom: drop(settings.eventsFrom), incompleteHistory: drop(settings.incompleteHistory) });
+  }
+  return after;
+}
+
+/**
+ * Funds already in the database that the app took for exchange-traded ones (by an older version, or from a depository statement read
+ * before the broker's fund tradebook): each with evidence on the ledger that it is a fund becomes one (`rekindAsFund`): a scheme
+ * name with a plan or an option, a row of the broker's MF segment, or a row of a fund statement. Idempotent.
+ */
+export async function rekindFundsFromEvidence(db: Db): Promise<string[]> {
+  const candidates = (await repo.listInstruments(db)).filter((i) => i.kind === "etf" && i.isin?.trim().toUpperCase().startsWith("INF"));
+  if (candidates.length === 0) return [];
+  const fundSources = new Set(["cams_cas", "zerodha_coin"]);
+  const sourceOf = new Map((await repo.listImportBatches(db)).map((b) => [b.id, b.source]));
+  const evidenced = new Set<string>();
+  for (const t of await repo.allTransactions(db)) {
+    if (!t.instrumentId) continue;
+    const raw = (t.raw as Record<string, unknown> | null) ?? {};
+    const source = t.importBatchId ? sourceOf.get(t.importBatchId) : undefined;
+    if ((typeof raw.segment === "string" && raw.segment.toUpperCase() === "MF") || (source !== undefined && fundSources.has(source))) evidenced.add(t.instrumentId);
+  }
+  const out: string[] = [];
+  for (const i of candidates) {
+    if (!evidenced.has(i.id) && !namesFundScheme(i)) continue;
+    const after = await rekindAsFund(db, i);
+    if (after.kind !== i.kind) out.push(i.id);
+  }
+  return out;
 }
 
 export interface ResolveAllOptions extends ResolveOptions {

@@ -8,6 +8,7 @@ import type { Db } from "@/core/db/drizzle";
 import { perform } from "@/core/decisions";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
+import { parseMoneyInput } from "@/core/model/moneyInput";
 import * as repo from "@/core/repo";
 import { useDbMutation } from "@/app/queries";
 import { Button, ErrorText, Field, Input, Select } from "@/ui/primitives";
@@ -29,18 +30,26 @@ export interface NewProperty {
   valueThen: string;
 }
 
-/** A figure as typed in one of these forms: digits with optional thousands commas and one decimal point, nothing else. Empty → null.
- * Anything else (a currency sign, "4 lakh") is refused with the field's name, before anything is written. */
+/** A money figure as typed in one of these forms, read as every form reads one: digits, thousands commas, one decimal point,
+ * a ₹ or "Rs." in front. Empty → null. Anything else ("4 lakh", a minus sign) is refused with the field's name, before anything is written. */
 export function figure(label: string, typed: string): Dec | null {
-  const s = typed.trim().replace(/[\s,]/g, "");
+  if (!typed.trim()) return null;
+  const d = parseMoneyInput(typed);
+  if (d === null || d.isNegative()) throw new Error(`${label}: write it as a number, with digits, commas and a decimal point (a ₹ or Rs. in front is fine), not in words`);
+  return d;
+}
+
+/** A percentage as typed: digits and one decimal point, a % after it allowed. Empty → null. */
+function percent(label: string, typed: string): Dec | null {
+  const s = typed.trim().replace(/[\s%]/g, "");
   if (!s) return null;
-  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`${label}: write it as a plain number, with digits, commas and a decimal point only (no ₹ sign or words)`);
+  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`${label}: write it as a plain number, such as 12.5`);
   return D(s);
 }
 
 /** The share as units of the holding: a half is 0.5. */
 const shareUnits = (pct: string) => {
-  const p = figure("Your share (%)", pct.replace(/%/g, ""));
+  const p = percent("Your share (%)", pct);
   if (p === null) throw new Error("Your share is a percentage above 0 and at most 100");
   return p.div(100).toDecimalPlaces(8);
 };

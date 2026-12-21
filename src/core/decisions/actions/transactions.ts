@@ -7,7 +7,8 @@ import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Transaction } from "@/core/db/schema";
 import { carriesPayoutMark } from "@/core/fixedincome/paidToBank";
 import { attributeInterestPaidToBank, revalueAfterDeletion } from "@/core/fixedincome/payouts";
-import { isFixedIncomeKind } from "@/core/fixedincome/terms";
+import { isFixedIncomeKind, termsOf } from "@/core/fixedincome/terms";
+import { rebuildAccrualPrices } from "@/core/fixedincome/book";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { linkOvernightFoliosWithBroker } from "@/core/holdings/settlement";
@@ -121,6 +122,11 @@ async function followLedger(db: Db, before: Transaction | undefined, after: Tran
   for (const id of accounts) await resizeAdjustments(db, id, from);
   // an account that holds things, not money, keeps no cash: its purchases and sales get their money's other side
   for (const id of accounts) await balanceCashlessAccounts(db, id);
+  // a bond's value rests on what its units cost: a row of it entered, changed or deleted by hand writes its series again
+  for (const id of new Set([before?.instrumentId, after?.instrumentId].filter((x): x is string => !!x))) {
+    const i = await repo.getInstrument(db, id);
+    if (i && (i.kind === "bond" || i.kind === "sdi") && termsOf(i)) await rebuildAccrualPrices(db, i);
+  }
   // a broker's overnight parking paired with a folio follows a hand change to either side now, not on the next open
   const types = new Map((await repo.listAccounts(db)).map((a) => [a.id, a.type]));
   if ([...accounts].some((id) => types.get(id) === "broker" || types.get(id) === "mf_folio_set")) {

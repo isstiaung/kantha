@@ -13,7 +13,7 @@ import { withLedgerLock } from "@/core/ledgerLock";
 import { getMarketSettings, instrumentsNeedingPrices, instrumentsToCheckAfterImport, lastCompleteDay, refreshNeededForFinalPrices } from "@/core/market";
 import * as repo from "@/core/repo";
 import { buildSnapshot, diffSnapshots, lineCount, serializeSnapshot, sectionsNotCompared, type ResultsSnapshot } from "@/core/snapshot";
-import { archiveStatement, folderEntries, readBytes } from "@/features/import/folderRun";
+import { archiveStatement, fileDay, folderEntries, readBytes } from "@/features/import/folderRun";
 import { usePasswordPrompt } from "@/features/import/usePasswordPrompt";
 import { marketRunner, replacingData } from "@/features/market/runner";
 import { clearDir, createBackupAt, importsDir, statementsDir, writeBytes } from "@/platform";
@@ -150,7 +150,7 @@ export function RebuildFromStatements() {
       // 5. every statement in the folder, in the plan's order; the prices each brings fetched before the next
       await step("import", async (say) => {
         const { entries } = await folderEntries();
-        const plan = await planFolder(db, entries, { read: readBytes, passwords: new RunPasswords(askPassword), onFile: (i, n, name) => say(name ? `Reading ${i + 1} of ${n}: ${name}` : "Importing…") });
+        const plan = await planFolder(db, entries, { read: readBytes, fileDay, passwords: new RunPasswords(askPassword), onFile: (i, n, name) => say(name ? `Reading ${i + 1} of ${n}: ${name}` : "Importing…") });
         setLines(plan.lines.map((line) => ({ line, state: line.status === "new" ? "waiting" : "skipped", text: line.detail })));
         const r = await runFolderPlan(db, plan.lines, {
           read: readBytes,
@@ -165,11 +165,13 @@ export function RebuildFromStatements() {
           },
         });
         await qc.invalidateQueries();
-        const left = plan.lines.filter((l) => l.status === "unreadable" || l.status === "no_account");
+        // what waits for the user: a file no reader reads, one with no account (a guessed layout, two accounts alike), a line its
+        // reader could not read (import it by hand), two downloads of one period to choose between
+        const left = plan.lines.filter((l) => l.status === "unreadable" || l.status === "no_account" || l.status === "by_hand" || l.status === "choose");
         // files that look wrong against the others (a second download, the wrong year, a gap): said, not stopped for
         const doubtful = [...new Map(plan.lines.filter((l) => l.warnings?.length).map((l) => [l.file.sha256, `${l.file.relPath}: ${l.warnings!.join("; ")}`])).values()];
         if (r.failed.length > 0) throw new Error(`${r.failed.length} file${r.failed.length === 1 ? "" : "s"} failed: ${r.failed.map((f) => `${f.filename} (${f.message})`).join("; ")}.`);
-        return { value: null, text: [`${r.done} imported${r.skipped ? `, ${r.skipped} with nothing to import` : ""}${left.length ? `; not imported (can't read, or no account): ${left.map((l) => l.file.relPath).join(", ")}` : ""}.`, ...r.after, ...(doubtful.length ? [`Check ${doubtful.length} file${doubtful.length === 1 ? "" : "s"}: ${doubtful.join(" | ")}`] : [])].join(" ") };
+        return { value: null, text: [`${r.done} imported${r.skipped ? `, ${r.skipped} with nothing to import` : ""}${left.length ? `; not imported (can't read, no account, to import by hand, or a download to choose): ${left.map((l) => l.file.relPath).join(", ")}` : ""}.`, ...r.after, ...(doubtful.length ? [`Check ${doubtful.length} file${doubtful.length === 1 ? "" : "s"}: ${doubtful.join(" | ")}`] : [])].join(" ") };
       });
 
       // 6. every price, again while any history is incomplete

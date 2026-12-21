@@ -3,6 +3,7 @@ import type { Goal } from "@/core/db/schema";
 import { D } from "@/core/model/decimal";
 import { addYears } from "@/core/analytics";
 import { today } from "@/core/model/dates";
+import { parseMoneyInput } from "@/core/model/moneyInput";
 import type { GoalInput } from "@/core/repo/goals";
 import { Button, ErrorText, Field, Input } from "@/ui/primitives";
 
@@ -12,9 +13,9 @@ export function GoalForm({ initial, onSubmit, onCancel, pending, error }: { init
   const [date, setDate] = useState(initial?.targetDate ?? addYears(today(), 5));
   const [ret, setRet] = useState(initial?.expectedReturnPct.toFixed() ?? "10");
   const retNum = parseFloat(ret);
-  const amountNum = parseFloat(amount);
+  const target = parseMoneyInput(amount);
   const problems: string[] = [];
-  if (amount.trim() !== "" && (Number.isNaN(amountNum) || amountNum <= 0)) problems.push("Target amount must be above zero");
+  if (amount.trim() !== "" && (target === null || !target.gt(0))) problems.push("Target amount must be a number above zero");
   if (date !== "" && date <= today()) problems.push("Target date must be in the future");
   if (ret.trim() !== "" && (Number.isNaN(retNum) || retNum < -50 || retNum > 100)) problems.push("Expected return must be between -50% and 100% a year");
   const valid = name.trim() !== "" && amount.trim() !== "" && date !== "" && ret.trim() !== "" && problems.length === 0;
@@ -25,7 +26,7 @@ export function GoalForm({ initial, onSubmit, onCancel, pending, error }: { init
       onSubmit={(e) => {
         e.preventDefault();
         if (!valid) return;
-        onSubmit({ name: name.trim(), targetAmount: D(amount.trim()), targetDate: date, expectedReturnPct: D(ret.trim()) });
+        onSubmit({ name: name.trim(), targetAmount: target!, targetDate: date, expectedReturnPct: D(ret.trim()) });
       }}
     >
       <Field label="Name">
@@ -33,7 +34,7 @@ export function GoalForm({ initial, onSubmit, onCancel, pending, error }: { init
       </Field>
       <div className="grid grid-cols-3 gap-3">
         <Field label="Target amount (INR)">
-          <Input required type="number" min={0} step="1000" className="num" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <Input required inputMode="decimal" className="num" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="50,00,000" />
         </Field>
         <Field label="Target date">
           <Input required type="date" value={date} onChange={(e) => setDate(e.target.value)} />

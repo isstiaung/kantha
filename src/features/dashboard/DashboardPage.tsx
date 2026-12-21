@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { netWorthAt, netWorthSeries, earliestDate, type NetWorthPoint } from "@/core/engine/networth";
 import type { ValuedPosition } from "@/core/engine/valuation";
 import { D, type Dec } from "@/core/model/decimal";
@@ -6,6 +6,7 @@ import { addDays, eachDay, eachMonthEnd, today, type IsoDate } from "@/core/mode
 import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/app/queries";
 import { Badge, Button, Card, EmptyState, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty, titleCase } from "@/ui/format";
+import { OUTSIDE_PART_LABELS, outsidePortfolio } from "@/core/analytics/networthSplit";
 import { NetWorthChart } from "./NetWorthChart";
 import { SettleTile } from "./SettleTile";
 import { ASSET_CLASS_COLORS } from "./palette";
@@ -91,7 +92,9 @@ export function DashboardPage() {
       />
 
       <div className="mb-4 grid grid-cols-4 gap-3">
-        <Tile label="Net worth" value={point.totalInr} />
+        <Tile label="Net worth" value={point.totalInr}>
+          <OutsideLine valued={now.valued} />
+        </Tile>
         <Tile label="Portfolio (investments)" value={point.portfolioInr} />
         <Tile label="Liabilities" value={point.liabilitiesInr} tone={point.liabilitiesInr.isZero() ? undefined : "red"} />
         <Card className="p-4">
@@ -199,14 +202,28 @@ function Attention({
   );
 }
 
-function Tile({ label, value, tone }: { label: string; value: Dec; tone?: "red" }) {
+function Tile({ label, value, tone, children }: { label: string; value: Dec; tone?: "red"; children?: ReactNode }) {
   return (
     <Card className="p-4">
       <div className="text-xs text-neutral-500">{label}</div>
       <div className={`num mt-1 text-2xl font-semibold ${tone === "red" ? "text-red-700 dark:text-red-400" : ""}`} title={fmtMoney(value, "INR")}>
         {fmtInrCompact(value)}
       </div>
+      {children}
     </Card>
+  );
+}
+
+/** Under Net worth: what it holds beyond the portfolio, worked out in core, so the two tiles' difference is explained. */
+function OutsideLine({ valued }: { valued: ValuedPosition[] }) {
+  const out = outsidePortfolio(valued);
+  if (out.parts.length === 0) return null;
+  const text = out.parts.map((p) => `${OUTSIDE_PART_LABELS[p.part]} ${fmtInrCompact(p.valueInr)}`).join(" · ");
+  const full = out.parts.map((p) => `${OUTSIDE_PART_LABELS[p.part]} ${fmtMoney(p.valueInr, "INR")}`).join(", ");
+  return (
+    <div className="num mt-0.5 text-[11px] text-neutral-500" title={`Net worth less Portfolio: ${fmtMoney(out.totalInr, "INR")} = ${full}`}>
+      Beyond the portfolio: {text}
+    </div>
   );
 }
 

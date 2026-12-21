@@ -15,6 +15,7 @@ import { addDays, today as todayIso, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { addMonths, impliedRate, maturityValue, rdInstalmentDates, settleRate, yearFraction } from "./accrual";
 import { closureOf, rebuildAccrualPrices, reproducesEvidence } from "./book";
+import { handInstalmentsTaken } from "./rdBooking";
 import { deriveBondTerms, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, isEvidenceDerived } from "./bondEvidence";
 import { depositTerm, isFixedIncomeKind, markAssumed, monthsBetween, parseTerms, referenceMatches, rolledMaturity, serialiseTerms, termsOf, withTerms, type AssumableKey, type FixedIncomeTerms } from "./terms";
 
@@ -208,6 +209,26 @@ function heldByTerms(instruments: readonly Instrument[], c: DepositCandidate, ro
       if (Math.abs(daysBetween(t.startDate, c.startDate)) > 3 || !t.principal.eq(c.principal)) continue;
     }
     return { instrumentId: i.id, name: i.name, ratePct: t.rate, startDate: t.startDate, maturityDate: t.maturityDate, reference: ref || c.reference, entered: [openings[0]!.id] };
+  }
+  return undefined;
+}
+
+/**
+ * An RD added by hand with its deposit number: only the opening rows the app typed from its schedule, in the account the
+ * bank's debits are in. Its instalment debits under that number are that RD's, never a new deposit: adding the candidate books
+ * them on it, each taking the place of the hand row for its month (`handInstalmentsTaken`), so the deposit is held once.
+ */
+function heldRdByNumber(instruments: readonly Instrument[], c: DepositCandidate, rowsOf: ReadonlyMap<string, Transaction[]>, closed: ReadonlySet<string>, claimed: ReadonlySet<string>): KnownDeposit | undefined {
+  if (c.kind !== "rd") return undefined;
+  for (const i of instruments) {
+    if (i.kind !== "fd" || claimed.has(i.id) || closed.has(i.id)) continue;
+    const ref = i.identifiers?.reference;
+    if (!ref || !referenceMatches(c.reference, ref)) continue;
+    const t = parseTerms(i.identifiers, "rd");
+    if (!t || t.kind !== "rd") continue;
+    const rows = rowsOf.get(i.id) ?? [];
+    if (rows.some((r) => r.accountId !== c.accountId || r.type !== "OPENING_BALANCE" || r.importBatchId !== null)) continue;
+    return { instrumentId: i.id, name: i.name, ratePct: t.rate, startDate: t.startDate, maturityDate: t.maturityDate, reference: ref, entered: handInstalmentsTaken(c.bookings, rows) };
   }
   return undefined;
 }
@@ -609,7 +630,7 @@ export function scanDepositsDetailed(txns: readonly Transaction[], instruments: 
   const claimed = new Set<string>();
   for (const c of out) {
     if (c.known || c.adopted) continue;
-    const hit = heldByTerms(instruments, c, rowsOf, closedInstruments, claimed);
+    const hit = heldByTerms(instruments, c, rowsOf, closedInstruments, claimed) ?? heldRdByNumber(instruments, c, rowsOf, closedInstruments, claimed);
     if (hit) {
       c.known = hit;
       claimed.add(hit.instrumentId);
@@ -1200,6 +1221,9 @@ export async function adoptInstalments(db: Db, c: DepositCandidate): Promise<{ i
   const closure = closureOf((await repo.listTransactions(db, { instrumentId: instrument.id }, { limit: 100_000, offset: 0 })).rows);
   if (closure && (c.lateBookings ?? []).some((t) => t.tradeDate > closure.date)) throw new Error(`${instrument.name} has already matured; a booking after that is not its instalment`);
   let linked = 0;
+  // an RD added by hand: each debit takes the place of the hand row the app typed for its month, so it is not held twice
+  const own = (await repo.listTransactions(db, { instrumentId: instrument.id }, { limit: 100_000, offset: 0 })).rows;
+  for (const id of handInstalmentsTaken(c.lateBookings ?? [], own.filter((r) => r.accountId === c.accountId))) await repo.deleteTransaction(db, id);
   for (const t of c.lateBookings ?? []) {
     await repo.updateTransaction(db, t.id, { type: "BUY", instrumentId: instrument.id, quantity: t.amount, price: ONE });
     linked++;

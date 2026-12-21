@@ -7,7 +7,7 @@ import { Decimal, type Dec } from "@/core/model/decimal";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { parseAmount } from "./generic/parse";
-import { dedupeSource, hashRow, identityKey, legacyHashRow, ZERODHA_ACCOUNT_LINES } from "./hash";
+import { dedupeSource, hashRow, identityKey, legacyHashRow, narratedHashRow, ZERODHA_ACCOUNT_LINES } from "./hash";
 import type { CanonicalRow } from "./types";
 
 export interface RehashResult {
@@ -95,8 +95,9 @@ export async function rehashStoredRows(db: Db): Promise<RehashResult> {
             for (const balance of balances)
               for (let k = 0; k < occurrences; k++) {
                 const row = asRow(t, type, balance);
-                // the hash before the direction identity, or the one it brought (a database rehashed once already)
-                if ((await legacyHashRow(source, t.accountId, row, k)) === t.sourceRowHash || (await hashRow(source, t.accountId, row, k)) === t.sourceRowHash) return { t, source, row, occurrence: k };
+                // the hash before the direction identity, the older one (the narration of a row with a running balance in
+                // it), or the one it brought (a database rehashed already)
+                if ((await legacyHashRow(source, t.accountId, row, k)) === t.sourceRowHash || (await hashRow(source, t.accountId, row, k)) === t.sourceRowHash || (balance !== undefined && (await narratedHashRow(source, t.accountId, row, k)) === t.sourceRowHash)) return { t, source, row, occurrence: k };
               }
         return null;
       };

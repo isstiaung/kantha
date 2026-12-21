@@ -23,16 +23,24 @@
 //     or partly overlaps); nothing new (every row already on the ledger); unreadable; no account. Only new lines import.
 //     A file already imported is read again: one the app now keeps more of is new, and an import lacking what its reader
 //     records today of the days the file covers gets it in place, its rows untouched (recorded.ts).
-//   - What a reader left out of a new line's file (lines it could not read, its notes, a running balance that does not add up)
-//     is listed on the line before anything goes in; the file is imported as read.
+//   - A file with any line its reader could not read (a row a column mapping could not read, a running balance that does not
+//     add up, a parser's note of a line skipped, dropped or not recognised) is not imported from the folder: its line says
+//     "import by hand" and lists the lines; the Import page, one file at a time, is where it is fixed. A reader's
+//     other notes are listed on a new line before anything goes in.
+//   - The user's answers, each a decision a replay (Start over) reads again: the account of a file read by a layout guessed
+//     from its column names alone, which is never imported until the user says (`import.assign`), and how such a file is read
+//     (`import.reader`); the account of a file when two of its institution fit and it names neither (`import.assign`);
+//     which of two downloads of one period to keep when each has rows the other lacks (`import.pick`).
+//   - Each file's own day (its date on disk) is recorded with its import (`params.fileDay`).
 //
 // Pure TS: file access comes in through callbacks.
 
 import type { Db } from "@/core/db/drizzle";
 import type { Account, ImportBatch, ImportPreset } from "@/core/db/schema";
-import { resolveAccount, type AccountRef } from "@/core/decisions/refs";
+import { resolveAccount, resolvePreset, type AccountRef } from "@/core/decisions/refs";
+import { pickedDownload, savedReaders } from "@/core/decisions/actions/folderChoices";
 import { acquireLedgerLock, dataGeneration } from "@/core/ledgerLock";
-import type { IsoDate } from "@/core/model/dates";
+import { today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { accountsOfGuide, catalogueAccounts, guideById, PLAN_SOURCES, sourceForAccount, sourceOfGuide, type CatalogueAccount } from "@/core/settle/catalogue";
@@ -49,12 +57,12 @@ import { applyRecordedPatch, gridOf, recordedPatch } from "./recorded";
 import { fileDayOf } from "./fileCovers";
 import { balanceContinuity } from "./toTransactions";
 import { PdfPasswordError } from "./pdf/extract";
-import { matchBuiltinPreset, toColumnMapping } from "./presets";
+import { BUILTIN_PRESETS, findBuiltinPreset, matchBuiltinPreset, normaliseHeader, toColumnMapping, type BuiltinPreset } from "./presets";
 import { applyMapping } from "./generic/mapping";
 import { afterImportCommitted } from "@/core/decisions";
 import { deferReplays } from "@/core/decisions/journal";
 import { afterImport } from "./afterImport";
-import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, freshRows, isPeriodSum, periodConflict, readStatement, unreported, type Reader, type StatementFileInput } from "./statementImport";
+import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, datedLinesOf, freshRows, isPeriodSum, linesBeyond, periodConflict, readStatement, summaryOf, unreported, type DatedLine, type DownloadSummary, type Reader, type StatementFileInput } from "./statementImport";
 
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
@@ -132,6 +140,8 @@ export interface FolderEntry {
 export interface FolderIo {
   read(path: string): Promise<Uint8Array>;
   passwords: RunPasswords;
+  /** The file's own date on disk, as a local calendar day; the import records it as `params.fileDay`. */
+  fileDay?: (path: string) => Promise<IsoDate | null>;
 }
 
 /** A file as the plan knows it: what reads it and what it says about its accounts. The bytes are read again on import. */
@@ -154,7 +164,27 @@ export interface ScannedFile extends FolderEntry {
    * the lines a column mapping could not read, a parser's notes, a running balance the rows do not reach.
    */
   notes?: string[];
+  /**
+   * The lines its reader could not read: rows a column mapping could not read, where its running balance breaks, a
+   * parser's notes of lines it skipped, dropped or did not recognise. A file with any is not imported from the folder: it is
+   * imported by hand, on the Import page, where the lines are shown and the columns can be mapped again.
+   */
+  unread?: string[];
+  /** The file's own day (its date on disk, never after today), recorded with its import. */
+  fileDay?: IsoDate;
+  /** A report printing its period: its dated lines, to tell two downloads of one period apart. */
+  dated?: DatedLine[];
+  /** The reader is the user's choice (`import.reader`), not the one the app found. */
+  readerChosen?: boolean;
+  /** For a file read by its columns: the other ways it can be read (built-in layouts and saved mappings its columns fit). */
+  readerOptions?: ReaderOption[];
 }
+
+/** A way to read a file by its columns, for the user to choose (`import.reader`): a built-in layout, or a saved mapping (by its row id). */
+export type ReaderOption = { kind: "preset"; id: string; label: string; guess: boolean } | { kind: "saved"; id: string; label: string };
+
+/** A reader the user chose for a file (`import.reader`), resolved. */
+export type ChosenReader = { kind: "preset"; preset: BuiltinPreset } | { kind: "saved"; preset: ImportPreset };
 
 /** Whether a saved column mapping fits this table: every column it reads is there. */
 export function mappingFits(grid: Grid, m: ColumnMapping): boolean {
@@ -172,22 +202,44 @@ async function rowsKeyOf(rows: readonly CanonicalRow[]): Promise<string | null> 
 const NOTES_SHOWN = 5;
 const listed = (items: readonly string[]) => items.slice(0, NOTES_SHOWN).join("; ") + (items.length > NOTES_SHOWN ? `; and ${items.length - NOTES_SHOWN} more` : "");
 
-/** The plan's notes for a file read by a column mapping: the lines it could not read, and where the running balance breaks. */
-function mappingNotes(mapped: ReturnType<typeof applyMapping>, type: AccountType | null): string[] {
-  const out: string[] = [];
-  const errors = mapped.errors.map((e) => (e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ${e.message}` : e.message));
-  if (errors.length > 0) out.push(`${errors.length} line${errors.length === 1 ? "" : "s"} could not be read and ${errors.length === 1 ? "is" : "are"} left out: ${listed(errors)}`);
+/**
+ * The lines a column mapping could not read, and where the file's running balance breaks (a line missing or misread), one
+ * entry each.
+ */
+function mappingUnread(mapped: ReturnType<typeof applyMapping>, type: AccountType | null): string[] {
+  const out = mapped.errors.map((e) => (e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ${e.message}` : e.message));
   const c = balanceContinuity(mapped.rows, type ? { liability: LIABILITY_ACCOUNT_TYPES.has(type) } : {});
-  if (c.breaks.length > 0) {
-    const breaks = c.breaks.map((b) => `${b.tradeDate}${b.narration ? ` (${b.narration})` : ""}: the statement says ${b.statement.toFixed(2)}, its rows give ${b.computed.toFixed(2)}`);
-    out.push(`its running balance does not add up at ${c.breaks.length} row${c.breaks.length === 1 ? "" : "s"}, so a line is missing or misread: ${listed(breaks)}`);
-  }
+  for (const b of c.breaks) out.push(`${b.tradeDate}${b.narration ? ` (${b.narration})` : ""}: the running balance does not add up (the statement says ${b.statement.toFixed(2)}, its rows give ${b.computed.toFixed(2)}), so a line is missing or misread`);
   return out;
 }
 
-/** The plan's note for a file a parser read: what it says it left out or could not place. */
+/**
+ * Whether a reader's note says a line of the file was not read: skipped, dropped or left alone, not read, not
+ * recognised or not understood, misread, or lines read that do not add up to the file's own total. A note of a line read and
+ * deliberately not booked (an order whose status says it never happened, a fund's units held in demat that are another
+ * account's) is not one.
+ */
+export function isUnreadNote(note: string): boolean {
+  if (/status "[^"]*"; skipped|held in demat form left out/i.test(note)) return false;
+  return /\b(skipped|dropped|left alone|could not|cannot|can't|not read|unparsable|unparseable|unreadable|unrecogni[sz]ed|not recogni[sz]ed|not understood|misread|unknown)\b|but the sheet's total is|not the report's own total/i.test(note);
+}
+
+/** The plan's note for a file a parser read: what it says beside the lines it could not read. */
 function parserNotes(warnings: readonly string[]): string[] {
   return warnings.length > 0 ? [`the reader's note${warnings.length === 1 ? "" : "s"}: ${listed(warnings)}`] : [];
+}
+
+/** The ways a table can be read by its columns: the built-in layouts its headers fit (any account type), and the saved mappings that fit it. */
+async function readerOptionsFor(bytes: Uint8Array, filename: string, password: string | undefined, grid: Grid, savedPresets: readonly ImportPreset[], accounts: readonly Account[]): Promise<ReaderOption[]> {
+  const present = new Set(grid.headers.map(normaliseHeader));
+  const out: ReaderOption[] = BUILTIN_PRESETS.filter((p) => p.headerSignature.every((h) => present.has(normaliseHeader(h)))).map((p) => ({ kind: "preset", id: p.id, label: p.label, guess: p.confidence === "guess" }));
+  for (const saved of savedPresets) {
+    const m = saved.mapping as unknown as ColumnMapping;
+    if (!accounts.some((a) => a.id === saved.accountId)) continue;
+    const g = await gridOf(bytes, filename, password, m).catch(() => null);
+    if (g && mappingFits(g, m)) out.push({ kind: "saved", id: saved.id, label: `Saved mapping "${saved.name}"` });
+  }
+  return out;
 }
 
 function spanOf(rows: readonly CanonicalRow[], dates: readonly IsoDate[] = []): { from: IsoDate; to: IsoDate } | null {
@@ -200,8 +252,38 @@ export interface ReadFile {
   input: StatementFileInput;
 }
 
-/** Read a file: its reader, its hints and its period (see the head of this file). Never throws for a bad file. */
-export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: readonly ImportPreset[], accounts: readonly Account[] = []): Promise<ReadFile> {
+/** A file read by a built-in column layout: its rows, hints and the lines it could not read. */
+async function readAsPreset(base: ScannedFile, input: StatementFileInput, grid: Grid, preset: BuiltinPreset): Promise<ReadFile> {
+  base.reader = { kind: "preset", id: preset.id, label: preset.label, preset };
+  input.grid = grid;
+  base.hints = await presetHints({ filename: input.filename, bytes: input.bytes, ...(input.password !== undefined ? { password: input.password } : {}) }, preset, grid);
+  const mapped = applyMapping(grid, toColumnMapping(preset, grid, "INR"), { accountType: preset.accountType });
+  base.period = spanOf(mapped.rows);
+  base.rowsKey = await rowsKeyOf(mapped.rows);
+  base.unread = mappingUnread(mapped, preset.accountType);
+  return { scanned: base, input };
+}
+
+/** A file read by a column mapping the user saved, when its columns fit; null when they do not. */
+async function readAsSaved(base: ScannedFile, input: StatementFileInput, saved: ImportPreset, accounts: readonly Account[]): Promise<ReadFile | null> {
+  const m = saved.mapping as unknown as ColumnMapping;
+  const g = await gridOf(input.bytes, input.filename, input.password, m).catch(() => null);
+  const owner = accounts.find((a) => a.id === saved.accountId);
+  if (!g || !mappingFits(g, m) || !owner) return null;
+  input.grid = g;
+  base.reader = { kind: "saved", id: saved.id, label: `Saved mapping "${saved.name}"`, preset: saved };
+  const mapped = applyMapping(g, m, { accountType: owner.type });
+  base.period = spanOf(mapped.rows);
+  base.rowsKey = await rowsKeyOf(mapped.rows);
+  base.unread = mappingUnread(mapped, owner.type);
+  return { scanned: base, input };
+}
+
+/**
+ * Read a file: its reader, its hints and its period (see the head of this file). `chosen` is the reader the user chose for it
+ * (`import.reader`), which comes first. Never throws for a bad file.
+ */
+export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: readonly ImportPreset[], accounts: readonly Account[] = [], chosenFor?: (sha256: string) => ChosenReader | undefined): Promise<ReadFile> {
   const filename = entry.relPath.split(/[\\/]/).pop() ?? entry.relPath;
   const base: ScannedFile = { ...entry, filename, sha256: "", reader: null, hints: [], period: null, problem: null, rowsKey: null, printed: null };
   let bytes: Uint8Array;
@@ -212,6 +294,13 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
     return { scanned: { ...base, problem: `Could not read the file: ${e instanceof Error ? e.message : String(e)}` }, input: { filename, bytes: new Uint8Array(), sha256: "" } };
   }
   const input: StatementFileInput = { filename, bytes, sha256: base.sha256 };
+  // the file's own day: its date on disk, never after today
+  const onDisk = io.fileDay ? await io.fileDay(entry.path).catch(() => null) : null;
+  if (onDisk) {
+    const now = today();
+    base.fileDay = onDisk < now ? onDisk : now;
+    input.day = base.fileDay;
+  }
   try {
     const opened = await io.passwords.open(filename, async (pw) => {
       const grid = await gridOf(bytes, filename, pw).catch((e: unknown) => {
@@ -229,7 +318,23 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
     }
     if (grid) input.grid = grid;
     const best = dets[0];
-    if (best && best.confidence >= MIN_CONFIDENCE) {
+    const claimed = best && best.confidence >= MIN_CONFIDENCE;
+    // a table read by a guessed layout, a saved mapping or the user's choice can be read another way, as the user chooses:
+    // the layouts and saved mappings its columns fit
+    const withOptions = async (read: ReadFile): Promise<ReadFile> => {
+      const r = read.scanned.reader;
+      if (grid && (read.scanned.readerChosen || r?.kind === "saved" || (r?.kind === "preset" && r.preset.confidence === "guess"))) read.scanned.readerOptions = await readerOptionsFor(bytes, filename, input.password, grid, savedPresets, accounts);
+      return read;
+    };
+    const chosen = chosenFor?.(base.sha256);
+    if (chosen && !claimed) {
+      const read = chosen.kind === "preset" ? (grid ? await readAsPreset(base, input, grid, chosen.preset) : null) : await readAsSaved(base, input, chosen.preset, accounts);
+      if (read) {
+        read.scanned.readerChosen = true;
+        return withOptions(read);
+      }
+    }
+    if (claimed) {
       const parser = best.parser;
       base.reader = { kind: "parser", id: parser.id, label: parser.label, parser };
       const parsed = await parser.parse({ filename, bytes, ...(grid ? { grid } : {}), ...(input.password !== undefined ? { password: input.password } : {}) }, { accountCurrency: "INR" });
@@ -237,33 +342,16 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       base.period = parsed.period ?? spanOf(parsed.rows, parsed.checkpoints.map((c) => c.date));
       base.printed = parsed.period ?? null;
       base.rowsKey = await rowsKeyOf(parsed.rows);
-      base.notes = parserNotes(parsed.warnings);
+      base.notes = parserNotes(parsed.warnings.filter((w) => !isUnreadNote(w)));
+      base.unread = parsed.warnings.filter(isUnreadNote);
+      if (parsed.period) base.dated = datedLinesOf(parsed);
       return { scanned: base, input };
     }
     const preset = grid ? matchBuiltinPreset(grid) : null;
-    if (grid && preset) {
-      base.reader = { kind: "preset", id: preset.id, label: preset.label, preset };
-      base.hints = await presetHints({ filename, bytes, ...(input.password !== undefined ? { password: input.password } : {}) }, preset, grid);
-      const mapped = applyMapping(grid, toColumnMapping(preset, grid, "INR"), { accountType: preset.accountType });
-      const rows = mapped.rows;
-      base.period = spanOf(rows);
-      base.rowsKey = await rowsKeyOf(rows);
-      base.notes = mappingNotes(mapped, preset.accountType);
-      return { scanned: base, input };
-    }
+    if (grid && preset) return withOptions(await readAsPreset(base, input, grid, preset));
     for (const saved of savedPresets) {
-      const m = saved.mapping as unknown as ColumnMapping;
-      const g = await gridOf(bytes, filename, input.password, m).catch(() => null);
-      const owner = accounts.find((a) => a.id === saved.accountId);
-      if (!g || !mappingFits(g, m) || !owner) continue;
-      input.grid = g;
-      base.reader = { kind: "saved", id: saved.id, label: `Saved mapping "${saved.name}"`, preset: saved };
-      const mapped = applyMapping(g, m, { accountType: owner.type });
-      const rows = mapped.rows;
-      base.period = spanOf(rows);
-      base.rowsKey = await rowsKeyOf(rows);
-      base.notes = mappingNotes(mapped, owner.type);
-      return { scanned: base, input };
+      const read = await readAsSaved(base, input, saved, accounts);
+      if (read) return withOptions(read);
     }
     return { scanned: { ...base, problem: "No reader recognises this file: import it by hand, with the column mapper" }, input };
   } catch (e) {
@@ -281,7 +369,8 @@ export type NewAccount = Pick<CatalogueAccount, "institution" | "name" | "type" 
 export type Target =
   | { kind: "existing"; account: Account; by: string }
   | { kind: "new"; account: NewAccount; by: string }
-  | { kind: "none"; reason: string }
+  /** No account yet: the user chooses. `choices`: the accounts that fit equally, when the file does not say which. */
+  | { kind: "none"; reason: string; choices?: Account[] }
   | { kind: "skip"; by: string };
 
 /** The account types a reader's file goes into. */
@@ -362,8 +451,13 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
     const same = candidates.filter((a) => a.identifiers.ifsc === hint.ifsc);
     if (same.length === 1) return { kind: "existing", account: same[0]!, by: "its IFSC" };
   }
-  const open = [...candidates].sort((x, y) => Number(x.status === "closed") - Number(y.status === "closed"));
-  if (open.length > 0) return { kind: "existing", account: open[0]!, by: open.length > 1 ? `institution and type (${open.length} alike; the first)` : "institution and type" };
+  if (candidates.length === 1) return { kind: "existing", account: candidates[0]!, by: "institution and type" };
+  // two accounts of the institution fit and nothing in the file says which: the user chooses, once (`import.assign`);
+  // the numbers the file prints are then written onto the account chosen, so its next file finds it by them
+  if (candidates.length > 1) {
+    const names = candidates.map((a) => a.name).join(", ");
+    return { kind: "none", reason: `${candidates.length} accounts of ${hint.institution} fit (${names}) and the file does not say which: choose the account it belongs to`, choices: candidates };
+  }
   // none yet: the catalogue's account for it, the reader's own guide's first
   const guideId = READER_GUIDES[ctx.reader.id];
   const fromCatalogue = catalogueAccounts()
@@ -401,7 +495,7 @@ async function assignedTarget(db: Db, ref: AccountRef | null): Promise<Target> {
 
 // -- The plan -----------------------------------------------------------------------------------------------------------------
 
-export type LineStatus = "new" | "imported" | "overlap" | "nothing_new" | "unreadable" | "no_account" | "skipped";
+export type LineStatus = "new" | "imported" | "overlap" | "nothing_new" | "unreadable" | "no_account" | "skipped" | "by_hand" | "choose";
 
 export const LINE_STATUS_LABELS: Record<LineStatus, string> = {
   new: "New",
@@ -411,6 +505,8 @@ export const LINE_STATUS_LABELS: Record<LineStatus, string> = {
   unreadable: "Can't read",
   no_account: "No account",
   skipped: "Not imported",
+  by_hand: "Import by hand",
+  choose: "Choose one",
 };
 
 export interface PlanLine {
@@ -427,6 +523,10 @@ export interface PlanLine {
   warnings?: string[];
   /** A file already imported into the account that goes in again because the app now keeps more of it. */
   upgrade?: boolean;
+  /** Two or more downloads of one period, each with rows the others lack: the user keeps one (status "choose"). */
+  choice?: { period: { from: IsoDate; to: IsoDate; scope?: string }; downloads: DownloadSummary[] };
+  /** The file is read by a built-in layout guessed from its column names alone: its label. */
+  guess?: string;
   order: { source: number; rank: number; date: string; path: string; part: number };
 }
 
@@ -471,7 +571,9 @@ async function statusOfImported(db: Db, read: ReadFile, account: Account, same: 
 }
 
 /** The status of a line whose target is an existing account: read the file as it would go in, and ask what it adds. */
-async function statusFor(db: Db, read: ReadFile, target: Target, batches: readonly ImportBatch[]): Promise<{ status: LineStatus; detail: string; upgrade?: boolean }> {
+type LineState = { status: LineStatus; detail: string; upgrade?: boolean; choice?: PlanLine["choice"] };
+
+async function statusFor(db: Db, read: ReadFile, target: Target, batches: readonly ImportBatch[]): Promise<LineState> {
   if (target.kind === "skip") return { status: "skipped", detail: "you chose not to import it" };
   if (target.kind === "none") return { status: "no_account", detail: target.reason };
   if (!read.scanned.reader) return { status: "unreadable", detail: read.scanned.problem ?? "" };
@@ -481,6 +583,7 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
   if (same) return statusOfImported(db, read, account, same);
   const r = await readStatement(read.input, read.scanned.reader, account);
   const conflict = await periodConflict(db, r, account.id);
+  if (conflict?.choose && r.parsed?.period) return { status: "choose", detail: conflict.skip ?? "", choice: { period: r.parsed.period, downloads: conflict.choose } };
   if (conflict?.skip) return { status: conflict.nothingNew ? "nothing_new" : conflict.skip.startsWith("already imported") ? "imported" : "overlap", detail: conflict.skip };
   // a report's period sums (`isPeriodSum`) differ between two downloads of its period: only its dated rows are new or not
   const fresh = (await freshRows(db, r, account.id)).filter((row) => !isPeriodSum(row));
@@ -524,6 +627,11 @@ export interface FolderPlan {
   files: ScannedFile[];
 }
 
+/** What a line says of a file with lines its reader could not read. */
+function byHand(unread: readonly string[]): string {
+  return `import it by hand: ${unread.length} line${unread.length === 1 ? "" : "s"} of it could not be read: ${listed(unread)}. Open it on the Import page, where its lines are shown and its columns can be mapped again.`;
+}
+
 /** The lines of one read file, placed and with their status. */
 export async function linesFor(db: Db, read: ReadFile): Promise<PlanLine[]> {
   const f = read.scanned;
@@ -535,33 +643,100 @@ export async function linesFor(db: Db, read: ReadFile): Promise<PlanLine[]> {
   const batches = await repo.listImportBatches(db);
   const assigned = await savedAssignments(db);
   const hints: (AccountHint | null)[] = f.hints.length > 0 ? f.hints : [null];
+  // read by a layout guessed from its column names alone: the guess is kept, the account asked for
+  const guess = f.reader.kind === "preset" && f.reader.preset.confidence === "guess" ? f.reader.label : undefined;
   const out: PlanLine[] = [];
   for (const [k, hint] of hints.entries()) {
     const key = hintKey(hint);
     const choice = assigned.get(`${f.sha256}:${key}`);
-    const target = choice !== undefined ? await assignedTarget(db, choice) : placeHint(hint, { accounts, reader: f.reader, filename: f.filename, sha256: f.sha256, batches });
-    let status: { status: LineStatus; detail: string; upgrade?: boolean };
+    let target: Target;
+    if (choice !== undefined) target = await assignedTarget(db, choice);
+    else if (guess) {
+      // a file imported before (by hand, on the Import page) is where it went
+      const before = batches.find((b) => b.sha256 === f.sha256 && b.accountId !== null);
+      const account = before ? accounts.find((a) => a.id === before.accountId) : undefined;
+      target = account
+        ? { kind: "existing", account, by: "imported there before" }
+        : { kind: "none", reason: `read as ${guess}, a layout guessed from its column names alone: choose the account it belongs to, or read it another way (another layout, or its columns mapped on the Import page)` };
+    } else target = placeHint(hint, { accounts, reader: f.reader, filename: f.filename, sha256: f.sha256, batches });
+    let status: LineState;
     try {
       status = await statusFor(db, read, target, batches);
     } catch (e) {
       status = { status: "unreadable", detail: e instanceof Error ? e.message : String(e) };
     }
-    out.push({ id: `${f.sha256}:${key}`, file: f, hint, hintKey: key, target, ...status, order: orderOf(f, target, k) });
+    // a file with a line its reader could not read is never imported from the folder
+    if (status.status === "new" && (f.unread?.length ?? 0) > 0) status = { status: "by_hand", detail: byHand(f.unread!) };
+    out.push({ id: `${f.sha256}:${key}`, file: f, hint, hintKey: key, target, ...status, ...(guess ? { guess } : {}), order: orderOf(f, target, k) });
   }
   return out;
+}
+
+/** The readers the user chose for files (`import.reader`), resolved: by SHA-256. */
+async function chosenReaders(db: Db): Promise<Map<string, ChosenReader>> {
+  const out = new Map<string, ChosenReader>();
+  for (const [sha, choice] of await savedReaders(db)) {
+    if (choice.kind === "preset") {
+      const preset = findBuiltinPreset(choice.id);
+      if (preset) out.set(sha, { kind: "preset", preset });
+    } else {
+      const r = await resolvePreset(db, choice.preset).catch(() => null);
+      if (r && "found" in r) out.set(sha, { kind: "saved", preset: r.found });
+    }
+  }
+  return out;
+}
+
+const accountKeyOf = (t: Target): string | null => (t.kind === "existing" ? t.account.id : t.kind === "new" ? `${t.account.institution}|${t.account.name}|${t.account.currency}` : null);
+
+/**
+ * Two or more downloads of one report's period in the folder, for one account, each with dated lines another lacks:
+ * none goes in until the user keeps one (`import.pick`); then the others are not imported. Downloads one of which holds all
+ * the others hold are left to the import itself (the longer replaces, or keeps out, the shorter).
+ */
+async function downloadsToChoose(db: Db, lines: PlanLine[]): Promise<void> {
+  const groups = new Map<string, PlanLine[]>();
+  for (const l of lines) {
+    const f = l.file;
+    const account = accountKeyOf(l.target);
+    if (l.status !== "new" || !f.dated || !f.printed || f.reader?.kind !== "parser" || f.hints.length > 1 || account === null) continue;
+    const key = [f.reader.id, account, f.printed.from, f.printed.to, f.printed.scope ?? ""].join("|");
+    groups.set(key, [...(groups.get(key) ?? []), l]);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const mutual = group.some((a) => group.some((b) => a !== b && linesBeyond(a.file.dated!, b.file.dated!).length > 0 && linesBeyond(b.file.dated!, a.file.dated!).length > 0));
+    if (!mutual) continue;
+    const shas = group.map((l) => l.file.sha256);
+    const period = group[0]!.file.printed!;
+    let kept: string | null = null;
+    for (const l of group) kept ??= await pickedDownload(db, l.file.sha256, shas.filter((x) => x !== l.file.sha256));
+    const keptLine = group.find((l) => l.file.sha256 === kept);
+    if (keptLine) {
+      for (const l of group) if (l !== keptLine) Object.assign(l, { status: "skipped", detail: `you kept ${keptLine.file.relPath} for ${period.from} to ${period.to}` });
+      continue;
+    }
+    const downloads = group.map((l) => {
+      const others = group.filter((o) => o !== l);
+      const only = others.length === 1 ? linesBeyond(l.file.dated!, others[0]!.file.dated!) : l.file.dated!.filter((x) => !others.some((o) => o.file.dated!.some((y) => y.key === x.key)));
+      return summaryOf(l.file.sha256, l.file.relPath, l.file.dated!, only);
+    });
+    for (const l of group) Object.assign(l, { status: "choose", detail: `${group.length} downloads of ${period.from} to ${period.to} are in the folder, and each has rows another lacks: choose the one to keep; none is imported until you do`, choice: { period, downloads } });
+  }
 }
 
 /** Read every file and plan its lines, in the suggested order. `onFile` reports progress. */
 export async function planFolder(db: Db, entries: readonly FolderEntry[], io: FolderIo & { onFile?: (done: number, total: number, relPath: string) => void }): Promise<FolderPlan> {
   const savedPresets = await repo.listImportPresets(db);
   const accounts = await repo.listAccounts(db);
+  const readers = await chosenReaders(db);
   const files: ScannedFile[] = [];
   const lines: PlanLine[] = [];
   const seen = new Set<string>();
   const statements = entries.filter((e) => isStatementPath(e.relPath));
   for (const [i, e] of statements.entries()) {
     io.onFile?.(i, statements.length, e.relPath);
-    const read = await scanFile(e, io, savedPresets, accounts);
+    const read = await scanFile(e, io, savedPresets, accounts, (sha) => readers.get(sha));
     // the same file twice in the folder (a copy) is one file
     if (read.scanned.sha256 && seen.has(read.scanned.sha256)) continue;
     if (read.scanned.sha256) seen.add(read.scanned.sha256);
@@ -569,6 +744,7 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
     lines.push(...(await linesFor(db, read)));
   }
   io.onFile?.(statements.length, statements.length, "");
+  await downloadsToChoose(db, lines);
   // the periods already imported count as covered: a folder of this year's files says nothing of last year's, imported before
   const existing = (await repo.listImportBatches(db)).flatMap((b) => {
     const p = b.params.period as { from?: unknown; to?: unknown; scope?: unknown } | undefined;
@@ -756,7 +932,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       const bytes = await io.read(line.file.path);
       const sha = await sha256HexBytes(bytes);
       if (sha !== line.file.sha256) throw new Error("The file changed since the folder was read: read the folder again");
-      const input: StatementFileInput = { filename: line.file.filename, bytes, sha256: sha, ...(line.file.password !== undefined ? { password: line.file.password } : {}) };
+      const input: StatementFileInput = { filename: line.file.filename, bytes, sha256: sha, ...(line.file.password !== undefined ? { password: line.file.password } : {}), ...(line.file.fileDay ? { day: line.file.fileDay } : {}) };
       const needsGrid = reader.kind !== "parser" || !isPdf(bytes, input.filename);
       if (needsGrid) {
         const m = reader.kind === "saved" ? (reader.preset.mapping as unknown as ColumnMapping) : undefined;

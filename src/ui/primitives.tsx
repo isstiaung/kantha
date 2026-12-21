@@ -248,9 +248,8 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl" }: {
         }
         onClose();
       }}
-      onClick={(e) => {
-        if (e.target === ref.current) onClose();
-      }}
+      // A click on the backdrop does nothing: a dialog closes only on ✕, Esc or the form's
+      // own Cancel, so a stray click never throws away what was typed.
       className={`m-auto w-full ${width} rounded-xl border border-neutral-200 bg-white p-0 text-neutral-900 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100`}
     >
       <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3 dark:border-neutral-800">

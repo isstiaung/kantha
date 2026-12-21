@@ -21,7 +21,7 @@ function fmtPrice(p: Price): string {
 }
 
 function StatusBadge({ instr, price, staleDays, asOf, incomplete }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string; incomplete: boolean }) {
-  if (instr.manualValued) return <Badge tone="neutral">valuation</Badge>;
+  if (instr.manualValued) return <Badge tone="neutral">prices you add</Badge>;
   if (!price) return <Badge tone="red">no price</Badge>;
   if (incomplete) return <Badge tone="amber">history incomplete</Badge>;
   const age = daysBetween(price.date, asOf);

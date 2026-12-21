@@ -10,6 +10,8 @@ import { fmtDate, titleCase, fmtMoney } from "@/ui/format";
 import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
 import { NewPropertyForm, PropertyUpdateForm, propertyHolding as heldProperty } from "./PropertyDialog";
+import { MoneyIn } from "./MoneyIn";
+import { moneyText } from "@/core/model/moneyInput";
 
 export function AccountsPage() {
   const [note, setNote] = useState<string | null>(null);
@@ -164,6 +166,7 @@ export function AccountsPage() {
           </tbody>
         </Table>
       ))}
+      {(accounts.data ?? []).some((a) => a.type === "bank") && <MoneyIn />}
 
       <Dialog open={removing !== null} onClose={() => setRemoving(null)} title="Delete this account" width="max-w-md">
         {removing && (
@@ -208,7 +211,7 @@ export function AccountsPage() {
             className="flex flex-col gap-3 text-sm"
             onSubmit={(e) => {
               e.preventDefault();
-              statementBalance.mutate({ id: balanceFor.id, date: balanceDate, balance: balanceAmount.replace(/,/g, ""), trackFrom: balanceStarts }, { onSuccess: () => setBalanceFor(null) });
+              statementBalance.mutate({ id: balanceFor.id, date: balanceDate, balance: moneyText(balanceAmount), trackFrom: balanceStarts }, { onSuccess: () => setBalanceFor(null) });
             }}
           >
             <p className="text-neutral-600 dark:text-neutral-400">

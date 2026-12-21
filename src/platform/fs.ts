@@ -9,6 +9,22 @@ export async function readBytes(path: string): Promise<Uint8Array> {
   return readFile(path);
 }
 
+/**
+ * The file's own date on disk (its last change, else its creation) as a calendar day where the user is, `YYYY-MM-DD`: the day
+ * the statement was downloaded, which its import records. Null where it cannot be read (and in the browser build).
+ */
+export async function fileDay(path: string): Promise<string | null> {
+  if (!isTauri()) return null;
+  try {
+    const info = await stat(path);
+    const t = info.mtime ?? info.birthtime;
+    if (!t || Number.isNaN(t.getTime())) return null;
+    return `${String(t.getFullYear()).padStart(4, "0")}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Write (create or overwrite) a whole file, creating parent directories. `path` is absolute. */
 export async function writeBytes(path: string, bytes: Uint8Array): Promise<void> {
   if (!isTauri()) return browserWriteBytes(path, bytes);

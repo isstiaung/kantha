@@ -15,8 +15,12 @@ import {
 } from "@/core/analytics";
 import type { Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
-import { useAccounts, useInstruments } from "@/app/queries";
-import { Badge, Button, Card, EmptyState, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { useAccounts, useDbMutation, useInstruments } from "@/app/queries";
+import { BENCHMARK_IDS, resolveBenchmarks } from "@/core/analytics/benchmarks";
+import { compareWith, stopComparing } from "@/core/analytics/benchmarkChoice";
+import { useAutoPrices } from "@/features/market/hooks";
+import { AutoPricesLine } from "@/features/market/AutoPricesLine";
+import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS } from "@/ui/labels";
 import { ASSET_CLASS_COLORS, INK } from "@/features/dashboard/palette";
@@ -124,15 +128,13 @@ export function ReturnsPage() {
           <Card className="mb-4 p-4">
             <div className="mb-2 flex items-start justify-between gap-4">
               <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Growth of 100 vs benchmarks</div>
-              <div className="flex flex-wrap justify-end gap-1">
-                {report.benchmarks.length === 0 && (
-                  <span className="max-w-md text-right text-[11px] text-neutral-500">
-                    No index to compare with yet. To add one: Instruments → + Instrument, kind Index, symbol ^NSEI for the Nifty 50 or ^GSPC for the S&amp;P 500. Its prices come with the next refresh.
-                  </span>
-                )}
-                {report.benchmarks.map((b) => (
-                  <BenchmarkBadge key={b.id} b={b} annualised={twrP.annualised} />
-                ))}
+              <div className="flex flex-col items-end gap-1">
+                <CompareWith />
+                <div className="flex flex-wrap justify-end gap-1">
+                  {report.benchmarks.map((b) => (
+                    <BenchmarkBadge key={b.id} b={b} annualised={twrP.annualised} />
+                  ))}
+                </div>
               </div>
             </div>
             <BenchmarkChart dates={report.dates} lines={chartLines} />
@@ -164,6 +166,7 @@ export function ReturnsPage() {
                 <Th right>Short-term</Th>
                 <Th right>Long-term</Th>
                 <Th right>Total</Th>
+                <Th right>Unit fees</Th>
                 <Th>By asset class</Th>
                 <Th />
               </tr>
@@ -182,6 +185,8 @@ export function ReturnsPage() {
                   <Td right className="font-medium">
                     <Money value={fy.totalInr} signed />
                   </Td>
+                  {/* units paid as fees in kind: their cost, a loss kept apart from the sales */}
+                  <Td right>{fy.unitFees.length > 0 ? <Money value={fy.unitFeesInr.neg()} signed /> : null}</Td>
                   <Td>
                     <div className="flex flex-wrap gap-1">
                       {Object.entries(fy.byAssetClass).map(([cls, b]) => (
@@ -191,7 +196,7 @@ export function ReturnsPage() {
                       ))}
                     </div>
                   </Td>
-                  <Td>{fy.unconverted > 0 && <Badge tone="amber">{fy.unconverted} without FX</Badge>}</Td>
+                  <Td>{fy.unconverted + fy.unitFeesUnconverted > 0 && <Badge tone="amber">{fy.unconverted + fy.unitFeesUnconverted} without FX</Badge>}</Td>
                 </tr>
               ))}
             </tbody>
@@ -212,6 +217,45 @@ export function ReturnsPage() {
 }
 
 // -- pieces ---------------------------------------------------------------------
+
+/**
+ * "Compare with": each index on or off. Turning one on makes its index when there is none (a recorded decision) and fetches
+ * its prices; turning it off deletes the index it made. A holding that stands for a benchmark (an index fund, say) stays on.
+ */
+function CompareWith() {
+  const instruments = useInstruments();
+  const autoPrices = useAutoPrices();
+  const add = useDbMutation((db, id: BenchmarkId) => compareWith(db, id));
+  const remove = useDbMutation((db, id: BenchmarkId) => stopComparing(db, id));
+  const resolved = resolveBenchmarks(instruments.data ?? []);
+  const busy = add.isPending || remove.isPending;
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex flex-wrap items-center justify-end gap-1 text-[11px] text-neutral-500">
+        <span>Compare with</span>
+        {BENCHMARK_IDS.map((id) => {
+          const on = resolved[id];
+          const fixed = on !== undefined && on.kind !== "index";
+          return (
+            <Button
+              key={id}
+              size="sm"
+              variant={on ? "primary" : "secondary"}
+              disabled={busy || fixed}
+              aria-pressed={on !== undefined}
+              title={fixed ? `${on.name} is a holding of yours and stands for ${BENCHMARKS[id].label}` : on ? `Stop comparing with ${BENCHMARKS[id].label}` : `Compare with ${BENCHMARKS[id].label}: its prices are fetched now`}
+              onClick={() => (on ? remove.mutate(id) : add.mutate(id, { onSuccess: (made) => autoPrices.fetchNew([made.id]) }))}
+            >
+              {BENCHMARKS[id].label}
+            </Button>
+          );
+        })}
+      </div>
+      <AutoPricesLine status={autoPrices.status} />
+      <ErrorText error={add.error ?? remove.error} />
+    </div>
+  );
+}
 
 function Tile({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (

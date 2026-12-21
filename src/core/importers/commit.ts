@@ -7,7 +7,7 @@ import type { HashedRow } from "./hash";
 import { dropMirrorsDisprovedByRows, replaceMirrorsWithRows } from "@/core/transfers";
 import { sourceListsCashMovements } from "./bespoke/registry";
 import { unattributeReportedIncome } from "@/core/income";
-import { hashedOpeningRow, rederiveOpeningPlugs, type ImpliedOpening, type PlugChange } from "./opening";
+import { openingParam, rederiveOpeningPlugs, statementStartOf, type ImpliedOpening, type PlugChange } from "./opening";
 import { toNewTransactions } from "./toTransactions";
 import { balanceCashlessAccounts, TRADES_SETTLED_OUTSIDE_TYPES } from "@/core/holdings/cashless";
 import { applyFundEvents } from "@/core/fundevents";
@@ -22,7 +22,10 @@ export interface CommitImportParams {
   params: Record<string, unknown>;
   fresh: readonly HashedRow[];
   checkpoint: { date: IsoDate; balance: Dec } | null;
-  /** Balance the statement implies before its first row; recorded as an OPENING_BALANCE plug unless already on the ledger. */
+  /**
+   * Balance the statement implies before its first row: recorded with the import as the statement's start, and plugged on the
+   * day before that row whenever the ledger does not reach it, re-derived as rows arrive.
+   */
   opening?: ImpliedOpening | null;
   /** Statement holdings (CAS closing units, demat snapshot); written as "holding" checkpoints on the same batch. */
   holdingCheckpoints?: readonly { date: IsoDate; instrumentId: string | null; quantity: Dec | null; value: Dec | null; currency: string }[];
@@ -42,7 +45,7 @@ export interface CommitImportResult {
   inserted: number;
   checkpointed: boolean;
   holdingCheckpoints: number;
-  /** An opening-balance plug was written for this statement. */
+  /** An opening-balance plug was written for this statement's start (the ledger did not reach the balance it implies). */
   openingRecorded: boolean;
   /** Earlier-recorded plugs this statement reached back over, re-derived or removed. */
   openingChanges: PlugChange[];
@@ -61,8 +64,9 @@ export interface CommitImportResult {
  * IPC bridge, so a failure mid-way compensates by deleting whatever the batch wrote.
  */
 export async function commitImport(db: Db, p: CommitImportParams): Promise<CommitImportResult> {
-  const opening = p.opening ? await hashedOpeningRow(db, p.source, p.accountId, p.opening, p.currency) : null;
-  const fresh = opening ? [opening, ...p.fresh] : [...p.fresh];
+  const fresh = [...p.fresh];
+  // the statement's start is recorded whatever the ledger holds; its plug is the re-derivation's to write
+  const startParams = p.opening ? openingParam(p.opening, p.currency) : {};
   const batch = await repo.createImportBatch(db, {
     source: p.source,
     accountId: p.accountId,
@@ -70,7 +74,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     sha256: p.sha256,
     storedPath: p.storedPath,
     rowCount: fresh.length,
-    params: p.params,
+    params: { ...p.params, ...startParams },
   });
   // What this commit changes outside its own batch, kept so a failure part-way puts it back: the account's
   // identifiers and its plugs (an adjustment to a statement adopted or removed, an opening plug re-derived).
@@ -165,10 +169,14 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
       if (written.has(t.tradeDate)) await repo.updateTransaction(db, t.id, { importBatchId: batch.id });
       else if (!onDate.has(t.tradeDate)) await repo.deleteTransaction(db, t.id);
     }
-    // Rows dated on/before an earlier-recorded opening plug change what that plug has to cover.
-    let earliest: IsoDate | null = null;
+    // Rows dated on/before an earlier-recorded opening plug change what that plug has to cover, and this statement's start is
+    // plugged if the ledger does not reach it
+    let earliest: IsoDate | null = p.opening?.date ?? null;
     for (const h of p.fresh) if (earliest === null || h.row.tradeDate < earliest) earliest = h.row.tradeDate;
-    const openingChanges = earliest ? await rederiveOpeningPlugs(db, p.accountId, earliest) : [];
+    // this statement's own plug is reported as recorded, not as a change to an earlier one
+    const own = p.opening;
+    const openingChanges = (earliest ? await rederiveOpeningPlugs(db, p.accountId, earliest) : []).filter((c) => !(own && c.date === own.date && c.before.isZero() && c.impliedBalance.eq(own.balance)));
+    const openingRecorded = p.opening ? (await repo.listTransactions(db, { importBatchId: batch.id, type: "OPENING_BALANCE" }, { limit: 1_000, offset: 0 })).rows.some((t) => typeof (t.raw as Record<string, unknown> | null)?.statementStart === "string") : false;
     // last, once nothing else can fail: this account's own rows replace the counterparts created for it
     const mirrorsReplaced = await replaceMirrorsWithRows(db, p.accountId, rows as unknown as Transaction[]);
     // and the ones it covers without showing are not this account's money
@@ -177,10 +185,10 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     await refreshFundEvents(db);
     return {
       batchId: batch.id,
-      inserted: rows.length,
+      inserted: rows.length + (openingRecorded ? 1 : 0),
       checkpointed,
       holdingCheckpoints: holdingsWritten,
-      openingRecorded: opening !== null,
+      openingRecorded,
       openingChanges,
       mirrorsReplaced,
       mirrorsDropped,
@@ -189,7 +197,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     };
   } catch (e) {
     // plugs the commit adopted, removed or re-derived, and the account's identifiers, go back as they were
-    await restorePlugs(db, plugsBefore).catch(() => undefined);
+    await restorePlugs(db, p.accountId, plugsBefore).catch(() => undefined);
     if (accountBefore) await repo.updateAccount(db, p.accountId, { identifiers: accountBefore.identifiers }).catch(() => undefined);
     // links on the batch's rows would refuse the row delete; they go first
     const ids = (await repo.listTransactions(db, { importBatchId: batch.id }, { limit: 1_000_000, offset: 0 }).catch(() => ({ rows: [] as { id: string }[] }))).rows.map((r) => r.id);
@@ -215,8 +223,12 @@ async function restoreMirrors(db: Db, mirrors: readonly Transaction[], links: Aw
   await repo.restoreTransferLinks(db, links.filter((l) => !taken.has(l.outTxnId) && !taken.has(l.inTxnId)));
 }
 
-/** Put the account's plugs back as a failed commit found them: adopted ones detached, removed ones re-inserted, re-derived ones reverted. */
-async function restorePlugs(db: Db, before: readonly Transaction[]): Promise<void> {
+/** Put the account's plugs back as a failed commit found them: adopted ones detached, removed ones re-inserted, re-derived ones reverted, written ones removed. */
+async function restorePlugs(db: Db, accountId: string, before: readonly Transaction[]): Promise<void> {
+  const was = new Set(before.map((t) => t.id));
+  for (const t of (await repo.listTransactions(db, { accountId, type: "OPENING_BALANCE" }, { limit: 1_000_000, offset: 0 })).rows) {
+    if (!was.has(t.id) && typeof (t.raw as Record<string, unknown> | null)?.statementStart === "string") await repo.deleteTransaction(db, t.id);
+  }
   for (const t of before) {
     const now = await repo.getTransaction(db, t.id);
     if (!now) await repo.insertTransactions(db, [t]);
@@ -248,6 +260,13 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   const accountIds = new Set(rows.map((r) => r.accountId));
   let earliest: IsoDate | null = null;
   for (const r of rows) if (earliest === null || r.tradeDate < earliest) earliest = r.tradeDate;
+  // the statement's start goes with it: another import of the same start plugs it now, if the ledger needs it
+  const goingBatch = (await repo.listImportBatches(db)).find((b) => b.id === batchId);
+  const start = goingBatch ? statementStartOf(goingBatch.params) : null;
+  if (start && goingBatch?.accountId) {
+    accountIds.add(goingBatch.accountId);
+    if (earliest === null || start.date < earliest) earliest = start.date;
+  }
   const links = await repo.deleteTransferLinksForTransactions(db, rows.map((r) => r.id));
   // the bank rows this report re-typed go back to what they were before its matches are forgotten
   const income = await repo.listReportedIncome(db, { importBatchId: batchId });

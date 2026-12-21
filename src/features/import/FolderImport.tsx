@@ -7,15 +7,15 @@ import { useDb } from "@/app/DbProvider";
 import { useAccounts } from "@/app/queries";
 import { useGuardWhileRunning } from "@/app/runGuard";
 import type { Account } from "@/core/db/schema";
-import { accountRefOf, perform, type AccountRef } from "@/core/decisions";
-import { compareLines, LINE_STATUS_LABELS, planFolder, runFolderPlan, RunPasswords, type FolderPlan, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
+import { accountRefOf, perform, presetRefOf, type AccountRef } from "@/core/decisions";
+import { compareLines, LINE_STATUS_LABELS, planFolder, runFolderPlan, RunPasswords, type FolderEntry, type FolderPlan, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { catalogueAccounts } from "@/core/settle/catalogue";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { useAutoPrices } from "@/features/market/hooks";
 import { pickFolder, statementsDir } from "@/platform";
 import { Badge, Button, Card, ErrorText, Select, Table, Td, Th } from "@/ui/primitives";
-import { archiveStatement, folderEntries, readBytes } from "./folderRun";
+import { archiveStatement, fileDay, folderEntries, readBytes } from "./folderRun";
 import { usePasswordPrompt } from "./usePasswordPrompt";
 
 const TONE: Record<LineStatus, "green" | "neutral" | "amber" | "red" | "blue"> = {
@@ -26,6 +26,8 @@ const TONE: Record<LineStatus, "green" | "neutral" | "amber" | "red" | "blue"> =
   unreadable: "red",
   no_account: "red",
   skipped: "neutral",
+  by_hand: "amber",
+  choose: "amber",
 };
 
 const RUN_TONE: Record<LineRunState, "green" | "neutral" | "amber" | "red" | "blue"> = { running: "blue", done: "green", skipped: "neutral", failed: "red" };
@@ -38,8 +40,12 @@ const targetLabel = (l: PlanLine): string => {
   return "No account";
 };
 
-/** The plan of the files under `paths` (a folder, or files dropped), or of Documents/statements when none are given. */
-export function FolderImport({ paths, onClose }: { paths: string[] | null; onClose: () => void }) {
+/**
+ * The plan of the files under `paths` (a folder, or files dropped), or of Documents/statements when none are given.
+ * `onOpenFile`: a file to import by hand on the Import page, one file at a time (a line it could not read; a layout
+ * guessed from its column names), into the account the plan has for it, if any.
+ */
+export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] | null; onClose: () => void; onOpenFile?: (path: string, accountId: string | null) => void }) {
   const { db } = useDb();
   const qc = useQueryClient();
   const accounts = useAccounts();
@@ -76,6 +82,7 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
       setRoot(r);
       const p = await planFolder(db, entries, {
         read: readBytes,
+        fileDay,
         passwords: passwords.current,
         onFile: (i, n, name) => {
           // another folder was chosen meanwhile: this reading stops at its next file
@@ -120,8 +127,51 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
         account = { institution: c.institution, name: c.name, type: c.type, currency: c.currency };
       }
       await perform(db, "import.assign", { sha256: line.file.sha256, filename: line.file.filename, part: line.hintKey, account });
-      const again = await planFolder(db, [{ path: line.file.path, relPath: line.file.relPath }], { read: readBytes, passwords: passwords.current });
-      setPlan((p) => (p ? { files: p.files, lines: [...p.lines.filter((l) => l.file.sha256 !== line.file.sha256), ...again.lines].sort(compareLines) } : p));
+      await planAgain([line.file]);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  /** The files' lines planned again, after a choice of the user's (their other lines stay as they are). */
+  async function planAgain(files: readonly FolderEntry[]) {
+    const again = await planFolder(db, files, { read: readBytes, fileDay, passwords: passwords.current });
+    const paths = new Set(files.map((f) => f.path));
+    setPlan((p) => (p ? { files: p.files, lines: [...p.lines.filter((l) => !paths.has(l.file.path)), ...again.lines].sort(compareLines) } : p));
+  }
+
+  /** How a file read by its columns is read, chosen by the user: kept as a decision (`import.reader`). */
+  async function chooseReader(line: PlanLine, value: string) {
+    setError(null);
+    try {
+      if (value === "by_hand") {
+        onOpenFile?.(line.file.path, line.target.kind === "existing" ? line.target.account.id : null);
+        return;
+      }
+      const option = line.file.readerOptions?.find((o) => `${o.kind}:${o.id}` === value);
+      if (!option) return;
+      const reader = option.kind === "preset" ? { kind: "preset" as const, id: option.id } : { kind: "saved" as const, preset: await presetRefOf(db, option.id) };
+      await perform(db, "import.reader", { sha256: line.file.sha256, filename: line.file.filename, reader, label: option.label });
+      await planAgain([line.file]);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  /** Of two downloads of one period, the one the user keeps: a decision (`import.pick`, 11d); the folder's copies are planned again. */
+  async function keep(line: PlanLine, sha256: string) {
+    const choice = line.choice;
+    if (!choice) return;
+    setError(null);
+    try {
+      const chosen = choice.downloads.find((d) => d.sha256 === sha256)!;
+      await perform(db, "import.pick", {
+        chosen: { sha256: chosen.sha256, filename: chosen.filename },
+        others: choice.downloads.filter((d) => d.sha256 !== sha256).map((d) => ({ sha256: d.sha256, filename: d.filename })),
+        period: { from: choice.period.from, to: choice.period.to, ...(choice.period.scope ? { scope: choice.period.scope } : {}) },
+      });
+      const shas = new Set(choice.downloads.map((d) => d.sha256));
+      await planAgain((plan?.files ?? []).filter((f) => shas.has(f.sha256)));
     } catch (e) {
       setError(e);
     }
@@ -224,11 +274,35 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
                       {l.file.relPath}
                       {l.hint?.part && <div className="text-neutral-500">{l.hint.part}</div>}
                     </Td>
-                    <Td className="max-w-[14rem] text-xs text-neutral-600 dark:text-neutral-400">{l.file.reader?.label ?? "—"}</Td>
+                    <Td className="max-w-[14rem] text-xs text-neutral-600 dark:text-neutral-400">
+                      {l.file.readerOptions && l.file.readerOptions.length > 0 && l.file.reader ? (
+                        <Select aria-label={`How ${l.file.filename} is read`} value={`${l.file.reader.kind === "preset" ? "preset" : "saved"}:${l.file.reader.id}`} disabled={running} onChange={(e) => void chooseReader(l, e.target.value)} className="max-w-[14rem]">
+                          {l.file.readerOptions.map((o) => (
+                            <option key={`${o.kind}:${o.id}`} value={`${o.kind}:${o.id}`}>
+                              {o.label}
+                              {o.kind === "preset" && o.guess ? " (a guess)" : ""}
+                            </option>
+                          ))}
+                          {onOpenFile && <option value="by_hand">Map its columns on the Import page…</option>}
+                        </Select>
+                      ) : (
+                        (l.file.reader?.label ?? "—")
+                      )}
+                      {l.guess && !l.file.readerChosen && <div className="mt-0.5 text-amber-700 dark:text-amber-300">A layout guessed from its column names alone: check it, or read it another way.</div>}
+                    </Td>
                     <Td className="text-xs">
                       {l.file.reader ? (
                         <Select aria-label={`Account for ${l.file.filename}`} value={o.value} disabled={running} onChange={(e) => void assign(l, e.target.value)} className="max-w-[16rem]">
-                          {o.value === "" && <option value="">{targetLabel(l)}</option>}
+                          {o.value === "" && <option value="">{l.target.kind === "none" ? "Choose the account…" : targetLabel(l)}</option>}
+                          {l.target.kind === "none" && l.target.choices && (
+                            <optgroup label="The accounts that fit">
+                              {l.target.choices.map((a) => (
+                                <option key={a.id} value={`a:${a.id}`}>
+                                  {a.institution} · {a.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
                           <optgroup label="Accounts">
                             {o.existing.map((a) => (
                               <option key={a.id} value={`a:${a.id}`}>
@@ -257,6 +331,35 @@ export function FolderImport({ paths, onClose }: { paths: string[] | null; onClo
                       <div className="mt-0.5 line-clamp-3 text-neutral-600 dark:text-neutral-400" title={p?.text ?? l.detail}>
                         {p?.text ?? l.detail}
                       </div>
+                      {/* two downloads of one period, each with rows the other lacks: the user keeps one */}
+                      {!p && l.status === "choose" && l.choice && (
+                        <div className="mt-1 flex flex-col gap-1">
+                          {l.choice.downloads.map((d) => (
+                            <div key={d.sha256} className="rounded border border-neutral-200 p-1.5 dark:border-neutral-700">
+                              <div className="font-medium break-all">{d.filename}</div>
+                              <div>
+                                {d.rows} row{d.rows === 1 ? "" : "s"}
+                                {d.first && d.last ? `, ${d.first} to ${d.last}` : ""}
+                              </div>
+                              {d.onlyHere.length > 0 && (
+                                <div className="text-neutral-500">
+                                  Only in this one: {d.onlyHere.slice(0, 5).join("; ")}
+                                  {d.onlyHere.length > 5 ? `; and ${d.onlyHere.length - 5} more` : ""}
+                                </div>
+                              )}
+                              <Button size="sm" className="mt-1" disabled={running} onClick={() => void keep(l, d.sha256)}>
+                                Keep this one
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {/* a line its reader could not read, or a guessed layout: imported by hand, one file at a time */}
+                      {!p && onOpenFile && (l.status === "by_hand" || (l.guess && l.status === "no_account")) && (
+                        <Button size="sm" className="mt-1" disabled={running} onClick={() => onOpenFile(l.file.path, l.target.kind === "existing" ? l.target.account.id : null)}>
+                          Open on the Import page
+                        </Button>
+                      )}
                       {/* what looks wrong about the file against the others: a second download, the wrong year, a gap */}
                       {l.warnings?.map((w) => (
                         <div key={w} className="mt-0.5 text-amber-700 dark:text-amber-300">

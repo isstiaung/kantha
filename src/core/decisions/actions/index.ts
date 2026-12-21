@@ -5,7 +5,9 @@ import { depositAdd, depositClosure, depositIgnore, depositInstalments, deposits
 import { fundEventRemove, fundEventSave, fundEventsSaveAll } from "./fundEvents";
 import { goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, priceManualRemove, settingsSave, targetsReplace } from "./goals";
 import { importAssign, importDelete } from "./imports";
+import { importPick, importReader } from "./folderChoices";
 import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instruments";
+import { payoutAccept, payoutReject } from "./payouts";
 import { decisionSkipFile } from "./setup";
 import { reconcileAdjust, reconcileReconstruct, settleAccept, settleApply, settleReopen } from "./settle";
 import { txnCreate, txnDelete, txnUpdate } from "./transactions";
@@ -24,6 +26,8 @@ export const ACTIONS = {
   "txn.delete": txnDelete,
   "import.delete": importDelete,
   "import.assign": importAssign,
+  "import.reader": importReader,
+  "import.pick": importPick,
   "transfers.mirrorAll": transfersMirrorAll,
   "transfers.autoConfirm": transfersAutoConfirm,
   "transfer.mirror": transferMirror,
@@ -42,6 +46,8 @@ export const ACTIONS = {
   "settle.apply": settleApply,
   "settle.accept": settleAccept,
   "settle.reopen": settleReopen,
+  "payout.accept": payoutAccept,
+  "payout.reject": payoutReject,
   "reconcile.adjustToStatement": reconcileAdjust,
   "reconcile.reconstruct": reconcileReconstruct,
   "fundEvent.save": fundEventSave,

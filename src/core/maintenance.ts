@@ -8,7 +8,7 @@ import type { Db } from "@/core/db/drizzle";
 import { checkpoints, importBatches } from "@/core/db/schema";
 import { healDeposits, isFixedIncomeKind, priceBondsFromEvidence, rebuildAccrualPrices, termsOf } from "@/core/fixedincome";
 import { today } from "@/core/model/dates";
-import { kindFromIsin } from "@/core/importers/resolve";
+import { kindFromIsin, rekindFundsFromEvidence } from "@/core/importers/resolve";
 import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
 import { attributeReportedIncome } from "@/core/income";
 import { writeOffOnClose } from "@/core/importers/opening";
@@ -170,6 +170,13 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     },
   },
   {
+    key: "accrual-purchase-yield-and-printed-path",
+    what: "value each bond bought above or below face at the yield it was bought at, and each renewed deposit's days before its term through every value the bank printed (38a)",
+    run: async (db) => {
+      for (const i of await repo.listInstruments(db)) if (isFixedIncomeKind(i.kind)) await rebuildAccrualPrices(db, i);
+    },
+  },
+  {
     key: "deposit-payouts",
     every: true,
     what: "type the bank credits that are a payout deposit's interest, and undo those that no longer follow from the deposits and their terms",
@@ -210,6 +217,13 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     },
   },
   {
+    key: "rekind-demat-funds",
+    what: "a fund held in demat that the app took for an exchange-traded fund from its ISIN becomes a fund where the ledger says it is one (a row of the broker's MF segment or of a fund statement, or a scheme name with a plan or an option), unless the user set its kind; its exchange prices go so its NAV is fetched",
+    run: async (db) => {
+      await rekindFundsFromEvidence(db);
+    },
+  },
+  {
     key: "trade-times",
     what: "give tradebook fills imported by an earlier version the execution time their row carries, so a day's fills are matched to lots in the order they happened, as a fresh import does",
     run: async (db) => {
@@ -231,6 +245,13 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
   {
     key: "rehash-zerodha-account-lines",
     what: "rewrite the hash of Zerodha's account lines (the Tax P&L's \"Other Debits and Credits\", the funds statement's charges) under the key they now share, and funds-statement rows without their running balance, so a funds statement imported after the Tax P&L adds each charge once",
+    run: async (db) => {
+      await rehashStoredRows(db);
+    },
+  },
+  {
+    key: "rehash-balance-identity",
+    what: "rewrite the hash of each imported row that prints a running balance without its narration (same day, direction, amount and balance = same row), so a second download of a statement worded differently adds nothing twice; a row an earlier version booked twice stays until the data is rebuilt (Start over)",
     run: async (db) => {
       await rehashStoredRows(db);
     },

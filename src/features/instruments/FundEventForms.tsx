@@ -9,6 +9,7 @@ import type { Db } from "@/core/db/drizzle";
 import type { Instrument } from "@/core/db/schema";
 import { D, type Dec } from "@/core/model/decimal";
 import { isIsoDate } from "@/core/model/dates";
+import { moneyText, parseMoneyInput } from "@/core/model/moneyInput";
 import type { FundEventKind } from "@/core/model/enums";
 import {
   paidToCredit,
@@ -25,14 +26,7 @@ import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 
 /** A typed number, or null when it is not one. */
 export function decOrNull(s: string): Dec | null {
-  const t = s.trim().replace(/,/g, "");
-  if (t === "") return null;
-  try {
-    const d = D(t);
-    return d.isFinite() ? d : null;
-  } catch {
-    return null;
-  }
+  return parseMoneyInput(s);
 }
 const clean = (s: string) => s.trim().replace(/,/g, "");
 /** A wind-up tranche as drafted: always a payout extinguishing units. */
@@ -189,13 +183,13 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
     let draft: FundEventDraft;
     switch (kind) {
       case "payout_extinguish":
-        draft = { ...base, kind, params: { units: clean(units), amount: clean(amount), final, paidBy, paidTo: paid() as PaidTo } };
+        draft = { ...base, kind, params: { units: clean(units), amount: moneyText(amount), final, paidBy, paidTo: paid() as PaidTo } };
         break;
       case "payout_keep":
-        draft = { ...base, kind, params: { amount: clean(amount), treatment, incomeType, paidBy, paidTo: paid() as PaidTo } };
+        draft = { ...base, kind, params: { amount: moneyText(amount), treatment, incomeType, paidBy, paidTo: paid() as PaidTo } };
         break;
       case "side_pocket": {
-        draft = { ...base, kind, params: { sideInstrumentId: side, units: clean(units) === "" ? null : clean(units), navSide: clean(navSide), navTotal: clean(navTotal) } };
+        draft = { ...base, kind, params: { sideInstrumentId: side, units: clean(units) === "" ? null : clean(units), navSide: moneyText(navSide), navTotal: moneyText(navTotal) } };
         break;
       }
       case "merger":

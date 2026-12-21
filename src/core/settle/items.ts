@@ -28,10 +28,12 @@ import { termsOf } from "@/core/fixedincome/terms";
 import { ignoredDeposits, scanDepositsDetailed } from "@/core/fixedincome/scan";
 import { depositsToAdd } from "@/core/fixedincome/adoptForm";
 import { suggestBondTerms } from "@/core/fixedincome/bondEvidence";
+import { payoutSuggestionItems } from "@/core/fixedincome/payoutSuggestions";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
+import { MANUAL_SOURCE } from "@/core/market/types";
 import { PLAN_GROUP_LABELS, PLAN_SOURCES, guideById, holdingsGuideFor, sourceForAccount, statementGuideFor } from "./catalogue";
-import { nextPeriodEnd } from "./due";
+import { firstActivityAfter, nextPeriodEnd, nextStatement, type ActivityEvidence } from "./due";
 import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure, StatementCadence } from "./types";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { fileEnd, printedSpan } from "@/core/importers/fileCovers";
@@ -41,30 +43,33 @@ import { HAND_STATEMENT_SOURCE } from "@/core/importers/opening";
 
 /** Days between two statements that still count as joined (a weekend, a statement cut on a holiday). */
 export const HOLE_DAYS = 3;
-/** An active account whose last statement or printed balance is older than this may be behind (`nextStatementOut`). */
+/** An active account whose document has no cadence and whose last statement or printed balance is older than this may be behind (`nextStatementOut`). */
 export const BEHIND_DAYS = 45;
-/** Holdings confirmed by a depository statement older than this may be unconfirmed again (`nextStatementOut`). */
+/** Holdings confirmed by a statement of a document with no cadence, older than this, may be unconfirmed again (`nextStatementOut`). */
 export const HOLDINGS_CONFIRMED_DAYS = 45;
+/** A holding valued by a value typed in (a valuation, a manual price) older than this is listed as stale. */
+export const HAND_VALUE_STALE_DAYS = 90;
 
 /**
- * The day an account covered up to `covered` is behind: more than `minDays` later, and not before the statement after it is
- * out by the catalogue's cadence for the guide (the day the Sources page calls it Due). A PPF passbook to 31 March is not
- * behind in June: the next one is out after the next 31 March. A document with no cadence: `minDays` alone.
+ * The day an account covered up to `covered` is behind: the day the statement after it is out by the catalogue's cadence for
+ * the guide (the day the Sources page calls it Due). A PPF passbook to 31 March is not behind in June: the next one is out
+ * after the next 31 March. A document issued only on activity (`activityOnly`) reads what happened since in `evidence`: none
+ * is out (null) for a card not used since its last statement. A document with no cadence: more than `minDays` later.
  */
-export function nextStatementOut(guideId: string, covered: IsoDate, minDays: number): IsoDate {
+export function nextStatementOut(guideId: string, covered: IsoDate, minDays: number, evidence?: ActivityEvidence): IsoDate | null {
   const cadence = guideById(guideId).cadence;
-  const floor = addDays(covered, minDays + 1);
-  if (!cadence) return floor;
-  const out = addDays(nextPeriodEnd(cadence, covered), cadence.availableAfterDays);
-  return out > floor ? out : floor;
+  if (!cadence) return addDays(covered, minDays + 1);
+  const activity = cadence.activityOnly && evidence ? firstActivityAfter(cadence.activityOnly.counts, covered, evidence) : undefined;
+  return nextStatement(cadence, covered, activity)?.nextDue ?? null;
 }
 
 /**
- * Documents the catalogue says no reader takes, whose contents are entered by hand (a deposit receipt, a hand list, a
- * screenshot). An account whose own document is one of these has no statement to import, so "no statement imported" is
- * never an item for it: its deposits' terms are checked as doubts, and their payouts against the bank's credits.
+ * Whether the catalogue says no statement exists for the document (`noReader`: a deposit receipt or advice, a hand list, a
+ * screenshot, whose figures are typed in). An account whose own document is one of these has no statement to import, so "no
+ * statement imported" is never an item for it: its deposits' terms are checked as doubts, and their payouts against the
+ * bank's credits.
  */
-const HAND_ENTERED_GUIDES: ReadonlySet<string> = new Set(["stable-fd-receipts", "company-fd-statement", "digital-gold-statement", "physical-gold-list"]);
+const noStatementExists = (guideId: string): boolean => guideById(guideId).noReader === true;
 
 const INR = "INR";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -148,6 +153,8 @@ export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
     ...measured,
     ...(await doubts(db, ctx)).filter((d) => !d.instrumentId || !disputed.has(d.instrumentId)),
     ...(await gaps(db, ctx, untracked, known)),
+    // bank credits that look like a holding's interest from a sender naming neither issuer nor platform: the user's word
+    ...(await payoutSuggestionItems(db, asOf, cut)),
     ...planItems(known, untracked),
   ];
 }
@@ -206,6 +213,8 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
       }
       out.push({
         id: `mismatch:${a.id}:${line.basis}:${line.instrumentId ?? "cash"}`,
+        // units off rest on the units, not on what a unit is priced at today; money off rests on its amount
+        ...(line.measure === "quantity" ? { basis: `units|${line.diff.toFixed()}` } : {}),
         kind: "mismatch",
         title: `${label(a)}: ${subject === "cash" ? "cash" : subject} is ${unit} ${more} the statement shows on ${fmtDay(line.date)}`,
         detail:
@@ -436,9 +445,13 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
   for (const a of ctx.accounts.filter((x) => x.type === "broker")) {
     const positions = ctx.valued.filter((v) => v.position.accountId === a.id && v.position.instrumentId && v.position.quantity.gt(0));
     if (positions.length === 0) continue;
-    // confirmed until the document's next statement after it is out (the catalogue's cadence), and HOLDINGS_CONFIRMED_DAYS at least
+    // confirmed until the document's next statement after it is out (the catalogue's cadence; HOLDINGS_CONFIRMED_DAYS for a
+    // document with none)
     const holdingsGuide = holdingsGuideFor(a);
-    const confirmed = new Set(checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding" && c.instrumentId && ctx.asOf < nextStatementOut(holdingsGuide, c.date, HOLDINGS_CONFIRMED_DAYS)).map((c) => c.instrumentId!));
+    const evidence: ActivityEvidence = { rows: ctx.txns.filter((t) => t.accountId === a.id), balances: [] };
+    const confirmedTill = (day: IsoDate) => nextStatementOut(holdingsGuide, day, HOLDINGS_CONFIRMED_DAYS, evidence);
+    // none out yet (no trade since, and the half-year's statement not due): still confirmed
+    const confirmed = new Set(checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding" && c.instrumentId && ctx.asOf < (confirmedTill(c.date) ?? "9999-12-31")).map((c) => c.instrumentId!));
     const open = positions.filter((v) => !confirmed.has(v.position.instrumentId!));
     if (open.length === 0) continue;
     // confirmed before, but not lately: say since when, not "never"
@@ -459,6 +472,52 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     });
   }
 
+  // a value typed in (a valuation, a manual price) more than HAND_VALUE_STALE_DAYS old that the holding is counted at: what
+  // it is worth now may be far from it. A property's estimate stands for a year and is said on Reconcile; a
+  // holding whose feed ended or that has no price is listed above already
+  const staleBefore = addDays(ctx.asOf, -HAND_VALUE_STALE_DAYS);
+  const handValued = new Map<string, { positions: ValuedPosition[]; date: IsoDate; byPrice: boolean }>();
+  const typedPrice = new Map<string, boolean>();
+  const typedOn = async (instrumentId: string, day: IsoDate): Promise<boolean> => {
+    const key = `${instrumentId}|${day}`;
+    if (!typedPrice.has(key)) typedPrice.set(key, (await repo.pricesFor(db, instrumentId)).some((p) => p.date === day && p.source === MANUAL_SOURCE));
+    return typedPrice.get(key)!;
+  };
+  for (const v of ctx.valued) {
+    if (v.atCost || v.priceDate === null || v.priceDate >= staleBefore) continue;
+    const id = v.position.instrumentId;
+    let key: string;
+    let byPrice = false;
+    if (v.accountLevel) key = `account:${v.position.accountId}`;
+    else {
+      if (!id || v.position.quantity.lte(0) || seen.has(id) || ctx.instruments.get(id)?.kind === "real_estate") continue;
+      // a value with no unit price is a valuation, always typed in; a unit price counts when it was typed in on Market data
+      byPrice = v.priceNative !== null;
+      if (byPrice && !(await typedOn(id, v.priceDate))) continue;
+      key = id;
+    }
+    const prev = handValued.get(key);
+    if (prev) {
+      prev.positions.push(v);
+      if (v.priceDate < prev.date) prev.date = v.priceDate;
+    } else handValued.set(key, { positions: [v], date: v.priceDate, byPrice });
+  }
+  for (const [key, h] of [...handValued].sort(([x], [y]) => x.localeCompare(y))) {
+    const accountId = key.startsWith("account:") ? key.slice("account:".length) : null;
+    const name = accountId ? label(ctx.accountById.get(accountId) ?? { institution: "?", name: accountId }) : (ctx.instruments.get(key)?.name ?? key);
+    const units = accountId ? "" : `|${unitsOf(h.positions)}`;
+    out.push({
+      id: `doubt:stale-value:${key}`,
+      basis: `${key}|${h.date}${units}`,
+      kind: "doubt",
+      title: `${name}: counted at a value typed in on ${fmtDay(h.date)}, ${daysBetween(h.date, ctx.asOf)} days ago`,
+      detail: `Its value in net worth is the last one entered by hand. One more than ${HAND_VALUE_STALE_DAYS} days old may be far from what it is worth now. Add a dated value${h.byPrice ? " (a price on Market data)" : ""}, or accept this with a reason.`,
+      atStake: valueOf(h.positions),
+      settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: "a dated value is what it is worth that day" }],
+      ...(accountId ? { accountId, route: "/accounts" as const } : { instrumentId: key, route: h.byPrice ? ("/market" as const) : ("/instruments" as const) }),
+    });
+  }
+
   // a value entered by hand that has gone stale
   for (const issue of health) {
     if (issue.kind !== "no_valuation" || !issue.instrumentId) continue;
@@ -474,6 +533,26 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
       settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: "a dated value is what it is worth that day" }],
       instrumentId: inst.id,
       route: "/instruments",
+    });
+  }
+
+  // a statement whose own rows do not add up to a balance it prints: the app booked the difference so the account follows the
+  // bank (after every import). Listed while it is not zero, so a row its reader could not read is not hidden
+  for (const t of ctx.txns) {
+    const raw = (t.raw as Record<string, unknown> | null) ?? {};
+    if (t.type !== "OPENING_BALANCE" || t.instrumentId !== null || raw.adjustment !== "statement_gap" || t.importBatchId === null || t.amount.isZero()) continue;
+    const a = ctx.accountById.get(t.accountId);
+    if (!a) continue;
+    out.push({
+      id: `doubt:adjusted:${a.id}:${t.tradeDate}`,
+      basis: t.amount.toFixed(),
+      kind: "doubt",
+      title: `${label(a)}: the statement's rows do not add up to the balance it prints on ${fmtDay(t.tradeDate)}`,
+      detail: `The app booked ${fmtMoney(t.amount, t.currency)} as a balance adjustment on that day so the account follows the bank's figure. A row the reader could not read, or one the bank printed and reversed, is what such a difference usually is. Once the missing row is on the ledger the adjustment goes by itself; or accept it with a reason.`,
+      atStake: stake(ctx, t.amount.abs(), t.currency, "off"),
+      settlers: [{ guideId: statementGuideFor(a), to: t.tradeDate, why: "it itemises every movement up to this balance" }],
+      accountId: a.id,
+      route: "/import",
     });
   }
   return out;
@@ -696,6 +775,8 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       }
       out.push({
         id: `gap:hole:${a.id}:${from}`,
+        // the days it spans and what was booked to bridge them
+        basis: `${from}|${to}|${unexplained.toFixed()}`,
         kind: "gap",
         title: `${label(a)}: no statement from ${fmtDay(from)} to ${fmtDay(to)}`,
         detail: unexplained.gt(0)
@@ -719,9 +800,11 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     if (a.status !== "active") continue;
     if (end === null) {
       // nothing to check, or a document the app has no reader for (the catalogue says its contents are entered by hand)
-      if (own.length === 0 || HAND_ENTERED_GUIDES.has(statementGuideFor(a))) continue;
+      if (own.length === 0 || noStatementExists(statementGuideFor(a))) continue;
       out.push({
         id: `gap:none:${a.id}`,
+        // the rows nothing checks: one more, or one fewer, reopens it
+        basis: String(own.length),
         kind: "gap",
         title: `${label(a)}: no statement imported, so nothing checks its ${own.length} rows`,
         detail: "Its rows were entered or created without a statement behind them; a statement with balances lets the app check them.",
@@ -730,10 +813,12 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
         accountId: a.id,
         route: "/import",
       });
-    } else if (ctx.asOf >= nextStatementOut(statementGuideFor(a), end, BEHIND_DAYS)) {
+    } else if (ctx.asOf >= (nextStatementOut(statementGuideFor(a), end, BEHIND_DAYS, { rows: own, balances: checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance") }) ?? "9999-12-31")) {
       const from = addDays(end, 1);
       out.push({
         id: `gap:behind:${a.id}`,
+        // the last day covered: a statement that moves it on reopens an acceptance, the days passing do not
+        basis: end,
         kind: "gap",
         title: `${label(a)}: statements end on ${fmtDay(end)}, ${daysBetween(end, ctx.asOf)} days ago`,
         detail: "Anything since then is missing from the ledger and from net worth.",
@@ -756,6 +841,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     const total = list.filter((m) => m.leg.currency === to.currency).reduce((s, m) => s.plus(m.leg.amount), ZERO);
     out.push({
       id: `gap:counterparts:${toId}`,
+      basis: listBasis(list.map((m) => m.leg.amount)),
       kind: "gap",
       title: `${label(to)}: ${list.length} transfer${list.length === 1 ? "" : "s"} from your other accounts ${list.length === 1 ? "has" : "have"} no other side yet`,
       detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}. Until the other side exists they count as money leaving, and this account is short by them. Transfers → Create all adds them for now; this account's statement replaces them.`,
@@ -780,6 +866,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     const out_ = list.filter((u) => isOutflowLeg(u.leg)).length;
     out.push({
       id: `gap:unplaced:${key}`,
+      basis: listBasis(list.map((u) => u.leg.amount)),
       kind: "gap",
       title: `${fmtMoney(total, INR)} in ${list.length} transfer${list.length === 1 ? "" : "s"} naming ${names.join(" and ")}, without saying which`,
       detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}${out_ < list.length ? "" : ", all paid out"}. The narration names more than one of your accounts there and no row in either shows the money, so until you say which account each went to, it reads as ${out_ === list.length ? "spent" : "income or spending"}. On Transfers, create each one's other side in its account; the account's own statement replaces it later.`,
@@ -804,6 +891,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     const total = rows.filter((r) => r.currency === INR).reduce((s, r) => s.plus(r.amount), ZERO);
     out.push({
       id: `gap:income:${accountId}`,
+      basis: listBasis(rows.map((r) => r.amount)),
       kind: "gap",
       title: `${label(a)}: ${rows.length} dividend or interest payment${rows.length === 1 ? "" : "s"} it reported that no bank statement shows`,
       detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}. No bank credit in the ledger matches them. The statement of the bank account they were paid into may not be imported for those days, they may have been paid into an account the app does not have, or the credit may differ from what was reported in its amount or date.`,
@@ -822,6 +910,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     const name = holding?.name ?? "A fund";
     out.push({
       id: `gap:payout:${raw.fundEvent}`,
+      basis: `${raw.untracked ? "untracked" : "credit missing"}|${t.tradeDate}|${t.amount.toFixed()}`,
       kind: "gap",
       title: raw.untracked ? `${name}: ${fmtMoney(t.amount, t.currency)} paid into an account not in the app` : `${name}: ${fmtMoney(t.amount, t.currency)} paid into a bank credit that is gone`,
       detail: raw.untracked
@@ -846,6 +935,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     if (u.source.accountType === "credit_card") {
       out.push({
         id: `gap:untracked:${u.source.id}`,
+        basis: `${hasAccount ? "account" : "none"}|${u.count}|${u.out.toFixed()}`,
         kind: "gap",
         title: `${u.source.institution}: ${u.count} payment${u.count === 1 ? "" : "s"} to it (${fmtMoney(u.out, INR)}), but ${hasAccount ? "the card's account here does not show them" : "the card has no account here"}`,
         detail: `From ${fmtDay(u.first)} to ${fmtDay(u.last)}. Until the card's statements are imported, these payments stand in for what was spent on it, and whatever is owed on it now is missing from net worth. If the payments are not to your own card, accept this with that reason.`,
@@ -858,6 +948,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     }
     out.push({
       id: `gap:untracked:${u.source.id}`,
+      basis: `${hasAccount ? "account" : "none"}|${u.count}|${u.out.toFixed()}|${u.back.toFixed()}`,
       kind: "gap",
       title: `${fmtMoney(u.out, INR)} sent to ${u.source.institution}, ${hasAccount ? "whose account here does not show it" : "which has no account here"}`,
       detail: `${u.count} payment${u.count === 1 ? "" : "s"} from ${fmtDay(u.first)} to ${fmtDay(u.last)} name it${u.back.gt(0) ? `, and ${fmtMoney(u.back, INR)} came back` : ""}. Until its account is imported, that money reads as spent. If these payments are not to it (a person or shop with a similar name), accept this with that reason.`,
@@ -933,6 +1024,8 @@ function planItems(known: (s: PlanSource) => SourceState, untracked: Map<string,
     const u = untracked.get(s.id);
     out.push({
       id: `plan:${s.id}`,
+      // where the source stands, and the payments seen going to it
+      basis: `${state}|${u ? `${u.count}|${u.out.toFixed()}` : "0"}`,
       kind: "plan",
       title: `Import ${s.title}`,
       detail: `${PLAN_GROUP_LABELS[s.group]}.${state === "account_only" ? " Its account is set up but holds only rows the app created (the other side of transfers), so what the money bought is not in the ledger until its statement is imported." : state === "cash_only" ? " Its account has cash recorded but no holdings yet, so what the money bought is not in the ledger until its statement is imported." : ""}${s.importOrder === null ? " Not in the suggested order; listed after it." : ""}${u && u.out.gt(0) ? ` ${fmtMoney(u.out, INR)} has been seen going to it (${u.count} payment${u.count === 1 ? "" : "s"}, ${fmtDay(u.first)} to ${fmtDay(u.last)}).` : ""} If you have no account here, accept this with that reason.`,

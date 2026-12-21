@@ -58,6 +58,26 @@ export interface RealisedSale {
   oversold: boolean;
 }
 
+/**
+ * Units of a holding paid as a fee in kind (a charge met by cancelling units). The units leave first in, first
+ * out with no money in return: their cost is a realised loss, as the position book books it. Kept apart from the sales, as a
+ * separate yearly total (unit fees apart from sales): sales plus unit fees are the engine's realised figure.
+ */
+export interface UnitFee {
+  txnId: string;
+  date: IsoDate;
+  /** Indian FY start year of the fee's date. */
+  fy: number;
+  accountId: string;
+  instrumentId: string;
+  currency: string;
+  quantity: Dec;
+  /** The cost of the units paid, a positive figure (the loss). */
+  costNative: Dec;
+  /** Null when a lot's INR cost is unknown (no FX at acquisition). */
+  costInr: Dec | null;
+}
+
 export interface FyBucket {
   shortTermInr: Dec;
   longTermInr: Dec;
@@ -71,13 +91,22 @@ export interface FyRealised extends FyBucket {
   sales: RealisedSale[];
   /** Sales whose INR figures are missing (no FX); their native gain is in `sales` but not in the totals. */
   unconverted: number;
+  /** Units paid as fees in the year: a loss of their cost, apart from the sales' totals above. */
+  unitFees: UnitFee[];
+  /** The cost of the units paid as fees in the year, a positive figure; fees with no INR cost are counted in `unitFeesUnconverted`. */
+  unitFeesInr: Dec;
+  unitFeesUnconverted: number;
 }
 
 export interface RealisedReport {
   sales: RealisedSale[];
   /** Ascending by FY. */
   byFy: FyRealised[];
+  /** The sales' gain; the units paid as fees are apart, in `unitFeesInr`. */
   totalInr: Dec;
+  unitFees: UnitFee[];
+  /** Every year's unit fees' cost, a positive figure: `totalInr - unitFeesInr` is the engine's realised figure. */
+  unitFeesInr: Dec;
   warnings: string[];
 }
 
@@ -205,6 +234,7 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     return p;
   };
   const sales: RealisedSale[] = [];
+  const unitFees: UnitFee[] = [];
   const addLot = (t: Transaction, instrumentId: string, quantity: Dec, costNative: Dec) => {
     const pos = posOf(t, instrumentId);
     const rate = fxAt(ctx, t);
@@ -256,8 +286,17 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
         }
         break;
       case "FEE":
-        // fee paid in units: they leave FIFO, no sale line (the engine books the cost as realised loss)
-        if (hasInKindLeg(t)) removeFifo(posOf(t, t.instrumentId), t.quantity.abs());
+        // fee paid in units: they leave FIFO, no sale line; their cost is a loss, as the engine books it, kept apart
+        if (hasInKindLeg(t)) {
+          const { consumed } = removeFifo(posOf(t, t.instrumentId), t.quantity.abs());
+          let costNative = ZERO;
+          let costInr: Dec | null = ZERO;
+          for (const l of consumed) {
+            costNative = costNative.plus(l.costNative);
+            costInr = costInr !== null && l.costInr !== null ? costInr.plus(l.costInr) : null;
+          }
+          unitFees.push({ txnId: t.id, date: t.tradeDate, fy: indianFy(t.tradeDate), accountId: t.accountId, instrumentId: t.instrumentId, currency: t.currency, quantity: t.quantity.abs(), costNative, costInr });
+        }
         break;
       case "SPLIT":
       case "BONUS":
@@ -298,7 +337,7 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     }
   }
 
-  const filtered = sales.filter((s) => {
+  const kept = (s: { instrumentId: string; accountId: string; date: IsoDate }): boolean => {
     // every sale is of an instrument, and holdings are investments wherever held; the flag is kept for callers
     if (portfolioOnly && s.instrumentId === "") return false;
     if (opts.accountId && s.accountId !== opts.accountId) return false;
@@ -306,16 +345,32 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     if (opts.from && s.date < opts.from) return false;
     if (opts.to && s.date > opts.to) return false;
     return true;
-  });
+  };
+  const filtered = sales.filter(kept);
+  const feesKept = unitFees.filter(kept);
 
   const byFyMap = new Map<number, FyRealised>();
-  let totalInr = ZERO;
-  for (const s of filtered) {
-    let fy = byFyMap.get(s.fy);
+  const yearOf = (n: number): FyRealised => {
+    let fy = byFyMap.get(n);
     if (!fy) {
-      fy = { fy: s.fy, label: fyLabel(s.fy), ...emptyBucket(), byAssetClass: {}, sales: [], unconverted: 0 };
-      byFyMap.set(s.fy, fy);
+      fy = { fy: n, label: fyLabel(n), ...emptyBucket(), byAssetClass: {}, sales: [], unconverted: 0, unitFees: [], unitFeesInr: ZERO, unitFeesUnconverted: 0 };
+      byFyMap.set(n, fy);
     }
+    return fy;
+  };
+  let totalInr = ZERO;
+  let unitFeesInr = ZERO;
+  for (const f of feesKept) {
+    const fy = yearOf(f.fy);
+    fy.unitFees.push(f);
+    if (f.costInr === null) fy.unitFeesUnconverted++;
+    else {
+      fy.unitFeesInr = fy.unitFeesInr.plus(f.costInr);
+      unitFeesInr = unitFeesInr.plus(f.costInr);
+    }
+  }
+  for (const s of filtered) {
+    const fy = yearOf(s.fy);
     fy.sales.push(s);
     if (s.shortTermInr === null || s.longTermInr === null || s.gainInr === null) {
       fy.unconverted++;
@@ -331,7 +386,7 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
   }
   for (const s of filtered) if (s.oversold) warnings.push(`${s.date} ${s.txnId}: sold more than held; uncovered quantity carries zero cost`);
 
-  return { sales: filtered, byFy: [...byFyMap.values()].sort((x, y) => x.fy - y.fy), totalInr, warnings };
+  return { sales: filtered, byFy: [...byFyMap.values()].sort((x, y) => x.fy - y.fy), totalInr, unitFees: feesKept, unitFeesInr, warnings };
 }
 
 function buildSale(ctx: ValuationContext, t: Transaction, instrumentId: string, qty: Dec, consumed: Lot[], oversold: boolean): RealisedSale {
