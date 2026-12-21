@@ -181,12 +181,26 @@ export function narrationNamesInstitution(narration: string | null | undefined, 
   // "HDFC CREDIT CARD", "SBI CARD": the bank's card, never a deposit account at that bank
   const cardIsOwn = accountType === undefined || accountType === "credit_card";
   return institutionTokens(institution).some((tok) => {
-    const t = escapeRe(tok);
+    // a name kept as one word that the bank prints as two or three ("SampleWealth", "SAMPLE WEALTH"): a long one only, for
+    // a short one could be made of anyone's words
+    const t = tok.length >= SPLIT_NAME_MIN ? (splitForm(text, tok) ?? escapeRe(tok)) : escapeRe(tok);
     // "CANARA ROBECO MUTUAL FUND", "HDFC LIFE", "SBI FUNDS MANAGEMENT": the bank's name inside a group company's names the company
     for (const m of text.matchAll(new RegExp(`\\b${t}\\b`, "g"))) if (!groupCompanyAfter(text.slice(m.index + m[0].length), own, cardIsOwn)) return true;
     // "upi-…-zerodha1@hdfcbank": the party's handle is theirs; a token at its start followed by a digit, a separator or nothing
     return handles.some((h) => new RegExp(`^${t}(?:[0-9._-]|$)`).test(h) || new RegExp(`(?:^|[._-])${t}(?:[0-9._-]|$)`).test(h));
   });
+}
+
+const SPLIT_NAME_MIN = 8;
+/** `token` as `text` prints it over two or three whole words, as a pattern; null when it does not. */
+function splitForm(text: string, token: string): string | null {
+  const words = text.split(/[^a-z0-9]+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++)
+    for (let n = 2; n <= 3 && i + n <= words.length; n++) {
+      const run = words.slice(i, i + n);
+      if (run.join("") === token) return run.map(escapeRe).join("[^a-z0-9]+");
+    }
+  return null;
 }
 
 /**

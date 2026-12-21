@@ -266,6 +266,8 @@ export interface MirrorSuggestion {
 export const MIRROR_COVERAGE_DAYS = 10;
 /** A same-amount, opposite-direction row in the other account this far away is that side, however the matcher scored it. */
 export const MIRROR_COUNTERPART_DAYS = 14;
+/** Days apart at most when nothing but the amount says a payment bought a holding. */
+const ONLY_AMOUNT_DAYS = 3;
 
 function dayNumber(iso: IsoDate): number {
   return Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
@@ -749,6 +751,20 @@ export async function linkInKindPurchases(db: Db): Promise<number> {
     if (second && second.off.eq(best.off) && second.gap === best.gap) continue;
     await confirmTransfer(db, { fromTxnId: t.id, toTxnId: best.x.id, confidence: "high", note: IN_KIND_LINK_NOTE });
     taken.add(t.id).add(best.x.id);
+    linked++;
+  }
+  // a payment through a gateway prints the gateway's name, not the platform's: an amount that is not a round sum, the same
+  // to the paisa within ONLY_AMOUNT_DAYS, one payment and one arrival having it, and the payment naming no account of the owner's
+  const near = (x: Transaction, t: Transaction) => x.currency === t.currency && x.amount.eq(t.amount) && Math.abs(dayNumber(x.tradeDate) - dayNumber(t.tradeDate)) <= ONLY_AMOUNT_DAYS;
+  const arrivals = txns.filter((x) => !taken.has(x.id) && arrivesInKind(x) && platforms.some((o) => o.id === x.accountId) && !x.amount.mod(100).isZero());
+  for (const x of arrivals) {
+    const paid = payments.filter((t) => !taken.has(t.id) && near(x, t));
+    const t = paid[0];
+    if (paid.length !== 1 || !t || arrivals.some((y) => y.id !== x.id && !taken.has(y.id) && near(y, t))) continue;
+    if (accounts.some((o) => o.id !== t.accountId && narrationNamesAccount(t.narration, o)) || refused.has(pairKey(rowIdentity(t), rowIdentity(x)))) continue;
+    if (txns.some((y) => y.id !== t.id && y.accountId === t.accountId && isInflowLeg(y) && near(y, t))) continue;
+    await confirmTransfer(db, { fromTxnId: t.id, toTxnId: x.id, confidence: "high", note: IN_KIND_LINK_NOTE });
+    taken.add(t.id).add(x.id);
     linked++;
   }
   return linked;

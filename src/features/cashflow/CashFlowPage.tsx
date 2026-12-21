@@ -204,7 +204,7 @@ export function CashFlowPage() {
         </Button>
       )}
       <p className="mt-2 text-xs text-neutral-500">
-        Saved = income − spending. Spending is money out less money that came back (refunds, people paying you back). Saved money is either invested or left in the bank. Gains are the rest of the change in net worth: prices,
+        Saved = income − spending. Income is what reached you, less tax you paid yourself. Spending is money out less money that came back (refunds, people paying you back). Saved money is either invested or left in the bank. Gains are the rest of the change in net worth: prices,
         exchange rates and units received without paying. A year not over yet is compared with the same days a year before.
         {rows.some((r) => keptMoreThanEarned(r.totals)) && " * More was kept than was earned: money that is not counted as income came in."}
         {flow.unconverted.length > 0 && ` ${flow.unconverted.length} row${flow.unconverted.length === 1 ? " is" : "s are"} left out for want of an exchange rate.`}
@@ -279,9 +279,10 @@ function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: strin
           {line("Pay", "pay", t.pay)}
           {line("Interest", "interest", t.interest)}
           {line("Dividends", "dividends", t.dividends)}
+          {line("Tax you paid", "tax", t.tax.neg(), "income tax and GST paid to the government from your bank, less refunds")}
           {sum("Income", t.income)}
           {line("Money out", "out", t.out)}
-          {line("Other money in", "otherIn", t.otherIn.neg(), "refunds, people paying you back, and payments into investments that no bank row is linked to")}
+          {line("Other money in", "otherIn", t.otherIn.neg(), "refunds and people paying you back; also payments into investments whose bank row is not linked, which cancel against money out")}
           {sum("Spending", t.spending)}
           {sum("Saved", t.saved)}
           {line("Invested", "invested", t.invested)}
@@ -306,7 +307,7 @@ function Payers({ payers, all, onAll, onMark, busy, open }: { payers: Payer[]; a
   return (
     <section className="mt-8">
       <h2 className="text-sm font-semibold">Who pays you</h2>
-      <p className="mb-2 text-xs text-neutral-500">Someone who pays by bank transfer three months in a row, or whose payment says it is pay, counts as income. Change any that is wrong; it stays that way.</p>
+      <p className="mb-2 text-xs text-neutral-500">Someone who pays by bank transfer three months in a row, or whose payment says it is pay, counts as income. A credit that names nobody is listed by its text. Change any that is wrong; it stays that way.</p>
       <Table>
         <thead>
           <tr>
