@@ -240,7 +240,12 @@ export interface CashFlowTotals {
   spending: Dec;
   /** income − spending. */
   saved: Dec;
+  /** putIn − takenOut. */
   invested: Dec;
+  /** Money moved into investments, and income kept there. */
+  putIn: Dec;
+  /** Money that came back out of them: sold, matured, withdrawn. */
+  takenOut: Dec;
   /** saved − invested. */
   leftInBank: Dec;
   notCounted: Dec;
@@ -248,23 +253,29 @@ export interface CashFlowTotals {
   savingsRate: Dec | null;
   investedRate: Dec | null;
   /** Rows behind each figure, oldest first. */
-  txnIds: Record<FlowKind, string[]>;
+  txnIds: Record<FlowKind | "putIn" | "takenOut", string[]>;
 }
 
 /** Totals over [from, to], both days included. */
 export function cashFlowTotals(entries: readonly CashFlowEntry[], from: IsoDate, to: IsoDate): CashFlowTotals {
   const sum = Object.fromEntries(FLOW_KINDS.map((k) => [k, ZERO])) as Record<FlowKind, Dec>;
-  const txnIds = Object.fromEntries(FLOW_KINDS.map((k) => [k, [] as string[]])) as Record<FlowKind, string[]>;
+  const txnIds = { ...Object.fromEntries(FLOW_KINDS.map((k) => [k, [] as string[]])), putIn: [], takenOut: [] } as unknown as CashFlowTotals["txnIds"];
+  let putIn = ZERO;
+  let takenOut = ZERO;
   for (const e of entries) {
     if (e.date < from || e.date > to) continue;
     sum[e.kind] = sum[e.kind].plus(e.inr);
     txnIds[e.kind].push(e.txnId);
+    if (e.kind !== "invested") continue;
+    if (e.inr.gt(0)) putIn = putIn.plus(e.inr);
+    else takenOut = takenOut.minus(e.inr);
+    txnIds[e.inr.gt(0) ? "putIn" : "takenOut"].push(e.txnId);
   }
   const income = sum.pay.plus(sum.interest).plus(sum.dividends).minus(sum.tax);
   const spending = sum.out.minus(sum.otherIn);
   const saved = income.minus(spending);
   const rate = (x: Dec) => (income.gt(0) ? x.div(income) : null);
-  return { from, to, ...sum, income, spending, saved, leftInBank: saved.minus(sum.invested), savingsRate: rate(saved), investedRate: rate(sum.invested), txnIds };
+  return { from, to, ...sum, putIn, takenOut, income, spending, saved, leftInBank: saved.minus(sum.invested), savingsRate: rate(saved), investedRate: rate(sum.invested), txnIds };
 }
 
 export type CashFlowStep = "fy" | "year" | "month";

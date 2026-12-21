@@ -133,7 +133,7 @@ export function CashFlowPage() {
       />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Tile label="Saved of all your income" value={share(all.savingsRate)} note={`${fmtInrCompact(all.saved)} of ${fmtInrCompact(all.income)}`} />
-        <Tile label="Invested of all your income" value={share(all.investedRate)} note={`${fmtInrCompact(all.invested)} put in, less what was taken out`} />
+        <Tile label="Net invested of all your income" value={share(all.investedRate)} note={`${fmtInrCompact(all.invested)} put in, less what was taken out`} />
         <Tile label="Net worth to all your income" value={kept === null ? "—" : fmtPct(kept.times(100).toNumber())} note={`${fmtInrCompact(current.netWorth)} today: what you saved and what it gained`} />
         <RateTile row={current} />
         {last && <RateTile row={last} />}
@@ -150,7 +150,9 @@ export function CashFlowPage() {
             <Th right>Saved</Th>
             <Th right>Savings rate</Th>
             <Th right>On a year before</Th>
-            <Th right>Invested</Th>
+            <Th right>Put in</Th>
+            <Th right>Taken out</Th>
+            <Th right>Net invested</Th>
             <Th right>Of income</Th>
             <Th right>Gains</Th>
             <Th right>Net worth</Th>
@@ -183,6 +185,8 @@ export function CashFlowPage() {
                 <Td right className={points === null ? "text-neutral-400" : points < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}>
                   {points === null ? "—" : fmtPoints(points)}
                 </Td>
+                <Td right>{fmtInrCompact(r.totals.putIn)}</Td>
+                <Td right>{fmtInrCompact(r.totals.takenOut)}</Td>
                 <Td right>{fmtInrCompact(r.totals.invested)}</Td>
                 <Td right>{share(r.totals.investedRate)}</Td>
                 <Td right>{fmtInrCompact(r.gains)}</Td>
@@ -190,7 +194,7 @@ export function CashFlowPage() {
               </tr>
               {picked === r.period.key && (
                 <tr>
-                  <Td colSpan={10}>
+                  <Td colSpan={12}>
                     <Breakdown row={r} open={open} />
                   </Td>
                 </tr>
@@ -206,7 +210,7 @@ export function CashFlowPage() {
         </Button>
       )}
       <p className="mt-2 text-xs text-neutral-500">
-        Saved = income − spending. Income is what reached you, less tax you paid yourself. Spending is money out less money that came back (refunds, people paying you back). Saved money is either invested or left in the bank. Gains are the rest of the change in net worth: prices,
+        Saved = income − spending. Income is what reached you, less tax you paid yourself. Spending is money out less money that came back (refunds, people paying you back). Net invested is what you put into investments less what you took out (sold, matured or withdrawn). Saved money is either invested or left in the bank. Gains are the rest of the change in net worth: prices,
         exchange rates and units received without paying. A year not over yet is compared with the same days a year before.
         {rows.some((r) => keptMoreThanEarned(r.totals)) && " * More was kept than was earned: money that is not counted as income came in."}
         {flow.unconverted.length > 0 && ` ${flow.unconverted.length} row${flow.unconverted.length === 1 ? " is" : "s are"} left out for want of an exchange rate.`}
@@ -248,7 +252,7 @@ function RateTile({ row }: { row: Row }) {
 /** What one period's figures are made of; each opens its rows. */
 function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: string) => void }) {
   const t = row.totals;
-  const line = (label: string, kind: FlowKind, value: Dec, note?: string) => (
+  const line = (label: string, kind: FlowKind | "putIn" | "takenOut", value: Dec, note?: string) => (
     <tr>
       <Td>
         {label}
@@ -287,7 +291,9 @@ function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: strin
           {line("Other money in", "otherIn", t.otherIn.neg(), "refunds and people paying you back; also payments into investments whose bank row is not linked, which cancel against money out")}
           {sum("Spending", t.spending)}
           {sum("Saved", t.saved)}
-          {line("Invested", "invested", t.invested)}
+          {line("Put into investments", "putIn", t.putIn)}
+          {line("Taken out of investments", "takenOut", t.takenOut.neg(), "sold, matured or withdrawn")}
+          {sum("Invested, net", t.invested)}
           {sum("Left in the bank", t.leftInBank)}
           {line("Not counted", "notCounted", t.notCounted, "opening balances, and moves with your own accounts that are not in the app")}
         </tbody>
