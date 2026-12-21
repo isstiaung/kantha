@@ -209,6 +209,15 @@ export function defaultAssetClassForAccount(type: AccountType): AssetClass {
   }
 }
 
+/** Accounts whose balance is itself the investment: a provident fund's money is debt and locked, not cash to spend. */
+const BALANCE_IS_DEBT: ReadonlySet<AccountType> = new Set(["ppf", "epf"]);
+
+/** Asset class of the money an account holds outside any instrument; the flows class a cash leg by it too, so both agree. */
+export function cashClassForAccount(type: AccountType): AssetClass {
+  if (LIABILITY_ACCOUNT_TYPES.has(type)) return "liability";
+  return BALANCE_IS_DEBT.has(type) ? "debt" : "cash";
+}
+
 function liquidityForAccount(type: AccountType): Liquidity {
   switch (type) {
     case "epf":
@@ -290,12 +299,12 @@ function classify(pos: Position, ctx: ValuationContext): Classification {
     };
   }
   if (pos.instrumentId === null) {
-    const liability = LIABILITY_ACCOUNT_TYPES.has(accountType);
+    const assetClass = cashClassForAccount(accountType);
     return {
-      assetClass: liability ? "liability" : "cash",
-      subClass: liability ? accountType : pos.currency,
+      assetClass,
+      subClass: assetClass === "cash" ? pos.currency : accountType,
       geography: geographyForCountry(account?.country),
-      liquidity: "liquid",
+      liquidity: assetClass === "debt" ? liquidityForAccount(accountType) : "liquid",
       accountType,
       isPortfolio,
       instrument: null,

@@ -51,6 +51,7 @@ import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import { PORTFOLIO_ACCOUNT_TYPES, type AssetClass, type Geography, type TransactionType } from "@/core/model/enums";
 import {
+  cashClassForAccount,
   defaultAssetClassForAccount,
   externalCashDelta,
   geographyForCountry,
@@ -241,7 +242,7 @@ class LegClassifier {
     const al = this.accountLevelClass.get(leg.accountId);
     if (al !== undefined) return al;
     const type = this.ctx.accounts.get(leg.accountId)?.type ?? "bank";
-    if (leg.kind === "cash") return type === "credit_card" ? "liability" : "cash";
+    if (leg.kind === "cash") return cashClassForAccount(type);
     const instrument = this.instrument(leg);
     return instrument ? holdingClass(instrument, this.ctx) : defaultAssetClassForAccount(type);
   }

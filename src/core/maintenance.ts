@@ -26,6 +26,7 @@ import { rebuildAllStatementPrices } from "@/core/market/statementPrices";
 import * as repo from "@/core/repo";
 import { carriesPayoutMark, PAYOUT_PRINTED } from "@/core/fixedincome/paidToBank";
 import { resizeAdjustments } from "@/core/importers/opening";
+import { reclassAll } from "@/core/importers/reclass";
 import { resolveInstrument, type InstrumentRef } from "@/core/decisions/refs";
 import { withTerms } from "@/core/fixedincome/terms";
 
@@ -286,6 +287,11 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     run: async (db) => {
       if ((await repo.getAppSettings(db)).autoAfterImport) await linkInKindPurchases(db);
     },
+  },
+  {
+    key: "holding-classes",
+    what: "give gold, silver, liquid and debt funds, and each pension scheme, the class their names say, where the app had taken them for shares; a class set by hand stays",
+    run: reclassAll,
   },
   {
     key: "recorded-coverage-from-stored-copies",

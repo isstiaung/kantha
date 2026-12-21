@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { allocation, rebalanceMoves, type Allocation, type AllocationRow } from "@/core/analytics";
+import { OUTSIDE_PART_LABELS, outsidePortfolio } from "@/core/analytics/networthSplit";
 import { D, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import { ASSET_CLASSES, GEOGRAPHIES, TARGET_DIMENSIONS, type AssetClass, type TargetDimension } from "@/core/model/enums";
@@ -37,13 +38,14 @@ export function AllocationPage() {
   const targets = useTargets();
   const dark = usePrefersDark();
   const [dimension, setDimension] = useState<TargetDimension>("asset_class");
-  const [universe, setUniverse] = useState<"portfolio" | "networth">("portfolio");
+  const [universe, setUniverse] = useState<"portfolio" | "networth">("networth");
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const save = useDbMutation((db, rows: { key: string; targetPct: Dec }[]) => perform(db, "targets.replace", { dimension, rows }));
 
   const asOf = today();
   const valued = useMemo(() => (analytics ? analytics.valuedAt(asOf) : []), [analytics, asOf]);
   const alloc = useMemo<Allocation | null>(() => (targets.data ? allocation(valued, targets.data, dimension, { universe }) : null), [valued, targets.data, dimension, universe]);
+  const outside = useMemo(() => (universe === "portfolio" ? outsidePortfolio(valued) : null), [valued, universe]);
   const moves = useMemo(() => (alloc ? rebalanceMoves(alloc) : []), [alloc]);
 
   if (analyticsError || targets.error) return loadGate([{ isPending: false, error: analyticsError ?? targets.error }], "the allocation");
@@ -99,6 +101,11 @@ export function AllocationPage() {
         }
       />
 
+      {outside && outside.parts.length > 0 && (
+        <p className="mb-3 text-xs text-neutral-500">
+          Investments only. Not in here: {outside.parts.map((p) => `${OUTSIDE_PART_LABELS[p.part]} ${fmtMoney(p.valueInr, "INR", 0)}`).join(", ")}. Net worth includes everything.
+        </p>
+      )}
       <div className="mb-4 grid grid-cols-3 gap-4">
         <Card className="col-span-2 p-4">
           <div className="mb-3 flex items-center justify-between">

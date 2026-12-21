@@ -7,6 +7,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import type { Instrument } from "@/core/db/schema";
+import { reclass } from "@/core/importers/reclass";
 import * as repo from "@/core/repo";
 import { getText, type HttpGet } from "../http";
 
@@ -69,7 +70,8 @@ export async function resolveAmfiCodes(db: Db, http: HttpGet, instruments: reado
       out.unlisted.push(inst);
       continue;
     }
-    await repo.updateInstrument(db, inst.id, { identifiers: { ...inst.identifiers, amfi: scheme.schemeCode, amfi_name: scheme.schemeName } });
+    // the official name may say what a broker's symbol did not: a gold or a debt fund
+    await reclass(db, await repo.updateInstrument(db, inst.id, { identifiers: { ...inst.identifiers, amfi: scheme.schemeCode, amfi_name: scheme.schemeName } }));
     out.resolved.push({ instrument: inst, schemeCode: scheme.schemeCode, schemeName: scheme.schemeName });
   }
   return out;

@@ -120,8 +120,12 @@ export interface RealisedOptions {
   to?: IsoDate;
 }
 
-/** Months after which a disposal is long-term, by asset class. */
-export function longTermMonths(assetClass: AssetClass): number {
+/** Sales from this day follow the Finance (No. 2) Act 2024: 12 months for what is listed, 24 for the rest. */
+const TERMS_CHANGED: IsoDate = "2024-07-23";
+
+/** Months after which a disposal is long-term, by asset class; for a fund that does not hold shares, by the day it was sold too. */
+export function longTermMonths(assetClass: AssetClass, fund?: { kind: string; sold: IsoDate }): number {
+  if (fund && assetClass !== "equity" && (fund.kind === "etf" || fund.kind === "mf") && fund.sold >= TERMS_CHANGED) return fund.kind === "etf" ? 12 : 24;
   // land and buildings are long-term after 24 months (Income-tax Act s.2(42A))
   return assetClass === "equity" ? 12 : assetClass === "real_estate" ? 24 : 36;
 }
@@ -395,7 +399,7 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
 function buildSale(ctx: ValuationContext, t: Transaction, instrumentId: string, qty: Dec, consumed: Lot[], oversold: boolean): RealisedSale {
   const instrument = ctx.instruments.get(instrumentId);
   const assetClass: AssetClass = instrument?.assetClass ?? defaultAssetClassForAccount(ctx.accounts.get(t.accountId)?.type ?? "broker");
-  const months = longTermMonths(assetClass);
+  const months = longTermMonths(assetClass, instrument ? { kind: instrument.kind, sold: t.tradeDate } : undefined);
   const proceedsNative = t.amount.minus(t.fees).minus(t.taxes);
   const rate = fxAt(ctx, t);
   const proceedsInr = rate === null ? null : proceedsNative.times(rate);

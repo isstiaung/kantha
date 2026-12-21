@@ -25,6 +25,7 @@ import { referenceMatches } from "@/core/fixedincome/terms";
 import { refetchAfterEdit } from "@/core/market/autofetch";
 import { getMarketSettings, MARKET_SETTINGS_KEY } from "@/core/market/refresh";
 import { clearFeedPrices } from "@/core/market/store";
+import { fundClassFromNames, npsClass } from "@/core/market/fundClass";
 
 export interface ResolveDefaults {
   kind: InstrumentKind;
@@ -167,9 +168,10 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
       const currency = (hint.currency ?? "INR").toUpperCase();
       return { kind: "equity", currency, assetClass: "equity", geography: currency === "INR" ? "india" : currency === "USD" ? "us" : currency === "SGD" ? "singapore" : "global" };
     }
-    case "nps_protean_statement": {
-      const scheme = hint.symbol?.match(/^NPS-[A-Z]+-([A-Z]+)-T[12]$/)?.[1];
-      return { kind: "nps_scheme", currency: "INR", assetClass: scheme === "E" ? "equity" : "debt", geography: "india", liquidity: "locked", subClass: scheme ? `NPS-${scheme}` : "NPS" };
+    case "nps_protean_statement":
+    case "nps_cra_statement": {
+      const { subClass, ...cls } = npsClass(hint.symbol);
+      return { kind: "nps_scheme", currency: "INR", geography: "india", ...cls, ...(subClass ? { subClass } : {}) };
     }
     default:
       return { kind: hint.kind ?? "equity", currency: hint.currency ?? "INR", assetClass: "equity", geography: "india" };
@@ -303,6 +305,8 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
     if (hit) return remember(hit, "name");
   }
 
+  // a fund is what its name says it holds: gold, debt, else shares
+  const named = (defaults.kind === "mf" || defaults.kind === "etf") && defaults.assetClass === "equity" ? fundClassFromNames([symbol, name]) : null;
   const created = await repo.createInstrument(db, {
     kind: defaults.kind,
     name: name ?? symbol ?? isin ?? "Unknown instrument",
@@ -310,10 +314,10 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef, defaults: Re
     isin: isin ?? null,
     exchange: defaults.exchange ?? null,
     currency: defaults.currency,
-    assetClass: defaults.assetClass,
+    assetClass: named?.assetClass ?? defaults.assetClass,
     geography: defaults.geography,
     liquidity: defaults.liquidity ?? (defaults.kind === "option_grant" ? "illiquid" : "liquid"),
-    subClass: defaults.subClass ?? null,
+    subClass: defaults.subClass ?? named?.subClass ?? null,
     manualValued: defaults.manualValued ?? false,
     priceSource: defaults.priceSource ?? null,
     identifiers: { ...(defaults.identifiers ?? {}), ...(isin && seenOn ? { isinSeen: seenOn } : {}) },

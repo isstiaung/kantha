@@ -153,7 +153,7 @@ class Writer {
   }
 }
 
-const TITLE_CASE: Record<string, string> = { equity: "Equity", debt: "Debt", gold: "Gold", cash: "Cash", liability: "Liabilities", projected: "Projected (excluded)", india: "India", us: "US", singapore: "Singapore", global: "Global" };
+const TITLE_CASE: Record<string, string> = { equity: "Equity", debt: "Debt", gold: "Gold & silver", cash: "Cash", liability: "Liabilities", projected: "Projected (excluded)", india: "India", us: "US", singapore: "Singapore", global: "Global" };
 const label = (k: string) => TITLE_CASE[k] ?? k;
 
 export async function snapshotToPdf(s: Snapshot, generatedAt: Date = new Date()): Promise<Uint8Array> {

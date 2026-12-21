@@ -64,7 +64,7 @@ export const GEO_LABELS: Record<Geography, string> = { india: "India", us: "US",
 export const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
   equity: "Equity",
   debt: "Debt",
-  gold: "Gold",
+  gold: "Gold & silver",
   real_estate: "Real estate",
   cash: "Cash",
   liability: "Liabilities",
