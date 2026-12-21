@@ -39,6 +39,7 @@ import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { fileEnd, printedSpan } from "@/core/importers/fileCovers";
 import { sourceListsCashMovements } from "@/core/importers/bespoke/registry";
 import { NAMED_ACCOUNT_SOURCES, NOT_STATEMENT_SOURCES, TEMPLATE_SOURCE_ID } from "@/core/importers/interop/shared";
+import { ownRecordAccounts } from "@/core/transfers";
 import { READER_GUIDES } from "@/core/importers/readerGuides";
 import { EDGE_DAYS, writtenByApp } from "@/core/transfers/coverage";
 import { HAND_STATEMENT_SOURCE, hasStatementStarts } from "@/core/importers/opening";
@@ -734,6 +735,8 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
   const allBatches = await repo.listImportBatches(db);
   // your own record and other tools' exports are no statement: nothing they hold says how far statements reach
   const notStatementBatches = new Set(allBatches.filter((b) => NOT_STATEMENT_SOURCES.has(b.source)).map((b) => b.id));
+  // accounts kept by your own record: its rows are the record, there is no statement to ask for
+  const recordOnly = ownRecordAccounts(ctx.txns, allBatches);
   const fromStatement = (importBatchId: string | null): boolean => importBatchId === null || !notStatementBatches.has(importBatchId);
   const statementEnd = new Map<string, IsoDate>();
   for (const b of ctx.cut ? batchesAsOf(allBatches, ctx.allTxns, ctx.checkpoints, ctx.asOf) : allBatches) {
@@ -867,7 +870,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     if (a.status !== "active") continue;
     if (end === null) {
       // nothing to check, or a document the app has no reader for (the catalogue says its contents are entered by hand)
-      if (own.length === 0 || noStatementExists(statementGuideFor(a))) continue;
+      if (own.length === 0 || noStatementExists(statementGuideFor(a)) || recordOnly.has(a.id)) continue;
       out.push({
         id: `gap:none:${a.id}`,
         // the rows nothing checks: one more, or one fewer, reopens it
