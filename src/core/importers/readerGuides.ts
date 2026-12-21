@@ -12,6 +12,7 @@ export const READER_GUIDES: Readonly<Record<string, string>> = {
   hdfc_fd_summary: "fd-advice-hdfc",
   stable_bonds_report: "stable-bonds-report",
   indmoney_us_stocks: "indmoney-us-statement",
+  indmoney_us_trades: "indmoney-us-statement",
   equitylist_grants: "equitylist-grants",
   epfo_passbook: "epf-passbook",
   canara_ppf: "ppf-statement",

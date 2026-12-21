@@ -568,11 +568,17 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     cadence: { every: "year", availableAfterDays: 15 },
     institution: "INDmoney",
     title: "US stocks transaction statement",
-    steps: "INDmoney app → US Stocks → Reports (or Statements) → Transaction statement → each year → Download as CSV or Excel.",
-    format: "CSV / XLSX",
-    range: "Since the first remittance, one year per file.",
-    saveAs: "us/indmoney-transactions-2026.csv",
-    notes: ["A PDF statement is not read.", "Remittances are matched to the bank debits that funded them.", "It also lists dividends and the US tax withheld on them."],
+    steps:
+      "INDmoney app → US Stocks → Reports → Trades Report → all dates → Download (Excel). " +
+      "If the app also offers a transaction statement of the wallet (deposits, dividends, US tax withheld), download that as CSV or Excel too.",
+    format: "XLSX / CSV",
+    range: "Since the first trade; one file can hold every year.",
+    saveAs: "us/indmoney-trades-report-2026.xlsx",
+    notes: [
+      "The Trades Report lists each buy and sell with its commission, checked against its own totals; it has no wallet deposits, dividends or withdrawals.",
+      "Money the bank sent abroad (a debit printing the dollars and the rate) is recorded arriving here: confirm each on Transfers.",
+      "A wallet transaction statement, when there is one, also lists dividends and the US tax withheld on them. A PDF statement is not read.",
+    ],
     account: "INDmoney · US Stocks (cash in USD)",
     accountType: "broker",
   },

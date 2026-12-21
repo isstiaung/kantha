@@ -15,6 +15,7 @@ import { writeOffOnClose } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
 import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
+import { settleRemittances } from "@/core/transfers/remittances";
 import { applyFundEvents } from "@/core/fundevents";
 import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
@@ -113,6 +114,14 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       await linkFolioMoneyWithBank(db);
       // a pension contribution is the bank's debit that paid it
       await linkPensionContributionsWithBank(db);
+    },
+  },
+  {
+    key: "remittances",
+    every: true,
+    what: "a bank's outward remittance (a foreign amount at a rate) arrives as that currency in the one broker or platform account kept in it, its charge a fee; deposits whose remittance is gone, covered or refused are removed",
+    run: async (db) => {
+      await settleRemittances(db);
     },
   },
   {

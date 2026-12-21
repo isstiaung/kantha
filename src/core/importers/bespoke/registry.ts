@@ -16,6 +16,7 @@ import { zerodhaTaxPnl } from "../zerodha/taxpnl";
 import { camsKfintechCas } from "../cas/camsKfintech";
 import { nsdlCdslCas } from "../cas/nsdlCdsl";
 import { indmoneyUsStocks } from "../indmoney/usStocks";
+import { indmoneyUsTrades } from "../indmoney/usTrades";
 import { equitylistGrants } from "../equitylist/grants";
 import { axisRelationship } from "../axis/relationship";
 import { hdfcFdSummary } from "../hdfc/fdSummary";
@@ -32,6 +33,7 @@ export const PARSERS: readonly BespokeParser[] = [
   camsKfintechCas,
   nsdlCdslCas,
   indmoneyUsStocks,
+  indmoneyUsTrades,
   equitylistGrants,
   axisRelationship,
   hdfcFdSummary,

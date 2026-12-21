@@ -28,6 +28,7 @@ import { ignoredDeposits, scanDepositsDetailed } from "@/core/fixedincome/scan";
 import { depositsToAdd } from "@/core/fixedincome/adoptForm";
 import { suggestBondTerms } from "@/core/fixedincome/bondEvidence";
 import { payoutSuggestionItems } from "@/core/fixedincome/payoutSuggestions";
+import { remittanceItems } from "@/core/transfers/remittances";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 import { MANUAL_SOURCE } from "@/core/market/types";
@@ -159,6 +160,8 @@ export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
     ...holes,
     // bank credits that look like a holding's interest from a sender naming neither issuer nor platform: the user's word
     ...(await payoutSuggestionItems(db, asOf, cut)),
+    // money sent abroad that no account here can be said to have received
+    ...(await remittanceItems(db, asOf, cut)),
     ...planItems(known, untracked),
   ];
 }

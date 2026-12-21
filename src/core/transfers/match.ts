@@ -94,7 +94,7 @@ export interface AmountResult {
 /**
  * Same currency: amounts must agree exactly, or net of the fees recorded on either leg.
  * Different currencies: the inflow must sit within `fxTolerancePct` of the outflow converted at
- * the fx_rates rate on the outflow date (falling back to the legs' own fxRateToInr).
+ * the legs' own fxRateToInr when they carry it, else the fx_rates rate on the outflow date.
  */
 export function matchAmount(out: Transaction, inn: Transaction, fx: FxIndex, fxTolerancePct: number): AmountResult | null {
   if (out.currency === inn.currency) {
@@ -105,13 +105,13 @@ export function matchAmount(out: Transaction, inn: Transaction, fx: FxIndex, fxT
     return null;
   }
 
-  let rate = fx.rate(out.currency, inn.currency, out.tradeDate);
-  if (rate === null) {
-    const outInr = legRateToInr(out);
-    const inInr = legRateToInr(inn);
-    if (outInr === null || inInr === null || inInr.isZero()) return null;
-    rate = outInr.div(inInr);
-  }
+  // the rate the money actually changed at, when the legs carry it (a remittance's printed rate), before the market's: a
+  // bank's rate sits a percent or two off the market's
+  const outInr = legRateToInr(out);
+  const inInr = legRateToInr(inn);
+  const own = outInr !== null && inInr !== null && !inInr.isZero() ? outInr.div(inInr) : null;
+  const rate = own ?? fx.rate(out.currency, inn.currency, out.tradeDate);
+  if (rate === null) return null;
   const expected = out.amount.times(rate);
   if (expected.isZero()) return null;
   const deviation = inn.amount.minus(expected).abs().div(expected).times(100).toNumber();

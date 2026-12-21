@@ -28,6 +28,7 @@ import * as repo from "@/core/repo";
 import { afterImportCommitted, noteFileReturned, type ReplayResult } from "@/core/decisions";
 import { pickedDownload } from "@/core/decisions/actions/folderChoices";
 import { afterImport, type AfterImportResult } from "./afterImport";
+import { settleRemittances } from "@/core/transfers/remittances";
 import type { BespokeParser, ParseResult } from "./bespoke/types";
 import { commitImport, featuresOf, importConflicts, supersedeOverlappingImports, type CommitImportResult } from "./commit";
 import { applyMapping, type ColumnMapping } from "./generic/mapping";
@@ -765,6 +766,8 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
     lines.push(...out.reconstructed, ...out.settled);
     // an account that holds things, not money, keeps no cash
     await balanceCashlessAccounts(db, account.id);
+    // money a bank sent abroad arrives in the account kept in that currency, whichever of the two came in first
+    lines.push(...(await settleRemittances(db)).lines);
     // a broker's overnight parking the registrar lists as a folio is one thing, its return counted once
     if (account.type === "broker" || account.type === "mf_folio_set") {
       const parked = await linkOvernightFoliosWithBroker(db);

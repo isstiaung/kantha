@@ -155,6 +155,7 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
       // A fund statement: its schemes are funds
       return { kind: "mf", currency: "INR", assetClass: "equity", geography: "india", fundEvidence: true };
     case "indmoney_us_stocks":
+    case "indmoney_us_trades":
       return { kind: "equity", currency: "USD", assetClass: "equity", geography: "us", exchange: hint.exchange ?? "US" };
     case "equitylist_grants": {
       const currency = (hint.currency ?? "USD").toUpperCase();

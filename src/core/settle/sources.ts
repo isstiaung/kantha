@@ -403,6 +403,7 @@ const PARSER_FORMATS: Readonly<Record<string, ReadFormat[]>> = {
   cams_cas: ["PDF"],
   nsdl_cdsl_cas: ["PDF"],
   indmoney_us_stocks: ["CSV", "XLSX"],
+  indmoney_us_trades: ["XLSX", "CSV"],
   equitylist_grants: ["CSV", "XLSX"],
   axis_relationship: ["PDF", "XLS"],
   hdfc_fd_summary: ["PDF"],
@@ -415,6 +416,7 @@ const PARSER_FORMATS: Readonly<Record<string, ReadFormat[]>> = {
 /** Where a parser is listed when its first account type would place it wrongly. */
 const PARSER_GROUP: Readonly<Record<string, SourceGroupId>> = {
   indmoney_us_stocks: "us",
+  indmoney_us_trades: "us",
   stable_bonds_report: "bonds",
   hdfc_fd_summary: "fds",
   fixed_income_holdings: "fds",
