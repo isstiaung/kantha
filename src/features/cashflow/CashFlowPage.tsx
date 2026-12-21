@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { cashFlow, cashFlowPeriods, cashFlowTotals, gainsOf, yearBefore, type CashFlowPeriod, type CashFlowStep, type CashFlowTotals, type FlowKind, type Payer, type PayerMark } from "@/core/cashflow";
+import { cashFlow, cashFlowPeriods, cashFlowTotals, gainsOf, keptOfIncome, yearBefore, type CashFlowPeriod, type CashFlowStep, type CashFlowTotals, type FlowKind, type Payer, type PayerMark } from "@/core/cashflow";
 import { payerMarks } from "@/core/cashflow/marks";
 import { allTransferLinks } from "@/core/credits";
 import { perform } from "@/core/decisions";
@@ -105,6 +105,7 @@ export function CashFlowPage() {
   const shown = step === "month" && !allMonths ? newest.slice(0, MONTHS_SHOWN) : newest;
   const current = rows[rows.length - 1]!;
   const last = rows.length > 1 ? rows[rows.length - 2]! : null;
+  const kept = keptOfIncome(all, current.netWorth);
 
   return (
     <>
@@ -130,9 +131,10 @@ export function CashFlowPage() {
           </div>
         }
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Tile label="Saved of all your income" value={share(all.savingsRate)} note={`${fmtInrCompact(all.saved)} of ${fmtInrCompact(all.income)}`} />
         <Tile label="Invested of all your income" value={share(all.investedRate)} note={`${fmtInrCompact(all.invested)} put in, less what was taken out`} />
+        <Tile label="Net worth to all your income" value={kept === null ? "—" : fmtPct(kept.times(100).toNumber())} note={`${fmtInrCompact(current.netWorth)} today: what you saved and what it gained`} />
         <RateTile row={current} />
         {last && <RateTile row={last} />}
       </div>

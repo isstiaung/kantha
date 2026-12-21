@@ -299,6 +299,11 @@ export function yearBefore(p: CashFlowPeriod): { from: IsoDate; to: IsoDate } {
   return { from: addYears(p.from, -1), to: p.soFar ? addYears(p.to, -1) : addDays(addYears(addDays(p.to, 1), -1), -1) };
 }
 
+/** Net worth as a share of all income so far: what is left of everything earned, gains included, so it can pass 1. Null when nothing was earned. */
+export function keptOfIncome(all: CashFlowTotals, netWorth: Dec): Dec | null {
+  return all.income.gt(0) ? netWorth.div(all.income) : null;
+}
+
 /** What the change in net worth was besides saving: prices, exchange rates and units in kind. */
 export function gainsOf(t: CashFlowTotals, netWorthBefore: Dec, netWorthAfter: Dec): Dec {
   return netWorthAfter.minus(netWorthBefore).minus(t.saved).minus(t.notCounted);
