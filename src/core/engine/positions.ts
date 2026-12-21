@@ -15,9 +15,14 @@ export interface Lot {
   txnId: string;
   date: IsoDate;
   quantity: Dec;
-  /** Total cost of the remaining quantity, incl. fees and taxes, in the position currency. */
+  /** The currency the lot was paid in (its row's): a share bought in SGD is an SGD lot in a position kept in USD. */
+  currency: string;
+  /** Total cost of the remaining quantity, incl. fees and taxes, in the lot's own `currency`. */
   costNative: Dec;
-  /** Same cost in INR when the FX rate was known at acquisition (INR → identical); else null. */
+  /**
+   * Same cost in INR: at the row's own rate, else the day's rate of the book's FX; a cost of nothing is nothing in any
+   * currency; null when neither is known.
+   */
   costInr: Dec | null;
   /** Bought on an Indian exchange (NSE, BSE) that day: a sale there the same day takes it first, as an intraday trade. */
   exchangeDay?: IsoDate;
@@ -51,8 +56,14 @@ export interface Position {
   quantity: Dec;
   /** Open FIFO lots (empty for cash). */
   lots: Lot[];
-  /** Sum of open-lot cost (instrument) or the balance itself (cash). */
+  /**
+   * Sum of open-lot cost in the position `currency` (instrument), or the balance itself (cash). A lot paid in another currency is
+   * counted at its rupee cost in the position currency's rate on its date; one that cannot be converted is left out and
+   * `costMixed` is set.
+   */
   costNative: Dec;
+  /** Set when a lot paid in another currency could not be converted into the position currency: `costNative` lacks it. */
+  costMixed?: true;
   /** Sum of open-lot INR cost; null when any open lot lacks an FX rate (or cash in a non-INR currency). */
   costInr: Dec | null;
   /** Realised P&L from SELL/MATURITY, net of fees and taxes, in the position currency. */
@@ -169,10 +180,26 @@ export function sortTransactions(txns: readonly Transaction[]): Transaction[] {
   return [...txns].sort(compareTransactions);
 }
 
-function costToInr(cost: Dec, txn: Transaction): Dec | null {
-  if (txn.currency === INR) return cost;
-  if (txn.fxRateToInr) return cost.times(txn.fxRateToInr);
-  return null;
+/** Rates to INR on a day: an `FxIndex` (`engine/market`), or anything else that knows them. */
+export interface FxToInr {
+  rate(base: string, quote: string, date: IsoDate): Dec | null;
+}
+
+/** A lot's rupee cost: the row's own rate, else the day's (as realised, flows and cohort convert); nothing costs nothing. */
+function costToInr(cost: Dec, txn: Transaction, fx: FxToInr | undefined): Dec | null {
+  if (txn.currency === INR || cost.isZero()) return cost;
+  if (txn.fxRateToInr && !txn.fxRateToInr.isZero()) return cost.times(txn.fxRateToInr);
+  const day = fx?.rate(txn.currency, INR, txn.tradeDate) ?? null;
+  return day === null ? null : cost.times(day);
+}
+
+/** A lot's cost in `currency`: its own when paid in it (or nothing); else its rupee cost at `currency`'s rate on its date; null when unknown. */
+export function lotCostIn(currency: string, lot: Pick<Lot, "currency" | "costNative" | "costInr" | "date">, fx?: FxToInr): Dec | null {
+  if (lot.currency === currency || lot.costNative.isZero()) return lot.costNative;
+  if (lot.costInr === null) return null;
+  if (currency === INR) return lot.costInr;
+  const r = fx?.rate(currency, INR, lot.date) ?? null;
+  return r === null || r.isZero() ? null : lot.costInr.div(r);
 }
 
 /** Quantity for an in-kind inflow; instruments recorded without a quantity (FDs, bonds) are held as 1 unit. */
@@ -371,6 +398,8 @@ export function carryLots<L extends { txnId: string; date: string; quantity: Dec
 
 export class PositionBook {
   private readonly book = new Map<string, Position>();
+  /** Rates for a lot's rupee cost when its row has none; without them such a lot's rupee cost is unknown. */
+  constructor(private readonly fx?: FxToInr) {}
   private moves = new InKindMoves<Lot>();
   /** Each grant's strike, by grant (`grantKeys`). */
   private grants = new Map<string, Dec>();
@@ -382,7 +411,7 @@ export class PositionBook {
 
   /** An independent copy: positions and their lots copied, so applying rows to it leaves this book as it was. */
   clone(): PositionBook {
-    const copy = new PositionBook();
+    const copy = new PositionBook(this.fx);
     for (const [key, pos] of this.book) copy.book.set(key, { ...pos, lots: pos.lots.map((l) => ({ ...l })) });
     copy.moves = this.moves.clone();
     copy.grants = new Map(this.grants);
@@ -610,7 +639,9 @@ export class PositionBook {
   private addLot(txn: Transaction, instrumentId: string, quantity: Dec, costNative: Dec, extra: Pick<Lot, "strike"> = {}): void {
     const pos = this.instrumentPosition(txn.accountId, instrumentId, txn.currency);
     if (pos.currency !== txn.currency && !costNative.isZero()) {
-      this.warn(txn, `currency ${txn.currency} differs from position currency ${pos.currency}; cost basis is mixed`);
+      // the position's money is that of what it cost: units that came at no cost (a reward, a bonus) set none
+      if (pos.lots.every((l) => l.costNative.isZero()) && pos.realizedNative.isZero()) pos.currency = txn.currency;
+      else this.warn(txn, `currency ${txn.currency} differs from position currency ${pos.currency}; its cost counts in ${pos.currency} at the rate of its day`);
     }
     let lotQty = quantity;
     let lotCost = costNative;
@@ -635,8 +666,9 @@ export class PositionBook {
       txnId: txn.id,
       date: acquiredOn(txn),
       quantity: lotQty,
+      currency: txn.currency,
       costNative: lotCost,
-      costInr: costToInr(lotCost, txn),
+      costInr: costToInr(lotCost, txn, this.fx),
       ...(day ? { exchangeDay: day } : {}),
       ...extra,
     });
@@ -661,22 +693,29 @@ export class PositionBook {
     let cost = ZERO;
     let costInr: Dec | null = ZERO;
     const lots = pos.lots;
+    // what leaves, in the position's currency (a lot paid in another at its day's rate)
+    const inPosition = (piece: Lot): Dec => {
+      const c = lotCostIn(pos.currency, piece, this.fx);
+      if (c === null) this.warn(txn, `the cost of a lot paid in ${piece.currency} could not be put in ${pos.currency}: it is left out of the realised figure`);
+      return c ?? ZERO;
+    };
     const take = (i: number): void => {
       const lot = lots[i]!;
       if (lot.quantity.lte(remaining)) {
         remaining = remaining.minus(lot.quantity);
-        cost = cost.plus(lot.costNative);
+        cost = cost.plus(inPosition(lot));
         costInr = costInr !== null && lot.costInr !== null ? costInr.plus(lot.costInr) : null;
         lots.splice(i, 1);
-        taken?.push({ txnId: lot.txnId, date: lot.date, quantity: lot.quantity, costNative: lot.costNative, costInr: lot.costInr });
+        taken?.push({ txnId: lot.txnId, date: lot.date, quantity: lot.quantity, currency: lot.currency, costNative: lot.costNative, costInr: lot.costInr });
       } else {
         const partCost = lot.costNative.times(remaining).div(lot.quantity);
         const partInr = lot.costInr === null ? null : lot.costInr.times(remaining).div(lot.quantity);
-        taken?.push({ txnId: lot.txnId, date: lot.date, quantity: remaining, costNative: partCost, costInr: partInr });
+        const piece: Lot = { txnId: lot.txnId, date: lot.date, quantity: remaining, currency: lot.currency, costNative: partCost, costInr: partInr };
+        taken?.push(piece);
         lot.quantity = lot.quantity.minus(remaining);
         lot.costNative = lot.costNative.minus(partCost);
         if (lot.costInr !== null && partInr !== null) lot.costInr = lot.costInr.minus(partInr);
-        cost = cost.plus(partCost);
+        cost = cost.plus(inPosition(piece));
         costInr = costInr !== null && partInr !== null ? costInr.plus(partInr) : null;
         remaining = ZERO;
       }
@@ -731,12 +770,17 @@ export class PositionBook {
   private recomputeCost(pos: Position): void {
     let cost = ZERO;
     let costInr: Dec | null = ZERO;
+    let mixed = false;
     for (const lot of pos.lots) {
-      cost = cost.plus(lot.costNative);
+      const c = lotCostIn(pos.currency, lot, this.fx);
+      if (c === null) mixed = true;
+      else cost = cost.plus(c);
       costInr = costInr !== null && lot.costInr !== null ? costInr.plus(lot.costInr) : null;
     }
     pos.costNative = cost;
     pos.costInr = costInr;
+    if (mixed) pos.costMixed = true;
+    else delete pos.costMixed;
   }
 
   private warn(txn: Transaction, msg: string): void {
@@ -754,9 +798,9 @@ export function grantKeys(t: Transaction): [string, string] {
   return [`${holding}|${typeof id === "string" ? id : ""}`, `${holding}|*`];
 }
 
-/** Sort and apply all transactions with tradeDate ≤ asOf (all when omitted). */
-export function buildPositionBook(txns: readonly Transaction[], asOf?: IsoDate): PositionBook {
-  const book = new PositionBook();
+/** Sort and apply all transactions with tradeDate ≤ asOf (all when omitted); `fx` gives a lot without a rate of its own its rupee cost. */
+export function buildPositionBook(txns: readonly Transaction[], asOf?: IsoDate, fx?: FxToInr): PositionBook {
+  const book = new PositionBook(fx);
   for (const t of sortTransactions(txns)) {
     if (asOf !== undefined && t.tradeDate > asOf) break;
     book.apply(t);
@@ -764,6 +808,6 @@ export function buildPositionBook(txns: readonly Transaction[], asOf?: IsoDate):
   return book;
 }
 
-export function buildPositions(txns: readonly Transaction[], asOf?: IsoDate): Position[] {
-  return buildPositionBook(txns, asOf).positions();
+export function buildPositions(txns: readonly Transaction[], asOf?: IsoDate, fx?: FxToInr): Position[] {
+  return buildPositionBook(txns, asOf, fx).positions();
 }

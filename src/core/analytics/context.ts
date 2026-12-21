@@ -43,7 +43,7 @@ export function buildAnalytics(input: EngineInput): AnalyticsContext {
     valuedAt(date) {
       let v = cache.get(date);
       if (!v) {
-        const book = new PositionBook();
+        const book = new PositionBook(ctx.fx);
         for (const t of txns) {
           if (t.tradeDate > date) break;
           book.apply(t);
@@ -174,7 +174,7 @@ export function scopeSeries(
   const sample = new Set(dates);
   const all = new Set(dates);
   for (const days of flowDays ?? []) for (const d of days) all.add(d);
-  const book = new PositionBook();
+  const book = new PositionBook(a.ctx.fx);
   let i = 0;
   const applyThrough = (date: IsoDate, inclusive: boolean): void => {
     while (i < a.txns.length) {

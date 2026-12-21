@@ -99,7 +99,7 @@ export function netWorthSeries(input: NetWorthInput, dates: readonly IsoDate[]):
   const ctx = buildValuationContext(input);
   ctx.memo = new ValuationMemo();
   const txns = sortTransactions(input.transactions);
-  const book = new PositionBook();
+  const book = new PositionBook(ctx.fx);
   const points: NetWorthPoint[] = [];
   let i = 0;
   for (const date of [...dates].sort()) {
@@ -120,7 +120,7 @@ export function netWorthAt(
   date: IsoDate,
 ): { point: NetWorthPoint; valued: ValuedPosition[]; warnings: string[] } {
   const ctx = buildValuationContext(input);
-  const book = buildPositionBook(input.transactions, date);
+  const book = buildPositionBook(input.transactions, date, ctx.fx);
   const valued = valuePositions(book.positions(), date, ctx);
   return { point: aggregateValued(date, valued), valued, warnings: book.warnings };
 }

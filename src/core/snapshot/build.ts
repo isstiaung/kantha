@@ -437,7 +437,7 @@ function netWorthSection(c: Ctx): SnapshotSection {
   const ctx = buildValuationContext(c.inputAsOf);
   ctx.memo = new ValuationMemo();
   const sorted = sortTransactions(c.txns);
-  const book = new PositionBook();
+  const book = new PositionBook(ctx.fx);
   let i = 0;
   const out: SnapshotSection = {};
   for (const date of eachMonthEnd(first, c.asOf)) {

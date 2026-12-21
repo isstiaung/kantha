@@ -513,7 +513,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
   }
 
   // Prices and valuations for what is actually held today.
-  const book = buildPositionBook(input.transactions, date);
+  const book = buildPositionBook(input.transactions, date, ctx.fx);
   const heldInstruments = new Set<string>();
   const heldIn = new Map<string, string[]>();
   for (const p of book.positions()) {

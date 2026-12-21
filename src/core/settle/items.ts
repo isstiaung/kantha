@@ -91,6 +91,24 @@ export function fmtMoney(amount: Dec, currency: string): string {
 
 const label = (a: Pick<Account, "institution" | "name">) => `${a.institution} · ${a.name}`;
 
+/** Exchanges whose securities settle into an Indian depository (NSDL / CDSL). */
+const INDIAN_EXCHANGES: ReadonlySet<string> = new Set(["NSE", "BSE"]);
+
+/**
+ * Whether an Indian depository (NSDL / CDSL) can hold the instrument, so its consolidated statement lists it: an Indian
+ * ISIN (INE… shares and bonds, INF… funds, IN0… government securities) decides; without an ISIN, a listing on NSE or BSE; with
+ * neither, a price in rupees. A US-listed share (a US ISIN, a US exchange, priced in dollars) is in no Indian depository. An
+ * instrument not found counts as held there, as before.
+ */
+export function depositoryCanHold(inst: Pick<Instrument, "isin" | "exchange" | "currency"> | undefined): boolean {
+  if (!inst) return true;
+  const isin = inst.isin?.trim().toUpperCase();
+  if (isin) return isin.startsWith("IN");
+  const exchange = inst.exchange?.trim().toUpperCase();
+  if (exchange) return INDIAN_EXCHANGES.has(exchange);
+  return inst.currency.toUpperCase() === INR;
+}
+
 interface Context {
   asOf: IsoDate;
   /** App-written rows a hole between statements already lists as what bridged it: not listed again as a difference inside a statement. */
@@ -455,14 +473,14 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     }
   }
 
-  // broker holdings no depository statement has confirmed lately: one item per account
+  // broker holdings no depository statement has confirmed lately: one item per account. Only what an Indian depository can
+  // hold counts: US shares held through a platform are in no CAS, and no statement the app reads lists them
   const checkpoints = ctx.checkpoints;
   for (const a of ctx.accounts.filter((x) => x.type === "broker")) {
-    const positions = ctx.valued.filter((v) => v.position.accountId === a.id && v.position.instrumentId && v.position.quantity.gt(0));
+    const positions = ctx.valued.filter((v) => v.position.accountId === a.id && v.position.instrumentId && v.position.quantity.gt(0) && depositoryCanHold(ctx.instruments.get(v.position.instrumentId)));
     if (positions.length === 0) continue;
-    // confirmed until the document's next statement after it is out (the catalogue's cadence; HOLDINGS_CONFIRMED_DAYS for a
-    // document with none)
-    const holdingsGuide = holdingsGuideFor(a);
+    // confirmed until the depository's next statement after it is out (the catalogue's cadence)
+    const holdingsGuide = "depository-cas";
     const evidence: ActivityEvidence = { rows: ctx.txns.filter((t) => t.accountId === a.id), balances: [] };
     const confirmedTill = (day: IsoDate) => nextStatementOut(holdingsGuide, day, HOLDINGS_CONFIRMED_DAYS, evidence);
     // none out yet (no trade since, and the half-year's statement not due): still confirmed

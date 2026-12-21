@@ -26,7 +26,7 @@
 import type { Transaction } from "@/core/db/schema";
 import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
-import { InKindMoves, PositionBook, acquiredOn, inKindReferenceKey, instrumentKey, returnsCapital, type Lot, type Position } from "@/core/engine/positions";
+import { InKindMoves, PositionBook, acquiredOn, inKindReferenceKey, instrumentKey, lotCostIn, returnsCapital, type Lot, type Position } from "@/core/engine/positions";
 import { holdingClass, unitsWorthOn, valuePositions, type ValuationContext, type ValuedPosition } from "@/core/engine/valuation";
 import { carvedInKind, type NotPriced } from "./flows";
 import type { AnalyticsContext } from "./context";
@@ -175,7 +175,7 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
   const ctx = a.ctx;
   const end = last < asOf ? last : asOf;
   const info = new Map<string, LotInfo>();
-  const book = new PositionBook();
+  const book = new PositionBook(ctx.fx);
   const moves = new InKindMoves();
   /**
    * Withdrawals sent under a reference that no arrival met yet, by row id: an arrival dated later under the same reference carries
@@ -461,7 +461,8 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
     pos.lots.forEach((l, k) => {
       const i = info.get(l.txnId);
       if (!i || !i.frac.gt(0)) return;
-      const share = atCost ? l.costNative.div(pos.costNative) : weights ? D(weights[k]!) : l.quantity.div(pos.quantity);
+      // a lot paid in another currency counts at its cost in the position's
+      const share = atCost ? (lotCostIn(pos.currency, l, ctx.fx) ?? ZERO).div(pos.costNative) : weights ? D(weights[k]!) : l.quantity.div(pos.quantity);
       const value = v.valueInr!.times(share).times(i.frac);
       posShare = posShare.plus(value);
       for (const r of targets(i)) {

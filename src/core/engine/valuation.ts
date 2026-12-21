@@ -492,7 +492,12 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
   // Before the first price or valuation, a holding is worth what was paid for it, not nothing: money paid into a
   // fund a week before its first NAV has not vanished. Flagged unpriced so the health list still says so.
   let atCost = false;
-  if (valueNative === null && pos.instrumentId !== null && pos.quantity.gt(0) && pos.costNative.gt(0)) {
+  if (valueNative === null && pos.instrumentId !== null && pos.quantity.gt(0) && pos.costMixed && pos.costInr?.gt(0)) {
+    // lots paid in currencies that cannot be put in one: what they cost in rupees
+    valueNative = pos.costInr;
+    currency = ctx.baseCurrency;
+    atCost = cls.instrument?.identifiers?.[CASH_SWEEP] === undefined;
+  } else if (valueNative === null && pos.instrumentId !== null && pos.quantity.gt(0) && pos.costNative.gt(0)) {
     valueNative = pos.costNative;
     currency = pos.currency;
     atCost = cls.instrument?.identifiers?.[CASH_SWEEP] === undefined;
