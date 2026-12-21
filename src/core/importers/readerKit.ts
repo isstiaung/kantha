@@ -94,6 +94,7 @@ export function parseTimestamp(s: string, offsetMinutes = 0): ParsedTimestamp | 
 export const IST_OFFSET_MINUTES = 330;
 
 // ---------------------------------------------------------------------------
+/** Codes that are a country's money. */
 export const MONEY_CODES: ReadonlySet<string> = new Set([
   "INR", "AED", "ARS", "AUD", "BHD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "JPY", "KES", "KRW",
   "KWD", "LKR", "MXN", "MYR", "NGN", "NOK", "NPR", "NZD", "OMR", "PHP", "PLN", "QAR", "SAR", "SEK", "SGD", "THB", "TRY", "TWD", "USD", "ZAR",

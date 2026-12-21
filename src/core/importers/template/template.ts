@@ -4,9 +4,9 @@
 // new version of it: the latest version (its day on disk, then its fingerprint) replaces the earlier ones whole
 // (statementImport `templateVersion`).
 //
-//   date,account,type,asset,quantity,price,amount,currency,fee,fee_in,note
+//   date,account,type,asset,quantity,price,amount,currency,fee,fee_in,note,time,reference
 //
-// Header case-insensitive, columns in any order, other columns ignored; fee, fee_in and note may be left out. A row whose
+// Header case-insensitive, columns in any order, other columns ignored; fee, fee_in, note, time and reference may be left out. A row whose
 // date starts with "#" is a comment, a blank row nothing.
 //   date      YYYY-MM-DD, or DD/MM/YYYY (DD-MM-YYYY)
 //   account   "Institution · Name" (or "Institution | Name"), or the institution alone. Several accounts in one file are fine: each
@@ -17,6 +17,13 @@
 //   currency  the trade's money (default the account's): INR, USD
 //   fee, fee_in   a fee, and what it was taken in: money (default the trade's), or the asset itself
 //   note      kept with the row (its narration)
+//   time      HH:MM or HH:MM:SS, the time in India: orders a day's rows (a purchase before the sale of what it bought) and
+//             is kept as the row's instant (tradeAt, UTC)
+//   reference the transaction's own (an order number, a UPI reference, a demat transfer's), kept in raw.reference: a row
+//             repeating another of the same account with the same reference, type, asset and quantity is read once (the import
+//             says which), and a row another file lists with the same one is held once (hash.ts `identity`); units moved out of
+//             one account and into another with the same reference pair as one move (positions.ts), money moved so is one
+//             transfer (match.ts)
 //
 // What it books, by the reader kit's conventions (importers/readerKit.ts) and the ledger's sign rules (enums.ts), so the same trade
 // reads the same from this file as from the institution's own report:
@@ -40,12 +47,13 @@ import { parseAmount } from "@/core/importers/generic/parse";
 import { sheetCells } from "@/core/importers/generic/parseFile";
 import { isPdf } from "@/core/importers/loadGrid";
 import type { AccountHint, BespokeParser, InstrumentSeen, ParseInput, ParseOptions, ParseResult } from "../bespoke/types";
-import { MONEY_CODES, cashRow, derivedPrice, inKindFeeRow, inKindRow, sortRows, tradeRow, type RowBase } from "../readerKit";
+import { MONEY_CODES, IST_OFFSET_MINUTES, cashRow, derivedPrice, inKindFeeRow, inKindRow, sortRows, tradeRow, type RowBase } from "../readerKit";
+import { TEMPLATE_SOURCE_ID, momentOf, timeCell, withReference } from "../interop/shared";
 
-export const TEMPLATE_SOURCE = "manual_template";
+export const TEMPLATE_SOURCE = TEMPLATE_SOURCE_ID;
 
 /** The template's columns, in the order the downloaded template has them. */
-export const TEMPLATE_COLUMNS = ["date", "account", "type", "asset", "quantity", "price", "amount", "currency", "fee", "fee_in", "note"] as const;
+export const TEMPLATE_COLUMNS = ["date", "account", "type", "asset", "quantity", "price", "amount", "currency", "fee", "fee_in", "note", "time", "reference"] as const;
 const REQUIRED = ["date", "account", "type", "asset", "quantity", "price", "amount", "currency"] as const;
 type Column = (typeof TEMPLATE_COLUMNS)[number];
 
@@ -53,9 +61,11 @@ type Column = (typeof TEMPLATE_COLUMNS)[number];
 export function templateCsv(): string {
   return [
     TEMPLATE_COLUMNS.join(","),
-    "# Example rows: copy the shape, then delete these two lines. Dates YYYY-MM-DD; account as Institution · Name.",
-    "#2021-02-08,Zerodha · Demat,buy,INFY,10,1290,,INR,15.40,INR,first ten",
-    "#2021-03-15,Zerodha · Demat,sell,INFY,4,1385,,INR,16.10,INR,order 1234",
+    "# Example rows: copy the shape, then delete these lines. Dates YYYY-MM-DD; account as Institution · Name; time (HH:MM, India) and reference may be left empty.",
+    "#2024-06-03,Zerodha · Demat,buy,INFY,10,1430,,INR,15.40,INR,first ten,10:15,",
+    "#2024-06-10,Zerodha · Demat,sell,INFY,4,1490,,INR,16.10,INR,order 1234,14:40,1234",
+    "#2024-06-24,Zerodha · Demat,transfer_out,INFY,6,,,,,,to my other demat,,100234567",
+    "#2024-06-24,Groww · Demat,transfer_in,INFY,6,,,,,,from Zerodha,,100234567",
     "",
   ].join("\n");
 }
@@ -182,6 +192,10 @@ function readLine(l: Line, c: Ctx): string | null {
   if (!date) return `${at}: the date "${cells.date.trim()}" is not YYYY-MM-DD or DD/MM/YYYY: write the date`;
   const kind = KINDS[norm(cells.type)];
   if (!kind) return `${at}: the type "${cells.type.trim()}" is not one of ${TYPE_LIST}: write one of them`;
+  const time = cells.time.trim() === "" ? null : timeCell(cells.time);
+  if (cells.time.trim() !== "" && !time) return `${at}: the time "${cells.time.trim()}" is not HH:MM: write the time as HH:MM, or leave it empty`;
+  const at_ = time ? momentOf(`${date} ${time}`, "auto", IST_OFFSET_MINUTES) : null;
+  const tradeAt = at_ && at_ !== "ambiguous" ? at_.tradeAt : undefined;
   const asset = cells.asset.trim().toUpperCase();
   const currency = (cells.currency.trim() || c.accountCurrency).toUpperCase();
   const nums = { quantity: numOf(cells.quantity), price: numOf(cells.price), amount: numOf(cells.amount), fee: numOf(cells.fee) };
@@ -193,7 +207,7 @@ function readLine(l: Line, c: Ctx): string | null {
   const feeIn = (cells.fee_in.trim() || currency).toUpperCase();
   const note = cells.note.replace(/\s+/g, " ").trim();
   const narrate = (s: string) => (note ? `${s} · ${note}` : s);
-  const b = (narration: string, ccy: string): RowBase => ({ tradeDate: date, currency: ccy, narration: narrate(narration), rowIndex: l.line - 1, raw: { ...l.raw, line: String(l.line), ...(note ? { note } : {}) } });
+  const b = (narration: string, ccy: string): RowBase => ({ tradeDate: date, ...(tradeAt ? { tradeAt } : {}), currency: ccy, narration: narrate(narration), rowIndex: l.line - 1, raw: { ...l.raw, line: String(l.line), ...(note ? { note } : {}) } });
   const see = (sym: string, ccy: string) => {
     if (!c.seen.has(sym)) c.seen.set(sym, { symbol: sym, kind: "equity", currency: ccy });
   };
@@ -284,6 +298,12 @@ function readLine(l: Line, c: Ctx): string | null {
   return null;
 }
 
+/** A number cell as a key: its value, or its text when it is none. */
+function numKey(s: string): string {
+  const v = numOf(s);
+  return v === null ? "" : v === "bad" ? s.trim() : v.toFixed();
+}
+
 interface Read {
   lines: Line[];
   labels: TemplateAccount[];
@@ -343,11 +363,26 @@ export const manualTemplate: BespokeParser = {
       warnings.push(`None of its rows is for ${opts.account.institution} · ${opts.account.name}: the accounts it names are ${file.labels.map((l) => l.label).join(", ") || "none"}`);
     }
     const c: Ctx = { rows: [], toFill: [], accountCurrency: opts.accountCurrency.toUpperCase(), seen: new Map() };
-    // in date order, the file's order within a day
-    const ordered = [...mine].sort((a, b) => (dateOf(a.cells.date) ?? "").localeCompare(dateOf(b.cells.date) ?? "") || a.line - b.line);
+    // in date order, then by the time a row gives (untimed first), then the file's order
+    const timeKey = (l: Line) => timeCell(l.cells.time) ?? "";
+    const ordered = [...mine].sort((a, b) => (dateOf(a.cells.date) ?? "").localeCompare(dateOf(b.cells.date) ?? "") || timeKey(a).localeCompare(timeKey(b)) || a.line - b.line);
+    // a row repeating an earlier one of its account with the same reference, type, asset and quantity is the same transaction: read once
+    const firstOf = new Map<string, number>();
     for (const l of ordered) {
+      const reference = l.cells.reference.trim();
+      if (reference) {
+        const key = [l.account?.label.toLowerCase() ?? "", reference.toLowerCase(), norm(l.cells.type), l.cells.asset.trim().toUpperCase(), numKey(l.cells.quantity), numKey(l.cells.amount)].join("|");
+        const first = firstOf.get(key);
+        if (first !== undefined) {
+          warnings.push(`row ${l.line} (${what(l)}) repeats row ${first} (the same reference ${reference}, type, asset and quantity): read once`);
+          continue;
+        }
+        firstOf.set(key, l.line);
+      }
+      const from = c.rows.length;
       const fill = readLine(l, c);
       if (fill) c.toFill.push(fill);
+      else if (reference) for (let i = from; i < c.rows.length; i++) c.rows[i] = withReference(c.rows[i]!, reference);
     }
     // rows naming no account, in a file naming several: said with the first account's part
     const first = file.labels.map((l) => l.label).sort()[0];

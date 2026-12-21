@@ -35,6 +35,12 @@ export interface CanonicalRow {
    * after the other adds the line once.
    */
   dedupeAs?: string;
+  /**
+   * What tells the row apart in place of its narration, when the source gives the transaction its own id (an order number, the owner's
+   * reference): the id with the row's type, asset and units. Two files listing that transaction then hold it once, whatever note
+   * each adds.
+   */
+  identity?: string;
   /** Index into `Grid.rows` (0-based). Sheet row = `grid.headerRow + 1 + rowIndex`. */
   rowIndex: number;
   /** header → cell, as strings, for every column of the source row. */

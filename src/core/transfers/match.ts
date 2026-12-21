@@ -504,6 +504,25 @@ export function sharedReference(a: string | null | undefined, b: string | null |
   return null;
 }
 
+/**
+ * A reference one leg's source gives it (`raw.reference`: the owner's reference) that the other leg carries too, as its
+ * own id or printed whole in its narration (a bank printing the UPI reference the owner wrote down): the same movement seen from
+ * both ends, as a shared reference is. Ids shorter than 8 characters say too little to be one.
+ */
+export function sharedOwnReference(a: Pick<Transaction, "raw" | "narration">, b: Pick<Transaction, "raw" | "narration">): string | null {
+  const id = (t: Pick<Transaction, "raw">) => {
+    const v = (t.raw as Record<string, unknown> | null)?.reference;
+    return typeof v === "string" && v.trim().length >= 8 ? v.trim() : null;
+  };
+  const printed = (x: string, t: Pick<Transaction, "narration">) => new RegExp(`(?<![0-9a-z])${escapeRe(x)}(?![0-9a-z])`, "i").test(t.narration ?? "");
+  const ia = id(a);
+  const ib = id(b);
+  if (ia && ib) return ia.toLowerCase() === ib.toLowerCase() ? ia : null;
+  if (ia && printed(ia, b)) return ia;
+  if (ib && printed(ib, a)) return ib;
+  return null;
+}
+
 /** Whether a narration prints these last four digits as a number of their own (a masked "XXXX5678", "…5678", "A/C 5678"), not inside a longer one (an RRN "456780012345"). */
 export function carriesLast4(text: string, last4: string): boolean {
   return new RegExp(`(?<![0-9])${escapeRe(last4)}(?![0-9])`).test(text);
@@ -550,8 +569,12 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
     score += 0.6;
   }
   const ref = sharedReference(out.narration, inn.narration);
+  const own = ref ? null : sharedOwnReference(out, inn);
   if (ref) {
     hints.push(`both narrations carry reference …${ref.slice(-4)}`);
+    score += 0.6;
+  } else if (own) {
+    hints.push(`both carry reference …${own.slice(-4)}`);
     score += 0.6;
   }
   const kw = TRANSFER_KEYWORDS.exec(out.narration ?? "") ?? TRANSFER_KEYWORDS.exec(inn.narration ?? "");
@@ -584,7 +607,7 @@ export function pairContradiction(out: Transaction, inn: Transaction, fromAccoun
   if (toAccount.type === "bank" && paysMerchant(out.narration)) return "the outflow pays a merchant (card, POS, gateway or UPI merchant payment)";
   if (fromAccount.type === "bank" && paysMerchant(inn.narration)) return "the inflow comes from a merchant (card, POS, gateway or UPI merchant payment)";
   // the same payment reference on both legs is one payment: a bank code or a name read off either narration does not undo that
-  if (sharedReference(out.narration, inn.narration)) return null;
+  if (sharedReference(out.narration, inn.narration) || sharedOwnReference(out, inn)) return null;
   const toBank = bankOfAccount(toAccount);
   const outBanks = counterpartyBanks(out.narration);
   if (toBank !== null && outBanks.size > 0 && ![...outBanks].some((b) => isBankOf(b, toBank))) return `the outflow went to an account at ${[...outBanks].join(" / ")}, not at ${toAccount.institution}`;

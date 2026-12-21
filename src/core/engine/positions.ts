@@ -237,6 +237,14 @@ export interface InKindArrival {
   accountId: string;
   txnId: string;
   quantity: Dec;
+  /** The reference its source gives it (`raw.reference`: a demat transfer's number, the owner's reference), when it has one. */
+  reference?: string;
+}
+
+/** A row's own reference (`raw.reference`), as the readers keep it. */
+function referenceOf(t: Transaction): string | undefined {
+  const v = (t.raw as Record<string, unknown> | null)?.reference;
+  return typeof v === "string" && v.trim() !== "" ? v.trim().toLowerCase() : undefined;
 }
 
 const CARVED_KINDS: ReadonlySet<unknown> = new Set(["demerger", "side_pocket", "merger"]);
@@ -273,17 +281,23 @@ export class InKindMoves {
     if (key === null || t.type !== "DEPOSIT") return;
     this.roll(t.tradeDate);
     const list = this.waiting.get(key) ?? [];
-    list.push({ accountId: t.accountId, txnId: t.id, quantity: t.quantity!.abs() });
+    const reference = referenceOf(t);
+    list.push({ accountId: t.accountId, txnId: t.id, quantity: t.quantity!.abs(), ...(reference ? { reference } : {}) });
     this.waiting.set(key, list);
   }
 
-  /** The first arrival in another account this withdrawal pairs with, taken off the list; null when none. */
+  /**
+   * The arrival in another account this withdrawal pairs with, taken off the list; null when none. The one carrying the same
+   * reference as the withdrawal (`raw.reference`) first, else the first in ledger order.
+   */
   take(t: Transaction): InKindArrival | null {
     const key = inKindMoveKey(t);
     if (key === null || t.type !== "WITHDRAWAL") return null;
     this.roll(t.tradeDate);
     const list = this.waiting.get(key);
-    const i = list ? list.findIndex((a) => a.accountId !== t.accountId) : -1;
+    const reference = referenceOf(t);
+    const same = list && reference ? list.findIndex((a) => a.accountId !== t.accountId && a.reference === reference) : -1;
+    const i = same >= 0 ? same : list ? list.findIndex((a) => a.accountId !== t.accountId) : -1;
     if (!list || i < 0) return null;
     return list.splice(i, 1)[0]!;
   }

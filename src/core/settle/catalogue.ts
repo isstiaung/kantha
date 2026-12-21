@@ -438,6 +438,21 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
       "Shares held abroad: currency is the trade's own (USD, say), and the app takes that day's exchange rate for the rupee cost.",
       "A row missing what it needs is not booked; the import and To settle say which row and what to fill. Edit the file and import again: the newest version of the file replaces the one before, corrections included.",
       "Several accounts can share one file. An account the app does not have yet is created as the file names it.",
+      "time (HH:MM, the time in India) orders a day's rows; reference is the transaction's own (an order number, a UPI reference, a demat transfer's). A row repeating another of its account with the same reference is read once, and units moved out of one account and into another under the same reference are one transfer.",
+    ],
+  },
+  {
+    id: "ghostfolio-activities",
+    institution: "Ghostfolio, Maybe",
+    title: "Bring history from Ghostfolio (its activities) or Maybe (its trades)",
+    steps:
+      "Ghostfolio → Activities → Export (JSON), or the activities CSV you keep for it → save it in Documents/statements/<area>/ keeping the name ghostfolio-export…json (a JSON file is read only when its name says ghostfolio) → Import Documents/statements. Maybe: export the trades CSV and save it the same way.",
+    format: "JSON / CSV",
+    range: "All activities.",
+    saveAs: "stocks/ghostfolio-export.json",
+    notes: [
+      "BUY and SELL are trades, DIVIDEND and INTEREST income, FEE a fee. Items and liabilities are listed on To settle: they are manual values here.",
+      "Each Ghostfolio account is its own account here (Platform · Account); one the app does not have yet is created as named.",
     ],
   },
 

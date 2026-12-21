@@ -33,4 +33,5 @@ export const READER_GUIDES: Readonly<Record<string, string>> = {
   sbi_card: "card-statement-sbi",
   amex_card: "card-statement-amex",
   manual_template: "manual-template",
+  ghostfolio_activities: "ghostfolio-activities",
 };

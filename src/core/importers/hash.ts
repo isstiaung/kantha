@@ -50,7 +50,8 @@ export const ZERODHA_ACCOUNT_LINES = "zerodha_account_lines";
  * (two downloads of one statement break a long narration at different places). A row with no balance keeps its narration.
  */
 function identityParts(row: CanonicalRow): [string, string, string, string, string] {
-  return [row.tradeDate, identityDirection(row.type), row.amount.toFixed(), row.balance !== undefined ? "" : (row.narration ?? ""), row.balance?.toFixed() ?? ""];
+  // a row the source gives an id of its own is known by it (with its type, asset and units), not by its words
+  return [row.tradeDate, identityDirection(row.type), row.amount.toFixed(), row.balance !== undefined ? "" : (row.identity ?? row.narration ?? ""), row.balance?.toFixed() ?? ""];
 }
 
 /** The older identity: the narration counted on a row with a running balance too. */

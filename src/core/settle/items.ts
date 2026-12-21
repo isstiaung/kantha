@@ -38,6 +38,8 @@ import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure, StatementCad
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { fileEnd, printedSpan } from "@/core/importers/fileCovers";
 import { sourceListsCashMovements } from "@/core/importers/bespoke/registry";
+import { NAMED_ACCOUNT_SOURCES, TEMPLATE_SOURCE_ID } from "@/core/importers/interop/shared";
+import { READER_GUIDES } from "@/core/importers/readerGuides";
 import { EDGE_DAYS, writtenByApp } from "@/core/transfers/coverage";
 import { HAND_STATEMENT_SOURCE, hasStatementStarts } from "@/core/importers/opening";
 
@@ -548,22 +550,38 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     });
   }
 
-  // rows of the owner's own record (the CSV template) not booked until filled in: the latest version of each file, by
-  // the file's own day and then its fingerprint, so the order the versions were imported in does not matter
-  const latest = new Map<string, { day: string; sha: string; batch: { accountId: string; filename: string; toFill: string[] } }>();
+  // rows of your own record (the CSV template) not booked until filled in, and rows of Ghostfolio's
+  // file not booked or booked without a value: the latest version of each file, by the file's own day and then its
+  // fingerprint, so the order the versions were imported in does not matter
+  const latest = new Map<string, { day: string; sha: string; batch: { accountId: string; source: string; filename: string; toFill: string[] } }>();
   for (const b of await repo.listImportBatches(db)) {
-    if (b.source !== "manual_template" || !b.accountId) continue;
+    if (!NAMED_ACCOUNT_SOURCES.has(b.source) || !b.accountId) continue;
     const day = typeof b.params.fileDay === "string" ? b.params.fileDay : b.importedAt.slice(0, 10);
-    const key = `${b.accountId}|${b.filename}`;
+    const key = `${b.source}|${b.accountId}|${b.filename}`;
     const was = latest.get(key);
     if (was && (was.day > day || (was.day === day && was.sha >= b.sha256))) continue;
     const toFill = Array.isArray(b.params.toFill) ? (b.params.toFill as unknown[]).filter((x): x is string => typeof x === "string") : [];
-    latest.set(key, { day, sha: b.sha256, batch: { accountId: b.accountId, filename: b.filename, toFill } });
+    latest.set(key, { day, sha: b.sha256, batch: { accountId: b.accountId, source: b.source, filename: b.filename, toFill } });
   }
   for (const { batch } of latest.values()) {
     const a = ctx.accountById.get(batch.accountId);
     if (!a || batch.toFill.length === 0) continue;
     const n = batch.toFill.length;
+    if (batch.source !== TEMPLATE_SOURCE_ID) {
+      const guideId = READER_GUIDES[batch.source];
+      out.push({
+        id: `doubt:file-rows:${a.id}:${batch.filename}`,
+        basis: batch.toFill.join("\n"),
+        kind: "doubt",
+        title: `${batch.filename}: ${n} row${n === 1 ? "" : "s"} for ${label(a)} to look at`,
+        detail: `These rows of a file another app wrote are not on the ledger, or are on it without a value: ${batch.toFill.join("; ")}. Enter what they mean by hand, or correct them in the app the file came from, export it again and import it (Import Documents/statements).`,
+        atStake: null,
+        settlers: guideId ? [{ guideId, why: "the rows are in the file exported from that app" }] : [],
+        accountId: a.id,
+        route: "/import",
+      });
+      continue;
+    }
     out.push({
       id: `doubt:template-fill:${a.id}:${batch.filename}`,
       basis: batch.toFill.join("\n"),

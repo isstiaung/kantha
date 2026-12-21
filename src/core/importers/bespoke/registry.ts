@@ -23,6 +23,7 @@ import { hdfcFdSummary } from "../hdfc/fdSummary";
 import { FIXED_INCOME_PARSERS } from "../fixedincome";
 import { RETIREMENT_PARSERS } from "../retirement";
 import { manualTemplate } from "../template/template";
+import { ghostfolioActivities } from "../interop/ghostfolio";
 
 export type { BespokeParser, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "./types";
 
@@ -41,6 +42,7 @@ export const PARSERS: readonly BespokeParser[] = [
   ...FIXED_INCOME_PARSERS,
   ...RETIREMENT_PARSERS,
   manualTemplate,
+  ghostfolioActivities,
 ];
 
 export function parserById(id: string): BespokeParser | undefined {

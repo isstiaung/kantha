@@ -161,6 +161,7 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
       const currency = (hint.currency ?? "USD").toUpperCase();
       return { kind: "option_grant", currency, assetClass: "equity", geography: currency === "INR" ? "india" : "us" };
     }
+    case "ghostfolio_activities":
     case "manual_template": {
       // the owner's CSV template: a listed share in the trade's currency
       const currency = (hint.currency ?? "INR").toUpperCase();

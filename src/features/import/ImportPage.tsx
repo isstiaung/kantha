@@ -67,7 +67,7 @@ import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 const SOURCE = "generic";
 /** Below this, a bespoke parser's claim is ignored and the file goes to the column mapper. */
 const BESPOKE_MIN_CONFIDENCE = 0.5;
-const EXTENSIONS = ["csv", "txt", "xls", "xlsx", "pdf"];
+const EXTENSIONS = ["csv", "txt", "xls", "xlsx", "pdf", "json"];
 
 type Step = "pick" | "map" | "preview" | "done";
 
@@ -762,7 +762,7 @@ export function ImportPage() {
               Download template
             </Button>
             <span className="text-xs text-neutral-500">
-              No export to be had? Fill in this CSV yourself (one row per trade, deposit or fee; the two example rows show how), save it in Documents/statements, and import the folder. Rows missing a price are listed on To settle.
+              No export to be had? Fill in this CSV yourself (one row per trade, deposit or fee; the example rows show how), save it in Documents/statements, and import the folder. Rows missing a price are listed on To settle. A Ghostfolio export saved there is read as it is.
             </span>
           </div>
           {templateSaved && <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">Saved {templateSaved}.</div>}

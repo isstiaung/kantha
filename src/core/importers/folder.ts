@@ -46,7 +46,7 @@ import * as repo from "@/core/repo";
 import { accountsOfGuide, catalogueAccounts, guideById, PLAN_SOURCES, sourceForAccount, sourceOfGuide, type CatalogueAccount } from "@/core/settle/catalogue";
 import { identifiersOf, presetHints } from "./accountHints";
 import { READER_GUIDES } from "./readerGuides";
-import { TEMPLATE_SOURCE } from "./template/template";
+import { NAMED_ACCOUNT_SOURCES } from "./interop/shared";
 import { detectAll } from "./bespoke/registry";
 import type { AccountHint } from "./bespoke/types";
 import { participantMatches } from "./cas/nsdlCdsl";
@@ -90,6 +90,8 @@ export function isStatementPath(relPath: string): boolean {
   const parts = relPath.split(/[\\/]/);
   if (parts.some((p) => p.startsWith(".") || p.toLowerCase() === "dumps")) return false;
   const ext = parts.at(-1)!.split(".").pop()?.toLowerCase() ?? "";
+  // a JSON file is the app's own (a setup file) unless it is Ghostfolio's export, which names itself so
+  if (ext === "json") return /ghostfolio/i.test(parts.at(-1)!);
   return (STATEMENT_EXTENSIONS as readonly string[]).includes(ext);
 }
 
@@ -435,7 +437,8 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
     const a = ctx.accounts.find((x) => x.id === owner);
     return a ? { kind: "existing", account: a, by: "its saved mapping" } : { kind: "none", reason: "The saved mapping's account no longer exists" };
   }
-  if (ctx.reader.kind === "parser" && ctx.reader.id === TEMPLATE_SOURCE && hintIn) return placeTemplateHint(hintIn, ctx);
+  // files naming their accounts row by row (the owner's record, Ghostfolio's export)
+  if (ctx.reader.kind === "parser" && NAMED_ACCOUNT_SOURCES.has(ctx.reader.id) && hintIn) return placeTemplateHint(hintIn, ctx);
   const hint = hintWithInstitution(hintIn, ctx);
   if (!hint) return { kind: "none", reason: "The file does not say whose it is: choose the account" };
   const types = typesFor(hint, ctx.reader);
