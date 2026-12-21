@@ -14,6 +14,7 @@ export const READER_GUIDES: Readonly<Record<string, string>> = {
   indmoney_us_stocks: "indmoney-us-statement",
   equitylist_grants: "equitylist-grants",
   epfo_passbook: "epf-passbook",
+  canara_ppf: "ppf-statement",
   nps_protean_statement: "nps-transactions",
   nps_cra_statement: "nps-transactions",
   hdfc_savings_pdf: "bank-statement-hdfc",

@@ -63,7 +63,7 @@ function SettlerView({ s }: { s: Settler }) {
   );
 }
 
-function ItemRow({ item, onAccept, onApply, onPayout }: { item: OpenItem; onAccept: (i: OpenItem) => void; onApply: (i: OpenItem) => void; onPayout?: (i: OpenItem, yes: boolean) => void }) {
+function ItemRow({ item, onAccept, onApply, onPayout, busy }: { item: OpenItem; onAccept: (i: OpenItem) => void; onApply: (i: OpenItem) => void; onPayout?: (i: OpenItem, yes: boolean) => void; busy?: boolean }) {
   // credits that look like a holding's interest: the user says whether they are
   const payout = onPayout && payoutSuggestionOf(item) !== null;
   return (
@@ -97,10 +97,10 @@ function ItemRow({ item, onAccept, onApply, onPayout }: { item: OpenItem; onAcce
           )}
           {payout && (
             <>
-              <Button size="sm" variant="primary" onClick={() => onPayout(item, true)} title="Book these credits, and later ones from this sender, as this holding's income">
-                Yes, they are
+              <Button size="sm" variant="primary" disabled={busy} onClick={() => onPayout(item, true)} title="Book these credits, and later ones from this sender, as this holding's income">
+                {busy ? "Saving…" : "Yes, they are"}
               </Button>
-              <Button size="sm" onClick={() => onPayout(item, false)} title="Leave them plain credits and do not suggest this sender for this holding again">
+              <Button size="sm" disabled={busy} onClick={() => onPayout(item, false)} title="Leave them plain credits and do not suggest this sender for this holding again">
                 No
               </Button>
             </>
@@ -192,7 +192,7 @@ export function SettleList({ asOf }: { asOf: string }) {
       {open.length > 0 && (
         <ul>
           {shown.map((item) => (
-            <ItemRow key={item.id} item={item} onAccept={setAccepting} onApply={setApplying} onPayout={(i, yes) => payout.mutate({ item: i, yes })} />
+            <ItemRow key={item.id} item={item} onAccept={setAccepting} onApply={setApplying} onPayout={(i, yes) => payout.mutate({ item: i, yes })} busy={(payout.isPending || (payout.isSuccess && list.isFetching)) && payout.variables?.item.id === item.id} />
           ))}
         </ul>
       )}

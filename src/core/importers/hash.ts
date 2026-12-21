@@ -29,9 +29,10 @@ export function identityDirection(type: TransactionType): string {
 /**
  * Sources that read the same cash statement hash under one key, so a file imported through a bespoke parser that
  * wraps a preset (Axis: `axis_relationship` over `axis_savings`) dedupes against the same file mapped by the column
- * mapper ("generic"), and the other way round. A suffix (":opening") is kept.
+ * mapper ("generic"), and the other way round; likewise Canara's PPF statement PDF (`canara_ppf`) and its CSV mapped with the
+ * PPF preset. A suffix (":opening") is kept.
  */
-const CASH_STATEMENT_SOURCES: ReadonlySet<string> = new Set(["generic", "axis_relationship"]);
+const CASH_STATEMENT_SOURCES: ReadonlySet<string> = new Set(["generic", "axis_relationship", "canara_ppf"]);
 const CASH_STATEMENT_KEY = "cash_statement";
 
 export function dedupeSource(source: string): string {
