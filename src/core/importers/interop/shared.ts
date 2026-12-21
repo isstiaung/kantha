@@ -11,6 +11,12 @@ export const TEMPLATE_SOURCE_ID = "manual_template";
 /** Ghostfolio's activities (CSV or its JSON export), and Maybe's trades CSV. */
 export const GHOSTFOLIO_SOURCE = "ghostfolio_activities";
 
+/**
+ * Readers whose files are no statement: the owner's record and other tools' exports. They do not say an account's
+ * history is whole up to any day, so they never tell how far its statements reach (To settle's "statements end on").
+ */
+export const NOT_STATEMENT_SOURCES: ReadonlySet<string> = new Set([TEMPLATE_SOURCE_ID, GHOSTFOLIO_SOURCE]);
+
 /** Readers whose files name their accounts row by row: each named account is a part of the file, placed by its name. */
 export const NAMED_ACCOUNT_SOURCES: ReadonlySet<string> = new Set([
   TEMPLATE_SOURCE_ID,

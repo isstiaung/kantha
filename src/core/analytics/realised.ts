@@ -257,8 +257,9 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     pos.quantity = pos.quantity.plus(lotQty);
   };
   const warnings: string[] = [];
-  // units moved in kind between own accounts the same day keep their lots, exactly as the position book carries them
-  const moves = new InKindMoves();
+  // units moved in kind between own accounts the same day, or under one reference, keep their lots, exactly as the
+  // position book carries them
+  const moves = new InKindMoves<Lot>();
 
   for (const t of a.txns) {
     switch (t.type) {
@@ -274,15 +275,17 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
       case "DEPOSIT":
         if (hasInKindLeg(t)) {
           addLot(t, t.instrumentId, t.quantity.abs(), t.amount);
-          moves.arrived(t);
+          const from = moves.arrived(t);
+          if (from) carryLots(posOf(t, t.instrumentId).lots, { accountId: t.accountId, txnId: t.id, quantity: t.quantity.abs() }, from.lots);
         }
         break;
       case "WITHDRAWAL":
         if (hasInKindLeg(t)) {
           const { consumed } = removeFifo(posOf(t, t.instrumentId), t.quantity.abs()); // transfer out: no P&L
-          const arrival = moves.take(t);
+          const taken = consumed.map(({ exchangeDay: _, ...l }) => l);
+          const arrival = moves.take(t, taken);
           const into = arrival ? book.get(`${arrival.accountId}|${t.instrumentId}`) : undefined;
-          if (arrival && into) carryLots(into.lots, arrival, consumed.map(({ exchangeDay: _, ...l }) => l));
+          if (arrival && into) carryLots(into.lots, arrival, taken);
         }
         break;
       case "FEE":

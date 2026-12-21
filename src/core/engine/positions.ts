@@ -230,8 +230,12 @@ export function returnsCapital(t: Transaction): boolean {
  * out, FIFO, that lot is replaced by what was taken: each piece's cost and acquisition date. Several alike on one day pair in
  * ledger order, which is by content, so no import order or row id decides. A deposit whose lot was already sold from
  * that day, or a withdrawal the account could not cover, keeps the deposit's own amount (as before), with a warning.
- * Moves on different days are not paired: shares sent on a Friday may arrive on the Monday, and that is left for a rule of its own.
- * Carved rows (a demerger, a side pocket, a merger: raw.inKind) are moves inside one account with their own cost rule.
+ * Moves on different days pair only by a shared reference (`raw.reference`, a demat transfer's number: case aside, at least 8
+ * characters): shares sent on a Friday may arrive on the Monday, and a broker may date a transfer by its request.
+ * An arrival dated first waits for its withdrawal as a same-day one does; a withdrawal dated first leaves its lots with its reference,
+ * and the arrival that later carries the same reference is booked with them (`InKindMoves.arrived`). Without a shared reference, different
+ * days are not paired. Carved rows (a demerger, a side pocket, a merger: raw.inKind) are moves inside one account with their
+ * own cost rule.
  */
 export interface InKindArrival {
   accountId: string;
@@ -241,10 +245,19 @@ export interface InKindArrival {
   reference?: string;
 }
 
-/** A row's own reference (`raw.reference`), as the readers keep it. */
+/** A withdrawal with a reference that no arrival met: the lots it took, for the arrival dated later under the same reference. */
+export interface InKindDeparture<L> {
+  accountId: string;
+  txnId: string;
+  lots: readonly L[];
+}
+
+/** A row's own reference (`raw.reference`), as the readers keep it: case does not count. */
 function referenceOf(t: Transaction): string | undefined {
   const v = (t.raw as Record<string, unknown> | null)?.reference;
-  return typeof v === "string" && v.trim() !== "" ? v.trim().toLowerCase() : undefined;
+  if (typeof v !== "string") return undefined;
+  const id = v.trim().toLowerCase();
+  return id !== "" ? id : undefined;
 }
 
 const CARVED_KINDS: ReadonlySet<unknown> = new Set(["demerger", "side_pocket", "merger"]);
@@ -256,15 +269,29 @@ export function inKindMoveKey(t: Transaction): string | null {
   return `${t.tradeDate}|${t.instrumentId}|${t.currency}|${t.quantity.abs().toFixed()}`;
 }
 
-/** Same-day in-kind arrivals waiting for the withdrawal they came from. Rows must be fed in ledger order. */
-export class InKindMoves {
+/** The key a move across days is paired on: its reference and the units, any day; null without one long enough. */
+export function inKindReferenceKey(t: Transaction): string | null {
+  const reference = referenceOf(t);
+  if (reference === undefined || reference.length < 8 || inKindMoveKey(t) === null) return null;
+  return `${reference}|${t.instrumentId}|${t.currency}|${t.quantity!.abs().toFixed()}`;
+}
+
+/**
+ * In-kind arrivals waiting for the withdrawal they came from: the day's, and any day's carrying a reference; and
+ * withdrawals with a reference that no arrival met yet, with the lots they took (`L`, the caller's lot). Rows must be fed in ledger order.
+ */
+export class InKindMoves<L = unknown> {
   private day = "";
   private readonly waiting = new Map<string, InKindArrival[]>();
+  private readonly referenced = new Map<string, InKindArrival[]>();
+  private readonly departed = new Map<string, InKindDeparture<L>[]>();
 
-  clone(): InKindMoves {
-    const copy = new InKindMoves();
+  clone(): InKindMoves<L> {
+    const copy = new InKindMoves<L>();
     copy.day = this.day;
     for (const [k, list] of this.waiting) copy.waiting.set(k, [...list]);
+    for (const [k, list] of this.referenced) copy.referenced.set(k, [...list]);
+    for (const [k, list] of this.departed) copy.departed.set(k, [...list]);
     return copy;
   }
 
@@ -275,31 +302,57 @@ export class InKindMoves {
     }
   }
 
-  /** An in-kind deposit booked: it may be the other side of a withdrawal later the same day. */
-  arrived(t: Transaction): void {
+  /**
+   * An in-kind deposit booked. When a withdrawal dated before it carried the same reference from another account, that
+   * withdrawal is returned (taken off its list) and the caller books the arrival with its lots; else the arrival waits for a
+   * withdrawal later the same day, or, with a reference, any later day.
+   */
+  arrived(t: Transaction): InKindDeparture<L> | null {
     const key = inKindMoveKey(t);
-    if (key === null || t.type !== "DEPOSIT") return;
+    if (key === null || t.type !== "DEPOSIT") return null;
     this.roll(t.tradeDate);
-    const list = this.waiting.get(key) ?? [];
+    const byReference = inKindReferenceKey(t);
+    if (byReference !== null) {
+      const gone = this.departed.get(byReference);
+      const i = gone ? gone.findIndex((d) => d.accountId !== t.accountId) : -1;
+      if (gone && i >= 0) return gone.splice(i, 1)[0]!;
+    }
     const reference = referenceOf(t);
-    list.push({ accountId: t.accountId, txnId: t.id, quantity: t.quantity!.abs(), ...(reference ? { reference } : {}) });
-    this.waiting.set(key, list);
+    const arrival: InKindArrival = { accountId: t.accountId, txnId: t.id, quantity: t.quantity!.abs(), ...(reference ? { reference } : {}) };
+    this.waiting.set(key, [...(this.waiting.get(key) ?? []), arrival]);
+    if (byReference !== null) this.referenced.set(byReference, [...(this.referenced.get(byReference) ?? []), arrival]);
+    return null;
   }
 
   /**
-   * The arrival in another account this withdrawal pairs with, taken off the list; null when none. The one carrying the same
-   * reference as the withdrawal (`raw.reference`) first, else the first in ledger order.
+   * The arrival in another account this withdrawal pairs with, taken off the list; null when none. The day's arrival carrying
+   * the same reference as the withdrawal (`raw.reference`) first, then one of an earlier day carrying it, else the day's first
+   * in ledger order. A withdrawal with a reference that none met is kept with `lots`, the lots it took, for a later arrival.
    */
-  take(t: Transaction): InKindArrival | null {
+  take(t: Transaction, lots: readonly L[] = []): InKindArrival | null {
     const key = inKindMoveKey(t);
     if (key === null || t.type !== "WITHDRAWAL") return null;
     this.roll(t.tradeDate);
-    const list = this.waiting.get(key);
+    const list = this.waiting.get(key) ?? [];
     const reference = referenceOf(t);
-    const same = list && reference ? list.findIndex((a) => a.accountId !== t.accountId && a.reference === reference) : -1;
-    const i = same >= 0 ? same : list ? list.findIndex((a) => a.accountId !== t.accountId) : -1;
-    if (!list || i < 0) return null;
-    return list.splice(i, 1)[0]!;
+    const byReference = inKindReferenceKey(t);
+    const earlier = byReference !== null ? (this.referenced.get(byReference) ?? []) : [];
+    const other = (a: InKindArrival) => a.accountId !== t.accountId;
+    const found =
+      list.find((a) => other(a) && reference !== undefined && a.reference === reference) ?? earlier.find(other) ?? list.find(other) ?? null;
+    if (found === null) {
+      if (byReference !== null) this.departed.set(byReference, [...(this.departed.get(byReference) ?? []), { accountId: t.accountId, txnId: t.id, lots: [...lots] }]);
+      return null;
+    }
+    // off both lists it may be on: the day's (an earlier day's are gone) and, with a reference, its id's (the same units as this row's)
+    const rest = `${t.instrumentId}|${t.currency}|${t.quantity!.abs().toFixed()}`;
+    const foundKey = found.reference !== undefined && found.reference.length >= 8 ? `${found.reference}|${rest}` : null;
+    for (const [m, k] of [[this.waiting, key], [this.referenced, foundKey]] as const) {
+      const l = k === null ? undefined : m.get(k);
+      const i = l ? l.indexOf(found) : -1;
+      if (l && i >= 0) l.splice(i, 1);
+    }
+    return found;
   }
 }
 
@@ -318,7 +371,7 @@ export function carryLots<L extends { txnId: string; date: string; quantity: Dec
 
 export class PositionBook {
   private readonly book = new Map<string, Position>();
-  private moves = new InKindMoves();
+  private moves = new InKindMoves<Lot>();
   /** Each grant's strike, by grant (`grantKeys`). */
   private grants = new Map<string, Dec>();
   readonly warnings: string[] = [];
@@ -452,9 +505,15 @@ export class PositionBook {
 
   private applyDeposit(txn: Transaction): void {
     if (hasInKindLeg(txn)) {
-      // booked at its own amount; a withdrawal of the same units from another account the same day replaces it with its lots
+      // booked at its own amount; a withdrawal of the same units from another account the same day replaces it with its lots,
+      // as does one dated earlier under the same reference
       this.addLot(txn, txn.instrumentId, txn.quantity.abs(), txn.amount);
-      this.moves.arrived(txn);
+      const from = this.moves.arrived(txn);
+      if (from) {
+        const into = this.book.get(instrumentKey(txn.accountId, txn.instrumentId))!;
+        if (carryLots(into.lots, { accountId: txn.accountId, txnId: txn.id, quantity: txn.quantity.abs() }, from.lots)) this.recomputeCost(into);
+        else this.warn(txn, `its units left ${from.accountId} earlier under the same reference, but their lots could not be carried here; it keeps its own amount as cost`);
+      }
     } else this.cash(txn, txn.amount);
   }
 
@@ -463,11 +522,11 @@ export class PositionBook {
       const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
       const taken: Lot[] = [];
       this.removeFifo(txn, pos, txn.quantity.abs(), null, taken); // transfer out: no P&L
-      const arrival = this.moves.take(txn);
+      const arrival = this.moves.take(txn, taken);
       if (arrival) {
         const into = this.book.get(instrumentKey(arrival.accountId, txn.instrumentId));
         if (into && carryLots(into.lots, arrival, taken)) this.recomputeCost(into);
-        else this.warn(txn, `its units arrived in ${arrival.accountId} the same day, but their lots could not be carried there; that side keeps its own amount as cost`);
+        else this.warn(txn, `its units arrived in ${arrival.accountId}, but their lots could not be carried there; that side keeps its own amount as cost`);
       }
     } else {
       this.cash(txn, txn.amount.plus(txn.fees).neg());

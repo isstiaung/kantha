@@ -38,7 +38,7 @@ import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure, StatementCad
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { fileEnd, printedSpan } from "@/core/importers/fileCovers";
 import { sourceListsCashMovements } from "@/core/importers/bespoke/registry";
-import { NAMED_ACCOUNT_SOURCES, TEMPLATE_SOURCE_ID } from "@/core/importers/interop/shared";
+import { NAMED_ACCOUNT_SOURCES, NOT_STATEMENT_SOURCES, TEMPLATE_SOURCE_ID } from "@/core/importers/interop/shared";
 import { READER_GUIDES } from "@/core/importers/readerGuides";
 import { EDGE_DAYS, writtenByApp } from "@/core/transfers/coverage";
 import { HAND_STATEMENT_SOURCE, hasStatementStarts } from "@/core/importers/opening";
@@ -732,9 +732,12 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
   const out: OpenItem[] = [];
   // the last day each account's imported statements say they cover: a printed period's end, else the last row it held
   const allBatches = await repo.listImportBatches(db);
+  // your own record and other tools' exports are no statement: nothing they hold says how far statements reach
+  const notStatementBatches = new Set(allBatches.filter((b) => NOT_STATEMENT_SOURCES.has(b.source)).map((b) => b.id));
+  const fromStatement = (importBatchId: string | null): boolean => importBatchId === null || !notStatementBatches.has(importBatchId);
   const statementEnd = new Map<string, IsoDate>();
   for (const b of ctx.cut ? batchesAsOf(allBatches, ctx.allTxns, ctx.checkpoints, ctx.asOf) : allBatches) {
-    if (!b.accountId || DERIVED_BATCH_SOURCES.has(b.source)) continue;
+    if (!b.accountId || DERIVED_BATCH_SOURCES.has(b.source) || notStatementBatches.has(b.id)) continue;
     let to = fileEnd(b);
     if (!to) continue;
     if (to > ctx.asOf) to = ctx.asOf;
@@ -853,13 +856,13 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       });
     }
     // an active account whose last statement is old, or that has none
-    const lastPrinted = checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance").map((c) => c.date).sort().at(-1) ?? null;
+    const lastPrinted = checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance" && fromStatement(c.importBatchId)).map((c) => c.date).sort().at(-1) ?? null;
     // the last day a file holds (its printed end, else its last row), not the coverage span's end: that carries a row-only
     // file EDGE_DAYS past its last row, which can step over a period end and put "behind" off by a whole period
     const lastFileDay = (fileSpans.get(a.id) ?? []).map((s) => (s.to > ctx.asOf ? ctx.asOf : s.to)).sort().at(-1) ?? null;
     // a platform's holdings report or a depository statement checks a holding account too, though it prints no cash balance
-    const lastHolding = checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding").map((c) => c.date).sort().at(-1) ?? null;
-    const lastStatementRow = own.filter((t) => t.importBatchId !== null && broughtIn(t)).map((t) => t.tradeDate).sort().at(-1) ?? null;
+    const lastHolding = checkpoints.filter((c) => c.accountId === a.id && c.kind === "holding" && fromStatement(c.importBatchId)).map((c) => c.date).sort().at(-1) ?? null;
+    const lastStatementRow = own.filter((t) => t.importBatchId !== null && fromStatement(t.importBatchId) && broughtIn(t)).map((t) => t.tradeDate).sort().at(-1) ?? null;
     const end = [lastPrinted, lastFileDay, lastHolding, lastStatementRow, statementEnd.get(a.id) ?? null].filter((d): d is IsoDate => d !== null).sort().at(-1) ?? null;
     if (a.status !== "active") continue;
     if (end === null) {

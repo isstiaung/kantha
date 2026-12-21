@@ -123,8 +123,8 @@ export function matchAmount(out: Transaction, inn: Transaction, fx: FxIndex, fxT
 // -- Narration hints -----------------------------------------------------------
 
 // words many institutions share, never one's name on their own: "Shriram Finance" is named by "shriram", never by the "FINANCE" in
-// another lender's payout
-const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the", "card", "india", "of", "and", "co", "inc", "securities", "broking", "finance", "financial", "money", "wealth", "services", "small", "corporation", "company"]);
+// another lender's payout; nor is a payments app's wallet named by "UPI-ADD MONEY TO WALLET", a top-up of another one
+const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the", "card", "india", "of", "and", "co", "inc", "securities", "broking", "finance", "financial", "money", "wealth", "services", "small", "corporation", "company", "wallet"]);
 
 /** Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKHDFC"). */
 // "razp" is Razorpay as a netbanking debit prints it: "<ref>/RAZPBSEINDIACOM", "<ref>/RAZPSWIGGY"

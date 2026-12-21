@@ -26,7 +26,7 @@
 import type { Transaction } from "@/core/db/schema";
 import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
-import { InKindMoves, PositionBook, acquiredOn, instrumentKey, returnsCapital, type Lot, type Position } from "@/core/engine/positions";
+import { InKindMoves, PositionBook, acquiredOn, inKindReferenceKey, instrumentKey, returnsCapital, type Lot, type Position } from "@/core/engine/positions";
 import { holdingClass, unitsWorthOn, valuePositions, type ValuationContext, type ValuedPosition } from "@/core/engine/valuation";
 import { carvedInKind, type NotPriced } from "./flows";
 import type { AnalyticsContext } from "./context";
@@ -177,6 +177,11 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
   const info = new Map<string, LotInfo>();
   const book = new PositionBook();
   const moves = new InKindMoves();
+  /**
+   * Withdrawals sent under a reference that no arrival met yet, by row id: an arrival dated later under the same reference carries
+   * their lots, so they are counted as leaving the cohort only once none has, after the last row.
+   */
+  const unmet = new Map<string, () => void>();
   /** Position keys per instrument, every account. */
   const keysOf = new Map<string, Set<string>>();
   /** Per instrument, its lots just before the last row that took units away: who held it, for income paid after it is gone. */
@@ -288,9 +293,12 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
       if (held.length > 0) lastHeld.set(t.instrumentId, held.map((l) => ({ ...l })));
     }
     const inKind = t.instrumentId !== null && t.quantity !== null && !t.quantity.isZero();
-    // a same-day move between own accounts, paired as the position book pairs it
+    // a move between own accounts, the same day or under one reference, paired as the position book pairs it
     let arrival: ReturnType<InKindMoves["take"]> = null;
-    if (t.type === "DEPOSIT" && inKind) moves.arrived(t);
+    let sentEarlier: ReturnType<InKindMoves["arrived"]> = null;
+    if (t.type === "DEPOSIT" && inKind) sentEarlier = moves.arrived(t);
+    // an arrival into a short position covers it first and books no lot of its own, so its lot's absence then says nothing
+    const coversShort = sentEarlier !== null && (pos?.quantity.isNegative() ?? false);
     if (t.type === "WITHDRAWAL" && inKind) arrival = moves.take(t);
     // what a carved arrival came from (a side pocket's or a merger's scheme named on the row), before the row is applied
     const parentId = t.type === "DEPOSIT" && carvedInKind(t) ? (t.raw as Record<string, unknown> | null)?.from : undefined;
@@ -342,6 +350,8 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
         if (ownLot.gt(0) && shareBefore.gt(0)) info.set(t.id, { frac: shareBefore, ...here });
         break;
       case "DEPOSIT":
+        // the other side of a withdrawal dated earlier: the book carried its lots here, so they never left the cohort
+        if (sentEarlier && !coversShort && !afterPieces.has(t.id)) unmet.delete(sentEarlier.txnId);
         if (!inKind || !carvedInKind(t) || !ownLot.gt(0)) break;
         if (parentShare !== null) {
           if (parentShare.gt(0)) info.set(t.id, { frac: parentShare, accountId: t.accountId, instrumentId: parentId as string });
@@ -381,21 +391,26 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
           if (!stillOwn) break;
           warnings.push(`${t.tradeDate} WITHDRAWAL ${t.id}: units moved to another account whose lots could not be carried; counted as leaving the cohort`);
         }
-        const qty = t.quantity!.abs();
-        let amountInr: Dec | null = null;
-        if (!t.amount.isZero()) {
-          const r = rowRate(ctx, t);
-          amountInr = r === null ? null : t.amount.times(r);
-        } else {
-          const w = unitsWorthOn(ctx, t.accountId, instrumentId, qty, t.tradeDate);
-          const r = w ? dayRate(ctx, w.currency, t.tradeDate) : null;
-          amountInr = w && r ? w.amount.times(r) : null;
-        }
-        if (amountInr === null) {
-          warnings.push(`${t.tradeDate} WITHDRAWAL ${t.id}: units left in kind with no amount or price; counted as nothing`);
-          break;
-        }
-        leaving(t, removed, qty, amountInr);
+        const leave = (): void => {
+          const qty = t.quantity!.abs();
+          let amountInr: Dec | null = null;
+          if (!t.amount.isZero()) {
+            const r = rowRate(ctx, t);
+            amountInr = r === null ? null : t.amount.times(r);
+          } else {
+            const w = unitsWorthOn(ctx, t.accountId, instrumentId, qty, t.tradeDate);
+            const r = w ? dayRate(ctx, w.currency, t.tradeDate) : null;
+            amountInr = w && r ? w.amount.times(r) : null;
+          }
+          if (amountInr === null) {
+            warnings.push(`${t.tradeDate} WITHDRAWAL ${t.id}: units left in kind with no amount or price; counted as nothing`);
+            return;
+          }
+          leaving(t, removed, qty, amountInr);
+        };
+        // sent under a reference with no arrival yet: one dated later may still carry its lots (the book keeps them for it)
+        if (!arrival && inKindReferenceKey(t) !== null) unmet.set(t.id, leave);
+        else leave();
         break;
       }
       case "DIVIDEND":
@@ -410,6 +425,12 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
       default:
         break;
     }
+  }
+
+  // sent under an id that no arrival carried by the as-of day: they left the cohort on their own day
+  if (unmet.size > 0) {
+    for (const leave of unmet.values()) leave();
+    for (const r of [total, ...rows.values()]) r.flows.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
   }
 
   // what the cohort still holds, valued as the app values it on the as-of day

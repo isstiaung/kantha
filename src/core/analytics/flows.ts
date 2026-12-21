@@ -394,9 +394,9 @@ function grantStrike(txns: readonly Transaction[], vest: Transaction): Dec | nul
 }
 
 /**
- * Same-day in-kind moves between two own accounts inside (from, to]: each withdrawal and the arrival it pairs with, by the
- * pairing the position book carries lots on (positions.ts `InKindMoves`, ledger order, which is by content: no import
- * order or row id decides). Keyed both ways: row id to the other row.
+ * In-kind moves between two own accounts inside (from, to], the same day or under one reference: each withdrawal and the
+ * arrival it pairs with, by the pairing the position book carries lots on (positions.ts `InKindMoves`, ledger order,
+ * which is by content: no import order or row id decides). Keyed both ways: row id to the other row.
  */
 function pairedMoves(txns: readonly Transaction[], from: IsoDate, to: IsoDate): Map<string, Transaction> {
   const moves = new InKindMoves();
@@ -407,9 +407,16 @@ function pairedMoves(txns: readonly Transaction[], from: IsoDate, to: IsoDate): 
     if (t.tradeDate > to) break;
     if (t.instrumentId === null || t.quantity === null || t.quantity.isZero()) continue;
     if (t.type === "DEPOSIT") {
-      moves.arrived(t);
       byId.set(t.id, t);
+      // a withdrawal dated before it under the same reference
+      const left = moves.arrived(t);
+      const sent = left ? byId.get(left.txnId) : undefined;
+      if (sent) {
+        out.set(sent.id, t);
+        out.set(t.id, sent);
+      }
     } else if (t.type === "WITHDRAWAL") {
+      byId.set(t.id, t);
       const arrival = moves.take(t);
       const into = arrival ? byId.get(arrival.txnId) : undefined;
       if (into) {
