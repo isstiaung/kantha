@@ -12,7 +12,7 @@ import { kindFromIsin, rekindFundsFromEvidence } from "@/core/importers/resolve"
 import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
 import { attributeReportedIncome } from "@/core/income";
 import { writeOffOnClose } from "@/core/importers/opening";
-import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
+import { dropMirrorsDisprovedByStatements, linkInKindPurchases } from "@/core/transfers";
 import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { settleRemittances } from "@/core/transfers/remittances";
@@ -278,6 +278,13 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
         const to = closes && closes > span.to ? closes : span.to;
         await db.update(importBatches).set({ params: { ...b.params, covers: { from: `${year}-04-01`, to } } }).where(eq(importBatches.id, b.id));
       }
+    },
+  },
+  {
+    key: "platform-purchases",
+    what: "link bank payments to the platform purchases they paid for, by the rule imports follow now (the platform's name printed as two words, or an exact amount through a payment gateway), unless linking after an import is turned off",
+    run: async (db) => {
+      if ((await repo.getAppSettings(db)).autoAfterImport) await linkInKindPurchases(db);
     },
   },
   {
