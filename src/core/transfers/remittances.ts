@@ -19,11 +19,12 @@ import { addDays, type IsoDate } from "@/core/model/dates";
 import { ZERO } from "@/core/model/decimal";
 import * as repo from "@/core/repo";
 import type { OpenItem } from "@/core/settle/types";
-import { declineMirror, listDeclined, listRejectedPairs, rowIdentity, unplacedTransfers } from "./index";
+import { declineMirror, deriveLinkedRates, LINKED_RATE_KEY, listDeclined, listRejectedPairs, rowIdentity, unplacedTransfers } from "./index";
 import { isOutflowLeg } from "./match";
 import { REMIT_RE, remittanceOf, remittanceTargets } from "./remittanceText";
 
-const CHARGE_RE = /\b(commission|charges?|fees?|gst|service tax)\b/i;
+// GST as a bank splits it: central, state or integrated ("010125ABC01111 DPO# CGST COM")
+const CHARGE_RE = /\b(commission|charges?|fees?|[cis]?gst|service tax)\b/i;
 
 /** A narration's reference words: six or more characters with a digit in them, the amount-at-rate left out. */
 function refs(narration: string | null): Set<string> {
@@ -57,6 +58,8 @@ export async function settleRemittances(db: Db): Promise<RemittanceResult> {
   const [accounts, txns] = await Promise.all([repo.listAccounts(db), repo.allTransactions(db)]);
   const found = remittances(accounts, txns);
   const legacy = txns.filter((t) => typeof raw(t).remittanceOf === "string" && raw(t).mirrorOf === undefined);
+  // the printed rate linked legs take from their bank row, followed or taken back as the rows and links now stand
+  if (found.length > 0 || txns.some((t) => raw(t)[LINKED_RATE_KEY] !== undefined)) await deriveLinkedRates(db);
   if (found.length === 0 && legacy.length === 0) return { lines: [], accounts: [] };
   const changed = new Set<string>();
   let charges = 0;

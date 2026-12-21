@@ -32,6 +32,23 @@ export function remittanceOf(t: Pick<Transaction, "narration" | "amount" | "curr
   return { currency: m[1]!, amount, rate };
 }
 
+/**
+ * The references a remittance debit prints: its words of six characters or more with a digit in them, the amount at rate left
+ * out ("RFX 010125ABC01111 USD100.0@80" → "010125ABC01111"). A bank puts the day or a serial of digits in front of its own
+ * reference, so each is also read without them when what is left starts with a letter and has eight characters or more
+ * ("ABC01111"): the reference as the owner copies it from the bank's advice.
+ */
+export function remittanceRefs(narration: string | null): string[] {
+  const words = (narration ?? "").replace(REMIT_RE, " ").split(/[\s/|,;:#]+/).filter((w) => w.length >= 6 && /\d/.test(w));
+  const out = new Set<string>();
+  for (const w of words) {
+    out.add(w);
+    const tail = /^\d+([A-Za-z][A-Za-z0-9]{7,})$/.exec(w)?.[1];
+    if (tail) out.add(tail);
+  }
+  return [...out];
+}
+
 /** The narration of the deposit the owner creates from a remittance. */
 export const remittanceNarration = (r: Remittance): string => `${r.currency} ${r.amount.toFixed()} remitted at ${r.rate.toFixed()}`;
 

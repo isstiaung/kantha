@@ -4,7 +4,8 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { remittanceNarration, remittanceOf, remittanceTargets, type Remittance } from "./remittanceText";
 import type { Db } from "@/core/db/drizzle";
-import { transactions, transferLinks, type Account, type Transaction, type TransferLink } from "@/core/db/schema";
+import { transactions, transferLinks, type Account, type ImportBatch, type Transaction, type TransferLink } from "@/core/db/schema";
+import { NOT_STATEMENT_SOURCES } from "@/core/importers/interop/shared";
 import { FxIndex } from "@/core/engine/market";
 import { addDays, nowIso, type IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -13,7 +14,7 @@ import * as repo from "@/core/repo";
 import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
 import { balanceReader, FUND_RAIL_RE, type BalanceReader } from "@/core/reconcile/balance";
 import { HAND_STATEMENT_SOURCE, resizeAdjustments, trackedFrom } from "@/core/importers/opening";
-import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, isInflowLeg, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
+import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, bindByReference, isInflowLeg, printedRateFor, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
 
 export * from "./match";
 export * from "./coverage";
@@ -219,7 +220,8 @@ export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promi
       }
     }
   }
-  return penaliseAmbiguity(suggestions);
+  // two legs carrying one id are that movement: no other pairing of either is offered
+  return penaliseAmbiguity(bindByReference(suggestions));
 }
 
 /**
@@ -358,6 +360,22 @@ export function paymentsIntoFunds(
   return out;
 }
 
+/**
+ * Accounts kept by the owner's own record: every import into them is the owner's record or another tool's export
+ * (`NOT_STATEMENT_SOURCES`), rows entered by hand aside. An account with no import at all is not one: it is one whose
+ * statement was never imported.
+ */
+export function ownRecordAccounts(txns: readonly Pick<Transaction, "accountId" | "importBatchId">[], batches: readonly Pick<ImportBatch, "id" | "source" | "accountId">[]): Set<string> {
+  const sourceOf = new Map(batches.map((b) => [b.id, b.source]));
+  const sources = new Map<string, Set<string>>();
+  const add = (accountId: string, source: string | undefined) => {
+    if (source !== undefined) sources.set(accountId, (sources.get(accountId) ?? new Set()).add(source));
+  };
+  for (const b of batches) if (b.accountId) add(b.accountId, b.source);
+  for (const t of txns) if (t.importBatchId) add(t.accountId, sourceOf.get(t.importBatchId));
+  return new Set([...sources].filter(([, s]) => s.size > 0 && [...s].every((x) => NOT_STATEMENT_SOURCES.has(x))).map(([id]) => id));
+}
+
 export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
   return (await mirrorsAndUnplaced(db, opts)).mirrors;
 }
@@ -372,7 +390,7 @@ export async function unplacedTransfers(db: Db, opts: SuggestOptions = {}): Prom
 }
 
 async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirrors: MirrorSuggestion[]; unplaced: UnplacedTransfer[] }> {
-  const [accounts, allTxns, allCheckpoints, allLinks, paired, declined, instruments] = await Promise.all([
+  const [accounts, allTxns, allCheckpoints, allLinks, paired, declined, instruments, batches] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allCheckpoints(db),
@@ -380,7 +398,9 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
     suggestTransfers(db, opts),
     listDeclined(db),
     repo.listInstruments(db),
+    repo.listImportBatches(db),
   ]);
+  const kept = ownRecordAccounts(allTxns, batches);
   // an other side the user deleted is not created in that account again
   const declinedMirrors = new Set(declined.mirrors.map(([leg, account]) => pairKey(leg, account)));
   const { txns, links } = cutToAsOf(allTxns, allLinks, opts.asOf);
@@ -454,6 +474,9 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
     if (named.length !== 1) continue;
     const to = named[0]!;
     if (beforeTracked(to)) continue;
+    // an account the owner keeps by their own record lists what went there: a word of its name in a bank's narration
+    // creates nothing in it. Its own row pairs by a shared id or amount, or the owner says where the money went
+    if (kept.has(to.id)) continue;
     // the money's other side can only be created where no statement shows it: a different currency
     // would be a figure the account never held, and an account whose statement covers that date already
     // shows its own side (or genuinely does not: then it is an unmatched transfer to look at, not a gap)
@@ -825,6 +848,8 @@ export async function confirmTransfer(db: Db, input: ConfirmTransferInput): Prom
   // A confirmed link supersedes any earlier rejection of the same pair.
   await unrejectSuggestion(db, from.id, to.id);
   if (input.reviewed) await rememberKept(db, from.id, to.id);
+  // a leg linked by a shared reference to a bank row that prints its rate takes that rate
+  await deriveLinkedRates(db, [from.id, to.id]);
   return (await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, id) }))!;
 }
 
@@ -1018,6 +1043,57 @@ export async function unlinkTransfer(db: Db, linkId: string): Promise<void> {
     .update(transactions)
     .set({ flowClass: null })
     .where(and(inArray(transactions.id, [link.outTxnId, link.inTxnId]), eq(transactions.flowClass, "internal")));
+  await deriveLinkedRates(db, [link.outTxnId, link.inTxnId]);
+}
+
+/** Where a leg keeps the rupee rate it took from its linked bank row (`printedRateFor`): the rate given and the row it came from. */
+export const LINKED_RATE_KEY = "rateFromLink";
+
+/**
+ * The printed rate a linked leg takes from its bank row, derived: given while the link stands and the leg has no
+ * rate of its own, followed when the bank's printed rate changes, taken back when the link goes. A rate the owner set (one that
+ * differs from the rate given) is theirs: kept, and no longer followed. With `ids`, only those rows; else every row. Returns how
+ * many rows changed.
+ */
+export async function deriveLinkedRates(db: Db, ids?: readonly string[]): Promise<number> {
+  // a link made or undone touches two rows: those and their partners only, not the whole book
+  const links = ids
+    ? await db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks).where(or(inArray(transferLinks.outTxnId, [...ids]), inArray(transferLinks.inTxnId, [...ids])))
+    : await db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks);
+  const txns = ids ? (await db.select().from(transactions).where(inArray(transactions.id, [...new Set([...ids, ...links.flatMap((l) => [l.outTxnId, l.inTxnId])])]))) : await repo.allTransactions(db);
+  const byId = new Map(txns.map((t) => [t.id, t]));
+  const partner = new Map<string, { out: string; in: string }>();
+  for (const l of links) {
+    partner.set(l.outTxnId, { out: l.outTxnId, in: l.inTxnId });
+    partner.set(l.inTxnId, { out: l.outTxnId, in: l.inTxnId });
+  }
+  let changed = 0;
+  for (const t of ids ? ids.map((id) => byId.get(id)).filter((x): x is Transaction => !!x) : txns) {
+    const raw = (t.raw as Record<string, unknown> | null) ?? {};
+    const { [LINKED_RATE_KEY]: markRaw, ...rest } = raw;
+    const mark = markRaw && typeof markRaw === "object" ? (markRaw as { rate?: unknown; of?: unknown }) : null;
+    const p = partner.get(t.id);
+    const o = p ? byId.get(p.out) : undefined;
+    const i = p ? byId.get(p.in) : undefined;
+    const want = o && i ? printedRateFor(o, i) : null;
+    const rate = want && want.leg.id === t.id ? want.rate : null;
+    const of = rate ? (want!.leg.id === o!.id ? i!.id : o!.id) : null;
+    if (mark) {
+      // changed by the owner since it was given: theirs now
+      if (t.fxRateToInr?.toFixed() !== String(mark.rate)) {
+        await repo.updateTransaction(db, t.id, { raw: rest });
+      } else if (!rate) {
+        await repo.updateTransaction(db, t.id, { fxRateToInr: null, raw: rest });
+      } else if (rate.toFixed() !== String(mark.rate) || of !== mark.of) {
+        await repo.updateTransaction(db, t.id, { fxRateToInr: rate, raw: { ...rest, [LINKED_RATE_KEY]: { rate: rate.toFixed(), of } } });
+      } else continue;
+      changed++;
+    } else if (rate && t.fxRateToInr === null) {
+      await repo.updateTransaction(db, t.id, { fxRateToInr: rate, raw: { ...raw, [LINKED_RATE_KEY]: { rate: rate.toFixed(), of } } });
+      changed++;
+    }
+  }
+  return changed;
 }
 
 export interface AutoConfirmOptions extends SuggestOptions {

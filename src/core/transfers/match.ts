@@ -11,6 +11,7 @@ import type { FxIndex } from "@/core/engine/market";
 import { ONE, type Dec } from "@/core/model/decimal";
 import { daysBetween } from "@/core/model/dates";
 import { FUND_RAIL_RE } from "@/core/reconcile/balance";
+import { remittanceOf, remittanceRefs } from "./remittanceText";
 
 export const DEFAULT_MAX_DAYS = 3;
 export const DEFAULT_FX_TOLERANCE_PCT = 1.5;
@@ -106,15 +107,30 @@ export function matchAmount(out: Transaction, inn: Transaction, fx: FxIndex, fxT
   }
 
   // the rate the money actually changed at, when the legs carry it (a remittance's printed rate), before the market's: a
-  // bank's rate sits a percent or two off the market's
+  // bank's rate sits a percent or two off the market's. A bank row that prints the other leg's currency at its rate says first
+  // what arrived: the printed amount (money out) or the money sent at the printed rate (money in)
+  const printed = printedExpectation(out, inn);
+  if (printed) return fxResult(inn.amount, printed, fxTolerancePct);
   const outInr = legRateToInr(out);
   const inInr = legRateToInr(inn);
   const own = outInr !== null && inInr !== null && !inInr.isZero() ? outInr.div(inInr) : null;
   const rate = own ?? fx.rate(out.currency, inn.currency, out.tradeDate);
   if (rate === null) return null;
-  const expected = out.amount.times(rate);
+  return fxResult(inn.amount, out.amount.times(rate), fxTolerancePct);
+}
+
+/** The inflow's amount the remittance one of the legs prints in the other's currency says, or null. */
+function printedExpectation(out: Transaction, inn: Transaction): Dec | null {
+  const sent = remittanceOf(out);
+  if (sent && sent.currency === inn.currency) return sent.amount;
+  const received = remittanceOf(inn);
+  if (received && received.currency === out.currency) return out.amount.times(received.rate);
+  return null;
+}
+
+function fxResult(actual: Dec, expected: Dec, fxTolerancePct: number): AmountResult | null {
   if (expected.isZero()) return null;
-  const deviation = inn.amount.minus(expected).abs().div(expected).times(100).toNumber();
+  const deviation = actual.minus(expected).abs().div(expected).times(100).toNumber();
   if (deviation > fxTolerancePct) return null;
   // Dead-on conversion scores 1; at the edge of tolerance 0.5.
   return { match: "fx", score: 1 - 0.5 * (deviation / fxTolerancePct), fxDeviationPct: deviation };
@@ -523,6 +539,62 @@ export function sharedOwnReference(a: Pick<Transaction, "raw" | "narration">, b:
   return null;
 }
 
+/**
+ * The reference a remittance debit prints (`remittanceRefs`: "010125ABC01111", read also as "ABC01111") that the other leg carries
+ * too, as its own reference or printed whole in its narration: the owner's record of where the money went, by the bank's
+ * reference.
+ */
+export function sharedRemittanceRef(a: Pick<Transaction, "raw" | "narration" | "amount" | "currency">, b: Pick<Transaction, "raw" | "narration" | "amount" | "currency">): string | null {
+  for (const [bank, other] of [[a, b], [b, a]] as const) {
+    if (!remittanceOf(bank)) continue;
+    const v = (other.raw as Record<string, unknown> | null)?.reference;
+    const id = typeof v === "string" ? v.trim().toLowerCase() : null;
+    for (const ref of remittanceRefs(bank.narration)) {
+      if (id === ref.toLowerCase() || new RegExp(`(?<![0-9a-z])${escapeRe(ref)}(?![0-9a-z])`, "i").test(other.narration ?? "")) return ref;
+    }
+  }
+  return null;
+}
+
+/**
+ * The reference that makes two legs one movement, whatever else either could pair with: a reference both carry or a
+ * remittance's reference the other carries. Such a leg is no other row's partner (`bindByReference`).
+ */
+export function bindingReference(out: Transaction, inn: Transaction): string | null {
+  return sharedOwnReference(out, inn) ?? sharedRemittanceRef(out, inn);
+}
+
+/**
+ * The rupee rate a linked leg takes from its other side: a rupee bank row that prints a remittance in the other
+ * leg's currency, the two carrying one reference (`bindingReference`), gives that leg the printed rate, so its rupee cost is what
+ * was paid. Which leg and the rate, or null. Whether the leg already has a rate of its own is the caller's to check.
+ */
+export function printedRateFor(out: Transaction, inn: Transaction): { leg: Transaction; rate: Dec } | null {
+  if (bindingReference(out, inn) === null) return null;
+  for (const [bank, other] of [[out, inn], [inn, out]] as const) {
+    if (bank.currency !== INR) continue;
+    const r = remittanceOf(bank);
+    if (r && r.currency === other.currency) return { leg: other, rate: r.rate };
+  }
+  return null;
+}
+
+/**
+ * Two legs that carry one id (`bindingReference`) are that movement: every other suggestion with either of them goes, so an
+ * amount and a date that happen to fit another row never stand beside it. Legs bound to nothing are left as they are.
+ */
+export function bindByReference(suggestions: TransferSuggestion[]): TransferSuggestion[] {
+  const bound = new Set<string>();
+  const binding = new Set<TransferSuggestion>();
+  for (const s of suggestions) {
+    if (bindingReference(s.from, s.to) === null) continue;
+    binding.add(s);
+    bound.add(s.from.id).add(s.to.id);
+  }
+  if (bound.size === 0) return suggestions;
+  return suggestions.filter((s) => binding.has(s) || (!bound.has(s.from.id) && !bound.has(s.to.id)));
+}
+
 /** Whether a narration prints these last four digits as a number of their own (a masked "XXXX5678", "…5678", "A/C 5678"), not inside a longer one (an RRN "456780012345"). */
 export function carriesLast4(text: string, last4: string): boolean {
   return new RegExp(`(?<![0-9])${escapeRe(last4)}(?![0-9])`).test(text);
@@ -569,7 +641,7 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
     score += 0.6;
   }
   const ref = sharedReference(out.narration, inn.narration);
-  const own = ref ? null : sharedOwnReference(out, inn);
+  const own = ref ? null : bindingReference(out, inn);
   if (ref) {
     hints.push(`both narrations carry reference …${ref.slice(-4)}`);
     score += 0.6;
@@ -607,7 +679,7 @@ export function pairContradiction(out: Transaction, inn: Transaction, fromAccoun
   if (toAccount.type === "bank" && paysMerchant(out.narration)) return "the outflow pays a merchant (card, POS, gateway or UPI merchant payment)";
   if (fromAccount.type === "bank" && paysMerchant(inn.narration)) return "the inflow comes from a merchant (card, POS, gateway or UPI merchant payment)";
   // the same payment reference on both legs is one payment: a bank code or a name read off either narration does not undo that
-  if (sharedReference(out.narration, inn.narration) || sharedOwnReference(out, inn)) return null;
+  if (sharedReference(out.narration, inn.narration) || bindingReference(out, inn)) return null;
   const toBank = bankOfAccount(toAccount);
   const outBanks = counterpartyBanks(out.narration);
   if (toBank !== null && outBanks.size > 0 && ![...outBanks].some((b) => isBankOf(b, toBank))) return `the outflow went to an account at ${[...outBanks].join(" / ")}, not at ${toAccount.institution}`;
