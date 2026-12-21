@@ -32,10 +32,10 @@ import type { BespokeParser, ParseResult } from "./bespoke/types";
 import { commitImport, featuresOf, importConflicts, supersedeOverlappingImports, type CommitImportResult } from "./commit";
 import { applyMapping, type ColumnMapping } from "./generic/mapping";
 import { hashRows, legacyHashRows, partitionByHash } from "./hash";
-import { adjustToStatementCheckpoints, hasStatementStarts } from "./opening";
+import { adjustToStatementCheckpoints, hasStatementStarts, recordHeldStart, rederiveOpeningPlugs, startRecorded } from "./opening";
 import { toColumnMapping, type BuiltinPreset } from "./presets";
 import { instrumentIdLookup, resolveInstruments } from "./resolve";
-import { checkpointFromRows, openingBalanceFromRows, type InstrumentRef } from "./toTransactions";
+import { checkpointFromRows, openingBalanceFromRows, PRINTED_BALANCE, printedPlaceOf, type InstrumentRef } from "./toTransactions";
 import type { CanonicalRow, Grid } from "./types";
 
 const GENERIC = "generic";
@@ -606,10 +606,22 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     const heldBy = await repo.batchesHoldingHashes(db, [...hashes, ...legacy.flat()]);
     if (checkpoint) for (const c of await repo.allCheckpoints(db)) if (c.accountId === account.id && c.kind === "balance" && c.date === checkpoint.date && c.value?.toFixed() === checkpoint.balance.toFixed() && c.importBatchId) heldBy.add(c.importBatchId);
     await noteFileReturned(db, sha, heldBy);
+    // its start and the balances it prints around its rows are the account's evidence all the same, whichever file brought the
+    // rows: its start is held with the imports holding its rows, for as long as they are, and the plugs and adjustments
+    // follow it (the import list gains nothing)
+    const placed = await notePrintedPlaces(db, account, read.rows, hashes, legacy);
+    const held = opening !== null && heldBy.size > 0 && !(await startRecorded(db, account.id, opening, currency)) ? await recordHeldStart(db, sha, account.id, opening, currency, heldBy) : false;
+    if (held || placed > 0) {
+      await rederiveOpeningPlugs(db, account.id, opening?.date ?? read.rows.reduce((m, r) => (r.tradeDate < m ? r.tradeDate : m), read.rows[0]?.tradeDate ?? "9999-12-31"));
+      if (await hasStatementStarts(db, account.id)) await adjustToStatementCheckpoints(db, account.id);
+    }
     out.skipped = "nothing new: every row is already on the ledger";
     out.nothingNew = true;
     return out;
   }
+  // a row already on the ledger from a file that printed no balance for it (another source listing the same line) takes the
+  // place this file prints for it, so where a balance leads on in its day does not depend on which file came first
+  if (fresh.length < read.rows.length) await notePrintedPlaces(db, account, read.rows, hashes, legacy);
   const storedPath = archived !== undefined ? archived : opts.archive ? await opts.archive(read.file) : null;
   const accountIdentifiers = { ...(opts.accountIdentifiers ?? {}), ...(parsed?.accountIdentifiers ?? {}) };
   out.commit = await commitImport(db, {
@@ -651,6 +663,27 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     if (inst && isStatementPriced(inst)) await rebuildStatementPrices(db, inst);
   }
   return out;
+}
+
+/** The stored rows of the account these read rows dedupe against, given the balances the file prints around them where they have none. */
+async function notePrintedPlaces(db: Db, account: Account, rows: readonly CanonicalRow[], hashes: readonly string[], legacy: readonly (readonly string[])[]): Promise<number> {
+  const liability = LIABILITY_ACCOUNT_TYPES.has(account.type);
+  const wanted = new Map<string, { before: string; after: string }>();
+  rows.forEach((r, i) => {
+    const place = printedPlaceOf(r, liability);
+    if (!place) return;
+    for (const h of [hashes[i]!, ...(legacy[i] ?? [])]) wanted.set(h, place);
+  });
+  if (wanted.size === 0) return 0;
+  let n = 0;
+  for (const t of (await repo.listTransactions(db, { accountId: account.id }, { limit: 1_000_000, offset: 0 })).rows) {
+    const place = t.sourceRowHash ? wanted.get(t.sourceRowHash) : undefined;
+    const raw = (t.raw as Record<string, unknown> | null) ?? {};
+    if (!place || PRINTED_BALANCE in raw) continue;
+    await repo.updateTransaction(db, t.id, { raw: { ...raw, [PRINTED_BALANCE]: place } });
+    n += 1;
+  }
+  return n;
 }
 
 /** Whether a file's commit changed what the app's own steps after an import look at: rows, instruments or deposit terms. */

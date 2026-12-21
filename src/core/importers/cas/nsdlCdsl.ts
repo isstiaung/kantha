@@ -424,11 +424,18 @@ function legacyParse(lines: readonly TextLine[], opts: ParseOptions): ParseResul
     const before = text.slice(0, im.index).trim();
     const folio = /^[\d][\d\/\s-]*$/.test(before) ? before.replace(/\s+/g, "") : undefined;
     const after = text.slice(im.index + isin.length).trim().split(/\s+/).filter(Boolean);
+    // a line naming a holding this reader takes no quantity from is said, never passed over: the layout note above is no line left out
     const firstNum = after.findIndex((t) => /^\(?-?[\d,]*\.\d+\)?$/.test(t));
-    if (firstNum < 0) continue;
+    if (firstNum < 0) {
+      result.warnings.push(`A line with ${isin} shows no quantity this reader could read; skipped: "${text.trim()}"`);
+      continue;
+    }
     const name = after.slice(0, firstNum).join(" ").replace(/[-:]+$/, "").trim();
     const nums = after.slice(firstNum).map((t) => parseAmount(t)).filter((v): v is Dec => v !== null);
-    if (nums.length === 0) continue;
+    if (nums.length === 0) {
+      result.warnings.push(`A line with ${isin} shows no quantity this reader could read; skipped: "${text.trim()}"`);
+      continue;
+    }
     if (!date) {
       result.warnings.push(`Holding ${isin} found before any statement date; skipped`);
       continue;
@@ -441,7 +448,8 @@ function legacyParse(lines: readonly TextLine[], opts: ParseOptions): ParseResul
     } else if (account) cp.note = `demat ${account}`;
     result.checkpoints.push(cp);
   }
-  if (result.checkpoints.length === 0) result.warnings.push("No ISIN holdings lines recognised in this statement");
+  // read line by line, a statement giving no holding at all may print them otherwise: its holdings were not read (an unread note)
+  if (result.checkpoints.length === 0) result.warnings.push("No ISIN holdings lines recognised in this statement: its holdings were not read");
   // without its headings the statement cannot say which holdings are whose: imported into one account, it keeps them only
   // when they all sit in one demat account
   const sources = new Set(result.checkpoints.map((c) => (c.note?.startsWith("folio") ? "folios" : (c.note ?? "?"))));

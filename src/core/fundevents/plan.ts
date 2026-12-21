@@ -89,6 +89,8 @@ export interface PlanInput {
   accountLabel: (accountId: string) => string;
   /** Transfer links as [out, in] pairs. */
   links: readonly { outTxnId: string; inTxnId: string }[];
+  /** Whether an account's units settle through the exchange (a broker's demat); otherwise only a same-day purchase is unsettled. */
+  exchangeSettled?: (accountId: string) => boolean;
   /** Bank credits other events already stand on (event id → credit id), so one credit pays one payout. */
   creditsInUse: ReadonlyMap<string, string>;
 }
@@ -194,8 +196,8 @@ interface Links {
 }
 
 /** The lots of a holding when an event applies: every row up to and including its day, or only settled ones. */
-function lotsOn(rows: readonly Transaction[], accountId: string, instrumentId: string, date: IsoDate, settled: boolean): { lots: Lot[]; held: Dec; cost: Dec } {
-  return lotsOf(buildPositionBook(rows.filter((t) => t.tradeDate <= date && !(settled && unsettledOn(t, date)))), accountId, instrumentId);
+function lotsOn(rows: readonly Transaction[], accountId: string, instrumentId: string, date: IsoDate, settled: boolean, exchange = false): { lots: Lot[]; held: Dec; cost: Dec } {
+  return lotsOf(buildPositionBook(rows.filter((t) => t.tradeDate <= date && !(settled && unsettledOn(t, date, exchange)))), accountId, instrumentId);
 }
 
 /** The lots of a holding just before a row in ledger order: what a CORP_ACTION placed there trims. */
@@ -342,7 +344,7 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
     case "side_pocket": {
       const p = e.params;
       const side = input.instruments.get(p.sideInstrumentId);
-      const { lots, held, cost } = lotsOn(rows, e.accountId, e.instrumentId, e.date, true);
+      const { lots, held, cost } = lotsOn(rows, e.accountId, e.instrumentId, e.date, true, input.exchangeSettled?.(e.accountId) ?? false);
       facts.held = held;
       facts.cost = cost;
       if (!side) {
@@ -378,8 +380,8 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
       });
       // units bought on the split day itself are not settled: they get no side-pocket units and keep their whole cost (the cost
       // row comes before the day's purchases)
-      const sameDay = rows.filter((t) => t.instrumentId === e.instrumentId && t.type === "BUY" && unsettledOn(t, e.date)).reduce((q, t) => q.plus(t.quantity ?? ZERO), ZERO);
-      if (sameDay.gt(0) && f.gt(0)) problems.push(`${num(sameDay)} units bought on ${e.date} itself get no side-pocket units and keep their whole cost.`);
+      const sameDay = rows.filter((t) => t.instrumentId === e.instrumentId && t.type === "BUY" && unsettledOn(t, e.date, input.exchangeSettled?.(e.accountId) ?? false)).reduce((q, t) => q.plus(t.quantity ?? ZERO), ZERO);
+      if (sameDay.gt(0) && f.gt(0)) problems.push(`${num(sameDay)} units not yet settled on ${e.date} get no side-pocket units and keep their whole cost.`);
       if (f.gt(0)) out.push(row("cost", { instrumentId: e.instrumentId, type: "CORP_ACTION", quantity: ZERO, price: null, amount: ZERO, narration: `${name}: ${pct(f)} of the cost moved to its side pocket ${side.name} (NAV ${p.navSide} of ${p.navTotal})`, raw: { costFraction: f.toFixed(), child: side.id } }));
       break;
     }

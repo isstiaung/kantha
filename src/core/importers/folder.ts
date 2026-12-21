@@ -217,10 +217,11 @@ function mappingUnread(mapped: ReturnType<typeof applyMapping>, type: AccountTyp
  * Whether a reader's note says a line of the file was not read: skipped, dropped or left alone, not read, not
  * recognised or not understood, misread, or lines read that do not add up to the file's own total. A note of a line read and
  * deliberately not booked (an order whose status says it never happened, a fund's units held in demat that are another
- * account's) is not one.
+ * account's) is not one. Nor is a note that a reader fell back to another way of reading the file
+ * (a holdings statement without its headings read line by line): that reader says each line it then leaves out on its own.
  */
 export function isUnreadNote(note: string): boolean {
-  if (/status "[^"]*"; skipped|held in demat form left out/i.test(note)) return false;
+  if (/status "[^"]*"; skipped|held in demat form left out|layout was not recognised: holdings were read line by line/i.test(note)) return false;
   return /\b(skipped|dropped|left alone|could not|cannot|can't|not read|unparsable|unparseable|unreadable|unrecogni[sz]ed|not recogni[sz]ed|not understood|misread|unknown)\b|but the sheet's total is|not the report's own total/i.test(note);
 }
 

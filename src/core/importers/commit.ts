@@ -7,9 +7,10 @@ import type { HashedRow } from "./hash";
 import { dropMirrorsDisprovedByRows, replaceMirrorsWithRows } from "@/core/transfers";
 import { sourceListsCashMovements } from "./bespoke/registry";
 import { unattributeReportedIncome } from "@/core/income";
-import { openingParam, rederiveOpeningPlugs, statementStartOf, type ImpliedOpening, type PlugChange } from "./opening";
+import { adjustToStatementCheckpoints, hasStatementStarts, heldStartsHeldBy, openingParam, rederiveOpeningPlugs, statementStartOf, type ImpliedOpening, type PlugChange } from "./opening";
 import { toNewTransactions } from "./toTransactions";
 import { balanceCashlessAccounts, TRADES_SETTLED_OUTSIDE_TYPES } from "@/core/holdings/cashless";
+import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import { applyFundEvents } from "@/core/fundevents";
 
 export interface CommitImportParams {
@@ -91,6 +92,8 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
       instrumentIdFor: p.instrumentIdFor,
       now: nowIso(),
       makeId: repo.newId,
+      // the rows' printed balances read as the account's statements print them: amount owed on a card
+      liability: accountBefore ? LIABILITY_ACCOUNT_TYPES.has(accountBefore.type) : false,
     });
     await repo.insertTransactions(db, rows);
     let checkpointed = false;
@@ -267,6 +270,9 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
     accountIds.add(goingBatch.accountId);
     if (earliest === null || start.date < earliest) earliest = start.date;
   }
+  // and the starts of statements whose rows it held: no longer held, their plugs go
+  const heldFrom = new Map<string, IsoDate>();
+  for (const h of await heldStartsHeldBy(db, batchId)) if (!heldFrom.has(h.accountId) || h.date < heldFrom.get(h.accountId)!) heldFrom.set(h.accountId, h.date);
   const links = await repo.deleteTransferLinksForTransactions(db, rows.map((r) => r.id));
   // the bank rows this report re-typed go back to what they were before its matches are forgotten
   const income = await repo.listReportedIncome(db, { importBatchId: batchId });
@@ -292,7 +298,11 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
     for (const b of await repo.listImportBatches(db)) if (b.source === "holdings_reconstruction" && b.accountId === batch.accountId) await deleteImport(db, b.id);
   }
   const openingChanges: PlugChange[] = [];
-  if (earliest !== null) for (const accountId of accountIds) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, earliest)));
+  if (earliest !== null) for (const accountId of accountIds) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, heldFrom.has(accountId) && heldFrom.get(accountId)! < earliest ? heldFrom.get(accountId)! : earliest)));
+  for (const [accountId, from] of heldFrom) if (!accountIds.has(accountId) || earliest === null) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, from)));
+  // and a printed balance the rows that went had reached is a difference inside a statement again: its adjustment is back, as
+  // if the file had never been imported
+  for (const accountId of new Set([...accountIds, ...heldFrom.keys(), ...(goingBatch?.accountId ? [goingBatch.accountId] : [])])) if (await hasStatementStarts(db, accountId)) await adjustToStatementCheckpoints(db, accountId);
   // an account that holds things, not money: the money its deleted purchases and sales moved goes with them
   for (const a of await repo.listAccounts(db)) if (accountIds.has(a.id) && TRADES_SETTLED_OUTSIDE_TYPES.has(a.type)) await balanceCashlessAccounts(db, a.id);
   // a fund's payout whose bank credit went with this statement is marked so, and its event says to pick it again

@@ -111,6 +111,8 @@ export {
   renewalPartner,
   holdingsBooked,
   adoptAllWithDefaults,
+  undoAppAddedForHandDeposit,
+  bookOnHandDeposit,
   type AdoptFields,
   type AdoptForm,
   type AdoptRequest,

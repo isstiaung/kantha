@@ -13,7 +13,12 @@ import { settlementDay } from "@/core/reconcile/exchangeHolidays";
  * trade settles one settlement day later (two before 27 Jan 2023), past weekends, exchange holidays and days the clearing
  * house does not settle, the rule Reconcile reads a statement by.
  */
-export const unsettledOn = (t: Transaction, date: IsoDate): boolean => (t.type === "BUY" || t.type === "SELL") && t.tradeDate <= date && settlementDay(t.tradeDate) > date;
+export const unsettledOn = (t: Transaction, date: IsoDate, exchange = true): boolean =>
+  (t.type === "BUY" || t.type === "SELL") && t.tradeDate <= date && (exchange ? settlementDay(t.tradeDate) > date : t.tradeDate === date);
+
+/** Units in a broker's demat settle through the exchange; a fund folio's are allotted at the purchase day's NAV, so only a
+ * purchase on the day itself is not yet held. */
+export const settlesOnExchange = (accountType: string | undefined): boolean => accountType === "broker";
 
 /** The instruments an account holds in demat, settled, on `date` that a complete statement of that day does not list. */
 export function absentFromSnapshot(txns: readonly Transaction[], accountId: string, date: IsoDate, listed: ReadonlySet<string>): { instrumentId: string; quantity: Dec }[] {

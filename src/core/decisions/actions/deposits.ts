@@ -7,6 +7,8 @@ import type { Db } from "@/core/db/drizzle";
 import {
   adoptAllWithDefaults,
   adoptClosure,
+  bookOnHandDeposit,
+  undoAppAddedForHandDeposit,
   appAddedDepositOf,
   forgetAppAddedDeposit,
   undoAppAddedDeposit,
@@ -193,12 +195,17 @@ export const fixedIncomeCreate = defineAction({
     notes: h.notes ?? null,
   }),
   apply: async (db, p: HoldingCreate, ctx) => {
+    const accountId = need(await resolveAccount(db, p.account)).id;
+    const terms = termsFrom(p.terms);
+    // a deposit with its number the app had added by itself from the bank's rows (an import before it, or a rebuild's): the
+    // app's copy gives way and the rows are this deposit's, as when it came first
+    const undone = await undoAppAddedForHandDeposit(db, accountId, terms, p.booking, p.instrumentKind ?? null);
     const booked = await createFixedIncomeHolding(db, {
       // the decision's own day: an RD books the instalments due by then, the same on a replay
       asOf: ctx.today,
-      accountId: need(await resolveAccount(db, p.account)).id,
+      accountId,
       name: p.name,
-      terms: termsFrom(p.terms),
+      terms,
       isin: p.isin,
       booking: p.booking,
       notes: p.notes,
@@ -207,6 +214,8 @@ export const fixedIncomeCreate = defineAction({
       ...(p.currency !== null ? { currency: p.currency } : {}),
       ...(p.instrumentKind ? { instrumentKind: p.instrumentKind } : {}),
     });
+    // as Add all books them after an import: read as of the imported data's own last day (afterImport.ts)
+    if (undone.length > 0) await bookOnHandDeposit(db, booked.instrument.id, undone, (await repo.importedDataDay(db)) ?? ctx.today);
     // a deposit that pays out: the interest it has paid is already in the bank's statements
     await attributeInterestPaidToBank(db);
     return booked;

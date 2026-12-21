@@ -39,7 +39,7 @@ import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { fileEnd, printedSpan } from "@/core/importers/fileCovers";
 import { sourceListsCashMovements } from "@/core/importers/bespoke/registry";
 import { EDGE_DAYS, writtenByApp } from "@/core/transfers/coverage";
-import { HAND_STATEMENT_SOURCE } from "@/core/importers/opening";
+import { HAND_STATEMENT_SOURCE, hasStatementStarts } from "@/core/importers/opening";
 
 /** Days between two statements that still count as joined (a weekend, a statement cut on a holiday). */
 export const HOLE_DAYS = 3;
@@ -90,6 +90,8 @@ const label = (a: Pick<Account, "institution" | "name">) => `${a.institution} ·
 
 interface Context {
   asOf: IsoDate;
+  /** App-written rows a hole between statements already lists as what bridged it: not listed again as a difference inside a statement. */
+  bridged: Set<string>;
   /** Built only from what there was on asOf (OpenItemsOptions.cut). */
   cut: boolean;
   accounts: Account[];
@@ -140,6 +142,7 @@ export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
     checkpoints,
     fx: new FxIndex(fxRates),
     valued: netWorthAt(input, asOf).valued,
+    bridged: new Set(),
   };
   const batches = cut ? batchesAsOf(allBatches, allTxns, allCheckpoints, asOf) : allBatches;
   const holdingCheckpoints = new Set(checkpoints.filter((c) => c.kind === "holding").map((c) => c.accountId));
@@ -149,10 +152,12 @@ export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
   const measured = await mismatches(db, ctx);
   // a statement that disagrees about an instrument supersedes a doubt about it (an ended feed, the holding unconfirmed)
   const disputed = new Set(measured.map((m) => m.instrumentId).filter((id): id is string => !!id));
+  // holes first: they record the rows that bridged them, which the doubts then do not list a second time
+  const holes = await gaps(db, ctx, untracked, known);
   return [
     ...measured,
     ...(await doubts(db, ctx)).filter((d) => !d.instrumentId || !disputed.has(d.instrumentId)),
-    ...(await gaps(db, ctx, untracked, known)),
+    ...holes,
     // bank credits that look like a holding's interest from a sender naming neither issuer nor platform: the user's word
     ...(await payoutSuggestionItems(db, asOf, cut)),
     ...planItems(known, untracked),
@@ -540,7 +545,7 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
   // bank (after every import). Listed while it is not zero, so a row its reader could not read is not hidden
   for (const t of ctx.txns) {
     const raw = (t.raw as Record<string, unknown> | null) ?? {};
-    if (t.type !== "OPENING_BALANCE" || t.instrumentId !== null || raw.adjustment !== "statement_gap" || t.importBatchId === null || t.amount.isZero()) continue;
+    if (t.type !== "OPENING_BALANCE" || t.instrumentId !== null || raw.adjustment !== "statement_gap" || t.importBatchId === null || t.amount.isZero() || ctx.bridged.has(t.id)) continue;
     const a = ctx.accountById.get(t.accountId);
     if (!a) continue;
     out.push({
@@ -733,6 +738,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
     // an account with no rows but statements (a quiet one) can still fall behind; one with neither is the plan's to list
     if (own.length === 0 && !statementEnd.has(a.id) && !checkpoints.some((c) => c.accountId === a.id)) continue;
     const spans = [...(coverage.get(a.id) ?? [])].sort((x, y) => x.from.localeCompare(y.from));
+    const startsRecorded = await hasStatementStarts(db, a.id);
     const statementCadence = guideById(statementGuideFor(a)).cadence;
     // holes between statements
     // the furthest day covered so far: a long statement that overlaps shorter ones leaves no hole inside it
@@ -750,7 +756,11 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       const after = printed.filter((c) => c.date >= next.from).sort((x, y) => x.date.localeCompare(y.date))[0] ?? null;
       // what the app had to book to bridge it: the next statement's opening plug or a gap adjustment
       const windowEnd = after?.date ?? next.to;
-      const unexplained = own.filter((t) => appWritten(t) && t.tradeDate > coveredTo && t.tradeDate <= windowEnd).reduce((s, t) => s.plus(t.amount.abs()), ZERO);
+      // a statement's start plug is what bridges a hole and a difference inside a statement is its own item; in an
+      // account whose imports recorded no starts (made by an older version) an adjustment did the bridging, and is listed here alone
+      const bridging = own.filter((t) => appWritten(t) && t.tradeDate > coveredTo && t.tradeDate <= windowEnd && (!startsRecorded || (t.raw as Record<string, unknown> | null)?.adjustment === undefined));
+      for (const t of bridging) ctx.bridged.add(t.id);
+      const unexplained = bridging.reduce((s, t) => s.plus(t.amount.abs()), ZERO);
       // nothing bridged, and the ledger reaches the printed balance on both sides: nothing is missing (the two statements join)
       const reaches = (c: typeof before) => c !== null && ledgerCashAt(ctx, a, own, c.date).minus(c.value!).abs().lt("0.01");
       if (unexplained.isZero()) {

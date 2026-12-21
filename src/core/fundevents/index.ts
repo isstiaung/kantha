@@ -9,7 +9,7 @@ import { eq, or } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { transactions, transferLinks, type Account, type FundEventRow, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook, instrumentKey } from "@/core/engine/positions";
-import { unsettledOn } from "@/core/holdings/snapshot";
+import { settlesOnExchange, unsettledOn } from "@/core/holdings/snapshot";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, today, type IsoDate } from "@/core/model/dates";
 import type { FundEventKind } from "@/core/model/enums";
@@ -95,6 +95,7 @@ function plan(l: Loaded, instrumentId?: string): PlannedEvent[] {
     },
     links: l.links,
     creditsInUse: creditsInUse(l.rows),
+    exchangeSettled: (id) => settlesOnExchange(l.accounts.get(id)?.type),
   });
 }
 
@@ -417,7 +418,7 @@ export async function proposeEvent(db: Db, input: ProposeInput): Promise<FundEve
 
   // units and cost held, settled, on the date
   const on = date ?? now;
-  const pos = buildPositionBook(own.filter((t) => t.accountId === accountId && t.tradeDate <= on && !unsettledOn(t, on))).get(instrumentKey(accountId, input.instrumentId));
+  const pos = buildPositionBook(own.filter((t) => t.accountId === accountId && t.tradeDate <= on && !unsettledOn(t, on, settlesOnExchange(accountById.get(accountId)?.type)))).get(instrumentKey(accountId, input.instrumentId));
 
   const sorted = [...prices].sort((a, b) => a.date.localeCompare(b.date));
   const navOn = (d: IsoDate, strict: boolean) => {

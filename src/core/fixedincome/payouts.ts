@@ -404,27 +404,56 @@ function planPayouts(input: PlanInput): Plan {
   // worked back. On the schedule: within ten days of a day the deposit was paid on (a credit that fits the terms, or interest it
   // already has), moved by whole periods; a period it has is not paid twice; and below its principal, which is the money
   // coming back, not interest. Every deposit's credits that fit its terms are taken first, so one sender paying two deposits
-  // gives each its own; of a period's credits, the one nearest the schedule, then nearest the terms' figure, is taken.
+  // gives each its own; of a period's credits, the one nearest the schedule, then nearest the terms' figure, is taken. Deposits
+  // one sender pays on the same schedule day share that day's credits jointly: when the day brings as many credits
+  // as deposits, they go by size, the smallest credit to the deposit whose terms' figure is smallest, whatever the order the
+  // deposits are read in (a tax deducted from all of them keeps their order, though it moves each away from its terms).
+  type Open = { c: Transaction; days: number; slot: IsoDate; off: Dec };
+  const trusted: { d: PayingDeposit; expected: Dec; open: Open[] }[] = [];
   for (const d of deposits) {
     if (d.senders.size === 0) continue;
     const months = monthsPerPeriod(d.terms.payout);
     const period = 30.4375 * months;
     const anchors = [...d.series, ...d.occupied].map((x) => x.c.tradeDate);
     if (anchors.length === 0) continue;
-    const offSchedule = (date: IsoDate): number => {
-      let best = Infinity;
+    /** How far a date is from the deposit's schedule, and the schedule's day it is nearest (the earliest of equals). */
+    const onSchedule = (date: IsoDate): { days: number; slot: IsoDate } => {
+      let best = { days: Infinity, slot: date };
       for (const a of anchors) {
         const k0 = Math.round(daysBetween(a, date) / period);
-        for (const k of [k0 - 1, k0, k0 + 1]) best = Math.min(best, Math.abs(daysBetween(addMonths(a, k * months), date)));
+        for (const k of [k0 - 1, k0, k0 + 1]) {
+          const slot = addMonths(a, k * months);
+          const days = Math.abs(daysBetween(slot, date));
+          if (days < best.days || (days === best.days && slot < best.slot)) best = { days, slot };
+        }
       }
       return best;
     };
     const expected = expectedPayouts(d.terms)[0]!;
     const open = inLife(d)
       .filter((c) => d.senders.has(senderOf(c)) && cashOf(c).lt(d.terms.principal))
-      .map((c) => ({ c, days: offSchedule(c.tradeDate), off: cashOf(c).minus(expected).abs().div(expected) }))
-      .filter((x) => x.days <= GRACE_DAYS)
-      .sort((x, y) => x.days - y.days || x.off.cmp(y.off) || byPrinted(x.c, y.c));
+      .map((c) => ({ c, ...onSchedule(c.tradeDate), off: cashOf(c).minus(expected).abs().div(expected) }))
+      .filter((x) => x.days <= GRACE_DAYS && anchors.every((t) => Math.abs(daysBetween(t, x.c.tradeDate)) >= d.minGap));
+    trusted.push({ d, expected, open });
+  }
+  // the credits a schedule day of one sender shares among its deposits; a credit near two such days is left to the rule below
+  const shared = new Map<string, { d: (typeof trusted)[number]; c: Transaction }[]>();
+  for (const t of trusted) for (const x of t.open) shared.set(`${senderOf(x.c)}|${x.slot}`, [...(shared.get(`${senderOf(x.c)}|${x.slot}`) ?? []), { d: t, c: x.c }]);
+  const dayCount = new Map<string, number>();
+  for (const xs of shared.values()) for (const id of new Set(xs.map((x) => x.c.id))) dayCount.set(id, (dayCount.get(id) ?? 0) + 1);
+  const reserved = new Map<string, PayingDeposit>();
+  for (const xs of shared.values()) {
+    const ds = [...new Set(xs.map((x) => x.d))].sort((a, b) => a.expected.cmp(b.expected) || deposits.indexOf(a.d) - deposits.indexOf(b.d));
+    const cs = [...new Map(xs.map((x) => [x.c.id, x.c])).values()].sort((a, b) => cashOf(a).cmp(cashOf(b)) || byPrinted(a, b));
+    if (ds.length < 2 || cs.length !== ds.length || cs.some((c) => dayCount.get(c.id) !== 1)) continue;
+    if (!ds.every((t, k) => xs.some((x) => x.d === t && x.c.id === cs[k]!.id))) continue;
+    ds.forEach((t, k) => reserved.set(cs[k]!.id, t.d));
+  }
+  for (const { d, open: all } of trusted) {
+    const mineFirst = (x: Open) => (reserved.get(x.c.id) === d ? 0 : 1);
+    const open = all
+      .filter((x) => !plan.has(x.c.id) && (reserved.get(x.c.id) ?? d) === d)
+      .sort((x, y) => mineFirst(x) - mineFirst(y) || x.days - y.days || x.off.cmp(y.off) || byPrinted(x.c, y.c));
     const chosen = [...d.series, ...d.occupied].map((x) => x.c.tradeDate);
     const extra: Picked[] = [];
     for (const x of open) {

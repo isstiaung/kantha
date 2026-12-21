@@ -9,8 +9,8 @@ import { today as todayIso, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { addMonths } from "./accrual";
 import { adoptDeposit, ignoredDeposits, scanDepositsDetailed, type AdoptOptions, type AdoptResult, type DepositCandidate } from "./scan";
-import { recordAppAddedDeposit } from "./appAdded";
-import type { AssumableKey } from "./terms";
+import { listAppAddedDeposits, recordAppAddedDeposit, undoAppAddedDeposit, type AppAddedDeposit } from "./appAdded";
+import { referenceMatches, type AssumableKey, type FixedIncomeTerms } from "./terms";
 
 /** The dialog's editable fields as the inputs hold them (numbers as typed), and whether the user changed the two that can be assumed. */
 export interface AdoptFields {
@@ -63,7 +63,8 @@ export function adoptDefaults(c: DepositCandidate, partner: DepositCandidate | u
     issuer,
     settled: renewals.length > 0 && first.closedDate !== null,
     ...(last ? { lastStart: last.date } : {}),
-    name: `${issuer || "Bank"} ${label(first)} …${first.reference.slice(-6)}`,
+    // a deposit the user added by hand keeps the name they typed
+    name: first.known?.entered !== undefined ? first.known.name : `${issuer || "Bank"} ${label(first)} …${first.reference.slice(-6)}`,
     // a closed deposit's rate is solved from what the bank paid; the field only overrides it
     rate: (first.closedDate ? first.impliedRatePct?.toDecimalPlaces(2) : null)?.toFixed() ?? first.known?.ratePct.toFixed() ?? first.impliedRatePct?.toDecimalPlaces(2).toFixed() ?? "7",
     rateTouched: false,
@@ -209,5 +210,56 @@ export async function adoptAllWithDefaults(db: Db, asOf: IsoDate = todayIso(), o
       const r = stop(e instanceof Error ? e.message : String(e));
       if (r) return r;
     }
+  }
+}
+
+/**
+ * A deposit about to be added by hand with its number (an RD, 31a; an FD), booked as an opening balance in a bank account and
+ * kept as a deposit: the deposits the app added by itself in that account under the same number (after an import,
+ * appAdded.ts) are undone first, so the hand deposit takes the bank's rows (`bookOnHandDeposit`) instead of being held beside the
+ * app's copy. That is what happens when the hand deposit came first, so it is held once whichever came first, a rebuild's
+ * replay included (where every statement is in, and Add all has run, before the hand deposit's decision replays). Returns what
+ * was undone; throws when one cannot be undone (a decision of the user's stands behind it), before anything is added.
+ */
+export async function undoAppAddedForHandDeposit(db: Db, accountId: string, terms: FixedIncomeTerms, booking: "opening_balance" | "buy", instrumentKind: string | null): Promise<AppAddedDeposit[]> {
+  const reference = terms.kind === "rd" || terms.kind === "fd" ? terms.reference?.trim() : undefined;
+  if (!reference || booking !== "opening_balance" || (instrumentKind !== null && instrumentKind !== "fd")) return [];
+  const entries = (await listAppAddedDeposits(db)).filter((e) => e.accountId === accountId && e.references.some((r) => referenceMatches(r, reference)));
+  for (const e of entries) {
+    const why = await undoAppAddedDeposit(db, e);
+    if (why) throw new Error(`Deposit …${reference.slice(-6)} was added by the app after an import and cannot be taken back for the one added by hand: ${why}`);
+  }
+  return entries;
+}
+
+/**
+ * The bank's rows under a hand deposit's number booked on it, as Add all with the app's values books them when the hand deposit
+ * came first (an RD's debits each take the place of the hand row of its month, `handInstalmentsTaken`, a month with no debit
+ * keeping its hand row; an FD's booking takes the place of its opening balance); one whose dialog would not submit unedited is
+ * left for the user, as Add all leaves it. A deposit of `undone` the hand one does not take (its terms do not fit the bank's
+ * rows) is added back as the app added it, so nothing the app had added is lost. Returns how many were booked on it.
+ */
+export async function bookOnHandDeposit(db: Db, instrumentId: string, undone: readonly AppAddedDeposit[], asOf: IsoDate): Promise<number> {
+  const ignored = await ignoredDeposits(db);
+  const accounts = await repo.listAccounts(db);
+  const ours = (x: DepositCandidate) => undone.some((e) => e.accountId === x.accountId && e.references.includes(x.reference));
+  let booked = 0;
+  for (const tried = new Set<string>(); ; ) {
+    const txns = await repo.allTransactions(db);
+    const instruments = await repo.listInstruments(db);
+    const candidates = scanDepositsDetailed(txns, instruments).candidates;
+    const open = depositsToAdd(candidates, ignored).filter((x) => !tried.has(`${x.accountId}|${x.reference}`));
+    // the hand deposit's own first, then the rest of what was undone
+    const c = open.find((x) => x.known?.instrumentId === instrumentId) ?? open.find(ours);
+    if (!c) return booked;
+    tried.add(`${c.accountId}|${c.reference}`);
+    const form = adoptDefaults(c, renewalPartner(candidates, c), accounts.find((a) => a.id === c.accountId)?.institution ?? "", asOf);
+    if (form.second) tried.add(`${form.second.accountId}|${form.second.reference}`);
+    tried.add(`${form.first.accountId}|${form.first.reference}`);
+    if (checkAdoptFields(form, form).problem) continue;
+    const { candidate, opts, partner } = adoptRequest(form);
+    const result = await adoptDeposit(db, candidate, { ...opts, asOf }, partner);
+    if (c.known?.instrumentId === instrumentId) booked++;
+    else await recordAppAddedDeposit(db, candidate, partner, txns, new Set(instruments.map((i) => i.id)), result);
   }
 }

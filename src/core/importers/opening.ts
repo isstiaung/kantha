@@ -12,6 +12,11 @@
 // any order and any grouping: statements arrive newest-first in practice (a
 // portal's 3-year window now, e-mailed monthly statements or a branch printout later).
 //
+// A balance a statement prints, its start or its closing, stands at a place in its day: a download taken part-way through a
+// day starts or ends among that day's rows. Each stored row keeps the balances its statement printed around it
+// (`raw.printedBalance`), so the rows of a day that follow on from a printed balance are known whichever file brought them; a
+// balance is reached when the ledger holds it at that place (`followOn`).
+//
 // Plugs from before starts were recorded (one per account, written only when nothing preceded the statement,
 // and kept at zero once the statements joined up) carry no start: they are re-derived as before.
 
@@ -23,6 +28,7 @@ import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { ledgerBalance, plugToReach } from "@/core/reconcile/balance";
+import { PRINTED_BALANCE } from "./toTransactions";
 import type { CanonicalRow } from "./types";
 
 export interface ImpliedOpening {
@@ -82,6 +88,68 @@ export function statementStartOf(params: Record<string, unknown>): StatementStar
 
 /** Two imports of statements starting on one day at one balance are one start: one plug. */
 const startKey = (s: Pick<StatementStart, "date" | "balance" | "currency">): string => `${s.date}|${s.currency}|${s.balance.toFixed()}`;
+
+/** A row as the rule below wrote it for the start `key`: on the start's day, reaching its balance (not changed by hand since). */
+function writtenFor(t: Transaction, key: string): boolean {
+  const [date, , balance] = key.split("|");
+  return t.tradeDate === date && balance !== undefined && asPlug(t).impliedBalance.eq(D(balance));
+}
+
+/**
+ * The starts of statements imported when every row of theirs was on the ledger already (nothing new: no import of their own,
+ * so no start in one), by file fingerprint: each with the imports holding the statement's rows and its closing balance. A start is the
+ * account's while every one of those imports is (one deleted, the rows it stood on are gone).
+ */
+const HELD_STARTS = "importers.heldStarts";
+type HeldStartEntry = { accountId: string; opening: unknown; holders: string[] };
+
+/** Record a statement's start held by the imports holding its rows (see `HELD_STARTS`). Returns whether anything changed. */
+export async function recordHeldStart(db: Db, fileKey: string, accountId: string, o: ImpliedOpening, currency: string, holders: Iterable<string>): Promise<boolean> {
+  const all = (await repo.getSetting<Record<string, HeldStartEntry>>(db, HELD_STARTS)) ?? {};
+  const entry: HeldStartEntry = { accountId, opening: openingParam(o, currency)[OPENING_PARAM], holders: [...new Set(holders)].sort() };
+  if (entry.holders.length === 0 || JSON.stringify(all[fileKey]) === JSON.stringify(entry)) return false;
+  await repo.setSetting(db, HELD_STARTS, { ...all, [fileKey]: entry });
+  return true;
+}
+
+/** The account's held starts still held (`valid`, each with the import its plug is written under), and the keys of all of them. */
+async function heldStartsOf(db: Db, accountId: string): Promise<{ valid: { start: StatementStart; owner: string }[]; all: Set<string> }> {
+  const entries = Object.values((await repo.getSetting<Record<string, HeldStartEntry>>(db, HELD_STARTS)) ?? {}).filter((e) => e?.accountId === accountId);
+  const out = { valid: [] as { start: StatementStart; owner: string }[], all: new Set<string>() };
+  if (entries.length === 0) return out;
+  // the imports holding a statement's rows may be any account's (a row created as the other side of another statement's)
+  const ids = new Set((await repo.listImportBatches(db)).map((b) => b.id));
+  for (const e of entries) {
+    const start = statementStartOf({ [OPENING_PARAM]: e.opening });
+    if (!start || !Array.isArray(e.holders) || e.holders.length === 0) continue;
+    const key = startKey(start);
+    out.all.add(key);
+    if (e.holders.every((h) => ids.has(h)) && !out.valid.some((v) => startKey(v.start) === key)) out.valid.push({ start, owner: e.holders[0]! });
+  }
+  return out;
+}
+
+/** The held starts an import holds (see `HELD_STARTS`): deleting it, their plugs are taken again from their days. */
+export async function heldStartsHeldBy(db: Db, batchId: string): Promise<{ accountId: string; date: IsoDate }[]> {
+  const out: { accountId: string; date: IsoDate }[] = [];
+  for (const e of Object.values((await repo.getSetting<Record<string, HeldStartEntry>>(db, HELD_STARTS)) ?? {})) {
+    const start = Array.isArray(e?.holders) && e.holders.includes(batchId) ? statementStartOf({ [OPENING_PARAM]: e.opening }) : null;
+    if (start) out.push({ accountId: e.accountId, date: start.date });
+  }
+  return out;
+}
+
+/** Whether a start is recorded for the account already: with an import of its own, or held. */
+export async function startRecorded(db: Db, accountId: string, o: ImpliedOpening, currency: string): Promise<boolean> {
+  const key = startKey({ date: o.date, balance: o.balance, currency });
+  const batches = (await repo.listImportBatches(db)).filter((b) => b.accountId === accountId);
+  if (batches.some((b) => {
+    const s = statementStartOf(b.params);
+    return s !== null && startKey(s) === key;
+  }))
+    return true;
+  return (await heldStartsOf(db, accountId)).valid.some((h) => startKey(h.start) === key);
+}
 
 export interface OpeningPlug {
   id: string;
@@ -156,6 +224,12 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
     const key = startKey({ ...s, currency: s.currency || account.currency });
     if (!starts.has(key)) starts.set(key, { start: { ...s, currency: s.currency || account.currency }, owner: b.id });
   }
+  // and the starts of statements whose rows were all on the ledger already, while the imports holding those rows are
+  const heldStarts = await heldStartsOf(db, accountId);
+  for (const h of heldStarts.valid) {
+    const key = startKey(h.start);
+    if (h.start.date >= from && !starts.has(key)) starts.set(key, h);
+  }
   let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
   const plugRows = txns.filter((t) => isCashPlug(t) && t.tradeDate >= from);
   if (plugRows.length === 0 && starts.size === 0) return [];
@@ -169,7 +243,12 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
     const key = startOfRow(t);
     const s = key !== null ? starts.get(key) : undefined;
     if (key !== null && s && !held.has(key) && t.tradeDate === s.start.date && asPlug(t).impliedBalance.eq(s.start.balance)) held.set(key, t);
-    else if (key !== null && s && held.has(key)) {
+    else if (key !== null && !s && heldStarts.all.has(key) && writtenFor(t, key)) {
+      // a held start no longer held (an import holding its statement's rows is gone): its row as written goes with it
+      await repo.deleteTransaction(db, t.id);
+      txns = txns.filter((x) => x.id !== t.id);
+      changes.push({ date: t.tradeDate, currency: t.currency, impliedBalance: asPlug(t).impliedBalance, ledger: ZERO, before: t.amount, after: ZERO });
+    } else if (key !== null && s && held.has(key)) {
       // the same start plugged twice (never written so; a guard): the second row goes
       await repo.deleteTransaction(db, t.id);
       txns = txns.filter((x) => x.id !== t.id);
@@ -217,7 +296,14 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
     }
     const { start } = item;
     const ledger = ledgerOn(view, account, start.currency, start.date, item.row?.id ?? "");
-    const after = plugToReach(account, start.balance, ledger);
+    // a statement starting part-way through its first day (a download taken after that day's first rows): the rows of that
+    // day another statement printed before its first row come before its balance, after the plug; none in the usual case
+    const { rest } = followOn(
+      view.filter((t) => t.tradeDate === start.firstRowDate && t.currency === start.currency && !isCashPlug(t)),
+      start.balance,
+    );
+    const reaches = ledger.plus(rest);
+    const after = plugToReach(account, start.balance.minus(rest), ledger);
     const before = item.row?.amount ?? ZERO;
     if (after.eq(before) && (item.row !== null || after.isZero())) continue;
     const base = { date: start.date, currency: start.currency, impliedBalance: start.balance, ledger, before };
@@ -228,7 +314,7 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
       changes.push({ ...base, after });
       continue;
     }
-    const narration = ledger.isZero() ? openingNarration(start) : `${openingNarration(start)} (statement shows ${start.balance.toFixed(2)}, earlier rows reach ${ledger.toFixed(2)})`;
+    const narration = reaches.isZero() ? openingNarration(start) : `${openingNarration(start)} (statement shows ${start.balance.toFixed(2)}, earlier rows reach ${reaches.toFixed(2)})`;
     if (item.row) {
       const updated = await repo.updateTransaction(db, item.row.id, { amount: after, narration });
       txns = txns.map((t) => (t.id === updated.id ? updated : t));
@@ -294,14 +380,60 @@ export interface StatementAdjustment {
   amount: Dec;
 }
 
+/** A stored row's place in its day as its statement printed it (`raw.printedBalance`, toTransactions.ts), or null. */
+function printedPlace(t: Transaction): { before: Dec; after: Dec } | null {
+  const p = (t.raw as Record<string, unknown> | null)?.[PRINTED_BALANCE] as { before?: unknown; after?: unknown } | undefined;
+  if (!p || typeof p !== "object" || typeof p.before !== "string" || typeof p.after !== "string") return null;
+  return { before: D(p.before), after: D(p.after) };
+}
+
+/**
+ * Where the statements say a day ends, given a balance printed at some point in it: the day's rows whose printed balances
+ * lead on from that balance (the balance before one is the balance printed after the one before it) are followed to where they
+ * stop. A balance printed after the day's last row leads nowhere and is the day's end itself. A balance a download printed
+ * part-way through the day (it was taken before the day was over) leads on through the rows another download printed after it.
+ * The rows are the ledger's, each printing its own balances, so the answer does not depend on which file brought them. When the
+ * balance comes back to an earlier figure the rows of that loop add up to nothing, so where the walk ends does not depend on
+ * which of two rows leading on from one figure it takes first (it takes the smaller balance after). Returns the day's end, how
+ * many rows lead on, and what the day's other printed rows move (those printed before the balance: `rest`, on the statement's
+ * basis).
+ */
+export function followOn(rowsOfDay: readonly Transaction[], printed: Dec): { end: Dec; rowsAfter: number; rest: Dec } {
+  const places = rowsOfDay.map(printedPlace).filter((p): p is { before: Dec; after: Dec } => p !== null);
+  const used = new Set<number>();
+  let at = printed;
+  for (;;) {
+    let pick = -1;
+    for (let i = 0; i < places.length; i++) if (!used.has(i) && places[i]!.before.eq(at) && (pick < 0 || places[i]!.after.lt(places[pick]!.after))) pick = i;
+    if (pick < 0) break;
+    used.add(pick);
+    at = places[pick]!.after;
+  }
+  const rest = places.reduce((s, p, i) => (used.has(i) ? s : s.plus(p.after.minus(p.before))), ZERO);
+  return { end: at, rowsAfter: used.size, rest };
+}
+
+/** What an adjustment was written to reach (`raw.dayEnd`): unchanged since, it follows its day's end; changed by the user, it is theirs. */
+function followsDayEnd(t: Transaction, printedThatDay: readonly Dec[]): boolean {
+  const raw = (t.raw as Record<string, unknown> | null) ?? {};
+  const implied = asPlug(t).impliedBalance;
+  // an older one, with no `dayEnd` noted, reached the balance printed that day
+  return typeof raw.dayEnd === "string" ? D(raw.dayEnd).eq(implied) : printedThatDay.some((v) => v.eq(implied));
+}
+
 /**
  * Accept the bank's figure wherever the ledger cannot reach it: at every balance checkpoint of the account, in date order,
- * where the ledger through that day differs from the statement, a cash plug for the difference is written on that day, tagged
- * like an opening plug (`raw.impliedBalance`) so a row that fills the difference later re-derives it to zero. Checkpoints the
- * ledger already matches get nothing. With every statement's start plugged what is left is a difference inside a
- * statement; it runs after every import of a statement with running balances, and adjustments the ledger no longer needs are
- * removed, so the account's adjustments do not depend on the order or grouping of its imports. Idempotent: a day that has
- * another plug keeps it and is re-derived instead.
+ * where the ledger does not reach the statement's balance, a cash plug for the difference is written on that day, tagged like an
+ * opening plug (`raw.impliedBalance`) so a row that fills the difference later re-derives it to zero. Checkpoints the ledger
+ * already matches get nothing. With every statement's start plugged what is left is a difference inside a statement; it
+ * runs after every import of a statement with running balances and after an import is deleted, and adjustments the ledger no
+ * longer needs are removed, so the account's adjustments do not depend on the order or grouping of its imports. Idempotent: a
+ * day that has another plug keeps it and is re-derived instead.
+ *
+ * A balance is reached when the ledger passes through it at its place in the day: a download taken part-way through a
+ * day prints a balance the rows another download printed later that day move on from. The ledger at the end of the day is
+ * compared with where the printed balances say the day ends (`followOn`), and an adjustment reaches that end. Two balances
+ * printed on one day give one adjustment: the one printed latest in the day (fewest rows leading on from it) is followed.
  */
 export async function adjustToStatementCheckpoints(db: Db, accountId: string): Promise<StatementAdjustment[]> {
   const account = (await repo.listAccounts(db)).find((a) => a.id === accountId);
@@ -312,37 +444,71 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
   if (checkpoints.length === 0) return [];
   const out: StatementAdjustment[] = [];
   let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
-  // a statement's opening plug on the same day is sized after the day's other plugs (rederiveOpeningPlugs): it neither stands in
-  // for an adjustment nor counts under one, so the result does not depend on which statement came first
-  const plugOn = new Set(txns.filter((t) => isCashPlug(t) && startOfRow(t) === null).map((t) => t.tradeDate));
+
+  // each day's printed balances, and where they say the day ends (the rows they follow are not plugs: this does not move them)
+  type Day = { date: IsoDate; currency: string; printed: Dec; end: Dec; rowsAfter: number; batch: string | null; all: Dec[] };
+  const days = new Map<string, Day>();
   for (const cp of checkpoints) {
-    if (plugOn.has(cp.date)) continue;
-    // the same rule Reconcile reads the account by: a card reads as amount owed
-    const ledger = ledgerOn(txns.filter((t) => !(t.tradeDate === cp.date && startOfRow(t) !== null)), account, cp.currency, cp.date, "");
-    const amount = plugToReach(account, cp.value!, ledger);
-    if (amount.abs().lte("0.005")) continue;
-    const created = await repo.createTransaction(db, {
-      accountId,
-      instrumentId: null,
-      type: "OPENING_BALANCE",
-      tradeDate: cp.date,
-      quantity: null,
-      price: null,
-      amount,
-      fees: ZERO,
-      taxes: ZERO,
-      currency: cp.currency,
-      narration: `Balance adjustment to the statement of ${cp.date} (statement shows ${cp.value!.toFixed(2)}, the ledger reaches ${ledger.toFixed(2)}: the statement's rows do not add up to it)`,
-      notes: null,
-      importBatchId: cp.importBatchId ?? null,
-      raw: { impliedBalance: cp.value!.toFixed(), firstRowDate: cp.date, adjustment: "statement_gap" },
-    });
-    txns = [...txns, created].sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : 0));
-    plugOn.add(cp.date);
-    out.push({ date: cp.date, currency: cp.currency, statement: cp.value!, ledger, amount });
+    const key = `${cp.date}|${cp.currency}`;
+    const { end, rowsAfter } = followOn(
+      txns.filter((t) => t.tradeDate === cp.date && t.currency === cp.currency && !isCashPlug(t)),
+      cp.value!,
+    );
+    const was = days.get(key);
+    const all = [...(was?.all ?? []), cp.value!];
+    const later = !was || rowsAfter < was.rowsAfter || (rowsAfter === was.rowsAfter && (end.lt(was.end) || (end.eq(was.end) && cp.value!.lt(was.printed))));
+    days.set(key, later ? { date: cp.date, currency: cp.currency, printed: cp.value!, end, rowsAfter, batch: cp.importBatchId ?? null, all } : { ...was!, all });
   }
-  // earlier plugs may shift what later ones have to cover
-  await rederiveOpeningPlugs(db, accountId, checkpoints[0]!.date);
+  const ordered = [...days.values()].sort((a, b) => a.date.localeCompare(b.date) || a.currency.localeCompare(b.currency));
+
+  // an adjustment already written follows where its day ends now (a later download printed more of the day)
+  for (const t of txns) {
+    if (!isCashPlug(t) || (t.raw as Record<string, unknown> | null)?.adjustment !== "statement_gap") continue;
+    const day = days.get(`${t.tradeDate}|${t.currency}`);
+    if (!day || !followsDayEnd(t, day.all) || (asPlug(t).impliedBalance.eq(day.end) && typeof (t.raw as Record<string, unknown>).dayEnd === "string")) continue;
+    await repo.updateTransaction(db, t.id, { raw: { ...((t.raw as Record<string, unknown> | null) ?? {}), impliedBalance: day.end.toFixed(), dayEnd: day.end.toFixed() } });
+  }
+
+  // earlier plugs shift what later ones have to cover: sized again before each pass, until no day needs a new one
+  for (let pass = 0; ; pass++) {
+    await rederiveOpeningPlugs(db, accountId, checkpoints[0]!.date);
+    if (pass === 8) break;
+    txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
+    // a statement's opening plug on the same day is sized after the day's other plugs (rederiveOpeningPlugs): it neither stands in
+    // for an adjustment nor counts under one, so the result does not depend on which statement came first
+    const plugOn = new Set(txns.filter((t) => isCashPlug(t) && startOfRow(t) === null).map((t) => t.tradeDate));
+    let wrote = false;
+    for (const day of ordered) {
+      if (plugOn.has(day.date)) continue;
+      // the same rule Reconcile reads the account by: a card reads as amount owed
+      const ledger = ledgerOn(txns.filter((t) => !(t.tradeDate === day.date && startOfRow(t) !== null)), account, day.currency, day.date, "");
+      const amount = plugToReach(account, day.end, ledger);
+      if (amount.abs().lte("0.005")) continue;
+      // what the ledger holds where the statement printed its balance: the day's end less the rows printed after it
+      const reaches = ledger.minus(day.end.minus(day.printed));
+      const created = await repo.createTransaction(db, {
+        accountId,
+        instrumentId: null,
+        type: "OPENING_BALANCE",
+        tradeDate: day.date,
+        quantity: null,
+        price: null,
+        amount,
+        fees: ZERO,
+        taxes: ZERO,
+        currency: day.currency,
+        narration: `Balance adjustment to the statement of ${day.date} (statement shows ${day.printed.toFixed(2)}, the ledger reaches ${reaches.toFixed(2)}: the statement's rows do not add up to it)`,
+        notes: null,
+        importBatchId: day.batch,
+        raw: { impliedBalance: day.end.toFixed(), firstRowDate: day.date, adjustment: "statement_gap", dayEnd: day.end.toFixed() },
+      });
+      txns = [...txns, created].sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : 0));
+      plugOn.add(day.date);
+      out.push({ date: day.date, currency: day.currency, statement: day.printed, ledger: reaches, amount });
+      wrote = true;
+    }
+    if (!wrote) break;
+  }
   // an adjustment the ledger now reaches without (the row it stood for is in, or another adjustment written above covers it) goes:
   // the account's adjustments are those its balances need now, whatever the order the files came in
   const zero = (await repo.listTransactions(db, { accountId, type: "OPENING_BALANCE" }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => isCashPlug(t) && (t.raw as Record<string, unknown> | null)?.adjustment === "statement_gap" && t.amount.isZero());
@@ -353,7 +519,8 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
 
 /** Whether the account holds an import of a statement with running balances: one whose start is recorded. */
 export async function hasStatementStarts(db: Db, accountId: string): Promise<boolean> {
-  return (await repo.listImportBatches(db)).some((b) => b.accountId === accountId && statementStartOf(b.params) !== null);
+  if ((await repo.listImportBatches(db)).some((b) => b.accountId === accountId && statementStartOf(b.params) !== null)) return true;
+  return (await heldStartsOf(db, accountId)).valid.length > 0;
 }
 
 /**

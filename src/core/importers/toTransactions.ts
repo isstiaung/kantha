@@ -16,30 +16,50 @@ export interface ToTransactionsCtx {
   /** ISO timestamp for createdAt. */
   now: string;
   makeId: () => string;
+  /** The account's statements print the amount owed (a card): the basis of each row's printed balance. */
+  liability?: boolean;
+}
+
+/** Where a row's printed balance is kept on the stored row (`raw`), with the balance before it. */
+export const PRINTED_BALANCE = "printedBalance";
+
+/**
+ * A row's place in its day as its statement prints it: the balance before it (its printed balance less what it moves, on the
+ * statement's basis: amount owed on a card) and the balance printed after it. Null for a row printing no balance. Two downloads
+ * printing the same row print the same balance (it is part of the row's identity), so the place is the row's own.
+ */
+export function printedPlaceOf(row: CanonicalRow, liability: boolean): { before: string; after: string } | null {
+  if (row.balance === undefined) return null;
+  const moved = liability ? signedCash(row).neg() : signedCash(row);
+  return { before: row.balance.minus(moved).toFixed(), after: row.balance.toFixed() };
 }
 
 export function toNewTransactions(rows: readonly HashedRow[], ctx: ToTransactionsCtx): NewTransaction[] {
-  return rows.map(({ row, hash }) => ({
-    id: ctx.makeId(),
-    accountId: ctx.accountId,
-    instrumentId: row.instrumentRef && ctx.instrumentIdFor ? ctx.instrumentIdFor(row.instrumentRef) : null,
-    type: row.type,
-    tradeDate: row.tradeDate,
-    // Parsers written before `tradeAt` existed carry the timestamp in raw.
-    tradeAt: row.tradeAt ?? (typeof row.raw.tradeAt === "string" && row.raw.tradeAt !== "" ? row.raw.tradeAt : null),
-    groupId: row.groupId ?? (typeof row.raw.groupId === "string" && row.raw.groupId !== "" ? row.raw.groupId : null),
-    quantity: row.quantity ?? null,
-    price: row.price ?? null,
-    amount: row.amount,
-    fees: row.fees,
-    taxes: row.taxes,
-    currency: row.currency,
-    narration: row.narration ?? null,
-    importBatchId: ctx.importBatchId,
-    sourceRowHash: hash,
-    raw: row.raw,
-    createdAt: ctx.now,
-  }));
+  return rows.map(({ row, hash }) => {
+    const place = printedPlaceOf(row, ctx.liability ?? false);
+    return {
+      id: ctx.makeId(),
+      accountId: ctx.accountId,
+      instrumentId: row.instrumentRef && ctx.instrumentIdFor ? ctx.instrumentIdFor(row.instrumentRef) : null,
+      type: row.type,
+      tradeDate: row.tradeDate,
+      // Parsers written before `tradeAt` existed carry the timestamp in raw.
+      tradeAt: row.tradeAt ?? (typeof row.raw.tradeAt === "string" && row.raw.tradeAt !== "" ? row.raw.tradeAt : null),
+      groupId: row.groupId ?? (typeof row.raw.groupId === "string" && row.raw.groupId !== "" ? row.raw.groupId : null),
+      quantity: row.quantity ?? null,
+      price: row.price ?? null,
+      amount: row.amount,
+      fees: row.fees,
+      taxes: row.taxes,
+      currency: row.currency,
+      narration: row.narration ?? null,
+      importBatchId: ctx.importBatchId,
+      sourceRowHash: hash,
+      // a statement column of that name keeps its cell: the place is then not recorded
+      raw: place && !(PRINTED_BALANCE in row.raw) ? { ...row.raw, [PRINTED_BALANCE]: place } : row.raw,
+      createdAt: ctx.now,
+    };
+  });
 }
 
 /**
