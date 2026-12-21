@@ -8,6 +8,9 @@ import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { resizeAdjustments, trackedFrom } from "@/core/importers/opening";
 import * as repo from "@/core/repo";
 import { autoConfirm, classifyReversals, confirmTransfer, declineMirror, linkInKindPurchases, declinePair, isKeptLink, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
+import { remittanceOf } from "@/core/transfers/remittanceText";
+import type { Account } from "@/core/db/schema";
+import { D } from "@/core/model/decimal";
 import { accountRefOf, describeAccount, describeRow, ledgerRowRefOf, need, resolveAccount, resolveLedgerRow, TargetNotFound, type AccountRef, type LedgerRowRef } from "../refs";
 import { defineAction } from "../registry";
 
@@ -104,31 +107,78 @@ export const transferMirror = defineAction({
   ledger: true,
   prepare: async (db, input: { legId: string; toAccountId: string }): Promise<{ leg: LedgerRowRef; to: AccountRef }> => ({ leg: await ledgerRowRefOf(db, input.legId), to: await accountRefOf(db, input.toAccountId) }),
   async apply(db, p: { leg: LedgerRowRef; to: AccountRef }) {
-    const leg = need(await resolveLedgerRow(db, p.leg));
-    const legId = leg.id;
-    const to = need(await resolveAccount(db, p.to));
-    const toId = to.id;
-    // an account started from a statement balance shows nothing of the money that moved before that day: said, not undone later
-    const from = trackedFrom(to);
-    if (from !== null && leg.tradeDate < from) throw new Error(`${to.institution} · ${to.name} starts on ${from}, from its first statement balance entered here; money that moved before that day is not counted in it`);
-    // created already (Create all runs after each import): the same other side, not a second one; created in another account
-    // (the app's guess from the narration), it gives way to the account chosen here, and Create all does not put it back there
-    const existing = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, legId), eq(transferLinks.inTxnId, legId)) });
-    if (existing) {
-      const other = await repo.getTransaction(db, existing.outTxnId === legId ? existing.inTxnId : existing.outTxnId);
-      if (isMirror(other) && other!.accountId === toId) return existing;
-      if (isMirror(other)) {
-        await unlinkTransfer(db, existing.id);
-        await deleteMirror(db, other!);
-        await declineMirror(db, legId, other!.accountId);
-      }
-    }
-    await undeclineMirror(db, legId, toId);
-    const link = await mirrorTransfer(db, legId, toId);
-    await rebuildBrokers(db);
-    return link;
+    return createOtherSide(db, need(await resolveLedgerRow(db, p.leg)), need(await resolveAccount(db, p.to)));
   },
   describe: (p) => `Transfers: create the other side of ${describeRow(p.leg)} in ${describeAccount(p.to)}`,
+});
+
+/**
+ * A pair from an older version's journal, whose arriving leg was the deposit the app then made from a bank's outward
+ * remittance by itself. That deposit is now made only on the owner's word, so it is not there to be found: the pair is the
+ * remittance and the account it was confirmed (or rejected) for, when the bank row is still a remittance of that money.
+ */
+async function remittancePair(db: Db, p: Pair): Promise<{ leg: Transaction; to: Account } | null> {
+  if (p.to.type !== "DEPOSIT" || !("missing" in (await resolveLedgerRow(db, p.to)))) return null;
+  const from = await resolveLedgerRow(db, p.from);
+  const to = await resolveAccount(db, p.to.account);
+  if ("missing" in from || "missing" in to) return null;
+  const r = remittanceOf(from.found);
+  if (!r || r.currency !== to.found.currency || !r.amount.eq(D(p.to.amount)) || from.found.tradeDate !== p.to.tradeDate) return null;
+  return { leg: from.found, to: to.found };
+}
+
+/** The other side of a leg in an account, created on the owner's word (`transfer.mirror`): the link it stands on. */
+async function createOtherSide(db: Db, leg: Transaction, to: Account): Promise<TransferLink> {
+  const legId = leg.id;
+  const toId = to.id;
+  // an account started from a statement balance shows nothing of the money that moved before that day: said, not undone later
+  const from = trackedFrom(to);
+  if (from !== null && leg.tradeDate < from) throw new Error(`${to.institution} · ${to.name} starts on ${from}, from its first statement balance entered here; money that moved before that day is not counted in it`);
+  // created already (Create all runs after each import): the same other side, not a second one; created in another account
+  // (the app's guess from the narration), it gives way to the account chosen here, and Create all does not put it back there
+  const existing = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, legId), eq(transferLinks.inTxnId, legId)) });
+  if (existing) {
+    const other = await repo.getTransaction(db, existing.outTxnId === legId ? existing.inTxnId : existing.outTxnId);
+    if (isMirror(other) && other!.accountId === toId) return existing;
+    if (isMirror(other)) {
+      await unlinkTransfer(db, existing.id);
+      await deleteMirror(db, other!);
+      await declineMirror(db, legId, other!.accountId);
+    }
+  }
+  await undeclineMirror(db, legId, toId);
+  const link = await mirrorTransfer(db, legId, toId);
+  await rebuildBrokers(db);
+  return link;
+}
+
+/**
+ * "None of these": the money of this leg did not reach any of these accounts (a remittance sent to someone else). Each
+ * is declined for it, so it is never offered there again, and an other side already created in one of them goes.
+ */
+export const transferDecline = defineAction({
+  kind: "transfer.decline",
+  ledger: true,
+  prepare: async (db, input: { legId: string; accountIds: string[] }): Promise<{ leg: LedgerRowRef; accounts: AccountRef[] }> => ({
+    leg: await ledgerRowRefOf(db, input.legId),
+    accounts: await Promise.all(input.accountIds.map((id) => accountRefOf(db, id))),
+  }),
+  async apply(db, p: { leg: LedgerRowRef; accounts: AccountRef[] }) {
+    const leg = need(await resolveLedgerRow(db, p.leg));
+    for (const ref of p.accounts) {
+      const r = await resolveAccount(db, ref);
+      if ("missing" in r) continue;
+      const link = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, leg.id), eq(transferLinks.inTxnId, leg.id)) });
+      const other = link ? await repo.getTransaction(db, link.outTxnId === leg.id ? link.inTxnId : link.outTxnId) : undefined;
+      if (link && isMirror(other) && other!.accountId === r.found.id) {
+        await unlinkTransfer(db, link.id);
+        await deleteMirror(db, other!);
+        if (r.found.type === "broker") await reconstructAfterLedgerChange(db, r.found.id);
+      }
+      await declineMirror(db, leg.id, r.found.id);
+    }
+  },
+  describe: (p) => `Transfers: ${describeRow(p.leg)} went to none of ${p.accounts.map(describeAccount).join(", ")}`,
 });
 
 export const transferConfirm = defineAction({
@@ -137,6 +187,9 @@ export const transferConfirm = defineAction({
   prepare: async (db, input: { fromTxnId: string; toTxnId: string; note?: string }): Promise<Pair & { note: string | null }> => ({ ...(await pairOf(db, input.fromTxnId, input.toTxnId)), note: input.note ?? null }),
   // a pair confirmed one by one was looked at: never listed as doubtful
   async apply(db, p: Pair & { note: string | null }) {
+    // an older journal's confirmation of the deposit the app made from a remittance: the deposit made now, on that word
+    const remitted = await remittancePair(db, p);
+    if (remitted) return createOtherSide(db, remitted.leg, remitted.to);
     const { fromTxnId, toTxnId } = await legs(db, p);
     const same = await clearAppLinks(db, fromTxnId, toTxnId);
     // linked already by the app: now looked at, so kept as a confirm by hand keeps it
@@ -165,6 +218,9 @@ export const transferReject = defineAction({
   ledger: true,
   prepare: (db, input: { fromTxnId: string; toTxnId: string }): Promise<Pair> => pairOf(db, input.fromTxnId, input.toTxnId),
   async apply(db, p: Pair) {
+    // an older journal's rejection of the deposit the app made from a remittance: the money did not go there
+    const remitted = await remittancePair(db, p);
+    if (remitted) return declineMirror(db, remitted.leg.id, remitted.to.id);
     const { fromTxnId, toTxnId } = await legs(db, p);
     // a pair the app linked after an import (Confirm all runs there now) that the user, on an older journal, rejected before
     // it was ever linked: not a transfer is not a transfer, so the link goes with it

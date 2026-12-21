@@ -76,13 +76,14 @@ export function TransfersPage() {
   const unplaced = useQuery({ queryKey: ["transfers", "unplaced", opts] as const, queryFn: () => unplacedTransfers(db, opts) });
   // the other sides created here are followed by the broker reconstructions that stand on their cash, inside the action
   const mirror = useDbMutation((db, m: { legId: string; toAccountId: string }) => perform(db, "transfer.mirror", m));
+  const declineOtherSide = useDbMutation((db, m: { legId: string; accountIds: string[] }) => perform(db, "transfer.decline", m));
   const mirrorEvery = useDbMutation((db, o: SuggestOptions) => perform(db, "transfers.mirrorAll", o));
   const doubtful = useQuery({ queryKey: ["transfers", "doubtful"] as const, queryFn: () => doubtfulTransferLinks(db) });
   const keep = useDbMutation((db, linkId: string) => perform(db, "transfer.keep", { linkId }));
 
   const rows = suggestions.data ?? [];
   const highCount = rows.filter((s) => s.score >= AUTO_CONFIRM_SCORE).length;
-  const error = confirm.error ?? reject.error ?? unlink.error ?? auto.error ?? keep.error ?? mirror.error ?? mirrorEvery.error ?? suggestions.error ?? links.error ?? doubtful.error ?? mirrors.error ?? unplaced.error;
+  const error = confirm.error ?? reject.error ?? unlink.error ?? auto.error ?? keep.error ?? mirror.error ?? declineOtherSide.error ?? mirrorEvery.error ?? suggestions.error ?? links.error ?? doubtful.error ?? mirrors.error ?? unplaced.error;
 
   return (
     <>
@@ -263,7 +264,7 @@ export function TransfersPage() {
           <div className="mb-2 flex flex-wrap items-center gap-3">
             <h2 className="text-sm font-semibold">Which account?</h2>
             <span className="text-xs text-neutral-500">
-              These rows name more than one of your accounts at the same place, and neither shows the money. Until you choose, it reads as spent or earned. Choose the account it went to; that account's statement replaces the row later.
+              These rows name more than one of your accounts at the same place, or send money abroad, and no account shows it. Until you choose, it reads as spent or earned. Choose the account it went to; that account's statement replaces the row later. Money sent abroad to someone else: None of these.
             </span>
           </div>
           <Table>
@@ -288,14 +289,22 @@ export function TransfersPage() {
                       {u.leg.narration}
                     </div>
                   </Td>
-                  <Td right className="whitespace-nowrap">{fmtMoney(u.leg.amount, u.leg.currency)}</Td>
+                  <Td right className="whitespace-nowrap">
+                    {fmtMoney(u.leg.amount, u.leg.currency)}
+                    {u.remittance && <div className="text-xs text-neutral-500">{fmtMoney(u.remittance.amount, u.remittance.currency)}</div>}
+                  </Td>
                   <Td right>
                     <div className="flex justify-end gap-1">
                       {u.candidates.map((c) => (
                         <Button key={c.id} size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: u.leg.id, toAccountId: c.id })}>
-                          {c.name}
+                          {u.remittance ? `${c.institution} · ${c.name}` : c.name}
                         </Button>
                       ))}
+                      {u.remittance && (
+                        <Button size="sm" variant="ghost" disabled={declineOtherSide.isPending} onClick={() => declineOtherSide.mutate({ legId: u.leg.id, accountIds: u.candidates.map((c) => c.id) })}>
+                          None of these
+                        </Button>
+                      )}
                     </div>
                   </Td>
                 </tr>

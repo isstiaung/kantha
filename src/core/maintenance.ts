@@ -119,7 +119,7 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
   {
     key: "remittances",
     every: true,
-    what: "a bank's outward remittance (a foreign amount at a rate) arrives as that currency in the one broker or platform account kept in it, its charge a fee; deposits whose remittance is gone, covered or refused are removed",
+    what: "a bank's outward remittance's charge is a fee; a deposit an earlier version made from a remittance unasked becomes the owner's chosen other side if they linked it, else goes (declined where they rejected it)",
     run: async (db) => {
       await settleRemittances(db);
     },

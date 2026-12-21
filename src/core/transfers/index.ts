@@ -2,6 +2,7 @@
 // Pure TS over the drizzle `Db`; no Tauri/DOM.
 
 import { and, eq, inArray, or } from "drizzle-orm";
+import { remittanceNarration, remittanceOf, remittanceTargets, type Remittance } from "./remittanceText";
 import type { Db } from "@/core/db/drizzle";
 import { transactions, transferLinks, type Account, type Transaction, type TransferLink } from "@/core/db/schema";
 import { FxIndex } from "@/core/engine/market";
@@ -239,6 +240,8 @@ export interface UnplacedTransfer {
   fromAccount: Account;
   /** The accounts it names, none of which has a row for it. */
   candidates: Account[];
+  /** Money sent abroad: the foreign amount and rate the bank printed; the candidates are the accounts kept in that currency. */
+  remittance?: Remittance;
 }
 
 export interface MirrorSuggestion {
@@ -413,6 +416,14 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
     if (opts.since !== undefined && t.tradeDate < opts.since) continue;
     const from = accountById.get(t.accountId);
     if (!from || from.status === "closed") continue;
+    // money sent abroad: which account kept in that currency it reached, if any, is the owner's to say, never created
+    // unasked. The accounts offered: not declined for it, tracked by then, and with no statement of their own covering the day
+    const remitted = from.type === "bank" && isOutflowLeg(t) ? remittanceOf(t) : null;
+    if (remitted) {
+      const open = remittanceTargets(remitted, from, t.tradeDate, accounts).filter((o) => o.status !== "closed" && !(trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !covered(o.id, t.tradeDate));
+      if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open, remittance: remitted });
+      continue;
+    }
     const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
     // an account tracked from a statement balance entered by hand shows nothing of the money that moved before it; it
     // still counts as named, so a payment naming it and another account is no less ambiguous
@@ -726,7 +737,10 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string,
   if (!leg) throw new Error("Transaction not found");
   const to = (await repo.listAccounts(db)).find((a) => a.id === toAccountId);
   if (!to) throw new Error("Account not found");
-  if (to.currency !== leg.currency) throw new Error(`${to.institution} · ${to.name} is kept in ${to.currency}; a ${leg.currency} row cannot be its side of the transfer`);
+  // money sent abroad arrives as the currency the bank bought: the printed amount, at the printed rate
+  const remitted = isOutflowLeg(leg) ? remittanceOf(leg) : null;
+  const abroad = remitted !== null && remitted.currency === to.currency && to.currency !== leg.currency ? remitted : null;
+  if (to.currency !== leg.currency && !abroad) throw new Error(`${to.institution} · ${to.name} is kept in ${to.currency}; a ${leg.currency} row cannot be its side of the transfer`);
   // checked before the counterpart is written, so a refusal leaves no row behind
   const [taken] = await db.select({ id: transferLinks.id }).from(transferLinks).where(or(eq(transferLinks.outTxnId, leg.id), eq(transferLinks.inTxnId, leg.id)));
   if (taken) throw new Error("This transaction is already part of a transfer link");
@@ -740,13 +754,14 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string,
     tradeDate: leg.tradeDate,
     quantity: null,
     price: null,
-    amount: leg.amount,
+    amount: abroad ? abroad.amount : leg.amount,
     fees: ZERO,
     taxes: ZERO,
-    currency: leg.currency,
-    narration: `Other side of: ${leg.narration ?? leg.type}`,
-    notes: "Created from the other account's statement; the counterpart statement was not imported.",
-    raw: { mirrorOf: leg.id, ...(extra.paysForFunds ? { paysForFunds: true } : {}) },
+    currency: abroad ? abroad.currency : leg.currency,
+    ...(abroad && leg.currency === "INR" ? { fxRateToInr: abroad.rate } : {}),
+    narration: abroad ? remittanceNarration(abroad) : `Other side of: ${leg.narration ?? leg.type}`,
+    notes: abroad ? "Created from the bank's outward remittance, on your word that it went here." : "Created from the other account's statement; the counterpart statement was not imported.",
+    raw: { mirrorOf: leg.id, ...(extra.paysForFunds ? { paysForFunds: true } : {}), ...(abroad ? { remittance: { fxRate: abroad.rate.toFixed(), amountHome: leg.amount.toFixed(), homeCurrency: leg.currency } } : {}) },
   });
   // a statement gap's adjustment or a closing write-off after it was sized without this row: sized again, so the
   // account still reaches its statement's balance

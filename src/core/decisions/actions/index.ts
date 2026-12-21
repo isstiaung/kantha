@@ -11,7 +11,7 @@ import { payoutAccept, payoutReject } from "./payouts";
 import { decisionSkipFile } from "./setup";
 import { reconcileAdjust, reconcileReconstruct, settleAccept, settleApply, settleReopen } from "./settle";
 import { txnCreate, txnDelete, txnUpdate } from "./transactions";
-import { transferConfirm, transferKeep, transferMirror, transferReject, transfersAutoConfirm, transfersMirrorAll, transferUnlink } from "./transfers";
+import { transferConfirm, transferDecline, transferKeep, transferMirror, transferReject, transfersAutoConfirm, transfersMirrorAll, transferUnlink } from "./transfers";
 
 export const ACTIONS = {
   "account.create": accountCreate,
@@ -32,6 +32,7 @@ export const ACTIONS = {
   "transfers.mirrorAll": transfersMirrorAll,
   "transfers.autoConfirm": transfersAutoConfirm,
   "transfer.mirror": transferMirror,
+  "transfer.decline": transferDecline,
   "transfer.confirm": transferConfirm,
   "transfer.keep": transferKeep,
   "transfer.reject": transferReject,

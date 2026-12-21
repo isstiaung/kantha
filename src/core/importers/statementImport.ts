@@ -766,7 +766,7 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
     lines.push(...out.reconstructed, ...out.settled);
     // an account that holds things, not money, keeps no cash
     await balanceCashlessAccounts(db, account.id);
-    // money a bank sent abroad arrives in the account kept in that currency, whichever of the two came in first
+    // money a bank sent abroad: its charge a fee; where it went is the owner's to say on Transfers
     lines.push(...(await settleRemittances(db)).lines);
     // a broker's overnight parking the registrar lists as a folio is one thing, its return counted once
     if (account.type === "broker" || account.type === "mf_folio_set") {

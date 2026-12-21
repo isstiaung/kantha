@@ -873,6 +873,8 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
   const unplaced = await unplacedTransfers(db, ctx.cut ? { asOf: ctx.asOf } : {});
   const byCandidates = new Map<string, typeof unplaced>();
   for (const u of unplaced) {
+    // money sent abroad is asked per currency (remittanceItems)
+    if (u.remittance) continue;
     const key = u.candidates.map((c) => c.id).sort().join("|");
     byCandidates.set(key, [...(byCandidates.get(key) ?? []), u]);
   }
