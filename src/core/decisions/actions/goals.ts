@@ -1,6 +1,8 @@
 // Goals, goal links, allocation targets, manual prices, app settings and saved column mappings: plain choices, kept exactly.
 
 import type { Db } from "@/core/db/drizzle";
+import { setPayerMark } from "@/core/cashflow/marks";
+import type { PayerMark } from "@/core/cashflow/payers";
 import type { Goal, Instrument } from "@/core/db/schema";
 import { rebuildAccrualPrices } from "@/core/fixedincome/book";
 import { isFixedIncomeKind } from "@/core/fixedincome/terms";
@@ -178,6 +180,17 @@ export const settingsSave = defineAction({
   prepare: async (_db, patch: Partial<repo.AppSettings>): Promise<{ patch: { [k: string]: Json } }> => ({ patch: JSON.parse(JSON.stringify(patch)) as { [k: string]: Json } }),
   apply: (db, p: { patch: { [k: string]: Json } }) => repo.saveAppSettings(db, p.patch as Partial<repo.AppSettings>),
   describe: (p) => `Settings: ${Object.keys(p.patch).join(", ")}`,
+});
+
+type PayerMarked = { payer: string; keys: string[]; mark: PayerMark | null };
+
+/** Cash flow: what a payer's credits count as, kept under the payer's name as the bank prints it. */
+export const cashflowPayer = defineAction({
+  kind: "cashflow.payer",
+  accounts: noAccounts,
+  retry: true,
+  apply: (db, p: PayerMarked) => setPayerMark(db, p.keys, p.mark),
+  describe: (p) => `Cash flow: count ${p.payer} as ${p.mark === null ? "the app reads it" : p.mark === "income" ? "income" : p.mark === "own" ? "an own account" : "not income"}`,
 });
 
 type Preset = { preset: PresetRef | null; name: string; account: AccountRef | null; mapping: { [k: string]: Json } };

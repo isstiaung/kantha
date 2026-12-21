@@ -3,6 +3,7 @@ import type { Db } from "@/core/db/drizzle";
 import { D } from "@/core/model/decimal";
 import { eachMonthEnd, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { confirmTransfer } from "@/core/transfers";
 import type { FxRate, Price } from "@/core/db/schema";
 
 /** Tiny seeded PRNG so the demo is identical every run. */
@@ -39,6 +40,10 @@ export async function seedDemo(db: Db): Promise<void> {
   const t = (x: Omit<repo.TransactionInput, "fees" | "taxes"> & { fees?: repo.TransactionInput["fees"]; taxes?: repo.TransactionInput["taxes"] }) =>
     txns.push({ fees: D(0), taxes: D(0), ...x });
 
+  /** A transfer between two own accounts, linked once both rows are in, as Transfers' confirm does. */
+  const pairs: [out: number, into: number][] = [];
+  const linkLastTwo = () => pairs.push([txns.length - 2, txns.length - 1]);
+
   // opening balances
   t({ accountId: bank.id, type: "OPENING_BALANCE", tradeDate: "2023-12-31", amount: D(412_350), currency: "INR", narration: "Opening balance" });
   t({ accountId: zerodha.id, instrumentId: infy.id, type: "OPENING_BALANCE", tradeDate: "2023-12-31", quantity: D(40), amount: D(52_000), currency: "INR" });
@@ -66,7 +71,7 @@ export async function seedDemo(db: Db): Promise<void> {
     }
 
     // salary in, spending out, card cycle
-    t({ accountId: bank.id, type: "DEPOSIT", tradeDate: monthStart(m, 1), amount: D(285_000), currency: "INR", narration: "NEFT CR-ACME TECHNOLOGIES PVT LTD-SALARY", flowClass: "income" });
+    t({ accountId: bank.id, type: "DEPOSIT", tradeDate: monthStart(m, 1), amount: D(285_000), currency: "INR", narration: `NEFT CR-DEMO0000001-ACME TECHNOLOGIES PVT LTD-DEMO USER-DEMON${m.replace(/-/g, "")}` });
     for (let k = 0; k < 6; k++) {
       t({ accountId: bank.id, type: "WITHDRAWAL", tradeDate: monthStart(m, 3 + k * 4), amount: D((1200 + rand() * 9000).toFixed(2)), currency: "INR", narration: `UPI-${["SAMPLE KITCHEN", "SAMPLE GROCERS", "CITY CABS", "AMAZON", "CITY POWER", "SAMPLE CAFE"][k]}-${m.replace(/-/g, "")}${k}`, flowClass: "outflow" });
     }
@@ -74,13 +79,15 @@ export async function seedDemo(db: Db): Promise<void> {
     for (let k = 0; k < 4; k++) t({ accountId: card.id, type: "CARD_SPEND", tradeDate: monthStart(m, 2 + k * 6), amount: D((cardSpend / 4).toFixed(2)), currency: "INR", narration: ["SAMPLE AIRLINES", "SAMPLE HOTELS", "SAMPLE BOOKS", "FLIPKART"][k] });
     if (i > 0) {
       const pay = D((36_000 + rand() * 20_000).toFixed(2));
-      t({ accountId: bank.id, type: "WITHDRAWAL", tradeDate: monthStart(m, 15), amount: pay, currency: "INR", narration: "CREDIT CARD PAYMENT ICICI", flowClass: "internal" });
+      t({ accountId: bank.id, type: "WITHDRAWAL", tradeDate: monthStart(m, 15), amount: pay, currency: "INR", narration: "CREDIT CARD PAYMENT ICICI" });
       t({ accountId: card.id, type: "CARD_PAYMENT", tradeDate: monthStart(m, 16), amount: pay, currency: "INR", narration: "PAYMENT RECEIVED - THANK YOU" });
+      linkLastTwo();
     }
 
     // SIP + lumpsum into Zerodha
-    t({ accountId: bank.id, type: "WITHDRAWAL", tradeDate: monthStart(m, 5), amount: D(60_000), currency: "INR", narration: "ZERODHA BROKING LTD", flowClass: "internal" });
+    t({ accountId: bank.id, type: "WITHDRAWAL", tradeDate: monthStart(m, 5), amount: D(60_000), currency: "INR", narration: "ZERODHA BROKING LTD" });
     t({ accountId: zerodha.id, type: "DEPOSIT", tradeDate: monthStart(m, 5), amount: D(60_000), currency: "INR", narration: "Funds added" });
+    linkLastTwo();
     t({ accountId: zerodha.id, instrumentId: nifty.id, type: "BUY", tradeDate: monthStart(m, 6), quantity: D(100), price: D(px.nifty.toFixed(2)), amount: D((100 * px.nifty).toFixed(2)), fees: D(12.5), taxes: D(2.4), currency: "INR" });
     t({ accountId: zerodha.id, instrumentId: flexi.id, type: "BUY", tradeDate: monthStart(m, 6), quantity: D((25_000 / px.flexi).toFixed(3)), price: D(px.flexi.toFixed(4)), amount: D(25_000), currency: "INR" });
     if (i % 3 === 0) t({ accountId: zerodha.id, instrumentId: gold.id, type: "BUY", tradeDate: monthStart(m, 7), quantity: D(150), price: D(px.gold.toFixed(2)), amount: D((150 * px.gold).toFixed(2)), fees: D(8), currency: "INR" });
@@ -89,8 +96,9 @@ export async function seedDemo(db: Db): Promise<void> {
     // quarterly remittance to the US broker, buy AAPL
     if (i % 3 === 1) {
       const usdAmt = 1200;
-      t({ accountId: bank.id, type: "WITHDRAWAL", tradeDate: monthStart(m, 10), amount: D((usdAmt * usd * 1.01).toFixed(2)), fees: D(500), currency: "INR", narration: "OUTWARD REMITTANCE INTERACTIVE BROKERS LRS", flowClass: "internal" });
+      t({ accountId: bank.id, type: "WITHDRAWAL", tradeDate: monthStart(m, 10), amount: D((usdAmt * usd * 1.01).toFixed(2)), fees: D(500), currency: "INR", narration: "OUTWARD REMITTANCE INTERACTIVE BROKERS LRS" });
       t({ accountId: us.id, type: "DEPOSIT", tradeDate: monthStart(m, 12), amount: D(usdAmt), currency: "USD", narration: "Funds received", fxRateToInr: D(usd.toFixed(4)) });
+      linkLastTwo();
       t({ accountId: us.id, instrumentId: aapl.id, type: "BUY", tradeDate: monthStart(m, 13), quantity: D((usdAmt / px.aapl).toFixed(4)), price: D(px.aapl.toFixed(2)), amount: D(usdAmt), currency: "USD", fxRateToInr: D(usd.toFixed(4)) });
     }
 
@@ -100,7 +108,9 @@ export async function seedDemo(db: Db): Promise<void> {
     }
   });
 
-  for (const x of txns) await repo.createTransaction(db, x);
+  const ids: string[] = [];
+  for (const x of txns) ids.push((await repo.createTransaction(db, x)).id);
+  for (const [out, into] of pairs) await confirmTransfer(db, { fromTxnId: ids[out]!, toTxnId: ids[into]! });
   await Promise.all(pendingValuations);
   await repo.upsertPrices(db, priceRows);
   await repo.upsertFxRates(db, fxRows);

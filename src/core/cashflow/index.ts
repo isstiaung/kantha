@@ -1,0 +1,255 @@
+// Cash flow: what came in, what was saved of it, and what was invested. Pure over the ledger: no DB, no Tauri, no DOM.
+//
+// The owner's accounts are one household with two sides: money (banks, cards) and investments (PORTFOLIO_ACCOUNT_TYPES and
+// property, and any holding wherever it is kept). Only money crossing the household's edge is earned or spent:
+//
+//   Income        pay (payers.ts), interest, coupons and dividends wherever they were paid, and an EPF account's contributions
+//   Other in      every other credit from outside: refunds, people paying back, gifts, a payment in from an account not here
+//   Money out     every debit to outside, bank charges and taxes
+//   Spending      money out − other in: a refund or a friend paying back undoes spending, it is not income
+//   Saved         income − spending
+//   Invested      net new money into the investment side: cash moved in less cash taken out, plus income that stayed there
+//   Left in bank  saved − invested
+//
+// Netting other in against money out also makes a transfer nobody linked harmless: its debit and its credit cancel.
+// Selling an investment is not income: its proceeds come back out of Invested, and its gain is a gain, not a saving.
+//
+// Linked rows (transfer_links) are one move. Between the two sides it is Invested, at the money side's figure; within the money
+// side only what went missing on the way (a charge, an exchange difference) is money out. A payment to a card whose own
+// statement is not in (its row there is the app's counterpart, raw.mirrorOf) stands in for that card's spending.
+//
+// Not counted, and reported: opening balances and the app's balance plugs, and moves marked as the owner's own whose other side
+// is not in the app (a transfer marked internal, or a payer the owner marked as an own account). Units arriving or leaving in kind with no cash are not money saved; they show in the change in net worth.
+//
+//   change in net worth = saved + not counted + gains        (gains is that remainder: prices, exchange rates, units in kind)
+
+import type { Account, Transaction, TransferLink } from "@/core/db/schema";
+import { cashEffect, isBalancePlug } from "@/core/credits";
+import { ONE, ZERO, type Dec } from "@/core/model/decimal";
+import { addDays, type IsoDate } from "@/core/model/dates";
+import { PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
+import { addYears, fyLabel, indianFy } from "@/core/analytics/periods";
+import { readPayers, type Payer, type PayerMarks } from "./payers";
+
+export * from "./payers";
+
+export const FLOW_KINDS = ["pay", "interest", "dividends", "otherIn", "out", "invested", "notCounted"] as const;
+export type FlowKind = (typeof FLOW_KINDS)[number];
+
+/** One row's part in one figure, in INR. `out` is positive for money spent; the others are positive for money arriving. */
+export interface CashFlowEntry {
+  date: IsoDate;
+  kind: FlowKind;
+  inr: Dec;
+  txnId: string;
+}
+
+export interface CashFlowInput {
+  accounts: readonly Account[];
+  transactions: readonly Transaction[];
+  links: readonly Pick<TransferLink, "outTxnId" | "inTxnId">[];
+  marks: PayerMarks;
+  /** INR per unit of a currency on a day; null when unknown. */
+  rate: (currency: string, date: IsoDate) => Dec | null;
+}
+
+export interface CashFlow {
+  entries: CashFlowEntry[];
+  payers: Payer[];
+  /** Rows left out for want of an exchange rate. */
+  unconverted: string[];
+}
+
+const mirrored = (t: Transaction): boolean => ((t.raw as Record<string, unknown> | null) ?? {}).mirrorOf !== undefined;
+
+/** Rows joined by links, each group once: a payment split over several rows is still one move. */
+function linkGroups(txnById: ReadonlyMap<string, Transaction>, links: CashFlowInput["links"]): Transaction[][] {
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let r = x;
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!;
+    return r;
+  };
+  for (const l of links) {
+    if (!txnById.has(l.outTxnId) || !txnById.has(l.inTxnId)) continue;
+    for (const id of [l.outTxnId, l.inTxnId]) if (!parent.has(id)) parent.set(id, id);
+    parent.set(find(l.outTxnId), find(l.inTxnId));
+  }
+  const groups = new Map<string, Transaction[]>();
+  for (const id of parent.keys()) {
+    const r = find(id);
+    const g = groups.get(r);
+    if (g) g.push(txnById.get(id)!);
+    else groups.set(r, [txnById.get(id)!]);
+  }
+  return [...groups.values()];
+}
+
+export function cashFlow(input: CashFlowInput): CashFlow {
+  const accountById = new Map(input.accounts.map((a) => [a.id, a]));
+  const txnById = new Map(input.transactions.map((t) => [t.id, t]));
+  const typeOf = (t: Transaction) => accountById.get(t.accountId)?.type ?? "bank";
+  const investSide = (t: Transaction): boolean => PORTFOLIO_ACCOUNT_TYPES.has(typeOf(t)) || typeOf(t) === "property";
+  const entries: CashFlowEntry[] = [];
+  const unconverted: string[] = [];
+  const toInr = (t: Transaction, native: Dec): Dec | null => {
+    if (native.isZero()) return ZERO;
+    const own = t.fxRateToInr !== null && !t.fxRateToInr.isZero() ? t.fxRateToInr : null;
+    const rate = t.currency === "INR" ? ONE : (own ?? input.rate(t.currency, t.tradeDate));
+    if (rate === null) unconverted.push(t.id);
+    return rate === null ? null : native.times(rate);
+  };
+  const add = (t: Transaction, kind: FlowKind, inr: Dec) => {
+    if (!inr.isZero()) entries.push({ date: t.tradeDate, kind, inr, txnId: t.id });
+  };
+
+  const linked = new Set<string>();
+  for (const group of linkGroups(txnById, input.links)) {
+    for (const t of group) linked.add(t.id);
+    // a card payment whose card side is only the app's counterpart went to that card's spending, wherever that is listed
+    const rows = group.filter((t) => !(typeOf(t) === "credit_card" && mirrored(t)));
+    const money = rows.filter((t) => !investSide(t));
+    const crosses = rows.some(investSide);
+    let left = ZERO;
+    let last: Transaction | null = null;
+    for (const t of money) {
+      const inr = toInr(t, cashEffect(t));
+      if (inr === null) continue;
+      if (crosses) {
+        const fee = t.type === "WITHDRAWAL" ? (toInr(t, t.fees) ?? ZERO) : ZERO;
+        add(t, "invested", inr.plus(fee).neg());
+        add(t, "out", fee);
+      } else {
+        left = left.plus(inr);
+        if (last === null || t.tradeDate > last.tradeDate || (t.tradeDate === last.tradeDate && t.id > last.id)) last = t;
+      }
+    }
+    if (last) add(last, "out", left.neg());
+  }
+
+  const credits: { t: Transaction; inr: Dec }[] = [];
+  for (const t of input.transactions) {
+    if (linked.has(t.id)) continue;
+    const cash = cashEffect(t);
+    if (cash.isZero()) continue;
+    const inr = toInr(t, cash);
+    if (inr === null) continue;
+    const invest = investSide(t);
+    if (isBalancePlug(t)) {
+      add(t, "notCounted", inr);
+      continue;
+    }
+    switch (t.type) {
+      case "INTEREST":
+      case "COUPON":
+      case "DIVIDEND":
+        add(t, t.type === "DIVIDEND" ? "dividends" : "interest", inr);
+        if (invest) add(t, "invested", inr);
+        break;
+      case "BUY":
+      case "SELL":
+      case "MATURITY":
+        // inside an investment account cash and holding are one side; in a bank the holding is the investment
+        if (!invest) add(t, "invested", inr.neg());
+        break;
+      case "FEE":
+      case "TAX":
+        if (!invest) add(t, "out", inr.neg());
+        break;
+      case "REWARD":
+        add(t, "interest", inr);
+        if (invest) add(t, "invested", inr);
+        break;
+      default: {
+        if (invest) add(t, "invested", inr);
+        if (t.flowClass === "internal") add(t, "notCounted", inr);
+        else if (inr.lt(0)) add(t, "out", inr.neg());
+        else if (typeOf(t) === "epf") add(t, "pay", inr);
+        else if (typeOf(t) === "bank") credits.push({ t, inr });
+        else add(t, "otherIn", inr);
+      }
+    }
+  }
+  const reading = readPayers(credits, input.accounts.map((a) => a.institution), input.marks);
+  for (const { t, inr } of credits) add(t, reading.income.has(t.id) || (t.flowClass === "income" && !reading.own.has(t.id)) ? "pay" : reading.own.has(t.id) ? "notCounted" : "otherIn", inr);
+  entries.sort((a, b) => a.date.localeCompare(b.date) || a.txnId.localeCompare(b.txnId) || a.kind.localeCompare(b.kind));
+  return { entries, payers: reading.payers, unconverted };
+}
+
+export interface CashFlowTotals {
+  from: IsoDate;
+  to: IsoDate;
+  pay: Dec;
+  interest: Dec;
+  dividends: Dec;
+  /** pay + interest + dividends. */
+  income: Dec;
+  otherIn: Dec;
+  out: Dec;
+  /** out − otherIn. */
+  spending: Dec;
+  /** income − spending. */
+  saved: Dec;
+  invested: Dec;
+  /** saved − invested. */
+  leftInBank: Dec;
+  notCounted: Dec;
+  /** saved ÷ income; null when nothing was earned. */
+  savingsRate: Dec | null;
+  investedRate: Dec | null;
+  /** Rows behind each figure, oldest first. */
+  txnIds: Record<FlowKind, string[]>;
+}
+
+/** Totals over [from, to], both days included. */
+export function cashFlowTotals(entries: readonly CashFlowEntry[], from: IsoDate, to: IsoDate): CashFlowTotals {
+  const sum = Object.fromEntries(FLOW_KINDS.map((k) => [k, ZERO])) as Record<FlowKind, Dec>;
+  const txnIds = Object.fromEntries(FLOW_KINDS.map((k) => [k, [] as string[]])) as Record<FlowKind, string[]>;
+  for (const e of entries) {
+    if (e.date < from || e.date > to) continue;
+    sum[e.kind] = sum[e.kind].plus(e.inr);
+    txnIds[e.kind].push(e.txnId);
+  }
+  const income = sum.pay.plus(sum.interest).plus(sum.dividends);
+  const spending = sum.out.minus(sum.otherIn);
+  const saved = income.minus(spending);
+  const rate = (x: Dec) => (income.gt(0) ? x.div(income) : null);
+  return { from, to, ...sum, income, spending, saved, leftInBank: saved.minus(sum.invested), savingsRate: rate(saved), investedRate: rate(sum.invested), txnIds };
+}
+
+export type CashFlowStep = "fy" | "year" | "month";
+
+export interface CashFlowPeriod {
+  key: string;
+  label: string;
+  from: IsoDate;
+  /** The period's last day, or the as-of day when that comes first. */
+  to: IsoDate;
+  /** The as-of day falls inside: the period is not over. */
+  soFar: boolean;
+}
+
+/** The periods from `first` to `asOf`, oldest first. */
+export function cashFlowPeriods(step: CashFlowStep, first: IsoDate, asOf: IsoDate): CashFlowPeriod[] {
+  const out: CashFlowPeriod[] = [];
+  let from: IsoDate = step === "fy" ? `${indianFy(first)}-04-01` : step === "year" ? `${first.slice(0, 4)}-01-01` : `${first.slice(0, 7)}-01`;
+  while (from <= asOf) {
+    const y = Number(from.slice(0, 4));
+    const m = Number(from.slice(5, 7));
+    const next: IsoDate = step === "month" ? (m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`) : `${y + 1}${from.slice(4)}`;
+    const end = addDays(next, -1);
+    out.push({ key: from, label: step === "fy" ? fyLabel(y) : step === "year" ? String(y) : from.slice(0, 7), from, to: end < asOf ? end : asOf, soFar: end > asOf });
+    from = next;
+  }
+  return out;
+}
+
+/** The same period a year earlier; of a period not over yet, the same days. */
+export function yearBefore(p: CashFlowPeriod): { from: IsoDate; to: IsoDate } {
+  return { from: addYears(p.from, -1), to: p.soFar ? addYears(p.to, -1) : addDays(addYears(addDays(p.to, 1), -1), -1) };
+}
+
+/** What the change in net worth was besides saving: prices, exchange rates and units in kind. */
+export function gainsOf(t: CashFlowTotals, netWorthBefore: Dec, netWorthAfter: Dec): Dec {
+  return netWorthAfter.minus(netWorthBefore).minus(t.saved).minus(t.notCounted);
+}
