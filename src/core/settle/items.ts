@@ -10,7 +10,6 @@
 
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
-import { buildPositionBook } from "@/core/engine/positions";
 import { FxIndex } from "@/core/engine/market";
 import { netWorthAt } from "@/core/engine/networth";
 import type { ValuedPosition } from "@/core/engine/valuation";
@@ -19,7 +18,7 @@ import { addDays, daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { dataHealth, reconcileAccounts, type ReconciliationLine } from "@/core/reconcile";
-import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
+import { balanceReader, fundRailFloat, type BalanceReader } from "@/core/reconcile/balance";
 import { loadEngineInput } from "@/core/reconcile/load";
 import { batchesAsOf, doubtfulTransferLinks, loadStatementCoverage, suggestMirrors, suggestTransfers, unplacedTransfers } from "@/core/transfers";
 import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
@@ -320,9 +319,14 @@ async function lastAgreed(ctx: Context, a: Account, checkpoints: readonly { acco
   return null;
 }
 
+/** Each account's rows (`own`, as the callers below filter them once per account) walked once, however many days are asked about. */
+const ownReaders = new WeakMap<readonly Transaction[], BalanceReader>();
+
 /** The account's cash on a date as a statement prints it: a broker's without the money in the fund rails. */
 function ledgerCashAt(ctx: Context, a: Account, own: readonly Transaction[], date: IsoDate): Dec {
-  const cash = ledgerBalance(buildPositionBook(own, date), a, a.currency);
+  let reader = ownReaders.get(own);
+  if (!reader) ownReaders.set(own, (reader = balanceReader(own, a)));
+  const cash = reader.at(a.currency, date);
   if (a.type !== "broker") return cash;
   const byId = new Map(own.map((t) => [t.id, t]));
   return cash.minus(fundRailFloat(own, date, (id) => byId.get(id)?.narration, (id) => ctx.instruments.get(id)?.kind === "mf", (id) => ["mf", "etf"].includes(ctx.instruments.get(id)?.kind ?? "")));

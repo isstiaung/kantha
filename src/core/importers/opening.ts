@@ -27,7 +27,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
-import { ledgerBalance, plugToReach } from "@/core/reconcile/balance";
+import { balanceReader, ledgerBalance, plugToReach, type BalanceReader } from "@/core/reconcile/balance";
 import { PRINTED_BALANCE } from "./toTransactions";
 import type { CanonicalRow } from "./types";
 
@@ -195,6 +195,54 @@ function ledgerOn(txns: readonly Transaction[], account: Pick<Account, "id" | "t
   return ledgerBalance(buildPositionBook(txns.filter((t) => t.id !== excludeId), date), account, currency);
 }
 
+/**
+ * `ledgerOn` for many days while the plugs are being sized: the account's rows other than cash plugs walked once
+ * (`balanceReader`), the cash plugs as they stand added on top. A cash plug moves nothing but cash in its own currency, and
+ * the re-derivations below write nothing but cash plugs, so `on` is `ledgerOn` over the same rows with the plugs `skip` names
+ * left out, without building the account's whole book again for every plug and every printed balance.
+ */
+class PlugLedger {
+  private readonly reader: BalanceReader;
+  private readonly plugs = new Map<string, Transaction>();
+  /** The rows of each day other than cash plugs, in the order the ledger was read in. */
+  private readonly days = new Map<IsoDate, Transaction[]>();
+
+  constructor(txns: readonly Transaction[], account: Pick<Account, "id" | "type">) {
+    const rest: Transaction[] = [];
+    for (const t of txns) {
+      if (isCashPlug(t)) {
+        this.plugs.set(t.id, t);
+        continue;
+      }
+      rest.push(t);
+      const day = this.days.get(t.tradeDate);
+      if (day) day.push(t);
+      else this.days.set(t.tradeDate, [t]);
+    }
+    this.reader = balanceReader(rest, account);
+  }
+
+  /** A cash plug written, sized again or removed. */
+  put(t: Transaction): void {
+    this.plugs.set(t.id, t);
+  }
+  remove(id: string): void {
+    this.plugs.delete(id);
+  }
+
+  /** The rows of a day that are not cash plugs. */
+  rowsOn(date: IsoDate): readonly Transaction[] {
+    return this.days.get(date) ?? [];
+  }
+
+  /** What the account reads on `date` in `currency` without the cash plugs `skip` names. */
+  on(currency: string, date: IsoDate, skip: (t: Transaction) => boolean): Dec {
+    let plugs = ZERO;
+    for (const p of this.plugs.values()) if (p.tradeDate <= date && p.currency === currency && !skip(p)) plugs = plugs.plus(p.amount);
+    return this.reader.at(currency, date, plugs);
+  }
+}
+
 /** A row the rule below wrote for a statement's start, as written (not changed by hand since: a changed one is the user's). */
 function startOfRow(t: Transaction): string | null {
   const key = (t.raw as Record<string, unknown> | null)?.statementStart;
@@ -270,15 +318,16 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
     return order.get(x)! - order.get(y)!;
   });
 
+  // the account read once; the plugs sized below are the only rows that change (`PlugLedger`)
+  const book = new PlugLedger(txns, account);
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!;
     const date = dayOf(item);
     // the plugs of the starts sized after this one on its day are not counted under it
     const later = new Set(items.slice(i + 1).filter((x): x is PlugItem & { kind: "start" } => x.kind === "start" && x.row !== null && x.start.date === date).map((x) => x.row!.id));
-    const view = later.size > 0 ? txns.filter((t) => !later.has(t.id)) : txns;
     if (item.kind === "plug") {
       const plug = asPlug(item.row);
-      const ledger = ledgerOn(view, account, plug.currency, plug.date, plug.id);
+      const ledger = book.on(plug.currency, plug.date, (t) => t.id === plug.id || later.has(t.id));
       const after = plugToReach(account, plug.impliedBalance, ledger);
       if (after.eq(plug.amount)) continue;
       const kind = (item.row.raw as Record<string, unknown> | null)?.adjustment;
@@ -289,17 +338,17 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
           : after.isZero()
             ? `${openingNarration(plug)} (the earlier statements reach exactly this balance: nothing to add)`
             : `${openingNarration(plug)} (statement shows ${plug.impliedBalance.toFixed(2)}, earlier rows reach ${ledger.toFixed(2)})`;
-      const updated = await repo.updateTransaction(db, plug.id, { amount: after, ...(narration !== null ? { narration } : {}) });
-      txns = txns.map((t) => (t.id === plug.id ? updated : t));
+      book.put(await repo.updateTransaction(db, plug.id, { amount: after, ...(narration !== null ? { narration } : {}) }));
       changes.push({ date: plug.date, currency: plug.currency, impliedBalance: plug.impliedBalance, ledger, before: plug.amount, after });
       continue;
     }
     const { start } = item;
-    const ledger = ledgerOn(view, account, start.currency, start.date, item.row?.id ?? "");
+    const own = item.row?.id;
+    const ledger = book.on(start.currency, start.date, (t) => t.id === own || later.has(t.id));
     // a statement starting part-way through its first day (a download taken after that day's first rows): the rows of that
     // day another statement printed before its first row come before its balance, after the plug; none in the usual case
     const { rest } = followOn(
-      view.filter((t) => t.tradeDate === start.firstRowDate && t.currency === start.currency && !isCashPlug(t)),
+      book.rowsOn(start.firstRowDate).filter((t) => t.currency === start.currency),
       start.balance,
     );
     const reaches = ledger.plus(rest);
@@ -310,14 +359,13 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
     if (after.isZero()) {
       // the ledger reaches the statement's balance by itself: nothing to plug
       await repo.deleteTransaction(db, item.row!.id);
-      txns = txns.filter((t) => t.id !== item.row!.id);
+      book.remove(item.row!.id);
       changes.push({ ...base, after });
       continue;
     }
     const narration = reaches.isZero() ? openingNarration(start) : `${openingNarration(start)} (statement shows ${start.balance.toFixed(2)}, earlier rows reach ${reaches.toFixed(2)})`;
     if (item.row) {
-      const updated = await repo.updateTransaction(db, item.row.id, { amount: after, narration });
-      txns = txns.map((t) => (t.id === updated.id ? updated : t));
+      book.put(await repo.updateTransaction(db, item.row.id, { amount: after, narration }));
     } else {
       const created = await repo.createTransaction(db, {
         accountId,
@@ -335,7 +383,7 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
         importBatchId: item.owner,
         raw: { impliedBalance: start.balance.toFixed(), firstRowDate: start.firstRowDate, statementStart: item.key },
       });
-      txns = [...txns, created].sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : 0));
+      book.put(created);
     }
     changes.push({ ...base, after });
   }
@@ -448,12 +496,17 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
   // each day's printed balances, and where they say the day ends (the rows they follow are not plugs: this does not move them)
   type Day = { date: IsoDate; currency: string; printed: Dec; end: Dec; rowsAfter: number; batch: string | null; all: Dec[] };
   const days = new Map<string, Day>();
+  const rowsOfDay = new Map<string, Transaction[]>();
+  for (const t of txns) {
+    if (isCashPlug(t)) continue;
+    const key = `${t.tradeDate}|${t.currency}`;
+    const list = rowsOfDay.get(key);
+    if (list) list.push(t);
+    else rowsOfDay.set(key, [t]);
+  }
   for (const cp of checkpoints) {
     const key = `${cp.date}|${cp.currency}`;
-    const { end, rowsAfter } = followOn(
-      txns.filter((t) => t.tradeDate === cp.date && t.currency === cp.currency && !isCashPlug(t)),
-      cp.value!,
-    );
+    const { end, rowsAfter } = followOn(rowsOfDay.get(key) ?? [], cp.value!);
     const was = days.get(key);
     const all = [...(was?.all ?? []), cp.value!];
     const later = !was || rowsAfter < was.rowsAfter || (rowsAfter === was.rowsAfter && (end.lt(was.end) || (end.eq(was.end) && cp.value!.lt(was.printed))));
@@ -477,11 +530,16 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
     // a statement's opening plug on the same day is sized after the day's other plugs (rederiveOpeningPlugs): it neither stands in
     // for an adjustment nor counts under one, so the result does not depend on which statement came first
     const plugOn = new Set(txns.filter((t) => isCashPlug(t) && startOfRow(t) === null).map((t) => t.tradeDate));
+    // the account read once a pass (`PlugLedger`), unless a row other than a cash plug claims a start (never written so: the
+    // whole book is then built for each day, as the rule reads)
+    const book = txns.some((t) => !isCashPlug(t) && startOfRow(t) !== null) ? null : new PlugLedger(txns, account);
     let wrote = false;
     for (const day of ordered) {
       if (plugOn.has(day.date)) continue;
       // the same rule Reconcile reads the account by: a card reads as amount owed
-      const ledger = ledgerOn(txns.filter((t) => !(t.tradeDate === day.date && startOfRow(t) !== null)), account, day.currency, day.date, "");
+      const ledger = book
+        ? book.on(day.currency, day.date, (t) => t.tradeDate === day.date && startOfRow(t) !== null)
+        : ledgerOn(txns.filter((t) => !(t.tradeDate === day.date && startOfRow(t) !== null)), account, day.currency, day.date, "");
       const amount = plugToReach(account, day.end, ledger);
       if (amount.abs().lte("0.005")) continue;
       // what the ledger holds where the statement printed its balance: the day's end less the rows printed after it
@@ -502,7 +560,8 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
         importBatchId: day.batch,
         raw: { impliedBalance: day.end.toFixed(), firstRowDate: day.date, adjustment: "statement_gap", dayEnd: day.end.toFixed() },
       });
-      txns = [...txns, created].sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : 0));
+      if (book) book.put(created);
+      else txns = [...txns, created].sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : 0));
       plugOn.add(day.date);
       out.push({ date: day.date, currency: day.currency, statement: day.printed, ledger: reaches, amount });
       wrote = true;

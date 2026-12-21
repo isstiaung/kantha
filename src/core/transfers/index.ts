@@ -10,8 +10,7 @@ import { ZERO, type Dec } from "@/core/model/decimal";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
-import { buildPositionBook } from "@/core/engine/positions";
-import { FUND_RAIL_RE, ledgerBalance } from "@/core/reconcile/balance";
+import { balanceReader, FUND_RAIL_RE, type BalanceReader } from "@/core/reconcile/balance";
 import { HAND_STATEMENT_SOURCE, resizeAdjustments, trackedFrom } from "@/core/importers/opening";
 import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, isInflowLeg, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
 
@@ -482,8 +481,15 @@ export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[
   const checkpoints = asOf === undefined ? allCheckpoints : allCheckpoints.filter((c) => c.date <= asOf);
   const batches = asOf === undefined ? allBatches : batchesAsOf(allBatches, given, allCheckpoints, asOf);
   const own = new Map<string, Transaction[]>();
-  for (const t of all) if (!(t.raw as Record<string, unknown> | null)?.mirrorOf) own.set(t.accountId, [...(own.get(t.accountId) ?? []), t]);
+  for (const t of all) {
+    if ((t.raw as Record<string, unknown> | null)?.mirrorOf) continue;
+    const list = own.get(t.accountId);
+    if (list) list.push(t);
+    else own.set(t.accountId, [t]);
+  }
   const accountById = new Map(accounts.map((a) => [a.id, a]));
+  // each account's rows walked once, however many of its days are asked about (`balanceReader`)
+  const readers = new Map<string, BalanceReader>();
   const printed = new Map<string, Dec>();
   for (const c of checkpoints) if (c.kind === "balance" && c.value !== null) printed.set(`${c.accountId}|${c.date}`, c.value);
   const memo = new Map<string, boolean>();
@@ -493,7 +499,9 @@ export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[
     if (cached !== undefined) return cached;
     const account = accountById.get(accountId);
     const value = printed.get(key);
-    const ok = !!account && value !== undefined && ledgerBalance(buildPositionBook(own.get(accountId) ?? [], date), account, account.currency).minus(value).abs().lt("0.01");
+    let reader = readers.get(accountId);
+    if (account && value !== undefined && !reader) readers.set(accountId, (reader = balanceReader(own.get(accountId) ?? [], account)));
+    const ok = !!account && value !== undefined && reader!.at(account.currency, date).minus(value).abs().lt("0.01");
     memo.set(key, ok);
     return ok;
   };

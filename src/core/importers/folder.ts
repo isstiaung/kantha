@@ -847,6 +847,8 @@ export interface FolderRunIo {
   onLine?: (lineId: string, state: LineRunState, text: string) => void;
   /** After each line, outside the ledger lock: what waits for the file (the prices of the instruments it brought). */
   afterLine?: (lineId: string, state: LineRunState) => Promise<void>;
+  /** Experiment (not used by the app): run the app's follow-up steps once after the last file of each pick instead of after every file. */
+  followUpsPerPick?: boolean;
 }
 
 export interface FolderRunResult {
@@ -955,7 +957,11 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       if (outcome.commit) committedTo = { account, pick: lastOfPick.get(key) === i ? pick : null };
       // the app's own steps wait for every file (below): run after one statement they would add a deposit before the later
       // statements that carry its instalments and maturity are in, or another account's statements reached its own
-      const follow = await afterStatements(db, account, { committed: outcome.commit !== null, auto: false, pick: lastOfPick.get(key) === i ? pick : null });
+      const lastOfThisPick = lastOfPick.get(key) === i;
+      const follow =
+        io.followUpsPerPick && !lastOfThisPick
+          ? { lines: [] as string[] }
+          : await afterStatements(db, account, { committed: io.followUpsPerPick ? pick.committed : outcome.commit !== null, auto: false, pick: lastOfThisPick ? pick : null });
       state = outcome.commit ? "done" : "skipped";
       if (outcome.commit) {
         result.done += 1;

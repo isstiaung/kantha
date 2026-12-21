@@ -5,7 +5,7 @@ import type { Db } from "@/core/db/drizzle";
 import { isIsoDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { isActionKind } from "./actions";
-import { loadDecisions, requiredFileNames, type ReplayResult, type RequiredFile } from "./journal";
+import { loadDecisions, noteImportsAgainNow, requiredFileNames, type ReplayResult, type RequiredFile } from "./journal";
 import type { AccountRef } from "./refs";
 import type { Payload } from "./registry";
 
@@ -30,6 +30,8 @@ export interface SetupFile {
 
 /** The journal as a setup file. */
 export async function buildSetup(db: Db): Promise<SetupFile> {
+  // a file imported again since its import was deleted is in the journal before it is saved
+  await noteImportsAgainNow(db);
   const decisions = (await repo.listDecisions(db)).map((d) => ({ seq: d.seq, kind: d.kind, payload: d.payload as Payload, requires: d.requires, recordedAt: d.recordedAt }));
   return { kind: SETUP_KIND, version: SETUP_VERSION, savedAt: nowIso(), decisions, files: await requiredFileNames(db, decisions.flatMap((d) => d.requires)) };
 }

@@ -2,13 +2,69 @@
 // make the ledger read what the statement says: cash in that currency, read as amount owed on a liability.
 
 import type { Account, Transaction } from "@/core/db/schema";
-import { cashKey, type PositionBook } from "@/core/engine/positions";
+import { cashKey, PositionBook, sortTransactions } from "@/core/engine/positions";
+import type { IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 
 export function ledgerBalance(book: PositionBook, account: Pick<Account, "id" | "type">, currency: string): Dec {
-  const v = book.get(cashKey(account.id, currency))?.quantity ?? ZERO;
+  const v = heldIn(book, account, currency);
   return LIABILITY_ACCOUNT_TYPES.has(account.type) ? v.neg() : v;
+}
+
+/** The cash `ledgerBalance` reads, before a liability's is read as amount owed. */
+function heldIn(book: PositionBook, account: Pick<Account, "id" | "type">, currency: string): Dec {
+  return book.get(cashKey(account.id, currency))?.quantity ?? ZERO;
+}
+
+/** `ledgerBalance` on any day, for reading one account on many days (`balanceReader`). */
+export interface BalanceReader {
+  /**
+   * `ledgerBalance(buildPositionBook(rows, date), account, currency)`, with `cash` more cash in that currency on the
+   * account's own basis before it is read (a plug the rows do not hold: the reader's caller sizes plugs over rows that stay put).
+   */
+  at(currency: string, date: IsoDate, cash?: Dec): Dec;
+}
+
+/**
+ * One account's rows walked once in ledger order, the balance taken at the end of each of their days: the same figure as
+ * building the book up to that day for every day asked (`buildPositionBook` applies the rows dated on/before it, in this order),
+ * without sorting and applying the account's whole history again for each one.
+ */
+export function balanceReader(rows: readonly Transaction[], account: Pick<Account, "id" | "type">): BalanceReader {
+  const sorted = sortTransactions(rows);
+  const series = new Map<string, { days: IsoDate[]; held: Dec[] }>();
+  const empty = (currency: string) => heldIn(new PositionBook(), account, currency);
+  const seriesOf = (currency: string) => {
+    let s = series.get(currency);
+    if (s) return s;
+    s = { days: [], held: [] };
+    const book = new PositionBook();
+    for (let i = 0; i < sorted.length; ) {
+      const day = sorted[i]!.tradeDate;
+      while (i < sorted.length && sorted[i]!.tradeDate === day) book.apply(sorted[i++]!);
+      s.days.push(day);
+      s.held.push(heldIn(book, account, currency));
+    }
+    series.set(currency, s);
+    return s;
+  };
+  return {
+    at(currency, date, cash) {
+      const s = seriesOf(currency);
+      // the last day on/before `date`
+      let lo = 0;
+      let hi = s.days.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (s.days[mid]! <= date) lo = mid + 1;
+        else hi = mid;
+      }
+      const held = lo === 0 ? empty(currency) : s.held[lo - 1]!;
+      const v = cash === undefined ? held : held.plus(cash);
+      return LIABILITY_ACCOUNT_TYPES.has(account.type) ? v.neg() : v;
+    },
+  };
 }
 
 /** The cash plug that makes the account read `statement`, given what it reads without the plug. */

@@ -9,7 +9,7 @@ import * as repo from "@/core/repo";
 import { ACTIONS, isActionKind, type ActionKind, type Actions } from "./actions";
 import type { AnyAction, ApplyContext, InputOf, Payload, ResultOf } from "./registry";
 import { NoLongerNeeded, resolveAccount, type AccountRef } from "./refs";
-import { importedStatementBatches, presentFiles, rememberedFileInfo, rememberFileInfo, statementFilesOf, type StatementFile } from "./statements";
+import { importedStatementBatches, isStatementBatch, presentFiles, rememberedFileInfo, rememberFileInfo, statementFilesOf, type StatementFile } from "./statements";
 
 /**
  * One at a time per database: a replay and a click never interleave, and two clicks never take one seq. Always taken inside the
@@ -55,6 +55,8 @@ export function describeDecision(kind: string, payload: unknown): string {
 export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Actions[K]>): Promise<ResultOf<Actions[K]>> {
   const def = ACTIONS[kind] as AnyAction;
   const run = () => exclusive(db, async () => {
+    // a file imported again since its import was deleted is noted first, in its place before this decision
+    await noteImportsAgain(db);
     const prepared: unknown = def.prepare ? await def.prepare(db, input) : input;
     const payload = JSON.parse(JSON.stringify(prepared)) as Payload;
     const files = await requiredNow(db, def.accounts ? def.accounts(payload) : null);
@@ -84,8 +86,68 @@ async function requiredNow(db: Db, accounts: readonly AccountRef[] | null): Prom
   return statementFilesOf(db, batches);
 }
 
+// -- A file imported again after its import was deleted -------------------------------------------------------------------------
+// Imports are not journalled: a replay imports a file once, from the folder, and then meets every import.delete of it. A file the
+// user deleted and imported again would be deleted by the replay though the user's last act was to import it. So the journal
+// notes the file back (`import.again`, naming the import the delete took: file, source, account) the first time it meets it:
+// before any decision is made (`perform`), before a replay (after every import), and when the setup is saved. On a replay an
+// import.delete that a later import.again names does nothing (it is marked applied, with the reason); one that none names
+// deletes, as before. Every delete is answered by its own note: the next delete of the file is itself a decision, made after
+// the note. Order-independent: it reads only the journal's order and which imports there are, never row ids or times.
+
+type ImportRefPayload = { import?: { sha256?: unknown; source?: unknown; account?: unknown; filename?: unknown } };
+
+/** A deleted (or re-imported) statement file's identity: its bytes, reader and account; null for an import no file is behind. */
+function importIdentity(payload: unknown): string | null {
+  const ref = (payload as ImportRefPayload | null)?.import;
+  if (!ref || typeof ref.sha256 !== "string" || typeof ref.source !== "string") return null;
+  return JSON.stringify([ref.sha256, ref.source, ref.account ?? null]);
+}
+
+/** The import.delete decisions a later import.again names: on a replay they do nothing. */
+function supersededDeletes(all: readonly DecisionRow[]): Map<number, number> {
+  const out = new Map<number, number>();
+  const againAt = new Map<string, number>();
+  for (const d of [...all].reverse()) {
+    const key = d.kind === "import.again" || d.kind === "import.delete" ? importIdentity(d.payload) : null;
+    if (key === null) continue;
+    if (d.kind === "import.again") againAt.set(key, d.seq);
+    else if (againAt.has(key)) out.set(d.seq, againAt.get(key)!);
+  }
+  return out;
+}
+
+/** Note every file imported again after an applied import.delete no import.again answers yet (see above). Inside `exclusive`. */
+async function noteImportsAgain(db: Db): Promise<void> {
+  const all = await repo.listDecisions(db);
+  const deletes = all.filter((d) => d.kind === "import.delete" && d.status === "applied" && importIdentity(d.payload) !== null);
+  if (deletes.length === 0) return;
+  const answered = supersededDeletes(all);
+  const open = new Map<string, Payload>();
+  for (const d of deletes) if (!answered.has(d.seq)) open.set(importIdentity(d.payload)!, (d.payload as { import: Payload }).import);
+  if (open.size === 0) return;
+  const batches = (await repo.listImportBatches(db)).filter(isStatementBatch);
+  for (const ref of open.values()) {
+    const r = ref as { sha256: string; source: string; account: AccountRef | null; filename: string };
+    let accountId: string | null = null;
+    if (r.account) {
+      const a = await resolveAccount(db, r.account);
+      if (!("found" in a)) continue;
+      accountId = a.found.id;
+    }
+    if (!batches.some((b) => b.sha256 === r.sha256 && b.source === r.source && b.accountId === accountId)) continue;
+    const recordedAt = nowIso();
+    await repo.appendDecision(db, { kind: "import.again", payload: { import: ref } as Payload, requires: [], recordedAt, status: "applied", appliedAt: recordedAt });
+  }
+}
+
+/** `noteImportsAgain` on its own (saving the setup): the journal says what is imported as the user left it. */
+export function noteImportsAgainNow(db: Db): Promise<void> {
+  return exclusive(db, () => noteImportsAgain(db));
+}
+
 /** The files the user stopped waiting for: every `decision.skipFile` in the journal, wherever it stands. */
-function waivedFiles(all: readonly DecisionRow[]): Set<string> {
+export function waivedFiles(all: readonly DecisionRow[]): Set<string> {
   return new Set(all.filter((d) => d.kind === "decision.skipFile" && typeof d.payload.sha256 === "string").map((d) => d.payload.sha256 as string));
 }
 
@@ -128,7 +190,9 @@ async function fileNames(db: Db): Promise<Map<string, string>> {
 const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "account.update", "account.delete", "account.statementBalance"]);
 
 async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<ReplayResult> {
+  await noteImportsAgain(db);
   const all = await repo.listDecisions(db);
+  const superseded = supersededDeletes(all);
   // a decision that could not apply is tried again, in its place, whenever the replay passes it: what it needed may be
   // there now (a link the app's steps make, a price, a later statement); one that fails again keeps its newest reason
   // only an action that is safe to apply twice (`retry`), and never one whose files are gone: that one stays failed and does not
@@ -140,6 +204,16 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
   let done = 0;
   for (const d of waiting) {
     const accountKind = ACCOUNT_KINDS.has(d.kind);
+    // a delete of a file imported again after it does nothing (see noteImportsAgain): settled, whatever waits before it
+    const again = d.kind === "import.delete" && d.status === "waiting" ? superseded.get(d.seq) : undefined;
+    if (again !== undefined && !opts.accountsOnly) {
+      const what = describeDecision(d.kind, d.payload);
+      const message = `Not deleted: the file was imported again after it (decision ${again})`;
+      await repo.markDecision(db, d.id, { status: "applied", message, appliedAt: nowIso() });
+      outcomes.push({ seq: d.seq, kind: d.kind, what, status: "applied", message });
+      done += 1;
+      continue;
+    }
     if (opts.accountsOnly && !accountKind) continue;
     // past the first decision still waiting, only the account decisions go on (in their order)
     if (blocked && !accountKind) continue;

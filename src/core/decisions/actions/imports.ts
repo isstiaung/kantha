@@ -39,6 +39,21 @@ export const importDelete = defineAction({
   describe: (p) => `Delete the import of ${describeImport(p.import)}`,
 });
 
+type ImportAgain = { import: ImportRef };
+
+/**
+ * A statement file imported again after an import of it was deleted (`import.delete`). Imports are not journalled, so the journal
+ * notes it (`noteImportsAgain`, journal.ts) the first time it meets the file back; on a replay every import.delete of the file
+ * before it does nothing, and the file stays imported as the user last left it. It changes no data of its own and requires no
+ * file, so it never holds a later decision back.
+ */
+export const importAgain = defineAction({
+  kind: "import.again",
+  accounts: noAccounts,
+  apply: async (_db, _p: ImportAgain): Promise<void> => undefined,
+  describe: (p) => `${describeImport(p.import)}: imported again after its import was deleted`,
+});
+
 type ImportAssign = { sha256: string; filename: string; part: string; account: AccountRef | null };
 
 /**

@@ -1,17 +1,18 @@
 // Settings → Rebuild from statements…: the whole start-over in one go, with one confirmation. Save a results snapshot (as
 // of the last complete day), save the setup, start over (a backup first, as Start over takes it), load the setup,
-// import the statements folder (every file, as the folder import plans it), refresh all prices until every history is complete
+// import the statements folder (every file, as the folder import plans it, with the copies the app kept of files imported before
+// that the folder no longer holds, so every saved decision finds its files), refresh all prices until every history is complete
 // (three tries at most), and compare with the snapshot. Every file goes to Documents/statements under a dated name. A step that
 // fails stops the run where it is; the data stays as that step left it.
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
 import { useGuardWhileRunning } from "@/app/runGuard";
-import { afterPricesFetched, loadSetup, parseSetup, serialiseSetup } from "@/core/decisions";
-import { planFolder, runFolderPlan, RunPasswords, type LineRunState, type PlanLine } from "@/core/importers/folder";
-import { withLedgerLock } from "@/core/ledgerLock";
+import { afterPricesFetched } from "@/core/decisions";
+import { RunPasswords, type LineRunState, type PlanLine } from "@/core/importers/folder";
 import { getMarketSettings, instrumentsNeedingPrices, instrumentsToCheckAfterImport, lastCompleteDay, refreshNeededForFinalPrices } from "@/core/market";
 import * as repo from "@/core/repo";
+import { rebuildFromStatements, waitingReport } from "@/core/rebuild/fromStatements";
 import { buildSnapshot, diffSnapshots, lineCount, serializeSnapshot, sectionsNotCompared, type ResultsSnapshot } from "@/core/snapshot";
 import { archiveStatement, fileDay, folderEntries, readBytes } from "@/features/import/folderRun";
 import { usePasswordPrompt } from "@/features/import/usePasswordPrompt";
@@ -57,6 +58,7 @@ export function RebuildFromStatements() {
   const [stopped, setStopped] = useState<string | null>(null);
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [showComparison, setShowComparison] = useState(false);
+  const [waitingLines, setWaitingLines] = useState<string[]>([]);
   useGuardWhileRunning("Rebuild from statements", running);
   // set the moment step 3 starts deleting: from then on a failure cannot say "nothing was deleted"
   const wipeStarted = useRef(false);
@@ -84,7 +86,7 @@ export function RebuildFromStatements() {
       <>
         <p>Rebuild everything from your statement files?</p>
         <p className="mt-2 text-neutral-500">
-          The app saves a results snapshot and your setup, backs up the database, deletes all data, loads the setup, imports every statement in Documents/statements, refreshes all prices and compares the result with the snapshot. Each file
+          The app saves a results snapshot and your setup, backs up the database, deletes all data, loads the setup, imports every statement in Documents/statements (and, for a file imported before that is no longer there, the copy the app kept of it), refreshes all prices and compares the result with the snapshot. Each file
           is saved to Documents/statements under today's date. A step that fails stops the run there.
         </p>
       </>,
@@ -95,6 +97,7 @@ export function RebuildFromStatements() {
     wipeStarted.current = false;
     setStopped(null);
     setComparison(null);
+    setWaitingLines([]);
     setLines([]);
     setSteps(Object.fromEntries(STEPS.map((s) => [s.id, { state: "pending" as StepState, text: "" }])) as Record<StepId, { state: StepState; text: string }>);
     const at = stamp();
@@ -118,43 +121,32 @@ export function RebuildFromStatements() {
         return { value: snapshot, text: [`${lineCount(snapshot)} lines as of ${fmtDate(asOf)} saved to ${path}.`, ...notFinal].join(" ") };
       });
 
-      // 2. every decision made by hand
-      const setupText = await step("setup", async () => {
-        const text = await serialiseSetup(db);
-        const path = file(`setup-${at}.json`);
-        await writeBytes(path, new TextEncoder().encode(text));
-        const n = parseSetup(text).decisions.length;
-        return { value: text, text: `${n} decision${n === 1 ? "" : "s"} saved to ${path}.` };
-      });
-
-      // 3. a backup, then the wipe, as Start over does it
-      await step("startOver", async (say) => {
-        const backup = file(`kantha-backup-${at}.zip`);
-        say("Backing up…");
-        await createBackupAt(backup);
-        say("Deleting all data…");
-        wipeStarted.current = true;
-        await replacingData(db, () => repo.resetAllData(db));
-        await clearDir(await importsDir());
-        await qc.invalidateQueries();
-        return { value: null, text: `Backup at ${backup}; the database is empty.` };
-      });
-
-      // 4. the decisions come back, waiting for their files
-      await step("load", async () => {
-        const r = await withLedgerLock(db, () => loadSetup(db, parseSetup(setupText)));
-        await qc.invalidateQueries();
-        return { value: null, text: `${r.applied} applied now, ${r.waiting} waiting for their statement files${r.failed ? `, ${r.failed} could not apply` : ""}.` };
-      });
-
-      // 5. every statement in the folder, in the plan's order; the prices each brings fetched before the next
-      await step("import", async (say) => {
-        const { entries } = await folderEntries();
-        const plan = await planFolder(db, entries, { read: readBytes, fileDay, passwords: new RunPasswords(askPassword), onFile: (i, n, name) => say(name ? `Reading ${i + 1} of ${n}: ${name}` : "Importing…") });
-        setLines(plan.lines.map((line) => ({ line, state: line.status === "new" ? "waiting" : "skipped", text: line.detail })));
-        const r = await runFolderPlan(db, plan.lines, {
+      // 2-5. the setup saved; the kept copies of files imported before but no longer in the folder held; a backup, then the
+      // wipe; the setup loaded; every statement in the folder and every kept copy imported, in the plan's order, the prices
+      // each brings fetched before the next; which decisions are left waiting, and for what (src/core/rebuild)
+      const rebuilt = await rebuildFromStatements(
+        db,
+        {
+          folderEntries: async () => (await folderEntries()).entries,
           read: readBytes,
+          readKept: readBytes,
+          fileDay,
+          passwords: new RunPasswords(askPassword),
+          saveSetup: async (text) => {
+            const path = file(`setup-${at}.json`);
+            await writeBytes(path, new TextEncoder().encode(text));
+            return path;
+          },
+          backup: () => createBackupAt(file(`kantha-backup-${at}.zip`)),
+          wipe: async () => {
+            wipeStarted.current = true;
+            await replacingData(db, () => repo.resetAllData(db));
+            await clearDir(await importsDir());
+            await qc.invalidateQueries();
+          },
+          changed: () => qc.invalidateQueries(),
           archive: archiveStatement,
+          onPlan: (plan) => setLines(plan.lines.map((line) => ({ line, state: line.status === "new" ? "waiting" : "skipped", text: line.detail }))),
           onLine: (id, state, text) => setLines((ls) => ls.map((l) => (l.line.id === id ? { ...l, state, text } : l))),
           afterLine: async (_id, state) => {
             if (state !== "done") return;
@@ -163,16 +155,9 @@ export function RebuildFromStatements() {
             const report = await marketRunner(db).fetchMissing(need.map((n) => n.instrument.id));
             if (report) await afterPricesFetched(db);
           },
-        });
-        await qc.invalidateQueries();
-        // what waits for the user: a file no reader reads, one with no account (a guessed layout, two accounts alike), a line its
-        // reader could not read (import it by hand), two downloads of one period to choose between
-        const left = plan.lines.filter((l) => l.status === "unreadable" || l.status === "no_account" || l.status === "by_hand" || l.status === "choose");
-        // files that look wrong against the others (a second download, the wrong year, a gap): said, not stopped for
-        const doubtful = [...new Map(plan.lines.filter((l) => l.warnings?.length).map((l) => [l.file.sha256, `${l.file.relPath}: ${l.warnings!.join("; ")}`])).values()];
-        if (r.failed.length > 0) throw new Error(`${r.failed.length} file${r.failed.length === 1 ? "" : "s"} failed: ${r.failed.map((f) => `${f.filename} (${f.message})`).join("; ")}.`);
-        return { value: null, text: [`${r.done} imported${r.skipped ? `, ${r.skipped} with nothing to import` : ""}${left.length ? `; not imported (can't read, no account, to import by hand, or a download to choose): ${left.map((l) => l.file.relPath).join(", ")}` : ""}.`, ...r.after, ...(doubtful.length ? [`Check ${doubtful.length} file${doubtful.length === 1 ? "" : "s"}: ${doubtful.join(" | ")}`] : [])].join(" ") };
-      });
+        },
+        step,
+      );
 
       // 6. every price, again while any history is incomplete
       await step("prices", async (say) => {
@@ -197,7 +182,10 @@ export function RebuildFromStatements() {
         const now = await buildSnapshot(db, saved.asOf);
         const c: Comparison = { file: file(`results-snapshot-${at}.json`), saved, differences: diffSnapshots(saved, now), notCompared: sectionsNotCompared(saved, now) };
         setComparison(c);
-        return { value: null, text: c.differences.length === 0 ? "No differences." : `${c.differences.length} difference${c.differences.length === 1 ? "" : "s"}.` };
+        // decisions still waiting are differences the comparison cannot name: said plainly, with the files they need
+        const waiting = await waitingReport(db, rebuilt.missing);
+        setWaitingLines(waiting.lines);
+        return { value: null, text: [c.differences.length === 0 ? "No differences." : `${c.differences.length} difference${c.differences.length === 1 ? "" : "s"}.`, ...waiting.lines].join(" ") };
       });
     } catch (e) {
       // a step that failed has said where; anything else stopped the run before its first step
@@ -266,6 +254,13 @@ export function RebuildFromStatements() {
               Show the {comparison.differences.length} difference{comparison.differences.length === 1 ? "" : "s"}
             </Button>
           )}
+        </div>
+      )}
+      {waitingLines.length > 0 && (
+        <div className="mt-2 space-y-0.5 text-xs text-amber-700 dark:text-amber-300">
+          {waitingLines.map((l) => (
+            <p key={l}>{l}</p>
+          ))}
         </div>
       )}
       <Dialog open={showComparison && comparison !== null} onClose={() => setShowComparison(false)} title="Rebuild from statements" width="max-w-5xl">
