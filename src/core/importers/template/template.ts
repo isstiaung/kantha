@@ -124,6 +124,8 @@ function dateOf(s: string): IsoDate | null {
   let x = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$/);
   if (x) [y, m, d] = [+x[1]!, +x[2]!, +x[3]!];
   else if ((x = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/))) [d, m, y] = [+x[1]!, +x[2]!, +x[3]!];
+  // a spreadsheet app saving the file shortens the year (Numbers, Excel in an Indian locale): 27/06/21 is 2021, 01/01/70 is 1970
+  else if ((x = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/))) [d, m, y] = [+x[1]!, +x[2]!, +x[3]! + (+x[3]! < 70 ? 2000 : 1900)];
   else return null;
   const dt = new Date(Date.UTC(y, m - 1, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
