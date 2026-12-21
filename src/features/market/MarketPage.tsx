@@ -6,7 +6,7 @@ import { daysBetween, today } from "@/core/model/dates";
 import { Badge, Button, Card, EmptyState, ErrorText, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
-import { useLatestFx, useLatestPrices, useMarketSettings, useRefreshMarket } from "./hooks";
+import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useRefreshMarket } from "./hooks";
 import { ManualPriceDialog } from "./ManualPriceDialog";
 
 function fmtTimestamp(iso: string | null | undefined): string {
@@ -20,8 +20,10 @@ function fmtPrice(p: Price): string {
   return fmtMoney(p.price, p.currency, digits);
 }
 
-function StatusBadge({ instr, price, staleDays, asOf, incomplete }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string; incomplete: boolean }) {
+function StatusBadge({ instr, price, staleDays, asOf, incomplete, noFeed }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string; incomplete: boolean; noFeed: boolean }) {
   if (instr.manualValued) return <Badge tone="neutral">prices you add</Badge>;
+  // no feed lists it and it is not held: a refresh after an import does not ask again; Refresh all and Refresh do
+  if (noFeed) return <Badge tone="neutral">no price feed (not held)</Badge>;
   if (!price) return <Badge tone="red">no price</Badge>;
   if (incomplete) return <Badge tone="amber">history incomplete</Badge>;
   const age = daysBetween(price.date, asOf);
@@ -47,6 +49,7 @@ export function MarketPage() {
   const settings = useAppSettings();
   const market = useMarketSettings();
   const refresh = useRefreshMarket();
+  const noFeed = useNoFeed();
   const [manualFor, setManualFor] = useState<string | null | "any">(null);
 
   const asOf = today();
@@ -200,7 +203,7 @@ export function MarketPage() {
                 <Td right>{price ? fmtPrice(price) : fmtMoney(null)}</Td>
                 <Td className="num whitespace-nowrap">{fmtDate(price?.date)}</Td>
                 <Td>
-                  <StatusBadge instr={instr} price={price} staleDays={staleDays} asOf={asOf} incomplete={incomplete[instr.id] !== undefined} />
+                  <StatusBadge instr={instr} price={price} staleDays={staleDays} asOf={asOf} incomplete={incomplete[instr.id] !== undefined} noFeed={noFeed.data?.has(instr.id) ?? false} />
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">

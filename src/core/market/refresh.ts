@@ -9,8 +9,9 @@ import { addDays, nowIso, type IsoDate, type IsoTimestamp } from "@/core/model/d
 import { D, type Dec } from "@/core/model/decimal";
 import { parseSplitRatio } from "@/core/model/splits";
 import * as repo from "@/core/repo";
-import { getText, HttpError, realSleep, withRetry, type HttpGet, type RetryOptions, type Sleep } from "./http";
+import { getText, isNotFound, realSleep, withRetry, type HttpGet, type RetryOptions, type Sleep } from "./http";
 import { dayClosedAt } from "./closes";
+import { feedKey, quietNoFeed } from "./noFeed";
 import { createDefaultSources, resolveSources } from "./resolve";
 import { AMFI_NAVALL_URL, fundsWithoutCode, parseNavAll, resolveAmfiCodes, type AmfiScheme } from "./sources/amfiCodes";
 import { MFAPI_SOURCE_ID, mfapiSource } from "./sources/mfapi";
@@ -48,6 +49,13 @@ export interface InstrumentRefreshResult {
   splitsRemoved?: number;
   /** Only the latest price came through: the history from this date is still to be fetched. */
   incompleteFrom?: IsoDate;
+  /** Every source tried answered that it does not list the instrument (an HTTP 404). */
+  notFound?: true;
+  /**
+   * No feed listed it at its previous fetch either, with the same symbol and identifiers, and it is not held: its
+   * `error` is kept here but left out of the report's `errors`, the saved errors and what keeps the day's prices provisional.
+   */
+  noFeed?: true;
 }
 
 /** An instrument whose price history is still to be fetched: its feed served only the latest price. */
@@ -122,6 +130,8 @@ export interface MarketSettings {
   incompleteHistory?: Record<string, IsoDate>;
   /** Per FX pair ("USD/INR"), "<start date>|<source>" its history was last fetched back to (an earlier statement arrived). */
   fxBackfilled?: Record<string, string>;
+  /** Per instrument, the feed (`feedKey`) every source of which answered "not found" at its last fetch. */
+  notFound?: Record<string, string>;
   /** What failed in the last full refresh (instrument ids, and "fx" for any pair): its prices are not final yet. */
   lastFullRefreshFailed?: string[];
   lastRefreshAt: IsoTimestamp | null;
@@ -210,6 +220,19 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   }
   // what a refresh can no longer fetch (deleted, valued by hand, no feed) leaves the list
   const byId = new Map(all.map((i) => [i.id, i]));
+  // an instrument no feed lists: remembered with the feed asked; one not held that no feed listed last time either is not
+  // listed among the failures again. A fetch that worked, or a feed changed since, starts afresh
+  const notFound: Record<string, string> = Object.fromEntries(Object.entries(settings.notFound ?? {}).filter(([id]) => byId.has(id)));
+  for (const [i, instr] of wanted.entries()) {
+    const r = instruments[i]!;
+    if (r.skipped) continue;
+    if (!r.error) delete notFound[instr.id];
+    else if (r.notFound) {
+      const current = (await repo.getInstrument(db, instr.id)) ?? instr;
+      if (await quietNoFeed(db, current, settings.notFound)) instruments[i] = { ...r, noFeed: true };
+      notFound[instr.id] = feedKey(current);
+    }
+  }
   for (const id of Object.keys(memo.incomplete)) {
     const instr = byId.get(id);
     if (!instr || instr.manualValued || resolveSources(instr, sources).length === 0) delete memo.incomplete[id];
@@ -220,12 +243,12 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
 
   const finishedAt = now();
   // a failed code lookup only matters when a fund that needed it went unpriced; otherwise the history portal served
-  const uncodedFailed = instruments.some((r) => r.error && fundsWithoutCode(all.filter((i) => i.id === r.instrumentId)).length > 0);
+  const uncodedFailed = instruments.some((r) => r.error && !r.noFeed && fundsWithoutCode(all.filter((i) => i.id === r.instrumentId)).length > 0);
   if (codeErrors.length > 0 && !uncodedFailed) notes.push(...codeErrors.map((e) => `${e} (the funds were priced through the AMFI history portal instead)`));
   const errors = [
     ...(uncodedFailed ? codeErrors : []),
     ...fx.filter((r) => r.error).map((r) => `FX ${r.base}/${r.quote}: ${r.error}`),
-    ...instruments.filter((r) => r.error).map((r) => `${r.name}: ${r.error}`),
+    ...instruments.filter((r) => r.error && !r.noFeed).map((r) => `${r.name}: ${r.error}`),
   ];
   const report: RefreshReport = { asOf, startedAt, finishedAt, instruments, fx, errors, notes, incompleteHistory };
 
@@ -239,11 +262,12 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
     backfilled: memo.backfilled,
     eventsFrom: memo.eventsFrom,
     incompleteHistory: memo.incomplete,
+    notFound,
     fxBackfilled,
     // a full run decides what is final; a failed instrument or pair keeps the day provisional until a clean full run
     lastFullRefreshFailed:
       ids === null
-        ? [...instruments.filter((r) => r.error).map((r) => r.instrumentId), ...(fx.some((r) => r.error && !r.unsupported) ? ["fx"] : [])]
+        ? [...instruments.filter((r) => r.error && !r.noFeed).map((r) => r.instrumentId), ...(fx.some((r) => r.error && !r.unsupported) ? ["fx"] : [])]
         : (prev.lastFullRefreshFailed ?? []),
   };
   await repo.setSetting(db, MARKET_SETTINGS_KEY, next);
@@ -471,6 +495,8 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   let usedFrom = from;
   const failures: string[] = [];
   let unknownTicker = false;
+  // every source answered that it does not list the instrument; an empty answer or a failed request is not that
+  let notFound = true;
   for (const src of candidates) {
     await ctx.pace();
     try {
@@ -483,8 +509,10 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
         break;
       }
       failures.push(`${src.id}: no data`);
+      notFound = false;
     } catch (e) {
-      if (e instanceof HttpError && e.status === 404) unknownTicker = true;
+      if (isNotFound(e)) unknownTicker = true;
+      else notFound = false;
       failures.push(`${src.id}: ${errorMessage(e)}`);
     }
   }
@@ -505,13 +533,17 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
           result = { ...nav.result, resolved: { amfi: nav.scheme.schemeCode, amfi_name: nav.scheme.schemeName } };
           usedFrom = nav.from;
           nowAtNav = nav.scheme;
-        } else failures.push("nav: nothing later than the ticker's last close");
+        } else {
+          failures.push("nav: nothing later than the ticker's last close");
+          notFound = false;
+        }
       } catch (e) {
         failures.push(`nav: ${errorMessage(e)}`);
+        notFound = false;
       }
     }
   }
-  if (!used || !result) return { ...base, source: candidates[0]?.id ?? null, fetched: 0, from, error: failures.join("; ") };
+  if (!used || !result) return { ...base, source: candidates[0]?.id ?? null, fetched: 0, from, error: failures.join("; "), ...(notFound ? { notFound: true as const } : {}) };
 
   for (const n of result.notes ?? []) ctx.note(n);
   const manual = await manualPriceDates(ctx.db, instr.id);

@@ -10,6 +10,7 @@ import {
   latestFxRates,
   latestPrices,
   MANUAL_SOURCE,
+  quietNoFeed,
   refetchAfterEdit,
   type ManualPriceInput,
   type PricesNeeded,
@@ -38,6 +39,20 @@ export function useLatestFx() {
 export function useMarketSettings() {
   const { db } = useDb();
   return useQuery({ queryKey: marketKeys.settings, queryFn: () => getMarketSettings(db) });
+}
+
+/** Instruments no feed listed at their last fetch that are not held: shown as "no price feed (not held)". */
+export function useNoFeed() {
+  const { db } = useDb();
+  return useQuery({
+    queryKey: [...marketKeys.settings, "noFeed"],
+    queryFn: async () => {
+      const notFound = (await getMarketSettings(db)).notFound ?? {};
+      const out = new Set<string>();
+      for (const i of await repo.listInstruments(db)) if (notFound[i.id] !== undefined && (await quietNoFeed(db, i, notFound))) out.add(i.id);
+      return out;
+    },
+  });
 }
 
 export interface RefreshArgs {
@@ -94,7 +109,7 @@ export function useAutoPrices() {
         const report = await run();
         setStatus({
           state: "done",
-          failed: (report?.instruments ?? []).filter((r) => asked.has(r.instrumentId) && r.error).map((r) => `${r.name} (${r.error})`),
+          failed: (report?.instruments ?? []).filter((r) => asked.has(r.instrumentId) && r.error && !r.noFeed).map((r) => `${r.name} (${r.error})`),
           incomplete: (report?.incompleteHistory ?? []).filter((h) => asked.has(h.instrumentId)).map((h) => h.name),
         });
       } catch (e) {

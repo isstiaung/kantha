@@ -6,8 +6,8 @@ import type { Db } from "@/core/db/drizzle";
 import type { Instrument } from "@/core/db/schema";
 import * as repo from "@/core/repo";
 import { getMarketSettings, needsEarlierHistory, wantedHistoryStart, type RefreshOptions, type RefreshReport } from "./refresh";
+import { feedKey, quietNoFeed } from "./noFeed";
 import { sourceIdsFor } from "./resolve";
-import { yahooSymbolFor } from "./sources/yahoo";
 import { earliestFeedPriceDate } from "./store";
 import { ACCRUAL_SOURCE } from "./types";
 
@@ -24,14 +24,17 @@ export interface PricesNeeded {
 
 /**
  * Of these instruments, the ones a feed can price that have no feed price yet, or whose stored series starts after the history
- * they now need, by the same test the refresh uses to backfill (`needsEarlierHistory`).
+ * they now need, by the same test the refresh uses to backfill (`needsEarlierHistory`). One no feed listed at its last fetch and
+ * that is not held is left out: asking again gets the same answer, and its failure was said once already.
  */
 export async function instrumentsNeedingPrices(db: Db, ids: readonly string[]): Promise<PricesNeeded[]> {
   const asked = new Set(ids);
-  const backfilled = (await getMarketSettings(db)).backfilled ?? {};
+  const settings = await getMarketSettings(db);
+  const backfilled = settings.backfilled ?? {};
   const out: PricesNeeded[] = [];
   for (const i of await repo.listInstruments(db)) {
     if (!asked.has(i.id) || !pricedByFeed(i)) continue;
+    if (await quietNoFeed(db, i, settings.notFound)) continue;
     const earliest = await earliestFeedPriceDate(db, i.id);
     if (earliest === null) out.push({ instrument: i, earlier: false });
     else if (needsEarlierHistory(await wantedHistoryStart(db, i.id), earliest, backfilled[i.id], sourceIdsFor(i)[0]!)) out.push({ instrument: i, earlier: true });
@@ -45,12 +48,6 @@ export async function instrumentsNeedingPrices(db: Db, ids: readonly string[]): 
  */
 export async function instrumentsToCheckAfterImport(db: Db): Promise<string[]> {
   return (await repo.listInstruments(db)).map((i) => i.id);
-}
-
-/** What decides where an instrument's prices come from; a gold purity is not part of it. */
-function feedKey(i: Instrument): string {
-  const id = (k: string) => i.identifiers[k]?.trim() || null;
-  return JSON.stringify([i.manualValued, sourceIdsFor(i), yahooSymbolFor(i), id("amfi"), i.kind === "mf" ? i.isin?.trim() || null : null]);
 }
 
 /** After an edit, whether the instrument's history is fetched again in full: its feed changed and it still has one. */

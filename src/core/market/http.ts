@@ -23,6 +23,11 @@ export class HttpError extends Error {
   }
 }
 
+/** The feed does not list what was asked: an HTTP 404. Asking again gets the same answer. */
+export function isNotFound(e: unknown): boolean {
+  return e instanceof HttpError && e.status === 404;
+}
+
 export type Sleep = (ms: number) => Promise<void>;
 export const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
