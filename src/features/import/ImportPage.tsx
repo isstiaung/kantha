@@ -40,7 +40,8 @@ import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { useDb } from "@/app/DbProvider";
 import { useAccounts, useImportPresets, useInstruments } from "@/app/queries";
-import { ensureImportsDir, fileDay, pickFiles, pickFolder, readBytes, statementsDir, writeBytes } from "@/platform";
+import { ensureImportsDir, fileDay, pickFiles, pickFolder, pickSavePath, readBytes, statementsDir, writeBytes } from "@/platform";
+import { templateCsv } from "@/core/importers/template/template";
 import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { GridPreview, MappingEditor } from "./MappingEditor";
@@ -139,6 +140,18 @@ export function ImportPage() {
     try {
       const dir = await pickFolder({ title: "Choose the folder of statements", defaultPath: await statementsDir() });
       if (dir) setFolder([dir]);
+    } catch (e) {
+      setError(e);
+    }
+  }
+  /** "Download template": the app's CSV template for the owner's own record, saved where the statements are. */
+  const [templateSaved, setTemplateSaved] = useState<string | null>(null);
+  async function downloadTemplate() {
+    try {
+      const path = await pickSavePath({ defaultName: "my-trades.csv", extensions: ["csv"], title: "Save the template", defaultDir: await statementsDir() });
+      if (!path) return;
+      await writeBytes(path, new TextEncoder().encode(templateCsv()));
+      setTemplateSaved(path);
     } catch (e) {
       setError(e);
     }
@@ -744,6 +757,15 @@ export function ImportPage() {
             </Button>
             <span className="text-xs text-neutral-500">Choose a folder, or read every statement in Documents/statements (or drop files and folders here): each file matched to its account, in one plan.</span>
           </div>
+          <div className="mt-3 flex items-center gap-3">
+            <Button disabled={busy} onClick={() => void downloadTemplate()}>
+              Download template
+            </Button>
+            <span className="text-xs text-neutral-500">
+              No export to be had? Fill in this CSV yourself (one row per trade, deposit or fee; the two example rows show how), save it in Documents/statements, and import the folder. Rows missing a price are listed on To settle.
+            </span>
+          </div>
+          {templateSaved && <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">Saved {templateSaved}.</div>}
           {(accounts.data?.length ?? 0) === 0 && <div className="mt-3 text-xs text-amber-700">Create the account first under Accounts.</div>}
         </Card>
       )}

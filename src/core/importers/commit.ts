@@ -188,7 +188,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     await refreshFundEvents(db);
     return {
       batchId: batch.id,
-      inserted: rows.length + (openingRecorded ? 1 : 0),
+      inserted: fresh.length + (openingRecorded ? 1 : 0),
       checkpointed,
       holdingCheckpoints: holdingsWritten,
       openingRecorded,

@@ -46,6 +46,7 @@ import * as repo from "@/core/repo";
 import { accountsOfGuide, catalogueAccounts, guideById, PLAN_SOURCES, sourceForAccount, sourceOfGuide, type CatalogueAccount } from "@/core/settle/catalogue";
 import { identifiersOf, presetHints } from "./accountHints";
 import { READER_GUIDES } from "./readerGuides";
+import { TEMPLATE_SOURCE } from "./template/template";
 import { detectAll } from "./bespoke/registry";
 import type { AccountHint } from "./bespoke/types";
 import { participantMatches } from "./cas/nsdlCdsl";
@@ -62,7 +63,7 @@ import { applyMapping } from "./generic/mapping";
 import { afterImportCommitted } from "@/core/decisions";
 import { deferReplays } from "@/core/decisions/journal";
 import { afterImport } from "./afterImport";
-import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, datedLinesOf, freshRows, isPeriodSum, linesBeyond, periodConflict, readStatement, summaryOf, unreported, type DatedLine, type DownloadSummary, type Reader, type StatementFileInput } from "./statementImport";
+import { afterStatements, changedLedger, closingOf, commitStatement, coversRecorded, datedLinesOf, freshRows, isPeriodSum, linesBeyond, periodConflict, readStatement, summaryOf, templateVersion, toFillRecorded, unreported, type DatedLine, type DownloadSummary, type Reader, type StatementFileInput } from "./statementImport";
 
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
@@ -434,6 +435,7 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
     const a = ctx.accounts.find((x) => x.id === owner);
     return a ? { kind: "existing", account: a, by: "its saved mapping" } : { kind: "none", reason: "The saved mapping's account no longer exists" };
   }
+  if (ctx.reader.kind === "parser" && ctx.reader.id === TEMPLATE_SOURCE && hintIn) return placeTemplateHint(hintIn, ctx);
   const hint = hintWithInstitution(hintIn, ctx);
   if (!hint) return { kind: "none", reason: "The file does not say whose it is: choose the account" };
   const types = typesFor(hint, ctx.reader);
@@ -467,6 +469,36 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
   const ca = fromCatalogue[0];
   if (ca) return { kind: "new", account: { institution: ca.institution, name: ca.name, type: ca.type, currency: ca.currency, country: ca.country }, by: `the "${guideById(guideId ?? ca.guideId).title}" guide` };
   return { kind: "none", reason: `No account of ${hint.institution}${hint.part ? ` (${hint.part})` : ""}, and the guides name none: choose the account` };
+}
+
+/** A word for an account's name, when the owner's record names only its institution and no account or guide names one. */
+const TEMPLATE_ACCOUNT_NAME: Partial<Record<AccountType, string>> = { broker: "Broker", bank: "Savings" };
+
+/**
+ * Where an account the owner's CSV template names goes: the account of that institution and name (either case); else,
+ * when the label names only an institution, or no account has that name, the one account of the institution; two or more:
+ * the user chooses (`import.assign`); none: a new account as the label names it, the
+ * catalogue's for that institution when the label names no account.
+ */
+function placeTemplateHint(hint: AccountHint, ctx: PlaceContext): Target {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const imported = ctx.accounts.find((a) => ctx.batches.some((b) => b.sha256 === ctx.sha256 && b.accountId === a.id) && same(a.institution, hint.institution) && (hint.name === undefined || same(a.name, hint.name)));
+  if (imported) return { kind: "existing", account: imported, by: "imported there before" };
+  if (hint.name !== undefined) {
+    const named = ctx.accounts.find((a) => same(a.institution, hint.institution) && same(a.name, hint.name!));
+    if (named) return { kind: "existing", account: named, by: "its name in the file" };
+  }
+  let ofInstitution = ctx.accounts.filter((a) => same(a.institution, hint.institution));
+  if (ofInstitution.length === 0) ofInstitution = ctx.accounts.filter((a) => sameInstitution(hint.institution, a));
+  if (ofInstitution.length === 1) return { kind: "existing", account: ofInstitution[0]!, by: `the one account of ${hint.institution}` };
+  if (ofInstitution.length > 1) {
+    return { kind: "none", reason: `${ofInstitution.length} accounts of ${hint.institution} fit (${ofInstitution.map((a) => a.name).join(", ")}) and the file says "${hint.part ?? hint.institution}": choose the account it belongs to`, choices: ofInstitution };
+  }
+  // a known institution's own type (INDmoney is a broker), else the hint's
+  const type = PLAN_SOURCES.find((s) => s.institutionMatch.test(hint.institution))?.accountType ?? hint.accountType ?? "broker";
+  const fromCatalogue = hint.name === undefined ? catalogueAccounts().find((c) => sameInstitution(hint.institution, c) && c.type === type) : undefined;
+  if (fromCatalogue) return { kind: "new", account: { institution: fromCatalogue.institution, name: fromCatalogue.name, type: fromCatalogue.type, currency: fromCatalogue.currency, country: fromCatalogue.country }, by: `the "${guideById(fromCatalogue.guideId).title}" guide` };
+  return { kind: "new", account: { institution: hint.institution.trim(), name: hint.name?.trim() ?? TEMPLATE_ACCOUNT_NAME[type] ?? "Account", type, currency: hint.currency ?? "INR", country: "IN" }, by: "its name in the file" };
 }
 
 /** A hint's key within its file, for the user's choice of account (`import.assign`). */
@@ -554,12 +586,12 @@ export function compareLines(x: PlanLine, y: PlanLine): number {
  * the reader records today of its days (its printed period) is brought up to it in place, its rows untouched
  * (recorded.ts). Otherwise there is nothing to do.
  */
-async function statusOfImported(db: Db, read: ReadFile, account: Account, same: ImportBatch): Promise<{ status: LineStatus; detail: string; upgrade?: boolean }> {
+async function statusOfImported(db: Db, read: ReadFile, account: Account, same: ImportBatch, part?: string): Promise<{ status: LineStatus; detail: string; upgrade?: boolean }> {
   const already = { status: "imported" as const, detail: `already imported as ${same.filename}` };
   const reader = read.scanned.reader;
   if (!reader) return already;
   const day = fileDayOf(same);
-  const r = await readStatement({ ...read.input, ...(day ? { day } : {}) }, reader, account);
+  const r = await readStatement({ ...read.input, ...(day ? { day } : {}) }, reader, account, part);
   const conflict = await periodConflict(db, r, account.id);
   // the same bytes are no duplicate only when the app now keeps more of them: the import of them is replaced
   if (conflict?.replaces) return { status: "new", detail: `brings what the import of it before did not keep; replaces ${conflict.replaces!.join(", ")}`, upgrade: true };
@@ -574,15 +606,19 @@ async function statusOfImported(db: Db, read: ReadFile, account: Account, same: 
 /** The status of a line whose target is an existing account: read the file as it would go in, and ask what it adds. */
 type LineState = { status: LineStatus; detail: string; upgrade?: boolean; choice?: PlanLine["choice"] };
 
-async function statusFor(db: Db, read: ReadFile, target: Target, batches: readonly ImportBatch[]): Promise<LineState> {
+async function statusFor(db: Db, read: ReadFile, target: Target, batches: readonly ImportBatch[], part?: string): Promise<LineState> {
   if (target.kind === "skip") return { status: "skipped", detail: "you chose not to import it" };
   if (target.kind === "none") return { status: "no_account", detail: target.reason };
   if (!read.scanned.reader) return { status: "unreadable", detail: read.scanned.problem ?? "" };
   if (target.kind === "new") return { status: "new", detail: `into a new account ${target.account.institution} · ${target.account.name}` };
   const account = target.account;
   const same = batches.find((b) => b.sha256 === read.scanned.sha256 && b.accountId === account.id);
-  if (same) return statusOfImported(db, read, account, same);
-  const r = await readStatement(read.input, read.scanned.reader, account);
+  if (same) return statusOfImported(db, read, account, same, part);
+  const r = await readStatement(read.input, read.scanned.reader, account, part);
+  // the owner's record, version by version: a later version in stands; an earlier one this changes is replaced whole
+  const version = await templateVersion(db, r, account.id);
+  if (version?.later) return { status: "nothing_new", detail: `a later version of ${r.file.filename} (of ${version.later.day}) is already in` };
+  if (version && version.replaces.length > 0) return { status: "new", detail: `replaces the import of ${version.replaces.map((b) => `${b.filename} of ${b.params.fileDay ?? b.importedAt.slice(0, 10)}`).join(", ")}` };
   const conflict = await periodConflict(db, r, account.id);
   if (conflict?.choose && r.parsed?.period) return { status: "choose", detail: conflict.skip ?? "", choice: { period: r.parsed.period, downloads: conflict.choose } };
   if (conflict?.skip) return { status: conflict.nothingNew ? "nothing_new" : conflict.skip.startsWith("already imported") ? "imported" : "overlap", detail: conflict.skip };
@@ -613,7 +649,9 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
       : undefined;
   // a table statement that prints a period reaching days no import of the account covers yet goes in the same way
   const recordsPeriod = (period !== undefined && r.reader.kind === "parser" && !recorded) || (r.covers !== undefined && !coversRecorded(batches, account.id, r.covers));
-  if (fresh.length === 0 && !extras && !newBalance && !recordsPeriod) {
+  // the owner's record with lines to fill that no import of it records yet: recorded, so To settle lists them
+  const fillNew = r.parsed?.toFill?.length ? !(await toFillRecorded(db, account.id, r.source, r.file.filename, r.parsed.toFill)) : false;
+  if (fresh.length === 0 && !extras && !newBalance && !recordsPeriod && !fillNew) {
     const dated = r.rows.filter((row) => !isPeriodSum(row)).length;
     const detail = dated < r.rows.length && recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to} and every row of it this file dates` : r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to}, and nothing in this file is new` : "nothing in it for this account";
     return { status: "nothing_new", detail };
@@ -662,7 +700,7 @@ export async function linesFor(db: Db, read: ReadFile): Promise<PlanLine[]> {
     } else target = placeHint(hint, { accounts, reader: f.reader, filename: f.filename, sha256: f.sha256, batches });
     let status: LineState;
     try {
-      status = await statusFor(db, read, target, batches);
+      status = await statusFor(db, read, target, batches, hint?.part);
     } catch (e) {
       status = { status: "unreadable", detail: e instanceof Error ? e.message : String(e) };
     }
@@ -946,7 +984,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       const account = await accountFor(db, line, result.accountsCreated);
       if (!account) throw new Error("No account to import into");
       if (result.accountsCreated.length > before) madeHere = account;
-      const read = await readStatement(input, reader, account);
+      const read = await readStatement(input, reader, account, line.hint?.part);
       const key = pickKey(line);
       const pick = picks.get(key) ?? { files: [], committed: false };
       picks.set(key, pick);

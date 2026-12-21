@@ -423,6 +423,23 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     range: "Today, or the date the item names.",
     notes: ["For things no price feed knows, such as an unlisted holding.", "A dated value goes stale; refresh it when the item comes back."],
   },
+  {
+    id: "manual-template",
+    institution: "You",
+    title: "Your own record (the app's CSV template)",
+    steps:
+      "Import → Download template → open the CSV in a spreadsheet → one row per trade, deposit, withdrawal, fee or income, from your order e-mails, the broker's order history or your notes → save it in Documents/statements (own/my-trades.csv, say) → Import Documents/statements.",
+    format: "CSV",
+    range: "What no statement can be had for: trades from before an institution's statements start, an account that gives no statement.",
+    saveAs: "own/my-trades.csv",
+    notes: [
+      "Columns: date (YYYY-MM-DD), account (Institution · Name, or the institution alone), type (buy, sell, deposit, withdraw, fee, income, transfer_in, transfer_out), asset (INFY, AAPL; empty for money), quantity, price, amount, currency (the trade's money: INR, USD…), fee, fee_in (the currency of the fee, when it is not the trade's), note.",
+      "A buy or sell needs the quantity and either the price or the amount (quantity × price); the app works out the other. An order e-mail's \"Average price\" is the price, its \"Trade value\" the amount.",
+      "Shares held abroad: currency is the trade's own (USD, say), and the app takes that day's exchange rate for the rupee cost.",
+      "A row missing what it needs is not booked; the import and To settle say which row and what to fill. Edit the file and import again: the newest version of the file replaces the one before, corrections included.",
+      "Several accounts can share one file. An account the app does not have yet is created as the file names it.",
+    ],
+  },
 
   // Plan guides
   {

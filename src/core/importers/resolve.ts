@@ -161,6 +161,11 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
       const currency = (hint.currency ?? "USD").toUpperCase();
       return { kind: "option_grant", currency, assetClass: "equity", geography: currency === "INR" ? "india" : "us" };
     }
+    case "manual_template": {
+      // the owner's CSV template: a listed share in the trade's currency
+      const currency = (hint.currency ?? "INR").toUpperCase();
+      return { kind: "equity", currency, assetClass: "equity", geography: currency === "INR" ? "india" : currency === "USD" ? "us" : currency === "SGD" ? "singapore" : "global" };
+    }
     case "nps_protean_statement": {
       const scheme = hint.symbol?.match(/^NPS-[A-Z]+-([A-Z]+)-T[12]$/)?.[1];
       return { kind: "nps_scheme", currency: "INR", assetClass: scheme === "E" ? "equity" : "debt", geography: "india", liquidity: "locked", subClass: scheme ? `NPS-${scheme}` : "NPS" };
@@ -177,6 +182,8 @@ export function defaultsForParser(parserId: string, hint: ResolveHint = {}): Res
  * interchangeable: the ledger's "equity" default must still find the ETF the tradebook created.
  */
 function kindCompatible(candidate: InstrumentKind, wanted: InstrumentKind): boolean {
+  // an index (a benchmark the Returns page compares against) is never a holding, whatever its symbol
+  if ((candidate === "index") !== (wanted === "index")) return false;
   return (candidate === "option_grant") === (wanted === "option_grant");
 }
 

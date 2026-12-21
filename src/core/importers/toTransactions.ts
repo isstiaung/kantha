@@ -1,7 +1,7 @@
 // CanonicalRow → DB insert shape, and the statement-balance checkpoint.
 
 import type { NewTransaction } from "@/core/db/schema";
-import type { Dec } from "@/core/model/decimal";
+import { type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { CanonicalRow } from "./types";
 import type { HashedRow } from "./hash";
@@ -52,6 +52,7 @@ export function toNewTransactions(rows: readonly HashedRow[], ctx: ToTransaction
       fees: row.fees,
       taxes: row.taxes,
       currency: row.currency,
+      ...(row.fxRateToInr ? { fxRateToInr: row.fxRateToInr } : {}),
       narration: row.narration ?? null,
       importBatchId: ctx.importBatchId,
       sourceRowHash: hash,

@@ -91,6 +91,8 @@ export interface AccountHint {
   clientId?: string;
   /** Which part of the statement, for display: "savings", "Forex card", "fund folios". */
   part?: string;
+  /** The account's name, when the file names its accounts itself (the owner's CSV template: "Zerodha · Demat"). */
+  name?: string;
 }
 
 export interface ParseResult {
@@ -138,6 +140,12 @@ export interface ParseResult {
    * the import; its return is booked against that investment once both files are in (settleOvernightFunds).
    */
   overnight?: { date: IsoDate; amount: Dec }[];
+  /**
+   * Lines of a hand-kept record (the CSV template) not booked until they are completed, each saying which line and
+   * what to fill ("row 5 (2024-01-04 buy 1 SAMPLE): price missing: …"). Recorded with the import (`params.toFill`); To settle lists
+   * the latest version's.
+   */
+  toFill?: string[];
 }
 
 /** One security bought outside the exchange, as a broker's funds statement shows it: the money blocked, less the difference returned. */
@@ -165,6 +173,8 @@ export interface ParseOptions {
   asOf?: IsoDate;
   /** EquityList: listed-parent ticker when the export has no ticker column. */
   ticker?: string;
+  /** The part of a file covering several accounts being read, as its AccountHint names it (`part`): the folder's line. */
+  part?: string;
 }
 
 export interface BespokeParser {

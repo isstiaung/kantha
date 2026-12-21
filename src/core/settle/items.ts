@@ -548,6 +548,35 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     });
   }
 
+  // rows of the owner's own record (the CSV template) not booked until filled in: the latest version of each file, by
+  // the file's own day and then its fingerprint, so the order the versions were imported in does not matter
+  const latest = new Map<string, { day: string; sha: string; batch: { accountId: string; filename: string; toFill: string[] } }>();
+  for (const b of await repo.listImportBatches(db)) {
+    if (b.source !== "manual_template" || !b.accountId) continue;
+    const day = typeof b.params.fileDay === "string" ? b.params.fileDay : b.importedAt.slice(0, 10);
+    const key = `${b.accountId}|${b.filename}`;
+    const was = latest.get(key);
+    if (was && (was.day > day || (was.day === day && was.sha >= b.sha256))) continue;
+    const toFill = Array.isArray(b.params.toFill) ? (b.params.toFill as unknown[]).filter((x): x is string => typeof x === "string") : [];
+    latest.set(key, { day, sha: b.sha256, batch: { accountId: b.accountId, filename: b.filename, toFill } });
+  }
+  for (const { batch } of latest.values()) {
+    const a = ctx.accountById.get(batch.accountId);
+    if (!a || batch.toFill.length === 0) continue;
+    const n = batch.toFill.length;
+    out.push({
+      id: `doubt:template-fill:${a.id}:${batch.filename}`,
+      basis: batch.toFill.join("\n"),
+      kind: "doubt",
+      title: `${batch.filename}: ${n} row${n === 1 ? "" : "s"} for ${label(a)} to fill in`,
+      detail: `These rows of your own record are not on the ledger until they say what they need: ${batch.toFill.join("; ")}. Fill them in the file, save it, and import it again (Import Documents/statements): the new version replaces the one before.`,
+      atStake: null,
+      settlers: [{ guideId: "manual-template", why: "the rows to fill are in your own file" }],
+      accountId: a.id,
+      route: "/import",
+    });
+  }
+
   // a statement whose own rows do not add up to a balance it prints: the app booked the difference so the account follows the
   // bank (after every import). Listed while it is not zero, so a row its reader could not read is not hidden
   for (const t of ctx.txns) {

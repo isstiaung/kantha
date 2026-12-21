@@ -3,7 +3,8 @@
 
 import { Decimal, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate, IsoTimestamp } from "@/core/model/dates";
-import type { Grid } from "@/core/importers/types";
+import type { TransactionType } from "@/core/model/enums";
+import type { CanonicalRow, Grid } from "@/core/importers/types";
 import { parseAmount, parseDate } from "@/core/importers/generic/parse";
 import { parseFile } from "@/core/importers/generic/parseFile";
 import { loadGrid, isPdf } from "@/core/importers/loadGrid";
@@ -92,6 +93,12 @@ export function parseTimestamp(s: string, offsetMinutes = 0): ParsedTimestamp | 
 /** Source clock offsets. Indian sources write wall-clock IST. */
 export const IST_OFFSET_MINUTES = 330;
 
+// ---------------------------------------------------------------------------
+export const MONEY_CODES: ReadonlySet<string> = new Set([
+  "INR", "AED", "ARS", "AUD", "BHD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "JPY", "KES", "KRW",
+  "KWD", "LKR", "MXN", "MYR", "NGN", "NOK", "NPR", "NZD", "OMR", "PHP", "PLN", "QAR", "SAR", "SEK", "SGD", "THB", "TRY", "TWD", "USD", "ZAR",
+]);
+
 /** The number in a cell, with a unit written after it left out ("12.5GMS", "1,000.50 INR"). Signed; null when there is none. */
 function numberIn(s: string): Dec | null {
   const m = s.replace(/[,\s]/g, "").match(/^([+-]?\d*\.?\d+(?:[eE][+-]?\d+)?)(?:[A-Za-z][A-Za-z0-9]*)?$/);
@@ -179,6 +186,141 @@ export async function safeGrid(input: ParseInput): Promise<Grid | null> {
 }
 
 // ---------------------------------------------------------------------------
+// Row builders
+
+/** amount ÷ quantity, trimmed to 15 significant digits: a derived unit price, not a source value, so it should not carry 40 digits of noise into storage. */
+export function derivedPrice(amount: Dec, quantity: Dec): Dec {
+  return amount.div(quantity).toSignificantDigits(15);
+}
+
+export interface RowBase {
+  tradeDate: IsoDate;
+  tradeAt?: IsoTimestamp;
+  currency: string;
+  narration: string;
+  rowIndex: number;
+  raw: Record<string, string>;
+  groupId?: string;
+}
+
+/** `raw` plus any parser-specific facts worth keeping (a reference, the units a charge was taken in). */
+export function withExtras(raw: Record<string, string>, extra: Record<string, string | undefined> = {}): Record<string, string> {
+  const out = { ...raw };
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") out[k] = v;
+  return out;
+}
+
+/** The CanonicalRow fields every builder shares: date, UTC instant and group when present. */
+function stamp(b: RowBase): Pick<CanonicalRow, "tradeDate" | "tradeAt" | "groupId" | "currency" | "narration" | "rowIndex"> {
+  return {
+    tradeDate: b.tradeDate,
+    ...(b.tradeAt ? { tradeAt: b.tradeAt } : {}),
+    ...(b.groupId ? { groupId: b.groupId } : {}),
+    currency: b.currency,
+    narration: b.narration,
+    rowIndex: b.rowIndex,
+  };
+}
+
+/**
+ * Units moved in kind. `valueAmount` is their value in `currency` at the time when the source gives a price; the engine books it
+ * as the lot cost of an in-kind DEPOSIT until transfer links carry lots across. When the source has no price it is ZERO and a
+ * warning says so.
+ */
+export function inKindRow(
+  type: Extract<TransactionType, "DEPOSIT" | "WITHDRAWAL" | "REWARD" | "OPENING_BALANCE">,
+  b: RowBase,
+  symbol: string,
+  quantity: Dec,
+  valueAmount: Dec | null,
+  extra: Record<string, string | undefined> = {},
+): CanonicalRow {
+  return {
+    ...stamp(b),
+    type,
+    amount: valueAmount ?? ZERO,
+    quantity,
+    ...(valueAmount && !quantity.isZero() ? { price: derivedPrice(valueAmount, quantity) } : {}),
+    fees: ZERO,
+    taxes: ZERO,
+    instrumentRef: { symbol: symbol.toUpperCase() },
+    raw: withExtras(b.raw, extra),
+  };
+}
+
+/**
+ * A fee or charge taken in units of a holding rather than in money (a pension or fund charge met by cancelling units). The
+ * trade's `fees` field cannot hold it without inventing a conversion, so it is its own row:
+ *
+ *   type FEE, instrumentRef = what it was paid in, quantity = fee, amount = ZERO.
+ *
+ * `price` carries the unit's price when known, so the value can be recovered as quantity × price.
+ */
+export function inKindFeeRow(b: RowBase, feeIn: string, fee: Dec, unitPrice: Dec | null, extra: Record<string, string | undefined> = {}): CanonicalRow {
+  return {
+    ...stamp(b),
+    type: "FEE",
+    amount: ZERO,
+    quantity: fee,
+    ...(unitPrice ? { price: unitPrice } : {}),
+    fees: ZERO,
+    taxes: ZERO,
+    instrumentRef: { symbol: feeIn.toUpperCase() },
+    raw: withExtras(b.raw, { feeIn: feeIn.toUpperCase(), ...extra }),
+  };
+}
+
+/** Plain cash movement (deposit/withdrawal, TAX, cash FEE). */
+export function cashRow(type: TransactionType, b: RowBase, amount: Dec, fees: Dec = ZERO, taxes: Dec = ZERO, extra: Record<string, string | undefined> = {}): CanonicalRow {
+  return {
+    ...stamp(b),
+    type,
+    amount,
+    fees,
+    taxes,
+    raw: withExtras(b.raw, extra),
+  };
+}
+
+/** BUY/SELL of a holding, paid for in `b.currency`. */
+export function tradeRow(
+  side: "BUY" | "SELL",
+  b: RowBase,
+  base: string,
+  quantity: Dec,
+  price: Dec | null,
+  amount: Dec,
+  fees: Dec,
+  taxes: Dec = ZERO,
+  extra: Record<string, string | undefined> = {},
+): CanonicalRow {
+  const p = price ?? (quantity.isZero() ? null : derivedPrice(amount, quantity));
+  return {
+    ...stamp(b),
+    type: side,
+    amount,
+    quantity,
+    ...(p ? { price: p } : {}),
+    fees,
+    taxes,
+    instrumentRef: { symbol: base.toUpperCase() },
+    raw: withExtras(b.raw, extra),
+  };
+}
+
+/** Rows in ledger order: tradeDate, then tradeAt, then source order. */
+export function sortRows(rows: CanonicalRow[]): CanonicalRow[] {
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => {
+      if (a.r.tradeDate !== b.r.tradeDate) return a.r.tradeDate < b.r.tradeDate ? -1 : 1;
+      const ta = a.r.tradeAt ?? "";
+      const tb = b.r.tradeAt ?? "";
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      return a.i - b.i;
+    })
+    .map((x) => x.r);
+}
 
 /** Deterministic group id for legs of one economic event (a switch between schemes, a charge taken by redeeming units). */
 export function groupIdFor(source: string, ...parts: string[]): string {

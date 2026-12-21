@@ -30,7 +30,8 @@ import { pickedDownload } from "@/core/decisions/actions/folderChoices";
 import { afterImport, type AfterImportResult } from "./afterImport";
 import { settleRemittances } from "@/core/transfers/remittances";
 import type { BespokeParser, ParseResult } from "./bespoke/types";
-import { commitImport, featuresOf, importConflicts, supersedeOverlappingImports, type CommitImportResult } from "./commit";
+import { TEMPLATE_SOURCE } from "./template/template";
+import { commitImport, deleteImport, featuresOf, importConflicts, supersedeOverlappingImports, type CommitImportResult } from "./commit";
 import { applyMapping, type ColumnMapping } from "./generic/mapping";
 import { hashRows, legacyHashRows, partitionByHash } from "./hash";
 import { adjustToStatementCheckpoints, hasStatementStarts, recordHeldStart, rederiveOpeningPlugs, startRecorded } from "./opening";
@@ -123,12 +124,12 @@ export function noLaterThanTheFile(parsed: ParseResult, day: IsoDate): ParseResu
   };
 }
 
-export async function readStatement(file: StatementFileInput, reader: Reader, account: Account): Promise<ReadStatement> {
+export async function readStatement(file: StatementFileInput, reader: Reader, account: Account, part?: string): Promise<ReadStatement> {
   if (reader.kind === "parser") {
     const parsed = noLaterThanTheFile(
       await reader.parser.parse(
         { filename: file.filename, bytes: file.bytes, ...(file.grid ? { grid: file.grid } : {}), ...(file.password !== undefined ? { password: file.password } : {}) },
-        { accountCurrency: account.currency, account: { institution: account.institution, name: account.name, type: account.type } },
+        { accountCurrency: account.currency, account: { institution: account.institution, name: account.name, type: account.type }, ...(part !== undefined ? { part } : {}) },
       ),
       file.day ?? today(),
     );
@@ -144,6 +145,45 @@ export async function readStatement(file: StatementFileInput, reader: Reader, ac
   const r = applyMapping(file.grid, mapping, { accountType: account.type });
   const covers = printedPeriod(file.grid, r.rows, mapping.dateFormat);
   return { file, reader, source: GENERIC, rows: r.rows, parsed: null, mapping, errors: r.errors.map((e) => (e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ${e.message}` : e.message)), ...(covers ? { covers } : {}) };
+}
+
+/** A version of a file: its own day (on disk, as its import records it), then its fingerprint; the greater is the later. */
+const versionKey = (day: string, sha: string) => `${day}|${sha}`;
+const batchDay = (b: Pick<ImportBatch, "params" | "importedAt">): string => (typeof b.params.fileDay === "string" ? b.params.fileDay : b.importedAt.slice(0, 10));
+
+/**
+ * The owner's record (the CSV template) is kept whole, version by version: of the imports of a file of this name into this
+ * account, the one of the latest version stands (its own day, then its fingerprint: the same whichever came first, a kept copy
+ * under Rebuild included). Null for another source. `later`: a later version is in, so this one is not imported. `replaces`:
+ * the earlier versions whose rows or rows to fill differ from this one's, which it replaces whole (an earlier version saying
+ * the same is left: nothing changes).
+ */
+export async function templateVersion(db: Db, read: ReadStatement, accountId: string): Promise<{ later: { filename: string; day: string } | null; replaces: ImportBatch[] } | null> {
+  if (read.source !== TEMPLATE_SOURCE) return null;
+  const mine = versionKey(read.file.day ?? today(), read.file.sha256);
+  const others = (await repo.listImportBatches(db)).filter((b) => b.source === TEMPLATE_SOURCE && b.accountId === accountId && b.filename === read.file.filename && b.sha256 !== read.file.sha256);
+  const later = others.find((b) => versionKey(batchDay(b), b.sha256) > mine);
+  if (later) return { later: { filename: later.filename, day: batchDay(later) }, replaces: [] };
+  const { hashes } = await rowHashes(read, accountId);
+  const own = [...hashes].sort().join("|");
+  const toFill = JSON.stringify(read.parsed?.toFill ?? []);
+  const replaces: ImportBatch[] = [];
+  for (const b of others) {
+    const rows = (await repo.listTransactions(db, { importBatchId: b.id }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => t.sourceRowHash !== null);
+    const same = rows.map((t) => t.sourceRowHash!).sort().join("|") === own && JSON.stringify(b.params.toFill ?? []) === toFill;
+    if (!same) replaces.push(b);
+  }
+  return { later: null, replaces };
+}
+
+/**
+ * Whether an import of this account and source, of a file of this name, already records exactly these lines to fill: the
+ * same version of the owner's record, or one saying the same. A version saying other lines is recorded, so To settle shows the
+ * latest's.
+ */
+export async function toFillRecorded(db: Db, accountId: string, source: string, filename: string, toFill: readonly string[]): Promise<boolean> {
+  const key = JSON.stringify(toFill);
+  return (await repo.listImportBatches(db)).some((b) => b.accountId === accountId && b.source === source && b.filename === filename && JSON.stringify(b.params.toFill ?? []) === key);
 }
 
 /** Whether one import of this account already covers the whole of these days (its `covers`, or a report's `period`). */
@@ -496,6 +536,13 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
 
   // a summary report: skipped, or replacing the earlier imports inside its period
   const conflict = await periodConflict(db, read, account.id);
+  // the owner's record: a later version of the file stands, an earlier one this version changes is replaced
+  const version = await templateVersion(db, read, account.id);
+  if (version?.later) {
+    out.skipped = `a later version of ${read.file.filename} (of ${version.later.day}) is already in`;
+    out.nothingNew = true;
+    return out;
+  }
   if (conflict?.skip) {
     out.skipped = conflict.skip;
     out.nothingNew = conflict.nothingNew === true;
@@ -551,6 +598,13 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     const gone = await supersedeOverlappingImports(db, { source: read.source, accountId: account.id, period: parsed.period });
     out.superseded.push(...gone.map((g) => g.filename));
   }
+  if (version && version.replaces.length > 0) {
+    archived ??= opts.archive ? await opts.archive(read.file) : null;
+    for (const b of version.replaces) {
+      await deleteImport(db, b.id);
+      out.superseded.push(b.filename);
+    }
+  }
   const { hashes, legacy } = await rowHashes(read, account.id);
   const fresh = partitionByHash(read.rows, hashes, await repo.existingHashes(db, [...hashes, ...legacy.flat()]), legacy).fresh;
 
@@ -601,7 +655,9 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   // a table statement's printed period likewise, when it reaches days no import of this account covers yet: a quiet year's
   // file, or a later download of a longer period
   const recordsPeriod = (parsed?.period !== undefined && read.reader.kind === "parser") || (read.covers !== undefined && !coversRecorded(await repo.listImportBatches(db), account.id, read.covers));
-  if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !parsed?.orders?.length && !parsed?.overnight?.length && !newBalance && !recordsPeriod) {
+  // a version of the owner's record whose lines to fill no import of the file's name records yet is recorded, for To settle
+  const fillNew = parsed?.toFill?.length ? !(await toFillRecorded(db, account.id, read.source, read.file.filename, parsed.toFill)) : false;
+  if (fresh.length === 0 && holdingCheckpoints.length === 0 && !parsed?.instrumentsSeen.some((s) => s.terms) && reportedIncome.length === 0 && lots.length === 0 && !parsed?.orders?.length && !parsed?.overnight?.length && !newBalance && !recordsPeriod && !fillNew) {
     // nothing new in it, but it is back for a saved decision waiting for it, while the imports holding its rows and its
     // closing balance are
     const heldBy = await repo.batchesHoldingHashes(db, [...hashes, ...legacy.flat()]);
@@ -633,7 +689,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     sha256: sha,
     storedPath,
     params: parsed
-      ? { parser: read.source, files: opts.filesInPick ?? 1, ...recordedOf(read), ...fileDayParam(read.file), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), features: featuresOf(parsed) }
+      ? { parser: read.source, files: opts.filesInPick ?? 1, ...recordedOf(read), ...fileDayParam(read.file), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.toFill?.length ? { toFill: parsed.toFill } : {}), features: featuresOf(parsed) }
       : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...recordedOf(read), ...fileDayParam(read.file) },
     fresh,
     opening,

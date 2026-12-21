@@ -27,6 +27,8 @@ export interface CanonicalRow {
   instrumentRef?: { symbol?: string; isin?: string; name?: string };
   /** Running balance when the statement has one. */
   balance?: Dec;
+  /** Rupees per unit of `currency` this row was paid at, when the file shows it: the row's INR cost. */
+  fxRateToInr?: Dec;
   /**
    * A line another source lists too, word for word (Zerodha's funds statement and its Tax P&L's "Other Debits and Credits" sheet
    * carry the same AMC, DP and gateway charges): such rows hash under this key instead of their source, so either file imported
