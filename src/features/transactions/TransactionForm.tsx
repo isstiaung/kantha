@@ -187,7 +187,8 @@ export function TransactionForm({
         <Field label="Instrument" className="col-span-2" hint={needsInstrument ? undefined : "Optional — attribute dividends/interest to a holding"}>
           <Select value={f.instrumentId} onChange={(e) => set("instrumentId", e.target.value)}>
             <option value="">— cash only —</option>
-            {instruments.map((i) => (
+            {/* an index is only compared with (Returns → Compare with), never held: not offered, unless this row already names one */}
+            {instruments.filter((i) => i.kind !== "index" || i.id === f.instrumentId).map((i) => (
               <option key={i.id} value={i.id}>
                 {i.name}
                 {i.symbol ? ` (${i.symbol})` : ""}

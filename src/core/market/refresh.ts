@@ -414,7 +414,14 @@ interface Start {
 /** Where an instrument's price history should start: a week before its first transaction, else 2014. */
 export async function wantedHistoryStart(db: Db, instrumentId: string): Promise<IsoDate> {
   const first = await earliestTransactionDate(db, instrumentId);
-  return first ? addDays(first, -BACKFILL_LEAD_DAYS) : DEFAULT_BACKFILL_START;
+  if (first) return addDays(first, -BACKFILL_LEAD_DAYS);
+  // an index the portfolio is compared with holds nothing: its history is wanted from the ledger's first day, so a comparison
+  // over the whole history has a price on its first day
+  if ((await repo.getInstrument(db, instrumentId))?.kind === "index") {
+    const ledgerFirst = await earliestTransactionDate(db);
+    if (ledgerFirst) return addDays(ledgerFirst, -BACKFILL_LEAD_DAYS);
+  }
+  return DEFAULT_BACKFILL_START;
 }
 
 /**
