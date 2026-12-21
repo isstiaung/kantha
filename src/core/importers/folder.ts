@@ -492,7 +492,9 @@ function placeTemplateHint(hint: AccountHint, ctx: PlaceContext): Target {
     if (named) return { kind: "existing", account: named, by: "its name in the file" };
   }
   let ofInstitution = ctx.accounts.filter((a) => same(a.institution, hint.institution));
-  if (ofInstitution.length === 0) ofInstitution = ctx.accounts.filter((a) => sameInstitution(hint.institution, a));
+  // a loose match on the institution's words only when the file names no account: a file that names one is that account's, never
+  // another's because a word of one name appears in the other
+  if (ofInstitution.length === 0 && hint.name === undefined) ofInstitution = ctx.accounts.filter((a) => sameInstitution(hint.institution, a));
   if (ofInstitution.length === 1) return { kind: "existing", account: ofInstitution[0]!, by: `the one account of ${hint.institution}` };
   if (ofInstitution.length > 1) {
     return { kind: "none", reason: `${ofInstitution.length} accounts of ${hint.institution} fit (${ofInstitution.map((a) => a.name).join(", ")}) and the file says "${hint.part ?? hint.institution}": choose the account it belongs to`, choices: ofInstitution };
