@@ -18,7 +18,7 @@
 
 import type { Account, Transaction, TransferLink } from "@/core/db/schema";
 import type { CashFlowEntry } from "@/core/cashflow";
-import { groupKeys } from "@/core/cashflow/payers";
+import { groupKeys, payerKey } from "@/core/cashflow/payers";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import { isBalancePlug } from "@/core/credits";
@@ -111,6 +111,11 @@ export function spending(input: SpendingInput): Spending {
       if (cardAccount) drafts.push(fix(`BILL:${cardAccount.institution}`, `${cardOf(cardAccount)} bill`, "cardBills"));
       else if (inr.lt(0)) drafts.push(fix("OWN:BACK", "Cashback on bills paid through an app", "cashback"));
       else drafts.push(fix("OWN:CHARGE", "Charges on moves between your accounts", "fees"));
+      continue;
+    }
+    if (e.paidBackBy !== undefined) {
+      // a payer of income paying back what the owner spent for it: one line a payer, beside the card payments made for the owner
+      drafts.push(fix(`BACK:${payerKey(e.paidBackBy) ?? e.paidBackBy}`, `Paid back by ${e.paidBackBy}`, "paidForYou"));
       continue;
     }
     if (account.type === "credit_card" && isBalancePlug(t)) {

@@ -1,8 +1,8 @@
 // Goals, goal links, allocation targets, manual prices, app settings and saved column mappings: plain choices, kept exactly.
 
 import type { Db } from "@/core/db/drizzle";
-import { setPayerMark } from "@/core/cashflow/marks";
-import type { PayerMark } from "@/core/cashflow/payers";
+import { setCreditMark, setPayerMark } from "@/core/cashflow/marks";
+import type { CreditMark, PayerMark } from "@/core/cashflow/payers";
 import { CATEGORY_LABEL, type SpendCategory } from "@/core/spending/categories";
 import { setMerchantMark } from "@/core/spending/marks";
 import type { Goal, Instrument } from "@/core/db/schema";
@@ -192,7 +192,18 @@ export const cashflowPayer = defineAction({
   accounts: noAccounts,
   retry: true,
   apply: (db, p: PayerMarked) => setPayerMark(db, p.keys, p.mark),
-  describe: (p) => `Cash flow: count ${p.payer} as ${p.mark === null ? "the app reads it" : p.mark === "income" ? "income" : p.mark === "own" ? "an own account" : "not income"}`,
+  describe: (p) => `Cash flow: count ${p.payer} as ${p.mark === null ? "the app reads it" : p.mark === "income" ? "income" : p.mark === "incomeBack" ? "income, its one-off amounts as money paid back" : p.mark === "own" ? "an own account" : "not income"}`,
+});
+
+type CreditMarked = { payer: string; key: string; date: string; amount: string; mark: CreditMark | null };
+
+/** Cash flow: what one credit counts as, kept under its payer, day and amount as the bank prints them. */
+export const cashflowCredit = defineAction({
+  kind: "cashflow.credit",
+  accounts: noAccounts,
+  retry: true,
+  apply: (db, p: CreditMarked) => setCreditMark(db, p.key, p.mark),
+  describe: (p) => `Cash flow: count ${p.amount} from ${p.payer} on ${p.date} as ${p.mark === null ? "its payer counts" : p.mark === "pay" ? "pay" : "money paid back"}`,
 });
 
 type MerchantFiled = { merchant: string; keys: string[]; category: SpendCategory | null };

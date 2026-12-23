@@ -1,8 +1,9 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { cashFlow, cashFlowPeriods, cashFlowTotals, gainsOf, keptOfIncome, yearBefore, type CashFlowPeriod, type CashFlowStep, type CashFlowTotals, type FlowKind, type Payer, type PayerMark } from "@/core/cashflow";
-import { payerMarks } from "@/core/cashflow/marks";
+import { cashFlow, cashFlowPeriods, cashFlowTotals, gainsOf, keptOfIncome, yearBefore, type CashFlowPeriod, type CashFlowStep, type CashFlowTotals, type FlowKind, countsAsIncome, creditKey, type CreditMark, type CreditMarks, type Payer, type PayerMark } from "@/core/cashflow";
+import type { Transaction } from "@/core/db/schema";
+import { creditMarks, payerMarks } from "@/core/cashflow/marks";
 import { allTransferLinks } from "@/core/credits";
 import { perform } from "@/core/decisions";
 import { netWorthSeries } from "@/core/engine/networth";
@@ -49,7 +50,9 @@ export function CashFlowPage() {
   const { analytics, isLoading, error } = useAnalytics();
   const links = useQuery({ queryKey: ["cashflow", "transferLinks"] as const, queryFn: () => allTransferLinks(db) });
   const marks = useQuery({ queryKey: ["cashflow", "payers"] as const, queryFn: () => payerMarks(db) });
+  const credits = useQuery({ queryKey: ["cashflow", "credits"] as const, queryFn: () => creditMarks(db) });
   const mark = useDbMutation((d, p: { payer: string; keys: string[]; mark: PayerMark | null }) => perform(d, "cashflow.payer", p));
+  const markCredit = useDbMutation((d, p: { payer: string; key: string; date: string; amount: string; mark: CreditMark | null }) => perform(d, "cashflow.credit", p));
   const [step, setStep] = useState<CashFlowStep>("fy");
   const [picked, setPicked] = useState<string | null>(null);
   const [allPayers, setAllPayers] = useState(false);
@@ -58,10 +61,10 @@ export function CashFlowPage() {
 
   const flow = useMemo(
     () =>
-      analytics && links.data && marks.data
-        ? cashFlow({ accounts: analytics.input.accounts, transactions: analytics.input.transactions, links: links.data, marks: marks.data, rate: (c, d) => analytics.ctx.fx.rate(c, analytics.ctx.baseCurrency, d) })
+      analytics && links.data && marks.data && credits.data
+        ? cashFlow({ accounts: analytics.input.accounts, transactions: analytics.input.transactions, links: links.data, marks: marks.data, credits: credits.data, rate: (c, d) => analytics.ctx.fx.rate(c, analytics.ctx.baseCurrency, d) })
         : null,
-    [analytics, links.data, marks.data],
+    [analytics, links.data, marks.data, credits.data],
   );
   const first = analytics?.earliest ?? null;
   const periods = useMemo(() => (first ? cashFlowPeriods(step, first, asOf) : []), [first, step, asOf]);
@@ -88,7 +91,7 @@ export function CashFlowPage() {
   const all = useMemo(() => (flow && first ? cashFlowTotals(flow.entries, first, asOf) : null), [flow, first, asOf]);
 
   if (error) return loadGate([{ isPending: false, error }], "the cash flow");
-  const waiting = loadGate([links, marks], "the cash flow");
+  const waiting = loadGate([links, marks, credits], "the cash flow");
   if (waiting) return waiting;
   if (isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
   if (!flow || !all || rows.length === 0) {
@@ -219,11 +222,14 @@ export function CashFlowPage() {
         payers={flow.payers}
         all={allPayers}
         onAll={() => setAllPayers(true)}
-        busy={mark.isPending}
+        busy={mark.isPending || markCredit.isPending}
         onMark={(p, m) => mark.mutate({ payer: p.name, keys: p.keys, mark: m })}
+        credits={credits.data ?? {}}
+        onCredit={(p, t, m) => markCredit.mutate({ payer: p.name, key: creditKey(t), date: t.tradeDate, amount: t.amount.toFixed(2), mark: m })}
         open={open}
       />
       <ErrorText error={mark.error} />
+      <ErrorText error={markCredit.error} />
     </>
   );
 }
@@ -304,18 +310,30 @@ function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: strin
 
 const WHY: Record<NonNullable<Payer["why"]>, string> = { marked: "you marked it", "says pay": "the bank's text says it is pay", "every month": "pays every month" };
 
-function Payers({ payers, all, onAll, onMark, busy, open }: { payers: Payer[]; all: boolean; onAll: () => void; onMark: (p: Payer, m: PayerMark | null) => void; busy: boolean; open: (ids: string[], label: string) => void }) {
+interface PayersProps {
+  payers: Payer[];
+  all: boolean;
+  onAll: () => void;
+  onMark: (p: Payer, m: PayerMark | null) => void;
+  credits: CreditMarks;
+  onCredit: (p: Payer, t: Transaction, m: CreditMark | null) => void;
+  busy: boolean;
+  open: (ids: string[], label: string) => void;
+}
+
+function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: PayersProps) {
+  const [listed, setListed] = useState<string | null>(null);
   const sorted = useMemo(
-    () => [...payers].sort((x, y) => Number(y.counts === "income") - Number(x.counts === "income") || y.inr.cmp(x.inr)),
+    () => [...payers].sort((x, y) => Number(countsAsIncome(y.counts)) - Number(countsAsIncome(x.counts)) || y.inr.cmp(x.inr)),
     [payers],
   );
-  const income = sorted.filter((p) => p.counts === "income").length;
+  const income = sorted.filter((p) => countsAsIncome(p.counts)).length;
   const shown = all ? sorted : sorted.slice(0, income + PAYERS_SHOWN);
   if (sorted.length === 0) return null;
   return (
     <section className="mt-8">
       <h2 className="text-sm font-semibold">Who pays you</h2>
-      <p className="mb-2 text-xs text-neutral-500">Someone who pays by bank transfer three months in a row, or whose payment says it is pay, counts as income. A credit that names nobody is listed by its text. Change any that is wrong; it stays that way.</p>
+      <p className="mb-2 text-xs text-neutral-500">Someone who pays by bank transfer three months in a row, or whose payment says it is pay, counts as income. A credit that names nobody is listed by its text. Change any that is wrong; it stays that way. A payer who also pays back what you spent for them (expenses, invoices you passed on): choose "Income, and pays me back", and its regular amount (one it paid in two or more months) stays pay while its one-off amounts come off your spending instead. A bonus or a first payment at a new rate is a one-off amount too: "Each credit" lists a payer's credits, to say of any one whether it was pay or money paid back.</p>
       <Table>
         <thead>
           <tr>
@@ -329,11 +347,19 @@ function Payers({ payers, all, onAll, onMark, busy, open }: { payers: Payer[]; a
         <tbody>
           {shown.map((p) => {
             const dates = p.txns.map((t) => t.tradeDate).sort();
+            const pay = new Set(p.pay);
+            const back = new Set(p.back);
             return (
-              <tr key={p.key} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+              <Fragment key={p.key}>
+              <tr className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                 <Td>
-                  <span className="font-medium">{p.name}</span> {p.counts === "income" && <Badge tone="green">income</Badge>}
+                  <span className="font-medium">{p.name}</span> {countsAsIncome(p.counts) && <Badge tone="green">income</Badge>}
                   {p.why && <span className="ml-1 text-xs text-neutral-500">{WHY[p.why]}</span>}
+                  {p.back.length > 0 && (
+                    <span className="ml-1 text-xs text-neutral-500">
+                      {fmtMoney(p.backInr, "INR", 0)} of it paid back to you, in {p.back.length} credit{p.back.length === 1 ? "" : "s"}
+                    </span>
+                  )}
                 </Td>
                 <Td>{fmtDate(dates[0])}</Td>
                 <Td>{fmtDate(dates[dates.length - 1])}</Td>
@@ -351,6 +377,7 @@ function Payers({ payers, all, onAll, onMark, busy, open }: { payers: Payer[]; a
                     onChange={(e) => onMark(p, e.target.value as PayerMark)}
                   >
                     <option value="income">Income</option>
+                    <option value="incomeBack">Income, and pays me back</option>
                     <option value="other">Not income</option>
                     <option value="own">My own account</option>
                   </Select>
@@ -359,8 +386,45 @@ function Payers({ payers, all, onAll, onMark, busy, open }: { payers: Payer[]; a
                       Undo
                     </button>
                   )}
+                  <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" aria-expanded={listed === p.key} onClick={() => setListed(listed === p.key ? null : p.key)}>
+                    {listed === p.key ? "Hide credits" : "Each credit"}
+                  </button>
                 </Td>
               </tr>
+              {listed === p.key &&
+                [...p.txns]
+                  .sort((x, y) => y.tradeDate.localeCompare(x.tradeDate) || y.amount.cmp(x.amount) || x.id.localeCompare(y.id))
+                  .map((t) => {
+                    const said = credits[creditKey(t)];
+                    const now = back.has(t.id) ? "back" : pay.has(t.id) ? "pay" : "";
+                    return (
+                      <tr key={t.id} className="bg-neutral-50/60 text-sm dark:bg-neutral-900/40">
+                        <Td>
+                          <span className="pl-4 text-neutral-500">{now === "back" ? "Paid back to you" : now === "pay" ? "Pay" : p.counts === "own" ? "From your own account" : "Not income"}</span>
+                        </Td>
+                        <Td>{fmtDate(t.tradeDate)}</Td>
+                        <Td />
+                        <Td right>
+                          <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open([t.id], `From ${p.name}, ${fmtDate(t.tradeDate)}`)}>
+                            {fmtMoney(t.amount, t.currency, 2)}
+                          </button>
+                        </Td>
+                        <Td>
+                          <Select aria-label={`What ${fmtMoney(t.amount, t.currency, 2)} of ${fmtDate(t.tradeDate)} from ${p.name} counts as`} className="w-44" disabled={busy} value={now} onChange={(e) => onCredit(p, t, e.target.value as CreditMark)}>
+                            {now === "" && <option value="">{p.counts === "own" ? "My own account" : "Not income"}</option>}
+                            <option value="pay">Pay</option>
+                            <option value="back">Paid back to me</option>
+                          </Select>
+                          {said !== undefined && (
+                            <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" disabled={busy} onClick={() => onCredit(p, t, null)}>
+                              Undo
+                            </button>
+                          )}
+                        </Td>
+                      </tr>
+                    );
+                  })}
+              </Fragment>
             );
           })}
         </tbody>

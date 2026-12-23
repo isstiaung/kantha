@@ -2,7 +2,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import { getSetting, setSetting } from "@/core/repo/settings";
-import type { PayerMark, PayerMarks } from "./payers";
+import type { CreditMark, CreditMarks, PayerMark, PayerMarks } from "./payers";
 
 export const PAYER_MARKS_KEY = "cashflow.payers";
 
@@ -18,4 +18,20 @@ export async function setPayerMark(db: Db, keys: readonly string[], mark: PayerM
     else next[k] = mark;
   }
   await setSetting(db, PAYER_MARKS_KEY, next);
+}
+
+export const CREDIT_MARKS_KEY = "cashflow.credits";
+
+/** The owner's marks on single credits, each under its payer, day and amount (`creditKey`). */
+export async function creditMarks(db: Db): Promise<CreditMarks> {
+  const stored = (await getSetting<Record<string, unknown>>(db, CREDIT_MARKS_KEY)) ?? {};
+  return Object.fromEntries(Object.entries(stored).filter((e): e is [string, CreditMark] => e[1] === "pay" || e[1] === "back"));
+}
+
+/** Marks one credit; null leaves it to what its payer counts as again. */
+export async function setCreditMark(db: Db, key: string, mark: CreditMark | null): Promise<void> {
+  const next: Record<string, CreditMark> = { ...(await creditMarks(db)) };
+  if (mark === null) delete next[key];
+  else next[key] = mark;
+  await setSetting(db, CREDIT_MARKS_KEY, next);
 }

@@ -42,7 +42,7 @@ import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import { PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
 import { addYears, fyLabel, indianFy } from "@/core/analytics/periods";
-import { paidToOwn, readPayers, type Payer, type PayerMarks } from "./payers";
+import { paidToOwn, readPayers, type CreditMarks, type Payer, type PayerMarks } from "./payers";
 import { cardMerchant } from "@/core/spending/party";
 import { isEpfMoved, isInvestmentHouse, isTaxPayee, isTaxText } from "./text";
 
@@ -57,6 +57,8 @@ export interface CashFlowEntry {
   kind: FlowKind;
   inr: Dec;
   txnId: string;
+  /** On money in that a payer of income paid back: the payer's name. */
+  paidBackBy?: string;
 }
 
 export interface CashFlowInput {
@@ -64,6 +66,8 @@ export interface CashFlowInput {
   transactions: readonly Transaction[];
   links: readonly Pick<TransferLink, "outTxnId" | "inTxnId">[];
   marks: PayerMarks;
+  /** The owner's word on single credits. */
+  credits?: CreditMarks;
   /** INR per unit of a currency on a day; null when unknown. */
   rate: (currency: string, date: IsoDate) => Dec | null;
 }
@@ -278,10 +282,13 @@ export function cashFlow(input: CashFlowInput): CashFlow {
       }
     }
   }
-  const reading = readPayers(credits, input.accounts.filter((a) => PAYS_BACK.has(a.type)).map((a) => a.institution), input.marks);
+  const reading = readPayers(credits, input.accounts.filter((a) => PAYS_BACK.has(a.type)).map((a) => a.institution), input.marks, input.credits);
   const marked = new Set(reading.payers.filter((p) => p.why === "marked").flatMap((p) => p.txns.map((t) => t.id)));
   for (const { t, inr } of credits) {
-    if (reading.own.has(t.id)) add(t, "notCounted", inr);
+    const backBy = reading.back.get(t.id);
+    // paid back for what the owner spent for the payer: it comes off spending, as those purchases went on
+    if (backBy !== undefined) entries.push({ date: t.tradeDate, kind: "otherIn", inr, txnId: t.id, paidBackBy: backBy });
+    else if (reading.own.has(t.id)) add(t, "notCounted", inr);
     else if (reading.income.has(t.id) || t.flowClass === "income") add(t, "pay", inr);
     else if (!marked.has(t.id) && ofInvestment(t, inr)) add(t, "invested", inr.neg());
     else add(t, "otherIn", inr);

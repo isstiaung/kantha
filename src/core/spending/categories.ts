@@ -52,7 +52,7 @@ export const CATEGORY_LABEL: Record<SpendCategory, string> = {
   fees: "Fees, interest and charges",
   cardBills: "Card spending with no statement here",
   other: "Other",
-  paidForYou: "Card payments with no bank debit here",
+  paidForYou: "Paid back to you, or paid into a card for you",
   cashback: "Cashback and rewards",
 };
 

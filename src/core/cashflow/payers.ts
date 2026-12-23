@@ -11,13 +11,30 @@
 // money coming back), a payer named like the place of one of the owner's own accounts, and a transfer whose payer and
 // beneficiary are one name. A credit that names nobody is listed by its text without the numbers, so it can be marked too.
 // The owner's mark on a payer decides over all of these. Pure; depends on the rows alone, not on their order or ids.
+//
+// Money paid back: a payer of income may also pay back what the owner spent for them (expenses claimed, invoices passed
+// on). That is not pay; it comes off spending, as the purchases it pays back went on. Nothing in a bank's line tells the two
+// apart, so the owner says: of a payer ("pays me, and pays me back"), after which the payer's regular amount (one paid in two
+// or more calendar months, or a whole number of times it) and any credit that says it is pay are pay, and its other amounts are
+// money paid back; or of one
+// credit, which decides over everything else.
 
 import type { Transaction } from "@/core/db/schema";
 import { ZERO, type Dec } from "@/core/model/decimal";
 
-/** `own`: an account of the owner's that is not in the app; its credits are neither income nor paid back. */
-export type PayerMark = "income" | "other" | "own";
+/**
+ * `incomeBack`: income, and it pays back what the owner spent for it. `own`: an account of the owner's that is not in the
+ * app; its credits are neither income nor paid back.
+ */
+export type PayerMark = "income" | "incomeBack" | "other" | "own";
 export type PayerMarks = Readonly<Record<string, PayerMark>>;
+export const countsAsIncome = (m: PayerMark): boolean => m === "income" || m === "incomeBack";
+
+/** The owner's word on one credit: pay, or money paid back. It decides over what its payer counts as. */
+export type CreditMark = "pay" | "back";
+export type CreditMarks = Readonly<Record<string, CreditMark>>;
+/** An amount a payer paid in this many calendar months is its regular pay. */
+export const REGULAR_MONTHS = 2;
 
 /** Bank transfers in this many calendar months in a row are regular pay. */
 export const RUN_MONTHS = 3;
@@ -101,6 +118,14 @@ function textOf(narration: string | null): { key: string; name: string } {
   return { key: TEXT + words.slice(0, 6).join(""), name: name || "No text" };
 }
 
+/**
+ * What a credit's mark is kept under: who paid it as its own line prints them, the day and the amount. So the mark holds when
+ * the statements are imported again; two credits alike in all three are marked together.
+ */
+export function creditKey(t: Pick<Transaction, "narration" | "tradeDate" | "amount">): string {
+  return `${payerOf(t.narration).key ?? textOf(t.narration).key}|${t.tradeDate}|${t.amount.toFixed(2)}`;
+}
+
 /** Whether a payer's printed name is that of a place the owner keeps an account at: its leading words, or a long name run together. */
 function namesPlace(name: string, place: string): boolean {
   const key = payerKey(name);
@@ -122,6 +147,11 @@ export interface Payer {
   txns: Transaction[];
   /** What they paid in all, in INR. */
   inr: Dec;
+  /** Its credits that are pay, by row id. */
+  pay: string[];
+  /** Its credits that are money paid back, by row id, and what they come to in INR. */
+  back: string[];
+  backInr: Dec;
 }
 
 export interface PayerReading {
@@ -129,6 +159,8 @@ export interface PayerReading {
   /** Credits that are income, and credits from an own account not in the app, by row id. */
   income: Set<string>;
   own: Set<string>;
+  /** Credits that are money paid back: row id to the payer's name. */
+  back: Map<string, string>;
 }
 
 const monthNo = (iso: string): number => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;
@@ -176,7 +208,7 @@ export function paidToOwn(narration: string | null, marks: PayerMarks): boolean 
 }
 
 /** Reads the payers of `credits` (bank deposits from outside) and which are income. `institutions`: where the owner keeps accounts that pay money back. */
-export function readPayers(credits: readonly { t: Transaction; inr: Dec }[], institutions: readonly string[], marks: PayerMarks): PayerReading {
+export function readPayers(credits: readonly { t: Transaction; inr: Dec }[], institutions: readonly string[], marks: PayerMarks, creditMarks: CreditMarks = {}): PayerReading {
   const read = credits.map(({ t, inr }) => {
     const p = payerOf(t.narration);
     const text = p.key ? null : textOf(t.narration);
@@ -193,6 +225,7 @@ export function readPayers(credits: readonly { t: Transaction; inr: Dec }[], ins
   }
   const income = new Set<string>();
   const fromOwn = new Set<string>();
+  const paidBack = new Map<string, string>();
   const payers: Payer[] = [];
   for (const [key, rows] of groups) {
     const keys = [...new Set(rows.map((r) => r.key))].sort();
@@ -207,14 +240,34 @@ export function readPayers(credits: readonly { t: Transaction; inr: Dec }[], ins
     const back = !named || rows.some((r) => r.p.self || OWN_MONEY_BACK.test(r.name) || own.some((o) => namesPlace(r.name, o)));
     const regular = !back && longestRun(rows.filter((r) => !r.p.upi).map((r) => monthNo(r.t.tradeDate))) >= RUN_MONTHS;
     const why = marked !== undefined ? "marked" : says ? "says pay" : regular ? "every month" : null;
-    const payer: Payer = { key, keys, name, counts: marked !== undefined ? marks[marked]! : says || regular ? "income" : "other", why, txns: rows.map((r) => r.t), inr: rows.reduce((s, r) => s.plus(r.inr), ZERO) };
+    const payer: Payer = { key, keys, name, counts: marked !== undefined ? marks[marked]! : says || regular ? "income" : "other", why, txns: rows.map((r) => r.t), inr: rows.reduce((s, r) => s.plus(r.inr), ZERO), pay: [], back: [], backInr: ZERO };
     payers.push(payer);
+    // the months each amount was paid in: the regular amount of a payer that also pays back is the one that comes again
+    const monthsOf = new Map<string, Set<number>>();
     for (const r of rows) {
+      const a = r.t.amount.toFixed(2);
+      const set = monthsOf.get(a);
+      if (set) set.add(monthNo(r.t.tradeDate));
+      else monthsOf.set(a, new Set([monthNo(r.t.tradeDate)]));
+    }
+    const regularAmounts = rows.filter((r) => monthsOf.get(r.t.amount.toFixed(2))!.size >= REGULAR_MONTHS).map((r) => r.t.amount);
+    for (const r of rows) {
+      const said = creditMarks[`${r.key}|${r.t.tradeDate}|${r.t.amount.toFixed(2)}`];
+      // several months' pay sent as one is pay too: a whole number of times the regular amount
+      const isRegular = regularAmounts.some((a) => a.gt(0) && r.t.amount.mod(a).isZero());
+      const oneOff = payer.counts === "incomeBack" && !r.p.pay && !isRegular;
+      if (said === "back" || (said === undefined && oneOff)) {
+        paidBack.set(r.t.id, name);
+        payer.back.push(r.t.id);
+        payer.backInr = payer.backInr.plus(r.inr);
+      }
       // a friend's UPI is not pay because their name is an employer's too: only the owner's mark takes UPI in
-      if (payer.counts === "income" && (!r.p.upi || why === "marked")) income.add(r.t.id);
-      if (payer.counts === "own") fromOwn.add(r.t.id);
+      else if (said === "pay" || (countsAsIncome(payer.counts) && (!r.p.upi || why === "marked"))) {
+        income.add(r.t.id);
+        payer.pay.push(r.t.id);
+      } else if (payer.counts === "own") fromOwn.add(r.t.id);
     }
   }
   payers.sort((a, b) => a.key.localeCompare(b.key));
-  return { payers, income, own: fromOwn };
+  return { payers, income, own: fromOwn, back: paidBack };
 }

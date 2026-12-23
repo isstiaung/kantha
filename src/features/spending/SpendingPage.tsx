@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { cashFlow, cashFlowPeriods, yearBefore, type CashFlowStep } from "@/core/cashflow";
-import { payerMarks } from "@/core/cashflow/marks";
+import { creditMarks, payerMarks } from "@/core/cashflow/marks";
 import { allTransferLinks } from "@/core/credits";
 import { perform } from "@/core/decisions";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -59,6 +59,7 @@ export function SpendingPage() {
   const { analytics, isLoading, error } = useAnalytics();
   const links = useQuery({ queryKey: ["cashflow", "transferLinks"] as const, queryFn: () => allTransferLinks(db) });
   const payers = useQuery({ queryKey: ["cashflow", "payers"] as const, queryFn: () => payerMarks(db) });
+  const credits = useQuery({ queryKey: ["cashflow", "credits"] as const, queryFn: () => creditMarks(db) });
   const marks = useQuery({ queryKey: ["spending", "merchants"] as const, queryFn: () => merchantMarks(db) });
   const file = useDbMutation((d, p: Filed) => perform(d, "spending.merchant", p));
   const [step, setStep] = useState<CashFlowStep>("fy");
@@ -70,11 +71,11 @@ export function SpendingPage() {
   const asOf = today();
 
   const spent = useMemo<Spending | null>(() => {
-    if (!analytics || !links.data || !payers.data || !marks.data) return null;
+    if (!analytics || !links.data || !payers.data || !credits.data || !marks.data) return null;
     const { accounts, transactions } = analytics.input;
-    const flow = cashFlow({ accounts, transactions, links: links.data, marks: payers.data, rate: (c, d) => analytics.ctx.fx.rate(c, analytics.ctx.baseCurrency, d) });
+    const flow = cashFlow({ accounts, transactions, links: links.data, marks: payers.data, credits: credits.data, rate: (c, d) => analytics.ctx.fx.rate(c, analytics.ctx.baseCurrency, d) });
     return spending({ accounts, transactions, links: links.data, entries: flow.entries, marks: marks.data });
-  }, [analytics, links.data, payers.data, marks.data]);
+  }, [analytics, links.data, payers.data, credits.data, marks.data]);
   const first = analytics?.earliest ?? null;
   const periods = useMemo(() => (first ? cashFlowPeriods(step, first, asOf) : []), [first, step, asOf]);
 
@@ -113,7 +114,7 @@ export function SpendingPage() {
   }, [spent, range, openCategory]);
 
   if (error) return loadGate([{ isPending: false, error }], "your spending");
-  const waiting = loadGate([links, payers, marks], "your spending");
+  const waiting = loadGate([links, payers, credits, marks], "your spending");
   if (waiting) return waiting;
   if (isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
   if (!spent || !range || !view || !first || spent.items.length === 0) {
