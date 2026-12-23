@@ -90,9 +90,11 @@ export async function openingText(input: ParseInput, grid?: Grid): Promise<strin
 }
 
 /** The identifiers a hint carries, as `accounts.identifiers` keeps them. */
-export function identifiersOf(h: Pick<AccountHint, "last4" | "ifsc" | "demat" | "clientId">): Record<string, string> {
+export function identifiersOf(h: Pick<AccountHint, "last4" | "ifsc" | "demat" | "clientId" | "cardNumbers">): Record<string, string> {
   const out: Record<string, string> = {};
   if (h.last4) out.last4 = h.last4;
+  // every number a card has had: a bank's line for an old bill names the number of its day
+  if (h.cardNumbers && h.cardNumbers.length > 1) out.card_numbers = h.cardNumbers.join(",");
   if (h.ifsc) out.ifsc = h.ifsc;
   if (h.demat) out.demat = h.demat;
   if (h.clientId) out.client_id = h.clientId;

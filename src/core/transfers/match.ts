@@ -288,6 +288,9 @@ function phraseRe(phrase: string, trusted: boolean): RegExp | null {
 /** Accounts that collect money through a UPI merchant handle: a merchant payment can name these, never a bank. */
 const MERCHANT_COLLECTING_TYPES: ReadonlySet<string> = new Set(["broker", "mf_folio_set", "fd_platform", "bond_platform", "nps", "physical"]);
 /** What a merchant field says when the bill it collects is a card's: "HDFC BANK CREDIT CARD", "SBI CARDS AND PAYMENT", "ICICI CC". */
+/** A UPI handle with the party's own half ("SAMPLE12-3@OKHDFCBANK", "cred.club@axisb"): the bank after the @ is the app's, nobody's account. */
+const UPI_HANDLE_RE = /[A-Za-z0-9._]+(?:-\d+)?@[A-Za-z][A-Za-z0-9.]*/g;
+
 const CARD_BILL_RE = /\b(?:credit|cards?|cc)\b/i;
 
 /**
@@ -296,7 +299,14 @@ const CARD_BILL_RE = /\b(?:credit|cards?|cc)\b/i;
  * a bank's card only when the field says card too, since a bank collects much else that way (a loan, a toll tag).
  */
 function merchantFieldCanNameCard(merchant: string, account: Pick<Account, "institution" | "identifiers">): boolean {
-  return bankNamed(account) === null || CARD_BILL_RE.test(merchant);
+  return !issuerIsBank(account) || CARD_BILL_RE.test(merchant);
+}
+
+/** Whether a card's issuer goes by a bank's name: the bank itself ("Sample Bank"), or its card company named after it ("SBI Card"). */
+function issuerIsBank(account: Pick<Account, "institution" | "identifiers">): boolean {
+  if (bankNamed(account) !== null) return true;
+  const bare = account.institution.replace(/\b(?:credit|cards?)\b/gi, " ").replace(/\s+/g, " ").trim();
+  return bare !== account.institution.trim() && bare.length > 0 && bankNamed({ institution: bare, identifiers: {} }) !== null;
 }
 
 /** `narrationNamesInstitution` for an account: its institution, or any of its other narration names. */
@@ -304,7 +314,10 @@ export function narrationNamesAccount(narration: string | null | undefined, acco
   // "UPI/P2M/…/ICICI LOMBARD…/ICICI BANK LTD" is a premium to a group company, not money into an ICICI savings account
   const paid = p2mMerchant(narration ?? "");
   if (paid !== null && account.type !== undefined && !MERCHANT_COLLECTING_TYPES.has(account.type) && !(account.type === "credit_card" && merchantFieldCanNameCard(paid, account))) return false;
-  if (narrationNamesInstitution(narration, account.institution, account.type)) return true;
+  // a bank's name alone is an account at the bank, its cash machine ("TO ATM/…/SAMPLE BANK") or what it collects for others
+  // ("SAMPLE MERCHANT SERVICES"), never its card: a line that pays the card says card too (so does a UPI merchant field)
+  const bankOnly = account.type === "credit_card" && issuerIsBank(account) && !CARD_BILL_RE.test((narration ?? "").replace(UPI_HANDLE_RE, " "));
+  if (!bankOnly && narrationNamesInstitution(narration, account.institution, account.type)) return true;
   const extra = [...ownNarrationNames(account).map((n) => ({ n, trusted: false })), ...builtinNarrationNames(account).map((n) => ({ n, trusted: true }))];
   if (extra.length === 0) return false;
   const handles: string[] = [];
@@ -353,6 +366,13 @@ export function accountLast4(a: Account): string | null {
     if (fromNotes?.[1]) return fromNotes[1];
   }
   return null;
+}
+
+/** Every number tail an account goes by: its own, and the earlier ones of a card that was given a new number. */
+export function accountTails(a: Account): string[] {
+  const own = accountLast4(a);
+  const earlier = (a.identifiers?.card_numbers ?? "").split(",").map((s) => s.trim()).filter((s) => /^\d{4}$/.test(s));
+  return [...new Set([...(own ? [own] : []), ...earlier])];
 }
 
 const TRANSFER_KEYWORDS = /\b(NEFT|IMPS|RTGS|UPI|ACH|FUND\s*TRANSFER|AUTOPAY|AUTO\s*PAY|CC\s*PAYMENT|CARD\s*PAYMENT|REMITTANCE|LRS|ZERODHA|INDMONEY|CRED)\b/i;
@@ -474,8 +494,6 @@ function bankNamed(account: Pick<Account, "institution" | "identifiers">): strin
   return null;
 }
 
-/** A UPI handle with the party's own half ("SAMPLE12-3@OKHDFCBANK", "cred.club@axisb"): the bank after the @ is the app's, nobody's account. */
-const UPI_HANDLE_RE = /[A-Za-z0-9._]+(?:-\d+)?@[A-Za-z][A-Za-z0-9.]*/g;
 
 /**
  * The banks a narration names as the other party's: an IFSC ("CNRB0001234", or cut short at the end of the narration), an IMPS
@@ -562,9 +580,17 @@ export function namesDifferentParties(a: string | null | undefined, b: string | 
   return !wa.some((x) => wb.some((y) => x.startsWith(y) || y.startsWith(x)));
 }
 
-/** A reference both narrations print (a UPI / IMPS RRN of twelve digits or more): the same payment seen from both ends. */
+/**
+ * A reference both narrations print: the same payment seen from both ends. A UPI / IMPS RRN of twelve digits or more, or a
+ * bank's own reference of letters and digits mixed, twelve characters or more ("REF#AB12CD34EF56GH"). A masked number
+ * ("123456XXXXXX1111") is an account, not a payment.
+ */
 export function sharedReference(a: string | null | undefined, b: string | null | undefined): string | null {
-  const refs = (s: string | null | undefined) => new Set((s ?? "").replace(UPI_HANDLE_RE, " ").match(/(?<!\d)\d{12,}(?!\d)/g) ?? []);
+  const refs = (s: string | null | undefined) => {
+    const text = (s ?? "").replace(UPI_HANDLE_RE, " ");
+    const mixed = (text.toUpperCase().match(/\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{12,}\b/g) ?? []).filter((r) => !/X{3,}/.test(r) && (r.match(/\d/g) ?? []).length >= 2);
+    return new Set([...(text.match(/(?<!\d)\d{12,}(?!\d)/g) ?? []), ...mixed]);
+  };
   const rb = refs(b);
   for (const r of refs(a)) if (rb.has(r)) return r;
   return null;
@@ -650,6 +676,26 @@ export function carriesLast4(text: string, last4: string): boolean {
   return new RegExp(`(?<![0-9])${escapeRe(last4)}(?![0-9])`).test(text);
 }
 
+/** A card's credit the issuer gives, not one paid in: cashback, a fee waiver, a credit adjustment, reward points encashed. */
+const CARD_OWN_CREDIT_RE = /CASH\s*BACK|\bWAIVER\b|\bWAIVED\b|CREDIT\s+ADJUSTMENT|\bREWARDS?\b/i;
+
+/**
+ * A bank's line for money sent to a service that pays card bills for the holder: a bill-payment app (CRED and its
+ * company and handles, Amazon's), a line that says card payment or bill pay ("PHONEPECARDPAYMENT", "CC PAYMENT", "IB BILLPAY"),
+ * the bill-payment network (BBPS). Such a line names the service, never the card.
+ */
+const CARD_BILL_SERVICE_RE = /\bcred(?:\s*club\d*|club\d*|cc)?\b|dreamplug|card\s*payment|cc\s*payment|credit\s*card\s*(?:bill|payment)|\bbbps\b|\bbill\s*pay\b|\bbillpay\b|\bamazon\b/;
+export function paysCardBills(narration: string | null | undefined): boolean {
+  return CARD_BILL_SERVICE_RE.test((narration ?? "").toLowerCase().replace(GATEWAY_RE, "$& "));
+}
+
+/** A card's line for its bill being paid ("PAYMENT RECEIVED", "IMPS PMT", "NETBANKING TRANSFER", "BBPS Payment received"), as against a refund, a cashback or a reversal. */
+const CARD_BILL_PAID_RE = /\bPAYMENT\b|\bPMT\b|\bTRANSFER\b|\bBBPS\b|AUTO\s*PAY|AUTO\s*DEBIT/i;
+export function isCardBillPaid(narration: string | null | undefined): boolean {
+  const n = narration ?? "";
+  return CARD_BILL_PAID_RE.test(n) && !CARD_OWN_CREDIT_RE.test(n) && !isReversal(n);
+}
+
 export interface HintResult {
   score: number;
   hints: string[];
@@ -680,15 +726,22 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
     hints.push(`inflow narration ${inNames}`);
     score += 0.6;
   }
-  const toLast4 = accountLast4(toAccount);
-  if (toLast4 && carriesLast4(outText, toLast4)) {
+  const toLast4 = accountTails(toAccount).find((n) => carriesLast4(outText, n));
+  if (toLast4) {
     hints.push(`outflow narration carries ${toAccount.name} last-4 ${toLast4}`);
     score += 0.6;
   }
-  const fromLast4 = accountLast4(fromAccount);
-  if (fromLast4 && carriesLast4(inText, fromLast4)) {
+  const fromLast4 = accountTails(fromAccount).find((n) => carriesLast4(inText, n));
+  if (fromLast4) {
     hints.push(`inflow narration carries ${fromAccount.name} last-4 ${fromLast4}`);
     score += 0.6;
+  }
+  // a bill paid through a service that pays card bills: the bank names the service, the card says it was paid
+  if (!outNames && !toLast4 && toAccount.type === "credit_card" && inn.type === "CARD_PAYMENT" && isCardBillPaid(inn.narration) && paysCardBills(out.narration)) {
+    hints.push("outflow goes to a service that pays card bills, and the card shows a payment received");
+    // both lines speak here, the bank's and the card's: with the payment's own keyword it holds a day apart, as such a
+    // service often pays the card the day after it is paid
+    score += 0.7;
   }
   const ref = sharedReference(out.narration, inn.narration);
   const own = ref ? null : bindingReference(out, inn);
@@ -716,8 +769,6 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
  *   bank account of ours at another bank, it is somebody else's;
  * - two narrations that name two different parties are two movements.
  */
-/** A card's credit the issuer gives, not one paid in: cashback, a fee waiver, a credit adjustment, reward points encashed. */
-const CARD_OWN_CREDIT_RE = /CASH\s*BACK|\bWAIVER\b|\bWAIVED\b|CREDIT\s+ADJUSTMENT|\bREWARDS?\b/i;
 
 export function pairContradiction(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account): string | null {
   if (isReversal(inn.narration) && !narrationNamesAccount(inn.narration, fromAccount)) return "the inflow is a reversal or refund, not money from the other account";

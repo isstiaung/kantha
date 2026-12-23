@@ -121,7 +121,7 @@ const PARTICIPANT_ALIASES: readonly [RegExp, RegExp][] = [
 /** Whether a demat account's participant is the target account's institution. */
 export function participantMatches(participant: string, account: { institution: string; name: string }): boolean {
   const p = participant.toUpperCase();
-  const words = `${account.institution} ${account.name}`.toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 4 && !["BANK", "LIMITED", "SECURITIES", "BROKING", "ACCOUNT", "DEMAT", "SAVINGS", "BONDS"].includes(w));
+  const words = `${account.institution} ${account.name}`.toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 4 && !["BANK", "LIMITED", "SECURITIES", "BROKING", "ACCOUNT", "DEMAT", "SAVINGS", "BONDS", "CARD", "CARDS", "CREDIT"].includes(w));
   if (words.some((w) => new RegExp(`\\b${w}\\b`).test(p))) return true;
   // an institution typed as one word ("WintWealth") against a participant that leads with its first ("WINT SECURITIES …"),
   // or the other way round: the leading names only, never a word further in ("Stable Money" is not "MONEYLICIOUS …")

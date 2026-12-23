@@ -420,7 +420,10 @@ const DEMAT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond_platform"
 /** Whether an account (or a catalogue one) is the hint's institution: by name, a participant's alias, or the plan source both belong to. */
 export function sameInstitution(hintInstitution: string, a: { institution: string; name: string; type: AccountType }): boolean {
   if (!hintInstitution.trim()) return false;
-  if (participantMatches(hintInstitution, a)) return true;
+  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  if (norm(hintInstitution) === norm(a.institution)) return true;
+  // a card's name is its product ("Platinum Card", "Credit card"), which says nothing of who issued it
+  if (participantMatches(hintInstitution, a.type === "credit_card" ? { institution: a.institution, name: "" } : a)) return true;
   const mine = sourceForAccount(a);
   const theirs = sourceForAccount({ institution: hintInstitution, name: "", type: a.type });
   return mine !== null && theirs !== null && mine.id === theirs.id && mine.institutionMatch.test(hintInstitution);
