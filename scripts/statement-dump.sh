@@ -13,6 +13,25 @@ cd "${0:A:h}/.." || exit 1
 if [[ -d "$target" ]]; then
   out="$out_dir/${target:t}"
   pws=""
+  # Passwords saved in the app (Settings → Statement passwords) are tried first, so they need not be typed again. On a
+  # Mac they are read from the Keychain, and macOS asks you before it hands them over; they are never printed or written.
+  if command -v security >/dev/null 2>&1; then
+    saved=$(security find-generic-password -s "${STATEMENT_PASSWORD_SERVICE:-me.isstiaung.kantha}" -a statement-passwords -w 2>/dev/null | node -e '
+      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+        s = s.trim();
+        // the Keychain tool prints text with other than plain letters in it as hex
+        if (!s.startsWith("[") && /^(?:[0-9a-f]{2})+$/i.test(s)) s = Buffer.from(s, "hex").toString("utf8");
+        try {
+          const list = JSON.parse(s);
+          if (Array.isArray(list)) process.stdout.write(list.map((e) => (e && typeof e.password === "string" ? e.password : "")).filter((p) => p !== "" && !p.includes("\n")).join("\n"));
+        } catch {}
+      });' 2>/dev/null)
+    if [[ -n "$saved" ]]; then
+      pws+="$saved"$'\n'
+      echo "Trying the ${#${(f)saved}} passwords saved in the app first. Type any others below."
+    fi
+    unset saved
+  fi
   n=1
   while true; do
     read -rs "pw?Password $n (press Return when there are no more): "
