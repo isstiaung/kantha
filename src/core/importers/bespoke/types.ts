@@ -84,6 +84,11 @@ export interface AccountHint {
   currency?: string;
   /** The account (or card) number's last four digits. */
   last4?: string;
+  /**
+   * Every number the same card has had, this one included, when the statements read with it show the card was given a new
+   * one: an account under any of them is this account. Set by the folder import, never by a reader.
+   */
+  cardNumbers?: string[];
   ifsc?: string;
   /** DP id + client id, as `identifiers.demat` keeps it. */
   demat?: string;

@@ -22,8 +22,20 @@ const outDir = process.env.DUMP_DIR;
 // A line that labels a personal detail: the label as a label ("Mobile No: …", "PAN - …", "Dear …"), so a purchase at "PHONEPE",
 // "PANTALOONS" or "AIRTEL MOBILE" is not one.
 const PERSONAL = /\b(?:PAN|E-?mail|Mobile|Phone|Address|PIN\s*code|Pincode|Name)\b(?:\s*(?:No\.?|Number|Id))?\s*[:\-]|\b(?:Nominee|Joint\s+Holder|First\s+Holder|Second\s+Holder|Guardian|Dear)\b/i;
-/** A piece of such a line that is only a figure or a date ("1,234.50 CR", "12/06/2026", "June 12", "12 Jun 26"): kept, so a statement's sums can still be checked. */
-const FIGURE = /^(?:[\d,.\-/ ]+(?:\s?(?:CR|DR|Cr|Dr))?|(?:\d{1,2}[\s\-/]*)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:[\s\-/,]*\d{1,4}){0,2})$/i;
+/** A piece of such a line that is only a figure or a date ("1,234.50 CR", "12/06/2026", ": 15/08/2023", "June 12", "12 Jun 26"): kept, so a statement's sums can still be checked. */
+const FIGURE = /^:?\s*(?:[\d,.\-/ ]+(?:\s?(?:CR|DR|Cr|Dr))?|(?:\d{1,2}[\s\-/]*)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:[\s\-/,]*\d{1,4}){0,2})$/i;
+const PERSONAL_LABEL = /\b(?:PAN|E-?mail|Mobile|Phone|Address|PIN\s*code|Pincode|Name|Nominee|Holder|Guardian|Dear)\b/i;
+/**
+ * A piece of such a line that is another detail's own label, with or without its value ("Card No: 4000 12XX XXXX 0000",
+ * "Statement Date:15/08/2023", "Statement Date"): a statement prints its card number and date beside the name and address.
+ */
+const OTHER_LABEL = /^([A-Za-z][A-Za-z ./&-]{1,40}?)\s*:\s*\S|^((?:[A-Za-z]+\s+){0,3}(?:Date|No\.?|Number|Period|Limit|Due|Dues|Balance|Amount))\s*:?$/;
+const keptOnPersonalLine = (piece: string): boolean => {
+  const s = piece.trim();
+  if (FIGURE.test(s)) return true;
+  const m = OTHER_LABEL.exec(s);
+  return m !== null && !PERSONAL_LABEL.test(m[1] ?? m[2] ?? "");
+};
 
 export function maskText(s: string): string {
   return s
@@ -33,8 +45,8 @@ export function maskText(s: string): string {
     .replace(/(?<![\d,.])\d{6,}(?!\.\d)/g, "#");
 }
 
-/** One piece of text of a line, masked: on a line that labels a personal detail only figures stay. */
-const maskPiece = (str: string, personalLine: boolean): string => (personalLine && !FIGURE.test(str.trim()) ? "[masked]" : maskText(str));
+/** One piece of text of a line, masked: on a line that labels a personal detail only figures and other details' labels stay. */
+export const maskPiece = (str: string, personalLine: boolean): string => (personalLine && !keptOnPersonalLine(str) ? "[masked]" : maskText(str));
 
 /** Writes one PDF's masked lines to `to`, and the table the import reads beside it. Throws when the PDF does not open. */
 async function dump(path: string, to: string, password: string | undefined): Promise<number> {

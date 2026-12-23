@@ -58,6 +58,7 @@ import { applyRecordedPatch, gridOf, recordedPatch } from "./recorded";
 import { fileDayOf } from "./fileCovers";
 import { balanceContinuity } from "./toTransactions";
 import { PdfPasswordError } from "./pdf/extract";
+import { cardFactOf, cardKey, cardNumberChains, type CardStatementFact } from "./cards/succession";
 import type { SavedPasswords } from "./savedPasswords";
 import { BUILTIN_PRESETS, findBuiltinPreset, matchBuiltinPreset, normaliseHeader, toColumnMapping, type BuiltinPreset } from "./presets";
 import { applyMapping } from "./generic/mapping";
@@ -202,6 +203,8 @@ export interface ScannedFile extends FolderEntry {
   fileDay?: IsoDate;
   /** A report printing its period: its dated lines, to tell two downloads of one period apart. */
   dated?: DatedLine[];
+  /** A card statement's own days and what was owed before and after it: tells a card given a new number from another card. */
+  card?: CardStatementFact;
   /** The reader is the user's choice (`import.reader`), not the one the app found. */
   readerChosen?: boolean;
   /** For a file read by its columns: the other ways it can be read (built-in layouts and saved mappings its columns fit). */
@@ -374,6 +377,8 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       base.notes = parserNotes(parsed.warnings.filter((w) => !isUnreadNote(w)));
       base.unread = parsed.warnings.filter(isUnreadNote);
       if (parsed.period) base.dated = datedLinesOf(parsed);
+      const card = cardFactOf(parsed);
+      if (card) base.card = card;
       return { scanned: base, input };
     }
     const preset = grid ? matchBuiltinPreset(grid) : null;
@@ -468,14 +473,16 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
   if (!hint) return { kind: "none", reason: "The file does not say whose it is: choose the account" };
   const types = typesFor(hint, ctx.reader);
   const fits = (a: Pick<Account, "institution" | "name" | "type" | "currency">) => types.includes(a.type) && (hint.currency === undefined || a.currency === hint.currency) && sameInstitution(hint.institution, a);
+  // a card given a new number is the account under any number it has had
+  const sameNumber = (a: Account, n: (typeof SAME_NUMBER)[number]) => a.identifiers[n.key] === hint[n.hint] || (n.key === "last4" && a.identifiers.last4 !== undefined && (hint.cardNumbers ?? []).includes(a.identifiers.last4));
   // an account whose own number differs is another account
-  const differs = (a: Account) => SAME_NUMBER.some((n) => hint[n.hint] !== undefined && a.identifiers[n.key] !== undefined && a.identifiers[n.key] !== hint[n.hint]);
+  const differs = (a: Account) => SAME_NUMBER.some((n) => hint[n.hint] !== undefined && a.identifiers[n.key] !== undefined && !sameNumber(a, n));
   const candidates = ctx.accounts.filter((a) => fits(a) && !differs(a));
   const imported = candidates.find((a) => ctx.batches.some((b) => b.sha256 === ctx.sha256 && b.accountId === a.id));
   if (imported) return { kind: "existing", account: imported, by: "imported there before" };
   for (const n of SAME_NUMBER) {
     const v = hint[n.hint];
-    const hit = v !== undefined ? candidates.find((a) => a.identifiers[n.key] === v) : undefined;
+    const hit = v !== undefined ? candidates.find((a) => sameNumber(a, n)) : undefined;
     if (hit) return { kind: "existing", account: hit, by: n.label };
   }
   if (hint.ifsc) {
@@ -801,6 +808,7 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
   const accounts = await repo.listAccounts(db);
   const readers = await chosenReaders(db);
   const files: ScannedFile[] = [];
+  const reads: ReadFile[] = [];
   const lines: PlanLine[] = [];
   const seen = new Set<string>();
   const statements = entries.filter((e) => isStatementPath(e.relPath));
@@ -811,8 +819,15 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
     if (read.scanned.sha256 && seen.has(read.scanned.sha256)) continue;
     if (read.scanned.sha256) seen.add(read.scanned.sha256);
     files.push(read.scanned);
-    lines.push(...(await linesFor(db, read)));
+    reads.push(read);
   }
+  // a card given a new number is one card: read off the folder's statements together, before any is placed
+  const chains = cardNumberChains(files.flatMap((f) => (f.card ? [f.card] : [])));
+  for (const f of files) {
+    const numbers = f.card ? chains.get(cardKey(f.card)) : undefined;
+    if (numbers) f.hints = f.hints.map((h) => (h.last4 === f.card!.last4 ? { ...h, cardNumbers: numbers } : h));
+  }
+  for (const read of reads) lines.push(...(await linesFor(db, read)));
   io.onFile?.(statements.length, statements.length, "");
   await downloadsToChoose(db, lines);
   // the periods already imported count as covered: a folder of this year's files says nothing of last year's, imported before
