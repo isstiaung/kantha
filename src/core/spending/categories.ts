@@ -73,6 +73,10 @@ const brand = (name: string, category: SpendCategory, re: RegExp): Brand => ({ n
 /**
  * Companies a statement names in many ways: by brand, by registered company, glued to a city or behind a gateway.
  * The more particular name comes first (a company's grocery arm before the company).
+ *
+ * What belongs here: a company that trades across India or the world under one name, so that anyone's statements may show
+ * it. A shop of one town or one region does not: its owner files it once on the page (marks.ts), which is theirs alone.
+ * The list is a start, not a census; whoever's statements show many unnamed shops adds the national ones here.
  */
 export const BRANDS: readonly Brand[] = [
   // food delivery and quick commerce
