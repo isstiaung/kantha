@@ -28,6 +28,22 @@ tauri-plugin-dialog = "2.8.3"
 # Outbound HTTP for market data (src/core/market); hosts are allow-listed in capabilities/default.json.
 tauri-plugin-http = "2"
 
+# Saved statement passwords (src/secrets.rs): the operating system's own password store, one keyring feature per system.
+# Any other system compiles to "cannot be saved on this kind of device".
+# macOS: the Keychain.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+# Windows: Credential Manager.
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+# Linux: the Secret Service over D-Bus (GNOME Keyring, KWallet), the blocking client the keyring crate recommends, with the
+# secrets encrypted on the bus. Building needs libdbus-1-dev and pkg-config; running needs libdbus, which every desktop
+# with a Secret Service has.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

@@ -58,6 +58,7 @@ import { applyRecordedPatch, gridOf, recordedPatch } from "./recorded";
 import { fileDayOf } from "./fileCovers";
 import { balanceContinuity } from "./toTransactions";
 import { PdfPasswordError } from "./pdf/extract";
+import type { SavedPasswords } from "./savedPasswords";
 import { BUILTIN_PRESETS, findBuiltinPreset, matchBuiltinPreset, normaliseHeader, toColumnMapping, type BuiltinPreset } from "./presets";
 import { applyMapping } from "./generic/mapping";
 import { afterImportCommitted } from "@/core/decisions";
@@ -97,37 +98,61 @@ export function isStatementPath(relPath: string): boolean {
 
 // -- Passwords ----------------------------------------------------------------------------------------------------------------
 
+/** What the prompt gives back: the password typed, and whether the owner wants it saved on this computer. */
+export interface PasswordAnswer {
+  password: string;
+  save: boolean;
+}
+
+/** The password typed (never saved when it comes back as a bare string), or null when the owner skips the file. */
+export type AskPassword = (filename: string, reason: "needed" | "incorrect") => Promise<string | PasswordAnswer | null>;
+
 /**
- * The passwords of one run: a protected PDF is tried with each password that opened a file in this run before the user is asked,
- * so a run of CAS files asks once. Held in memory for the run only, never stored.
+ * The passwords of one run: a protected PDF is tried with no password, with each password typed in this run, then with each
+ * saved one, before the user is asked, so a run of statements asks at most once per password and, once saved, not at
+ * all. A typed password is held in memory for the run only; it is saved only when the owner says so at the prompt.
  */
 export class RunPasswords {
-  private readonly known: string[] = [];
-  constructor(private readonly ask: (filename: string, reason: "needed" | "incorrect") => Promise<string | null>) {}
+  private known: string[] = [];
+  constructor(
+    private readonly ask: AskPassword,
+    private readonly saved?: SavedPasswords,
+  ) {}
 
   /** `fn` with the file's password (undefined when it needs none); null when the user gave none. */
   async open<T>(filename: string, fn: (password: string | undefined) => Promise<T>): Promise<{ value: T; password: string | undefined } | null> {
     const tries: (string | undefined)[] = [undefined, ...this.known];
     for (const pw of tries) {
       try {
-        return { value: await fn(pw), password: pw };
+        const value = await fn(pw);
+        if (pw !== undefined) this.usedNow(pw);
+        return { value, password: pw };
       } catch (e) {
         if (!(e instanceof PdfPasswordError)) throw e;
       }
     }
+    const fromSaved = await this.saved?.trySaved(fn, this.known);
+    if (fromSaved) return { value: fromSaved.value, password: fromSaved.password };
     let reason: "needed" | "incorrect" = "needed";
     for (;;) {
-      const answer = await this.ask(filename, reason);
-      if (answer === null) return null;
+      const typed = await this.ask(filename, reason);
+      if (typed === null) return null;
+      const answer: PasswordAnswer = typeof typed === "string" ? { password: typed, save: false } : typed;
       try {
-        const value = await fn(answer);
-        if (!this.known.includes(answer)) this.known.push(answer);
-        return { value, password: answer };
+        const value = await fn(answer.password);
+        this.usedNow(answer.password);
+        if (answer.save) await this.saved?.remember(answer.password, filename);
+        return { value, password: answer.password };
       } catch (e) {
         if (!(e instanceof PdfPasswordError)) throw e;
         reason = "incorrect";
       }
     }
+  }
+
+  /** The password that just opened a file is the first tried on the next. */
+  private usedNow(password: string): void {
+    this.known = [password, ...this.known.filter((k) => k !== password)];
   }
 }
 

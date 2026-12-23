@@ -15,6 +15,7 @@ import { ExportPanel } from "@/features/export/ExportPanel";
 import { RebuildCheck } from "./RebuildCheck";
 import { RebuildFromStatements } from "./RebuildFromStatements";
 import { SetupCard } from "./SetupCard";
+import { StatementPasswords } from "./StatementPasswords";
 import { useConfirm } from "@/ui/confirm";
 import { replacingData } from "@/features/market/runner";
 import { readerLabel } from "@/ui/readerLabel";
@@ -202,6 +203,8 @@ export function SettingsPage() {
       <RebuildCheck />
 
       <RebuildFromStatements />
+
+      <StatementPasswords />
 
       <Card className="mt-4 p-4">
         <h2 className="mb-1 text-sm font-semibold">Start over</h2>

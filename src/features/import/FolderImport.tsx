@@ -17,6 +17,7 @@ import { pickFolder, statementsDir } from "@/platform";
 import { Badge, Button, Card, ErrorText, Select, Table, Td, Th } from "@/ui/primitives";
 import { archiveStatement, fileDay, folderEntries, readBytes } from "./folderRun";
 import { usePasswordPrompt } from "./usePasswordPrompt";
+import { savedPasswords } from "./savedPasswords";
 
 const TONE: Record<LineStatus, "green" | "neutral" | "amber" | "red" | "blue"> = {
   new: "green",
@@ -51,8 +52,9 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
   const accounts = useAccounts();
   const autoPrices = useAutoPrices();
   const [askPassword, passwordDialog] = usePasswordPrompt();
-  // one run's passwords: asked once, tried on every later file, forgotten when this page goes
-  const passwords = useRef(new RunPasswords(askPassword));
+  // one run's passwords: the saved ones are tried first; one typed is tried on every later file and, unless the owner
+  // had it saved, forgotten when this page goes
+  const passwords = useRef(new RunPasswords(askPassword, savedPasswords));
   const [root, setRoot] = useState<string | null>(null);
   const [plan, setPlan] = useState<FolderPlan | null>(null);
   const [scanning, setScanning] = useState<string | null>(null);

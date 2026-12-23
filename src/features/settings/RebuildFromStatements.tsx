@@ -16,6 +16,7 @@ import { rebuildFromStatements, waitingReport } from "@/core/rebuild/fromStateme
 import { buildSnapshot, diffSnapshots, lineCount, serializeSnapshot, sectionsNotCompared, type ResultsSnapshot } from "@/core/snapshot";
 import { archiveStatement, fileDay, folderEntries, readBytes } from "@/features/import/folderRun";
 import { usePasswordPrompt } from "@/features/import/usePasswordPrompt";
+import { savedPasswords } from "@/features/import/savedPasswords";
 import { marketRunner, replacingData } from "@/features/market/runner";
 import { clearDir, createBackupAt, importsDir, statementsDir, writeBytes } from "@/platform";
 import { useConfirm } from "@/ui/confirm";
@@ -131,7 +132,7 @@ export function RebuildFromStatements() {
           read: readBytes,
           readKept: readBytes,
           fileDay,
-          passwords: new RunPasswords(askPassword),
+          passwords: new RunPasswords(askPassword, savedPasswords),
           saveSetup: async (text) => {
             const path = file(`setup-${at}.json`);
             await writeBytes(path, new TextEncoder().encode(text));

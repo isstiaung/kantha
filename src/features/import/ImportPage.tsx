@@ -45,6 +45,9 @@ import { templateCsv } from "@/core/importers/template/template";
 import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { GridPreview, MappingEditor } from "./MappingEditor";
+import { PasswordForm, saveTarget } from "./usePasswordPrompt";
+import { savedPasswords } from "./savedPasswords";
+import type { PasswordAnswer } from "@/core/importers/folder";
 import { BespokeReview, type BespokeFile } from "./BespokeReview";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { acquireLedgerLock } from "@/core/ledgerLock";
@@ -87,9 +90,11 @@ interface LoadedFile {
 }
 
 interface PasswordPrompt {
+  /** A new form for every question, so the field starts empty. */
+  n: number;
   filename: string;
   reason: "needed" | "incorrect";
-  resolve: (password: string | null) => void;
+  resolve: (answer: PasswordAnswer | null) => void;
 }
 
 interface FileResult {
@@ -189,53 +194,72 @@ export function ImportPage() {
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[]; auto: string[] } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);
-  const [pwValue, setPwValue] = useState("");
+  const pwAsked = useRef(0);
+  // the choice to save a password carries from one question to the next
+  const pwSave = useRef(true);
   // Last password that opened a file in this pick: card statements share one password across months. Cleared after each pick.
   const lastPassword = useRef<string | undefined>(undefined);
   // Re-entrancy guard for commit: React's `disabled` only applies after a re-render.
   const committing = useRef(false);
 
-  function askPassword(filename: string, reason: PasswordPrompt["reason"]): Promise<string | null> {
+  function askPassword(filename: string, reason: PasswordPrompt["reason"]): Promise<PasswordAnswer | null> {
     return new Promise((resolve) => {
-      setPwValue("");
-      setPwPrompt({ filename, reason, resolve });
+      setPwPrompt({ n: ++pwAsked.current, filename, reason, resolve });
     });
   }
 
   /** Hand the answer to the waiting loader. The prompt stays open on a retry; `loadOne` clears it when the file resolves. */
-  function answerPassword(password: string | null) {
-    pwPrompt?.resolve(password);
-    if (password === null) setPwPrompt(null);
+  function answerPassword(answer: PasswordAnswer | null) {
+    if (answer && saveTarget() !== null) pwSave.current = answer.save;
+    pwPrompt?.resolve(answer);
+    if (answer === null) setPwPrompt(null);
   }
 
-  /** Parse one file, prompting for a PDF password as needed. Never throws for a bad file: the error rides on the LoadedFile. */
+  /**
+   * Parse one file. A protected PDF is tried with the password that opened the last file of this pick, with none, then with
+   * each saved one; the prompt appears only when none opens it, and a password typed there is saved when the owner
+   * leaves that ticked. Never throws for a bad file: the error rides on the LoadedFile.
+   */
   async function loadOne(path: string, opts: LoadGridOptions): Promise<LoadedFile> {
     const bytes = await readBytes(path);
     const filename = path.split(/[\\/]/).pop() ?? path;
     const onDisk = await fileDay(path).catch(() => null);
     const day = onDisk ? (onDisk < today() ? onDisk : today()) : undefined;
     const empty: Grid = { headers: [], rows: [], headerRow: 0 };
-    let password = opts.password ?? lastPassword.current;
-    let triedRemembered = false;
-    for (;;) {
-      try {
-        const loaded = await loadGrid(bytes, filename, { pdf: { preferHeaders: headerSignatures(account?.type) }, ...opts, ...(password !== undefined ? { password } : {}) });
-        if (password !== undefined) lastPassword.current = password;
-        setPwPrompt(null);
-        return { path, filename, bytes, grid: loaded.grid, kind: loaded.kind, warnings: loaded.warnings, ...(password !== undefined ? { password } : {}), ...(day ? { day } : {}) };
-      } catch (e) {
-        if (!(e instanceof PdfPasswordError)) {
-          setPwPrompt(null);
-          return { path, filename, bytes, grid: empty, warnings: [], parseError: e instanceof Error ? e.message : String(e) };
+    const attempt = (password: string | undefined) => loadGrid(bytes, filename, { pdf: { preferHeaders: headerSignatures(account?.type) }, ...opts, ...(password !== undefined ? { password } : {}) });
+    const opened = (loaded: Awaited<ReturnType<typeof attempt>>, password: string | undefined): LoadedFile => {
+      if (password !== undefined) lastPassword.current = password;
+      return { path, filename, bytes, grid: loaded.grid, kind: loaded.kind, warnings: loaded.warnings, ...(password !== undefined ? { password } : {}), ...(day ? { day } : {}) };
+    };
+    try {
+      const remembered = opts.password ?? lastPassword.current;
+      if (remembered !== undefined) {
+        try {
+          return opened(await attempt(remembered), remembered);
+        } catch (e) {
+          // a remembered password that fails is not the user's mistake: go on to the saved ones, then ask
+          if (!(e instanceof PdfPasswordError)) throw e;
         }
-        // A remembered password that fails is not the user's mistake; ask without the "wrong password" wording.
-        const usedRemembered = !triedRemembered && opts.password === undefined && password !== undefined && password === lastPassword.current;
-        const reason: PasswordPrompt["reason"] = usedRemembered ? "needed" : e.reason;
-        triedRemembered = true;
+      }
+      const silent = await savedPasswords.open(attempt);
+      if (silent) return opened(silent.value, silent.password);
+      let reason: PasswordPrompt["reason"] = "needed";
+      for (;;) {
         const answer = await askPassword(filename, reason);
         if (answer === null) return { path, filename, bytes, grid: empty, warnings: [], parseError: "Skipped: no password given" };
-        password = answer;
+        try {
+          const loaded = await attempt(answer.password);
+          if (answer.save) await savedPasswords.remember(answer.password, filename);
+          return opened(loaded, answer.password);
+        } catch (e) {
+          if (!(e instanceof PdfPasswordError)) throw e;
+          reason = "incorrect";
+        }
       }
+    } catch (e) {
+      return { path, filename, bytes, grid: empty, warnings: [], parseError: e instanceof Error ? e.message : String(e) };
+    } finally {
+      setPwPrompt(null);
     }
   }
 
@@ -746,7 +770,7 @@ export function ImportPage() {
             <Button variant="primary" disabled={!account || busy} onClick={chooseFile}>
               Choose file…
             </Button>
-            <span className="text-xs text-neutral-500">CSV, XLS, XLSX or PDF. Statement PDFs are read as tables; a protected PDF asks for its password, which is never stored.</span>
+            <span className="text-xs text-neutral-500">CSV, XLS, XLSX or PDF. Statement PDFs are read as tables; a protected PDF asks for its password once; you choose whether it is saved on this computer.</span>
           </div>
           <div className="mt-4 flex items-center gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
             <Button disabled={busy} onClick={() => void chooseFolder()}>
@@ -1060,31 +1084,7 @@ export function ImportPage() {
       )}
 
       <Dialog open={pwPrompt !== null} onClose={() => answerPassword(null)} title="PDF password" width="max-w-md">
-        {pwPrompt && (
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              answerPassword(pwValue);
-            }}
-          >
-            <div className="text-sm">
-              <span className="font-medium">{pwPrompt.filename}</span> is password-protected.
-              {pwPrompt.reason === "incorrect" && <span className="ml-1 text-red-700 dark:text-red-400">That password did not work.</span>}
-            </div>
-            <Field label="Password" hint="Used only to open the file now; it is not saved anywhere.">
-              <Input type="password" value={pwValue} onChange={(e) => setPwValue(e.target.value)} autoFocus autoComplete="off" />
-            </Field>
-            <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => answerPassword(null)}>
-                Skip this file
-              </Button>
-              <Button type="submit" variant="primary" disabled={pwValue === ""}>
-                Open
-              </Button>
-            </div>
-          </form>
-        )}
+        {pwPrompt && <PasswordForm key={pwPrompt.n} filename={pwPrompt.filename} reason={pwPrompt.reason} defaultSave={pwSave.current} onAnswer={answerPassword} />}
       </Dialog>
 
       {step === "done" && result && (

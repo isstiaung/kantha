@@ -1,4 +1,5 @@
 mod db;
+mod secrets;
 
 use tauri::Manager;
 
@@ -23,6 +24,9 @@ pub fn run() {
             db::db_backup,
             db::db_restore,
             db::db_path,
+            secrets::statement_passwords_get,
+            secrets::statement_passwords_set,
+            secrets::statement_passwords_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
