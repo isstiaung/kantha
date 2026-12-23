@@ -91,7 +91,10 @@ export interface AccountHint {
   clientId?: string;
   /** Which part of the statement, for display: "savings", "Forex card", "fund folios". */
   part?: string;
-  /** The account's name, when the file names its accounts itself (the owner's CSV template: "Zerodha · Demat"). */
+  /**
+   * The account's name, when the file names its accounts itself (the app's CSV template: "Zerodha · Demat"), or names
+   * what it is a statement of (a card: "Platinum Card"): a new account made for the file takes it.
+   */
   name?: string;
 }
 

@@ -22,6 +22,7 @@ import { axisRelationship } from "../axis/relationship";
 import { hdfcFdSummary } from "../hdfc/fdSummary";
 import { FIXED_INCOME_PARSERS } from "../fixedincome";
 import { RETIREMENT_PARSERS } from "../retirement";
+import { CARD_PARSERS } from "../cards";
 import { manualTemplate } from "../template/template";
 import { ghostfolioActivities } from "../interop/ghostfolio";
 
@@ -41,6 +42,7 @@ export const PARSERS: readonly BespokeParser[] = [
   hdfcFdSummary,
   ...FIXED_INCOME_PARSERS,
   ...RETIREMENT_PARSERS,
+  ...CARD_PARSERS,
   manualTemplate,
   ghostfolioActivities,
 ];

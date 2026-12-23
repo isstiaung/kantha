@@ -27,6 +27,7 @@ export const READER_GUIDES: Readonly<Record<string, string>> = {
   boi_savings: "bank-statement-boi",
   jupiter_federal: "bank-statement-jupiter",
   dbs_sg: "bank-statement-dbs",
+  amex_card_pdf: "card-statement-amex",
   hdfc_card: "card-statement-hdfc",
   axis_card: "card-statement-axis",
   icici_amazon_card: "card-statement-icici",

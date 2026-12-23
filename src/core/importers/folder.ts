@@ -470,7 +470,8 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
     .filter((c) => fits(c) && (hint.currency !== undefined || c.currency === "INR" || types.length === 1))
     .sort((x, y) => Number(!!guideId && y.guideIds.includes(guideId)) - Number(!!guideId && x.guideIds.includes(guideId)));
   const ca = fromCatalogue[0];
-  if (ca) return { kind: "new", account: { institution: ca.institution, name: ca.name, type: ca.type, currency: ca.currency, country: ca.country }, by: `the "${guideById(guideId ?? ca.guideId).title}" guide` };
+  // a statement that names what it is a statement of (a card's own name) names the new account: two cards of one issuer are told apart
+  if (ca) return { kind: "new", account: { institution: ca.institution, name: hint.name?.trim() || ca.name, type: ca.type, currency: ca.currency, country: ca.country }, by: `the "${guideById(guideId ?? ca.guideId).title}" guide` };
   return { kind: "none", reason: `No account of ${hint.institution}${hint.part ? ` (${hint.part})` : ""}, and the guides name none: choose the account` };
 }
 
