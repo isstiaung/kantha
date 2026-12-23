@@ -6,6 +6,7 @@ const nav = [
   { to: "/", label: "Dashboard" },
   { to: "/returns", label: "Returns" },
   { to: "/cash-flow", label: "Cash flow" },
+  { to: "/spending", label: "Spending" },
   { to: "/allocation", label: "Allocation" },
   { to: "/goals", label: "Goals" },
   { to: "/transactions", label: "Transactions" },

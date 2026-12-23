@@ -3,6 +3,8 @@
 import type { Db } from "@/core/db/drizzle";
 import { setPayerMark } from "@/core/cashflow/marks";
 import type { PayerMark } from "@/core/cashflow/payers";
+import { CATEGORY_LABEL, type SpendCategory } from "@/core/spending/categories";
+import { setMerchantMark } from "@/core/spending/marks";
 import type { Goal, Instrument } from "@/core/db/schema";
 import { rebuildAccrualPrices } from "@/core/fixedincome/book";
 import { isFixedIncomeKind } from "@/core/fixedincome/terms";
@@ -191,6 +193,17 @@ export const cashflowPayer = defineAction({
   retry: true,
   apply: (db, p: PayerMarked) => setPayerMark(db, p.keys, p.mark),
   describe: (p) => `Cash flow: count ${p.payer} as ${p.mark === null ? "the app reads it" : p.mark === "income" ? "income" : p.mark === "own" ? "an own account" : "not income"}`,
+});
+
+type MerchantFiled = { merchant: string; keys: string[]; category: SpendCategory | null };
+
+/** Spending: the category a party is filed under, kept under the party's name as statements print it. */
+export const spendingMerchant = defineAction({
+  kind: "spending.merchant",
+  accounts: noAccounts,
+  retry: true,
+  apply: (db, p: MerchantFiled) => setMerchantMark(db, p.keys, p.category),
+  describe: (p) => `Spending: file ${p.merchant} ${p.category === null ? "as the app reads it" : `under ${CATEGORY_LABEL[p.category] ?? p.category}`}`,
 });
 
 type Preset = { preset: PresetRef | null; name: string; account: AccountRef | null; mapping: { [k: string]: Json } };

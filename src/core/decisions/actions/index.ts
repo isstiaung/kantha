@@ -3,7 +3,7 @@
 import { accountCreate, accountDelete, accountStatementBalance, accountUpdate } from "./accounts";
 import { depositAdd, depositClosure, depositIgnore, depositInstalments, depositsAddAll, depositUnignore, fixedIncomeCreate, fixedIncomeUpdate } from "./deposits";
 import { fundEventRemove, fundEventSave, fundEventsSaveAll } from "./fundEvents";
-import { cashflowPayer, goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, priceManualRemove, settingsSave, targetsReplace } from "./goals";
+import { cashflowPayer, goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, priceManualRemove, settingsSave, spendingMerchant, targetsReplace } from "./goals";
 import { importAgain, importAssign, importDelete } from "./imports";
 import { importPick, importReader } from "./folderChoices";
 import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instruments";
@@ -66,6 +66,7 @@ export const ACTIONS = {
   "price.manual.remove": priceManualRemove,
   "settings.save": settingsSave,
   "cashflow.payer": cashflowPayer,
+  "spending.merchant": spendingMerchant,
   "preset.save": presetSave,
   "decision.skipFile": decisionSkipFile,
 } as const;

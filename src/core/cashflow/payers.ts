@@ -146,7 +146,7 @@ function longestRun(months: Iterable<number>): number {
 }
 
 /** Each key's group: a cut name joins the longer names it begins when those are all forms of one name themselves. */
-function groupKeys(keys: readonly string[]): Map<string, string> {
+export function groupKeys(keys: readonly string[]): Map<string, string> {
   const sorted = [...new Set(keys)].sort();
   const out = new Map<string, string>();
   sorted.forEach((k, i) => {

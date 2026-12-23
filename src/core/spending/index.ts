@@ -1,0 +1,258 @@
+// Spending: whom the money went to, what on and when. Pure over the ledger and Cash flow's own entries.
+//
+// Nothing is counted here that Cash flow does not count: every item is one of its "money out" or "other money in" entries,
+// so for any days the items add up to its Spending to the paisa. What this adds is a name and a category for each:
+//
+//   - a row nobody linked is spent with whoever its statement names (party.ts) on whatever that name says (categories.ts);
+//     money coming back from the same party (a refund, a friend settling up) comes off what was spent with it
+//   - a card's bill paid from a bank is one move between own accounts and no spending: the card's own lines are. What is left
+//     of such a pair is a charge on the way, or the cashback of the service that paid the bill
+//   - a bill paid to a card whose statement is not in the app stands in for that card's purchases, as its own category
+//   - a payment on a card that no account here made (someone else paid it, or its bank debit was never paired) is its
+//     own line, never set against a shop
+//   - a statement's own fees, interest and the tax on them are one party per institution
+//
+// The owner files a party under another category once (marks.ts); every row of that party follows, on a replay too.
+
+import type { Account, Transaction, TransferLink } from "@/core/db/schema";
+import type { CashFlowEntry } from "@/core/cashflow";
+import { groupKeys } from "@/core/cashflow/payers";
+import { ZERO, type Dec } from "@/core/model/decimal";
+import type { IsoDate } from "@/core/model/dates";
+import { isCardBillPaid } from "@/core/transfers/match";
+import { categoryOf, type SpendCategory } from "./categories";
+import type { MerchantMarks } from "./marks";
+import { partyOf, type Party } from "./party";
+
+export * from "./categories";
+export type { MerchantMarks } from "./marks";
+
+export interface SpendItem {
+  date: IsoDate;
+  txnId: string;
+  accountId: string;
+  /** In INR: positive is money spent, negative is money that came back. */
+  inr: Dec;
+  /** The party's key: what its rows are gathered and marked by. */
+  party: string;
+  category: SpendCategory;
+}
+
+export interface SpendParty {
+  key: string;
+  /** Every form of the name met; a mark is kept under each. */
+  keys: string[];
+  name: string;
+  /** The owner filed it. */
+  marked: boolean;
+  /** A line of the statement itself (fees, a bill, a payment), not somebody paid: it cannot be filed elsewhere. */
+  fixed: boolean;
+}
+
+export interface Spending {
+  items: SpendItem[];
+  parties: Map<string, SpendParty>;
+}
+
+export interface SpendingInput {
+  accounts: readonly Account[];
+  transactions: readonly Transaction[];
+  links: readonly Pick<TransferLink, "outTxnId" | "inTxnId">[];
+  /** Cash flow's entries for the same ledger. */
+  entries: readonly CashFlowEntry[];
+  marks: MerchantMarks;
+}
+
+const mirrored = (t: Transaction): boolean => ((t.raw as Record<string, unknown> | null) ?? {}).mirrorOf !== undefined;
+const WAIVED = /\bWAIVER\b|\bWAIVED\b|\bREVERSAL OF (?:FEE|CHARGE|INTEREST)|\bFEE REVERSAL\b|\bCHARGES? REVERS/i;
+const GIVEN = /CASH\s*BACK|\bREWARDS?\b|CREDIT\s+ADJUSTMENT/i;
+/** "SBI Card" is a card already; "HDFC" is "the HDFC card". */
+const cardOf = (a: Account): string => (/\bcards?\b/i.test(a.institution) ? a.institution : `${a.institution} card`);
+
+export function spending(input: SpendingInput): Spending {
+  const accountById = new Map(input.accounts.map((a) => [a.id, a]));
+  const txnById = new Map(input.transactions.map((t) => [t.id, t]));
+  // whom a linked row is linked with
+  const linkedWith = new Map<string, string[]>();
+  for (const l of input.links) {
+    for (const [a, b] of [[l.outTxnId, l.inTxnId], [l.inTxnId, l.outTxnId]] as const) {
+      const list = linkedWith.get(a);
+      if (list) list.push(b);
+      else linkedWith.set(a, [b]);
+    }
+  }
+
+  interface Draft {
+    e: CashFlowEntry;
+    t: Transaction;
+    inr: Dec;
+    fixed: { key: string; name: string; category: SpendCategory } | null;
+    read: Party | null;
+    brand: string | null;
+    category: SpendCategory | null;
+  }
+  const drafts: Draft[] = [];
+  for (const e of input.entries) {
+    if (e.kind !== "out" && e.kind !== "otherIn") continue;
+    const t = txnById.get(e.txnId);
+    const account = t ? accountById.get(t.accountId) : undefined;
+    if (!t || !account) continue;
+    const inr = e.kind === "out" ? e.inr : e.inr.neg();
+    const fix = (key: string, name: string, category: SpendCategory): Draft => ({ e, t, inr, fixed: { key: `=${key}`, name, category }, read: null, brand: null, category });
+    const others = linkedWith.get(t.id);
+    if (others) {
+      // what is left of a move between own accounts
+      const card = others.map((id) => txnById.get(id)).find((o) => o && mirrored(o) && accountById.get(o.accountId)?.type === "credit_card");
+      const cardAccount = card ? accountById.get(card.accountId) : undefined;
+      if (cardAccount) drafts.push(fix(`BILL:${cardAccount.institution}`, `${cardOf(cardAccount)} bill`, "cardBills"));
+      else if (inr.lt(0)) drafts.push(fix("OWN:BACK", "Cashback on bills paid through an app", "cashback"));
+      else drafts.push(fix("OWN:CHARGE", "Charges on moves between your accounts", "fees"));
+      continue;
+    }
+    if (t.type === "FEE") {
+      drafts.push(fix(`FEES:${account.institution}`, `${account.institution} fees and charges`, "fees"));
+      continue;
+    }
+    if (account.type === "credit_card" && inr.lt(0)) {
+      const n = t.narration ?? "";
+      if (WAIVED.test(n)) {
+        drafts.push(fix(`FEES:${account.institution}`, `${account.institution} fees and charges`, "fees"));
+        continue;
+      }
+      if (GIVEN.test(n)) {
+        drafts.push(fix(`GIVEN:${account.institution}`, `${account.institution} cashback and rewards`, "cashback"));
+        continue;
+      }
+      if (isCardBillPaid(n)) {
+        drafts.push(fix(`PAID:${account.institution}`, `Payments into ${cardOf(account)} with no bank debit here`, "paidForYou"));
+        continue;
+      }
+    }
+    const read = partyOf(t, account);
+    // what was typed with a payment says what it was for only when the owner typed it: on money sent, not on money received
+    const named = categoryOf(read.name, inr.lt(0) && account.type !== "credit_card" ? "" : read.said, read.code);
+    drafts.push({ e, t, inr, fixed: null, read, brand: named.brand, category: named.category });
+  }
+
+  // a name the statement cut short joins the one longer name it begins
+  const top = groupKeys(drafts.flatMap((d) => (d.read && !d.brand ? [d.read.key] : [])));
+  const parties = new Map<string, SpendParty & { names: Map<string, number>; shop: boolean }>();
+  const items: SpendItem[] = [];
+  for (const d of drafts) {
+    const own = d.fixed ? d.fixed.key : d.brand ? `=${d.brand}` : d.read!.key;
+    const key = d.fixed || d.brand ? own : (top.get(own) ?? own);
+    const name = d.fixed ? d.fixed.name : (d.brand ?? d.read!.name);
+    let p = parties.get(key);
+    if (!p) parties.set(key, (p = { key, keys: [], name, marked: false, fixed: d.fixed !== null, names: new Map(), shop: false }));
+    if (d.read?.kind === "merchant") p.shop = true;
+    if (!p.keys.includes(own)) p.keys.push(own);
+    p.names.set(name, (p.names.get(name) ?? 0) + 1);
+    items.push({ date: d.e.date, txnId: d.t.id, accountId: d.t.accountId, inr: d.inr, party: key, category: d.category ?? "other" });
+  }
+  // a row whose text says nothing of what was bought is filed by what the party is: cash, a person, or a shop of some kind.
+  // A party one statement shows as a shop is a shop on every statement, though another prints it like a person
+  drafts.forEach((d, i) => {
+    if (d.category !== null || !d.read) return;
+    const shop = parties.get(items[i]!.party)!.shop;
+    items[i]!.category = d.read.kind === "cash" ? "cash" : d.read.kind === "person" && !shop ? "people" : "other";
+  });
+  for (const p of parties.values()) {
+    p.keys.sort();
+    p.name = [...p.names].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length || a[0].localeCompare(b[0]))[0]![0];
+    if (p.fixed) continue;
+    // the longest marked form decides, so the answer does not hang on the order marks were made in
+    const marked = [...p.keys].sort((a, b) => b.length - a.length || a.localeCompare(b)).find((k) => input.marks[k] !== undefined);
+    if (marked === undefined) continue;
+    p.marked = true;
+    for (const it of items) if (it.party === p.key) it.category = input.marks[marked]!;
+  }
+  items.sort((a, b) => a.date.localeCompare(b.date) || a.txnId.localeCompare(b.txnId));
+  return { items, parties: new Map([...parties].map(([k, { names: _names, shop: _shop, ...p }]) => [k, p])) };
+}
+
+const within = (items: readonly SpendItem[], from: IsoDate, to: IsoDate) => items.filter((i) => i.date >= from && i.date <= to);
+
+/** What was spent over [from, to], both days included: Cash flow's Spending for the same days. */
+export function spendTotal(items: readonly SpendItem[], from: IsoDate, to: IsoDate): Dec {
+  return within(items, from, to).reduce((s, i) => s.plus(i.inr), ZERO);
+}
+
+export interface CategoryLine {
+  category: SpendCategory;
+  inr: Dec;
+  count: number;
+  txnIds: string[];
+}
+
+/** Each category's total over the days, the most spent first; money that came back (negative) last. */
+export function byCategory(items: readonly SpendItem[], from: IsoDate, to: IsoDate): CategoryLine[] {
+  const lines = new Map<SpendCategory, CategoryLine>();
+  for (const i of within(items, from, to)) {
+    let l = lines.get(i.category);
+    if (!l) lines.set(i.category, (l = { category: i.category, inr: ZERO, count: 0, txnIds: [] }));
+    l.inr = l.inr.plus(i.inr);
+    l.count++;
+    l.txnIds.push(i.txnId);
+  }
+  return [...lines.values()].sort((a, b) => b.inr.cmp(a.inr) || a.category.localeCompare(b.category));
+}
+
+export interface PartyLine {
+  party: SpendParty;
+  /** The category most of its money went under. */
+  category: SpendCategory;
+  inr: Dec;
+  count: number;
+  first: IsoDate;
+  last: IsoDate;
+  txnIds: string[];
+}
+
+/** Each party's total over the days, the most spent with first. `category` keeps only that category's rows. */
+export function byParty(s: Spending, from: IsoDate, to: IsoDate, category?: SpendCategory): PartyLine[] {
+  const lines = new Map<string, PartyLine & { by: Map<SpendCategory, Dec> }>();
+  for (const i of within(s.items, from, to)) {
+    if (category !== undefined && i.category !== category) continue;
+    const party = s.parties.get(i.party);
+    if (!party) continue;
+    let l = lines.get(i.party);
+    if (!l) lines.set(i.party, (l = { party, category: i.category, inr: ZERO, count: 0, first: i.date, last: i.date, txnIds: [], by: new Map() }));
+    l.inr = l.inr.plus(i.inr);
+    l.count++;
+    if (i.date < l.first) l.first = i.date;
+    if (i.date > l.last) l.last = i.date;
+    l.txnIds.push(i.txnId);
+    l.by.set(i.category, (l.by.get(i.category) ?? ZERO).plus(i.inr.abs()));
+  }
+  return [...lines.values()]
+    .map(({ by, ...l }) => ({ ...l, category: [...by].sort((a, b) => b[1].cmp(a[1]) || a[0].localeCompare(b[0]))[0]![0] }))
+    .sort((a, b) => b.inr.cmp(a.inr) || a.party.key.localeCompare(b.party.key));
+}
+
+export interface MonthLine {
+  /** YYYY-MM. */
+  month: string;
+  inr: Dec;
+  txnIds: string[];
+}
+
+/** Each calendar month's total over the days, oldest first; a month with nothing in it is left out. */
+export function byMonth(items: readonly SpendItem[], from: IsoDate, to: IsoDate): MonthLine[] {
+  const lines = new Map<string, MonthLine>();
+  for (const i of within(items, from, to)) {
+    const month = i.date.slice(0, 7);
+    let l = lines.get(month);
+    if (!l) lines.set(month, (l = { month, inr: ZERO, txnIds: [] }));
+    l.inr = l.inr.plus(i.inr);
+    l.txnIds.push(i.txnId);
+  }
+  return [...lines.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
+/** The largest single amounts spent over the days, largest first. Bills of a card whose statement is not in are left out: they are many purchases. */
+export function biggest(items: readonly SpendItem[], from: IsoDate, to: IsoDate, n: number): SpendItem[] {
+  return within(items, from, to)
+    .filter((i) => i.inr.gt(0) && i.category !== "cardBills")
+    .sort((a, b) => b.inr.cmp(a.inr) || a.date.localeCompare(b.date) || a.txnId.localeCompare(b.txnId))
+    .slice(0, n);
+}

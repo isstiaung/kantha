@@ -37,7 +37,8 @@ import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import { PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
 import { addYears, fyLabel, indianFy } from "@/core/analytics/periods";
 import { paidToOwn, readPayers, type Payer, type PayerMarks } from "./payers";
-import { isEpfMoved, isInvestmentHouse, isTaxText } from "./text";
+import { cardMerchant } from "@/core/spending/party";
+import { isEpfMoved, isInvestmentHouse, isTaxPayee, isTaxText } from "./text";
 
 export * from "./payers";
 
@@ -198,7 +199,8 @@ export function cashFlow(input: CashFlowInput): CashFlow {
           break;
         }
         if (invest) add(t, "invested", inr);
-        else if (typeOf(t) === "bank" && isTaxText(t.narration)) {
+        else if (typeOf(t) === "bank" ? isTaxText(t.narration) : typeOf(t) === "credit_card" && isTaxPayee(cardMerchant(t.narration ?? ""))) {
+          // tax paid by card is tax all the same: the card prints the payee with its town glued on
           add(t, "tax", inr.neg());
           break;
         } else if (inr.lt(0) && paidToOwn(t.narration, input.marks)) {

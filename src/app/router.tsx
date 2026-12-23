@@ -13,6 +13,7 @@ import { TransfersPage } from "@/features/transfers/TransfersPage";
 import { ReconcilePage } from "@/features/reconcile/ReconcilePage";
 import { ReturnsPage } from "@/features/returns/ReturnsPage";
 import { CashFlowPage } from "@/features/cashflow/CashFlowPage";
+import { SpendingPage } from "@/features/spending/SpendingPage";
 import { AllocationPage } from "@/features/allocation/AllocationPage";
 import { GoalsPage } from "@/features/goals/GoalsPage";
 import { FixedIncomePage } from "@/features/fixedincome/FixedIncomePage";
@@ -32,6 +33,7 @@ export const router = createHashRouter([
       { path: "transactions", Component: TransactionsPage },
       { path: "returns", Component: ReturnsPage },
       { path: "cash-flow", Component: CashFlowPage },
+      { path: "spending", Component: SpendingPage },
       { path: "allocation", Component: AllocationPage },
       { path: "goals", Component: GoalsPage },
       { path: "market", Component: MarketPage },

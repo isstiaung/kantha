@@ -7,8 +7,13 @@ import { payerOf } from "./payers";
 const TAX_TEXT = /\bCBDT\b|\bCBIC\b|\bINCOME ?TAX(?:ES)?\b|\bITD ?TAX\b|\b(?:ADVANCE|DIRECT|SELF ASSESSMENT) TAX\b|\bOLTAS\b|\bTIN[ /-]?NSDL\b|\bGST ?(?:COLLECTION|TAX PAYMENT|PAYMENT|CHALLAN|REFUND)\b|^GST\/.*\bCIN\b|\bGOODS AND SERVICES? T(?:AX)?\b/;
 export const isTaxText = (narration: string | null): boolean => TAX_TEXT.test(party(narration));
 
+/** A card purchase whose merchant is the tax department itself, by its whole name: a shop that only has the letters in its name is a shop. */
+const TAX_PAYEE = /^(?:CBDT|CBIC|INCOME ?TAX(?: ?(?:DEPARTMENT|DEPT))?|ITD ?TAX|OLTAS|TIN ?NSDL)(?: ?(?:E ?PAY|PAYMENTS?|ONLINE|TAX))*$/;
+export const isTaxPayee = (merchant: string): boolean => TAX_PAYEE.test(clean(merchant));
+
 /** A fund house, broker or clearing corporation: a payment to one buys investments, a credit from one is an investment sold. */
-const INVESTMENT_HOUSE = /\bMUTUAL? ?(?:FUNDS?\b|-|$)|\bMUTUA\b|\bCLEARING CORP|\bSTOCK ?BROK|\bBROKING\b|\bSECURITIES\b/;
+// "MF" as a word of its own is how banks abbreviate it: "O/MF-SAMPLE MF -AB12"
+const INVESTMENT_HOUSE = /\bMUTUAL? ?(?:FUNDS?\b|-|$)|\bMUTUA\b|\bMF\b|\bCLEARING CORP|\bSTOCK ?BROK|\bBROKING\b|\bSECURITIES\b/;
 export const isInvestmentHouse = (narration: string | null): boolean => INVESTMENT_HOUSE.test(party(narration));
 
 /** An EPF balance moved between the owner's EPF accounts: years of contributions at once, neither this year's pay nor spent. */
