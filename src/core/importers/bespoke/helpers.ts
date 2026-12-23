@@ -94,6 +94,14 @@ export function pdfPagesFor(input: ParseInput): Promise<PdfPage[]> {
   return p;
 }
 
+/**
+ * Pages already in hand for these bytes: the parsers that read `input` find them without opening anything. For a caller that
+ * holds a file's text and not the file (a masked layout a reader is fitted to and checked against).
+ */
+export function primePdfPages(input: ParseInput, pages: PdfPage[]): void {
+  pdfCache.set(input.bytes, new Map([[input.password ?? "", Promise.resolve(pages)]]));
+}
+
 // ---------------------------------------------------------------------------
 // PDF text → lines
 
