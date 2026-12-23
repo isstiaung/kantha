@@ -3,13 +3,14 @@ import { useDb } from "@/app/DbProvider";
 import { exportCsvBundle, holdingsXlsx, netWorthPdf, zipFiles } from "@/core/export";
 import { today } from "@/core/model/dates";
 import { pickSavePath, writeBytes } from "@/platform";
+import { t, type StringKey } from "@/strings";
 import { Button, Card, ErrorText, Field, Input } from "@/ui/primitives";
 
 type Job = "csv" | "xlsx" | "pdf";
 
-const LABELS: Record<Job, string> = { csv: "CSV bundle", xlsx: "Holdings snapshot", pdf: "Net worth statement" };
+const LABELS: Record<Job, StringKey> = { csv: "settings.export.csv", xlsx: "settings.export.holdings", pdf: "settings.export.netWorth" };
 
-/** Three report/export buttons. Builds bytes in core, saves through the platform layer. Embedded in Settings. */
+/** Three export buttons. Builds bytes in core, saves through the platform layer. Embedded in Settings. */
 export function ExportPanel() {
   const { db } = useDb();
   const [asOf, setAsOf] = useState(today());
@@ -23,16 +24,17 @@ export function ExportPanel() {
     setProgress(null);
     try {
       // Ask for the destination first so a cancel costs nothing.
-      const path = await pickSavePath({ defaultName, extensions: [extension], title: `Save ${LABELS[job]}` });
+      const what = t(LABELS[job]);
+      const path = await pickSavePath({ defaultName, extensions: [extension], title: what });
       if (path === null) {
-        setProgress(`${LABELS[job]} cancelled`);
+        setProgress(t("app.state.cancelled"));
         return;
       }
-      setProgress(`${LABELS[job]}: building...`);
+      setProgress(t("settings.export.building", { what }));
       const bytes = await build();
-      setProgress(`${LABELS[job]}: writing ${(bytes.byteLength / 1024).toFixed(0)} KB...`);
+      setProgress(t("settings.export.writing", { what, size: (bytes.byteLength / 1024).toFixed(0) }));
       await writeBytes(path, bytes);
-      setProgress(`${LABELS[job]} saved to ${path}`);
+      setProgress(t("settings.export.saved", { what, path }));
     } catch (e) {
       setError(e);
       setProgress(null);
@@ -45,12 +47,10 @@ export function ExportPanel() {
 
   return (
     <Card className="p-4">
-      <h2 className="mb-1 text-sm font-semibold">Export</h2>
-      <p className="mb-3 text-xs text-neutral-500">
-        Normalised CSVs for every table, or a report as of a date. Reports are tracking-grade: values use the latest price or valuation on or before the date.
-      </p>
+      <h2 className="mb-1 text-sm font-semibold">{t("settings.export.title")}</h2>
+      <p className="mb-3 text-xs text-neutral-500">{t("settings.export.intro")}</p>
       <div className="mb-3 flex flex-wrap items-end gap-3">
-        <Field label="As of" className="w-44">
+        <Field label={t("settings.export.asOf")} className="w-44">
           <Input type="date" value={asOf} max={today()} onChange={(e) => setAsOf(e.target.value || today())} />
         </Field>
       </div>
@@ -60,13 +60,13 @@ export function ExportPanel() {
           disabled={busy !== null}
           onClick={() => run("csv", `kantha-csv-${today().replace(/-/g, "")}.zip`, "zip", async () => zipFiles(await exportCsvBundle(db)))}
         >
-          {busy === "csv" ? "Exporting..." : "CSV bundle (.zip)"}
+          {busy === "csv" ? t("settings.export.exporting") : t("settings.export.csvButton")}
         </Button>
         <Button disabled={busy !== null || !asOf} onClick={() => run("xlsx", `holdings-${stamp}.xlsx`, "xlsx", () => holdingsXlsx(db, asOf))}>
-          {busy === "xlsx" ? "Building..." : "Holdings snapshot (.xlsx)"}
+          {busy === "xlsx" ? t("settings.export.exporting") : t("settings.export.holdingsButton")}
         </Button>
         <Button disabled={busy !== null || !asOf} onClick={() => run("pdf", `net-worth-${stamp}.pdf`, "pdf", () => netWorthPdf(db, asOf))}>
-          {busy === "pdf" ? "Building..." : "Net worth statement (.pdf)"}
+          {busy === "pdf" ? t("settings.export.exporting") : t("settings.export.netWorthButton")}
         </Button>
       </div>
       {progress && <div className="mt-3 break-all text-xs text-emerald-700 dark:text-emerald-400">{progress}</div>}

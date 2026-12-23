@@ -10,6 +10,7 @@
 
 import { D, type Dec } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
+import { t } from "@/strings";
 
 export interface CashFlow {
   date: IsoDate;
@@ -47,16 +48,25 @@ export function collapseByDate(flows: readonly CashFlow[]): CashFlow[] {
 // down to −99.999999…%: a month-old holding down 60% annualises to about −99.9986%
 const BRACKET_GRID = [-0.99999999999, -0.999999999, -0.9999999, -0.99999, -0.9999, -0.999, -0.99, -0.9, -0.7, -0.5, -0.3, -0.1, 0, 0.1, 0.25, 0.5, 1, 2, 5, 10, 100, 1e3, 1e4, 1e6];
 
+/** Why no rate could be had, as a page says it. */
+const WHY = {
+  noMoney: (): string => t("returns.reasons.noMoney"),
+  oneDay: (): string => t("returns.reasons.oneDay"),
+  oneWay: (): string => t("returns.reasons.oneWay"),
+  noRateFits: (): string => t("returns.reasons.noRateFits"),
+  notWorkedOut: (): string => t("returns.reasons.notWorkedOut"),
+};
+
 export function xirr(flows: readonly CashFlow[], opts: XirrOptions = {}): XirrResult {
   const pts = collapseByDate(flows);
-  if (pts.length === 0) return { rate: null, reason: "no cash flows" };
-  if (pts.length === 1) return { rate: null, reason: "a single dated cash flow has no rate of return" };
+  if (pts.length === 0) return { rate: null, reason: WHY.noMoney() };
+  if (pts.length === 1) return { rate: null, reason: WHY.oneDay() };
   const first = pts[0]!;
   const t = pts.map((p) => daysBetween(first.date, p.date) / 365);
   const a = pts.map((p) => p.amount.toNumber());
   const hasPos = a.some((x) => x > 0);
   const hasNeg = a.some((x) => x < 0);
-  if (!hasPos || !hasNeg) return { rate: null, reason: "all cash flows have the same sign" };
+  if (!hasPos || !hasNeg) return { rate: null, reason: WHY.oneWay() };
 
   const scale = a.reduce((acc, x) => acc + Math.abs(x), 0);
   const tol = (opts.tolerance ?? 1e-10) * scale;
@@ -98,7 +108,7 @@ export function xirr(flows: readonly CashFlow[], opts: XirrOptions = {}): XirrRe
     prevR = r;
     prevF = f;
   }
-  if (!Number.isFinite(lo)) return { rate: null, reason: "NPV has no root between -99.99% and 1e8% per year" };
+  if (!Number.isFinite(lo)) return { rate: null, reason: WHY.noRateFits() };
 
   // Hybrid: Newton steps while they stay inside the bracket and shrink it, bisection otherwise.
   let r = guess > lo && guess < hi ? guess : (lo + hi) / 2;
@@ -116,5 +126,5 @@ export function xirr(flows: readonly CashFlow[], opts: XirrOptions = {}): XirrRe
     const newton = d !== 0 ? r - f / d : NaN;
     r = Number.isFinite(newton) && newton > lo && newton < hi ? newton : (lo + hi) / 2;
   }
-  return { rate: null, reason: `did not converge in ${maxIter} iterations` };
+  return { rate: null, reason: WHY.notWorkedOut() };
 }

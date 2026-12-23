@@ -12,6 +12,7 @@ import { adoptAllWithDefaults } from "@/core/fixedincome/adoptForm";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { t } from "@/strings";
 import { autoConfirm, classifyReversals, linkInKindPurchases, mirrorAll, suggestTransfers } from "@/core/transfers";
 import { AUTO_CONFIRM_SCORE, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS } from "@/core/transfers/match";
 
@@ -35,7 +36,6 @@ export interface AfterImportResult {
   lines: string[];
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export interface AfterImportInput {
   /** The account imported into; the steps themselves run across every account, as the buttons do. */
@@ -73,12 +73,13 @@ export async function afterImport(db: Db, input: AfterImportInput): Promise<Afte
 
   const lines: string[] = [];
   const did: string[] = [];
-  if (confirmed.linked.length > 0) did.push(`linked ${plural(confirmed.linked.length, "transfer", "transfers")}`);
-  if (created > 0) did.push(`created ${plural(created, "counterpart", "counterparts")}`);
-  if (purchases > 0) did.push(`linked ${plural(purchases, "platform purchase", "platform purchases")} to the holdings they bought`);
-  if (added.deposits > 0) did.push(`added ${plural(added.deposits, "deposit", "deposits")}`);
-  if (did.length > 0) lines.push(`${did.join(", ").replace(/^./, (c) => c.toUpperCase())}.`);
-  if (pairsLeft > 0) lines.push(`${plural(pairsLeft, "possible transfer", "possible transfers")} left to review on Transfers (listed on To settle).`);
-  for (const d of depositsLeft) lines.push(`${d.name} left to add by hand: ${d.reason}.`);
+  if (confirmed.linked.length > 0) did.push(t("imports.follow.transfersLinked", { count: confirmed.linked.length }));
+  if (created > 0) did.push(t("imports.follow.otherSidesCreated", { count: created }));
+  if (purchases > 0) did.push(t("imports.follow.purchasesLinked", { count: purchases }));
+  if (added.deposits > 0) did.push(t("imports.follow.depositsAdded", { count: added.deposits }));
+  // one line for what the steps did, each thing its own sentence
+  if (did.length > 0) lines.push(did.join(" "));
+  if (pairsLeft > 0) lines.push(t("imports.follow.transfersLeft", { count: pairsLeft }));
+  for (const d of depositsLeft) lines.push(t("imports.follow.depositLeft", { name: d.name, reason: d.reason }));
   return { ran: true, linked: confirmed.linked.length, created, deposits: added.deposits, pairsLeft, depositsLeft, lines };
 }

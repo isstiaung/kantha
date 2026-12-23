@@ -17,8 +17,9 @@ import { AMFI_NAVALL_URL, fundsWithoutCode, parseNavAll, resolveAmfiCodes, type 
 import { MFAPI_SOURCE_ID, mfapiSource } from "./sources/mfapi";
 import { frankfurterSource } from "./sources/frankfurter";
 import { clearFeedPrices, currenciesInUse, earliestFxDate, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
-import type { CorporateAction, FetchResult, FxSource, PriceSource } from "./types";
+import { priceSourceLabel, type CorporateAction, type FetchResult, type FxSource, type PriceSource } from "./types";
 import { errorMessage, glitchDates } from "./util";
+import { t } from "@/strings";
 
 /** Where backfill starts when an instrument has no transactions yet. */
 export const DEFAULT_BACKFILL_START: IsoDate = "2014-01-01";
@@ -192,8 +193,8 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
       try {
         await pace();
         const r = await resolveAmfiCodes(db, http, pending);
-        if (r.resolved.length > 0) notes.push(`Found the AMFI scheme code of ${r.resolved.length} fund${r.resolved.length === 1 ? "" : "s"} from its ISIN: ${r.resolved.map((x) => `${x.instrument.name} → ${x.schemeCode}`).join("; ")}`);
-        if (r.unlisted.length > 0) notes.push(`${r.unlisted.length} fund${r.unlisted.length === 1 ? "" : "s"} not in AMFI's NAV list (closed or merged?): ${r.unlisted.map((x) => x.name).join("; ")}`);
+        if (r.resolved.length > 0) notes.push(t("market.refresh.codesFound", { count: r.resolved.length, list: r.resolved.map((x) => `${x.instrument.name} → ${x.schemeCode}`).join("; ") }));
+        if (r.unlisted.length > 0) notes.push(t("market.refresh.codesUnlisted", { count: r.unlisted.length, list: r.unlisted.map((x) => x.name).join("; ") }));
       } catch (e) {
         codeErrors.push(`AMFI scheme codes: ${errorMessage(e)}`);
       }
@@ -212,11 +213,11 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   // is often fine minutes later. A plain error (a symbol the feed does not list) is not retried
   for (const [i, instr] of wanted.entries()) {
     if (instruments[i]!.incompleteFrom === undefined) continue;
-    progress(`${instr.name}: asking for the full price history again`);
+    progress(t("market.refresh.askingAgain", { name: instr.name }));
     const again = await refreshInstrument(ctx, (await repo.getInstrument(db, instr.id)) ?? instr, sources, memo);
     // a retry that fails outright leaves the first attempt's latest price as the outcome
     if (!again.error) instruments[i] = again;
-    if (instruments[i]!.incompleteFrom !== undefined) progress(`${instr.name}: price history still incomplete, only the latest price came through`);
+    if (instruments[i]!.incompleteFrom !== undefined) progress(t("market.refresh.stillIncomplete", { name: instr.name }));
   }
   // what a refresh can no longer fetch (deleted, valued by hand, no feed) leaves the list
   const byId = new Map(all.map((i) => [i.id, i]));
@@ -244,7 +245,7 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   const finishedAt = now();
   // a failed code lookup only matters when a fund that needed it went unpriced; otherwise the history portal served
   const uncodedFailed = instruments.some((r) => r.error && !r.noFeed && fundsWithoutCode(all.filter((i) => i.id === r.instrumentId)).length > 0);
-  if (codeErrors.length > 0 && !uncodedFailed) notes.push(...codeErrors.map((e) => `${e} (the funds were priced through the AMFI history portal instead)`));
+  if (codeErrors.length > 0 && !uncodedFailed) notes.push(...codeErrors.map((error) => t("market.refresh.codesFailedButPriced", { error })));
   const errors = [
     ...(uncodedFailed ? codeErrors : []),
     ...fx.filter((r) => r.error).map((r) => `FX ${r.base}/${r.quote}: ${r.error}`),
@@ -349,12 +350,12 @@ async function fillEarlyNav(ctx: RunContext, instr: Instrument, memo: RefreshMem
     if (rows.length > 0) {
       await repo.upsertPrices(ctx.db, rows);
       const from = rows.reduce((m, r) => (r.date < m ? r.date : m), rows[0]!.date);
-      ctx.note(`${instr.name}: priced at its fund NAV (${nav!.scheme.schemeName}, AMFI scheme ${nav!.scheme.schemeCode}) from ${from} until its exchange feed's first close on ${first}`);
+      ctx.note(t("market.refresh.navFilled", { name: instr.name, fund: nav!.scheme.schemeName, code: nav!.scheme.schemeCode, from, first }));
     } else if (await answered(ctx, nav)) memo.backfilled[key] = asked;
-    else ctx.note(`${instr.name}: its fund NAV before ${first} could not be fetched (an empty answer; asked again at the next refresh)`);
+    else ctx.note(t("market.refresh.navEmpty", { name: instr.name, first }));
   } catch (e) {
     // asked again at the next refresh
-    ctx.note(`${instr.name}: its fund NAV before ${first} could not be fetched (${errorMessage(e)})`);
+    ctx.note(t("market.refresh.navFailed", { name: instr.name, first, reason: errorMessage(e) }));
   }
 }
 
@@ -558,8 +559,8 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
     const synced = await repo.syncCorporateActions(ctx.db, instr.id, sourceId, usedFrom, ctx.asOf, splits, (result.corporateActions ?? []).length > 0);
     splitsStored = synced.added;
     splitsRemoved = synced.removed.length;
-    if (splitsStored > 0) ctx.note(`${instr.name}: ${splitsStored} split${splitsStored === 1 ? "" : "s"} or bonus${splitsStored === 1 ? "" : "es"} reported by ${sourceId} (${splits.map((s) => `${s.ratio} on ${s.date}`).join("; ")}); holdings that span it are adjusted`);
-    if (splitsRemoved > 0) ctx.note(`${instr.name}: ${sourceId} no longer lists ${synced.removed.map((s) => `${s.ratio} on ${s.date}`).join("; ")}; removed, and the holdings follow`);
+    if (splitsStored > 0) ctx.note(t("market.refresh.splits", { name: instr.name, count: splitsStored, source: priceSourceLabel(sourceId), list: splits.map((s) => t("market.refresh.splitItem", { ratio: s.ratio, date: s.date })).join("; ") }));
+    if (splitsRemoved > 0) ctx.note(t("market.refresh.splitsRemoved", { name: instr.name, source: priceSourceLabel(sourceId), list: synced.removed.map((s) => t("market.refresh.splitItem", { ratio: s.ratio, date: s.date })).join("; ") }));
     if (!result.partial) {
       const known = memo.eventsFrom[instr.id];
       memo.eventsFrom[instr.id] = known === undefined || usedFrom < known ? usedFrom : known;
@@ -589,7 +590,7 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   if (glitches.size > 0) {
     rows = rows.filter((r) => !glitches.has(r.date));
     await repo.deleteFeedPrices(ctx.db, instr.id, sourceId, [...glitches]);
-    ctx.note(`${instr.name}: ${glitches.size} price${glitches.size === 1 ? "" : "s"} from ${sourceId} left out as a feed error (${[...glitches].sort().join(", ")}: far from the closes on either side)`);
+    ctx.note(t("market.refresh.pricesLeftOut", { name: instr.name, count: glitches.size, source: priceSourceLabel(sourceId), dates: [...glitches].sort().join(", ") }));
   }
   await repo.upsertPrices(ctx.db, rows);
   // a backfill counts as done only once a source served the whole range; a failed or partial attempt is tried again next time
@@ -611,12 +612,12 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
     await repo.updateInstrument(ctx.db, instr.id, { identifiers: { ...instr.identifiers, ...result.resolved } });
     ctx.note(
       nowAtNav
-        ? `${instr.name}: now priced at its fund NAV (${nowAtNav.schemeName}, AMFI scheme ${nowAtNav.schemeCode}, found from its ISIN): its exchange ticker gives no price any more. To use the traded price instead, set its new Yahoo symbol on the Instruments page and clear the AMFI code`
-        : `${instr.name}: now priced as ${Object.values(result.resolved).join(", ")} (found from its ISIN; the old symbol is no longer listed)`,
+        ? t("market.refresh.nowAtNav", { name: instr.name, fund: nowAtNav.schemeName, code: nowAtNav.schemeCode })
+        : t("market.refresh.nowPricedAs", { name: instr.name, identifiers: Object.values(result.resolved).join(", ") }),
     );
   }
   const incompleteFrom = result.partial ? memo.incomplete[instr.id] : undefined;
-  ctx.progress(result.partial ? `${instr.name}: only the latest price came through from ${sourceId}` : `${instr.name}: ${rows.length} prices from ${sourceId}`);
+  ctx.progress(result.partial ? t("market.refresh.onlyLatest", { name: instr.name, source: priceSourceLabel(sourceId) }) : t("market.refresh.pricesFrom", { name: instr.name, count: rows.length, source: priceSourceLabel(sourceId) }));
   return { ...base, source: sourceId, fetched: rows.length, from: usedFrom, corporateActions: result.corporateActions ?? [], splitsStored, splitsRemoved, ...(incompleteFrom ? { incompleteFrom } : {}) };
 }
 
@@ -686,7 +687,7 @@ async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record
     if (gap !== null) {
       try {
         await ctx.pace();
-        ctx.progress(`FX ${base}/${quote}: fetching ${gap.from} to ${gap.to}`);
+        ctx.progress(t("market.refresh.rates", { pair: `${base}/${quote}`, from: gap.from, to: gap.to }));
         const points = await fxSource.fetchRange(base, quote, gap.from, gap.to, ctx.http);
         await repo.upsertFxRates(db, points.map((p) => ({ base, quote, date: p.date, rate: p.rate, source: fxSource.id })));
         fetched += points.length;
@@ -698,7 +699,7 @@ async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record
     if (from <= asOf) {
       try {
         await ctx.pace();
-        ctx.progress(`FX ${base}/${quote}: fetching ${from} to ${asOf}`);
+        ctx.progress(t("market.refresh.rates", { pair: `${base}/${quote}`, from, to: asOf }));
         const points = await fxSource.fetchRange(base, quote, from, asOf, ctx.http);
         const rows: FxRate[] = points.map((p) => ({ base, quote, date: p.date, rate: p.rate, source: fxSource.id }));
         await repo.upsertFxRates(db, rows);

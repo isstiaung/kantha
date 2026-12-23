@@ -12,6 +12,7 @@ import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { SettleList } from "./SettleList";
 import { txnTypeLabel } from "@/ui/labels";
 import { readerLabel } from "@/ui/readerLabel";
+import { t, type StringKey } from "@/strings";
 
 type Tone = "green" | "amber" | "red" | "neutral" | "blue";
 
@@ -33,22 +34,28 @@ function severityTone(s: HealthIssue["severity"]): Tone {
 }
 
 /** How a statement's figure compares with the app's, in words: within the tolerance, a little outside it, well outside it. */
-const STATUS_LABELS: Record<AccountReconciliation["status"], string> = { ok: "agrees", warn: "close", fail: "off", none: "no statement" };
-const SEVERITY_LABELS: Record<HealthIssue["severity"], string> = { info: "note", warn: "check", error: "problem" };
+const STATUS_LABELS: Record<AccountReconciliation["status"], StringKey> = { ok: "reconcile.status.ok", warn: "reconcile.status.warn", fail: "reconcile.status.fail", none: "reconcile.status.none" };
+const SEVERITY_LABELS: Record<HealthIssue["severity"], StringKey> = { info: "reconcile.attention.severity.info", warn: "reconcile.attention.severity.warn", error: "reconcile.attention.severity.error" };
 
 function fmtMeasure(v: Dec | null, line: ReconciliationLine): string {
   if (v === null) return "—";
   return line.measure === "quantity" ? fmtQty(v) : fmtMoney(v, line.currency);
 }
 
-const ROUTE_LABELS: Record<HealthIssue["route"], string> = {
-  "/accounts": "Accounts",
-  "/instruments": "Instruments",
-  "/market": "Market data",
-  "/transfers": "Transfers",
-  "/transactions": "Transactions",
-  "/reconcile": "Reconcile",
+const ROUTE_LABELS: Record<HealthIssue["route"], StringKey> = {
+  "/accounts": "reconcile.pages.accounts",
+  "/instruments": "reconcile.pages.instruments",
+  "/market": "reconcile.pages.market",
+  "/transfers": "reconcile.pages.transfers",
+  "/transactions": "reconcile.pages.transactions",
+  "/reconcile": "reconcile.pages.reconcile",
 };
+
+/** What a line compares, under the name of what it is about: a statement balance, or a holding by its units or its value. */
+function lineKind(line: ReconciliationLine): string {
+  const what = line.kind === "balance" ? t("reconcile.table.statementBalance") : line.measure === "quantity" ? t("reconcile.table.holdingUnits") : t("reconcile.table.holdingValue");
+  return line.note ? t("reconcile.table.withNote", { what, note: line.note }) : what;
+}
 
 export function ReconcilePage() {
   const { db } = useDb();
@@ -59,7 +66,9 @@ export function ReconcilePage() {
   const adjust = useMutation({
     mutationFn: (accountId: string) => perform(db, "reconcile.adjustToStatement", { accountId }),
     onSuccess: (r, accountId) => {
-      setAdjusted({ accountId, text: r.length === 0 ? "Nothing to adjust: every statement balance is already reached." : `Recorded ${r.length} balance adjustment${r.length === 1 ? "" : "s"}: ${r.map((x) => `${fmtMoney(x.amount, x.currency)} on ${fmtDate(x.date)}`).join(", ")}.` });
+      // each adjustment is a text of its own; the list of them is joined
+      const list = r.map((x) => t("reconcile.adjust.item", { amount: fmtMoney(x.amount, x.currency), date: fmtDate(x.date) })).join(", ");
+      setAdjusted({ accountId, text: r.length === 0 ? t("reconcile.adjust.nothing") : t("reconcile.adjust.done", { count: r.length, list }) });
       void qc.invalidateQueries();
     },
   });
@@ -67,7 +76,7 @@ export function ReconcilePage() {
   const rebuild = useMutation({
     mutationFn: (accountId: string) => perform(db, "reconcile.reconstruct", { accountId }),
     onSuccess: (r, accountId) => {
-      setRebuilt({ accountId, text: `Rebuilt from the current ledger, reports and splits: ${r.created} row${r.created === 1 ? "" : "s"} (${r.fromSplits} from splits, ${r.fromLots} from sold lots, ${r.fromIncome} from income quantities).` });
+      setRebuilt({ accountId, text: t("reconcile.rebuild.done", { count: r.created, splits: r.fromSplits, sales: r.fromLots, income: r.fromIncome }) });
       void qc.invalidateQueries();
     },
   });
@@ -94,10 +103,10 @@ export function ReconcilePage() {
   return (
     <>
       <PageHeader
-        title="Reconciliation"
-        subtitle="Statement checkpoints against the ledger, plus anything that would make the numbers untrustworthy."
+        title={t("reconcile.title")}
+        subtitle={t("reconcile.subtitle")}
         actions={
-          <Field label="As of">
+          <Field label={t("reconcile.asOf")}>
             <Input type="date" value={asOf} max={today()} onChange={(e) => setAsOf(e.target.value || today())} className="w-40" />
           </Field>
         }
@@ -107,29 +116,29 @@ export function ReconcilePage() {
       <SettleList asOf={asOf} />
 
       <div className="mb-3 flex flex-wrap gap-2 text-xs">
-        <Badge tone="green">{counts.ok} {STATUS_LABELS.ok}</Badge>
-        <Badge tone="amber">{counts.warn} {STATUS_LABELS.warn}</Badge>
-        <Badge tone="red">{counts.fail} {STATUS_LABELS.fail}</Badge>
-        <Badge tone="neutral">{counts.none} with no statement balance</Badge>
-        <span className="self-center text-neutral-500">Tolerance: 1 unit of currency for balances, 0.001 units for holdings.</span>
+        <Badge tone="green">{t("reconcile.status.okCount", { count: counts.ok })}</Badge>
+        <Badge tone="amber">{t("reconcile.status.warnCount", { count: counts.warn })}</Badge>
+        <Badge tone="red">{t("reconcile.status.failCount", { count: counts.fail })}</Badge>
+        <Badge tone="neutral">{t("reconcile.status.noneCount", { count: counts.none })}</Badge>
+        <span className="self-center text-neutral-500">{t("reconcile.status.tolerance")}</span>
       </div>
 
       {recon.error ? null : recon.isPending ? (
-        <div className="text-sm text-neutral-500">Loading…</div>
+        <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>
       ) : rows.length === 0 ? (
-        <EmptyState title="No accounts" hint="Create accounts and import statements; closing balances become checkpoints automatically." />
+        <EmptyState title={t("reconcile.empty.title")} hint={t("reconcile.empty.hint")} />
       ) : (
         <Table>
           <thead>
             <tr>
-              <Th>Account</Th>
-              <Th>Statement of</Th>
-              <Th>What</Th>
-              <Th right>Statement</Th>
-              <Th right>App</Th>
-              <Th right>Difference</Th>
-              <Th>Status</Th>
-              <Th right>After</Th>
+              <Th>{t("terms.account")}</Th>
+              <Th>{t("reconcile.table.statementDate")}</Th>
+              <Th>{t("reconcile.table.what")}</Th>
+              <Th right>{t("terms.statement")}</Th>
+              <Th right>{t("reconcile.table.app")}</Th>
+              <Th right>{t("reconcile.table.difference")}</Th>
+              <Th>{t("reconcile.table.status")}</Th>
+              <Th right>{t("reconcile.table.after")}</Th>
             </tr>
           </thead>
           <tbody>
@@ -151,9 +160,9 @@ export function ReconcilePage() {
                                 className="mt-1"
                                 disabled={adjust.isPending}
                                 onClick={() => adjust.mutate(r.account.id)}
-                                title="Where the ledger cannot reach a statement balance (a month the bank never printed), record the difference on that day and take the bank's figure"
+                                title={t("reconcile.adjust.hint")}
                               >
-                                Adjust to statements
+                                {t("reconcile.adjust.button")}
                               </Button>
                             )}
                             {adjusted?.accountId === r.account.id && <div className="mt-1 max-w-xs text-neutral-500">{adjusted.text}</div>}
@@ -168,20 +177,17 @@ export function ReconcilePage() {
                             <div className="text-neutral-500">{r.checkpointSource ? readerLabel(r.checkpointSource) : null}</div>
                           </>
                         ) : (
-                          <span className="text-neutral-400">none</span>
+                          <span className="text-neutral-400">{t("reconcile.table.noStatement")}</span>
                         )}
                       </Td>
                       <Td className="text-xs">
                         {line ? (
                           <>
-                            <div>{line.instrumentId ? (line.instrumentName ?? instrumentById.get(line.instrumentId)?.name ?? line.instrumentId) : line.basis === "cash" ? "Cash" : "Account value"}</div>
-                            <div className="text-neutral-500">
-                              {line.kind === "balance" ? "Balance" : "Holding"} · {line.measure === "quantity" ? "units" : "value"}
-                              {line.note ? ` · ${line.note}` : ""}
-                            </div>
+                            <div>{line.instrumentId ? (line.instrumentName ?? instrumentById.get(line.instrumentId)?.name ?? line.instrumentId) : line.basis === "cash" ? t("terms.balance") : t("reconcile.table.accountValue")}</div>
+                            <div className="text-neutral-500">{lineKind(line)}</div>
                           </>
                         ) : (
-                          <span className="text-neutral-400">Import a statement, or enter a balance with Statement balance… on Accounts</span>
+                          <span className="text-neutral-400">{t("reconcile.table.noStatementHint")}</span>
                         )}
                       </Td>
                       <Td right className="whitespace-nowrap">{line ? fmtMeasure(line.statement, line) : ""}</Td>
@@ -189,7 +195,7 @@ export function ReconcilePage() {
                       <Td right className={`whitespace-nowrap ${line?.diff && !line.diff.isZero() ? (line.status === "fail" ? "text-red-700 dark:text-red-400" : "text-amber-700 dark:text-amber-400") : ""}`}>
                         {line ? fmtMeasure(line.diff, line) : ""}
                       </Td>
-                      <Td>{line ? <Badge tone={statusTone(line.status)}>{STATUS_LABELS[line.status]}</Badge> : <Badge tone="neutral">{STATUS_LABELS.none}</Badge>}</Td>
+                      <Td>{line ? <Badge tone={statusTone(line.status)}>{t(STATUS_LABELS[line.status])}</Badge> : <Badge tone="neutral">{t(STATUS_LABELS.none)}</Badge>}</Td>
                       <Td right>
                         {i === 0 && r.checkpointDate && (
                           <Button size="sm" variant="ghost" onClick={() => toggle(r.account.id)} disabled={r.transactionsAfter.length === 0}>
@@ -203,30 +209,30 @@ export function ReconcilePage() {
                     <tr>
                       <Td colSpan={8} className="bg-neutral-50 dark:bg-neutral-900/40">
                         <div className="py-1 text-xs text-neutral-500">
-                          {r.transactionsAfter.length} transaction{r.transactionsAfter.length === 1 ? "" : "s"} after {fmtDate(r.checkpointDate)}: these are not covered by any statement yet.
+                          {t("reconcile.table.afterStatement", { count: r.transactionsAfter.length, date: fmtDate(r.checkpointDate) })}
                         </div>
                         <table className="w-full text-xs">
                           <tbody>
-                            {r.transactionsAfter.slice(0, 200).map((t) => (
-                              <tr key={t.id}>
-                                <td className="num whitespace-nowrap py-0.5 pr-3">{fmtDate(t.tradeDate)}</td>
+                            {r.transactionsAfter.slice(0, 200).map((txn) => (
+                              <tr key={txn.id}>
+                                <td className="num whitespace-nowrap py-0.5 pr-3">{fmtDate(txn.tradeDate)}</td>
                                 <td className="whitespace-nowrap py-0.5 pr-3">
-                                  <Badge>{txnTypeLabel(t.type)}</Badge>
+                                  <Badge>{txnTypeLabel(txn.type)}</Badge>
                                 </td>
-                                <td className="max-w-0 w-full truncate py-0.5 pr-3 text-neutral-600 dark:text-neutral-400" title={t.narration ?? undefined}>
-                                  {t.instrumentId ? `${instrumentById.get(t.instrumentId)?.name ?? ""} ` : ""}
-                                  {t.narration ?? ""}
+                                <td className="max-w-0 w-full truncate py-0.5 pr-3 text-neutral-600 dark:text-neutral-400" title={txn.narration ?? undefined}>
+                                  {txn.instrumentId ? `${instrumentById.get(txn.instrumentId)?.name ?? ""} ` : ""}
+                                  {txn.narration ?? ""}
                                 </td>
                                 <td className="num whitespace-nowrap py-0.5 text-right">
-                                  {t.quantity ? `${fmtQty(t.quantity)} × ` : ""}
-                                  {fmtMoney(t.amount, t.currency)}
+                                  {txn.quantity ? `${fmtQty(txn.quantity)} × ` : ""}
+                                  {fmtMoney(txn.amount, txn.currency)}
                                 </td>
                               </tr>
                             ))}
                             {r.transactionsAfter.length > 200 && (
                               <tr>
                                 <td colSpan={4} className="py-1 text-neutral-500">
-                                  {r.transactionsAfter.length - 200} more in Transactions.
+                                  {t("reconcile.table.moreAfter", { count: r.transactionsAfter.length - 200 })}
                                 </td>
                               </tr>
                             )}
@@ -242,19 +248,19 @@ export function ReconcilePage() {
         </Table>
       )}
 
-      <h2 className="mb-2 mt-6 text-sm font-semibold">Data health</h2>
+      <h2 className="mb-2 mt-6 text-sm font-semibold">{t("terms.needsAttention")}</h2>
       {health.error ? (
         <Card className="p-4">
           <ErrorText error={health.error} />
         </Card>
       ) : (health.data?.length ?? 0) === 0 ? (
-        <Card className="p-4 text-xs text-neutral-500">{health.isPending || health.isFetching ? "Checking..." : "Nothing to flag: every open account has a checkpoint, every held instrument has a fresh price, and no large cash leg is unexplained."}</Card>
+        <Card className="p-4 text-xs text-neutral-500">{health.isPending || health.isFetching ? t("reconcile.attention.checking") : t("reconcile.attention.nothing")}</Card>
       ) : (
         <Card>
           <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
             {(health.data ?? []).map((issue) => (
               <li key={issue.id} className="flex items-start gap-3 px-4 py-2 text-sm">
-                <Badge tone={severityTone(issue.severity)}>{SEVERITY_LABELS[issue.severity]}</Badge>
+                <Badge tone={severityTone(issue.severity)}>{t(SEVERITY_LABELS[issue.severity])}</Badge>
                 <div className="min-w-0 flex-1">
                   <div className="truncate">{issue.title}</div>
                   {issue.detail && <div className="truncate text-xs text-neutral-500" title={issue.detail}>{issue.detail}</div>}
@@ -262,12 +268,12 @@ export function ReconcilePage() {
                   {issue.kind === "reconstructed_holdings" && rebuild.error && rebuild.variables === issue.accountId ? <ErrorText error={rebuild.error} /> : null}
                 </div>
                 {issue.kind === "reconstructed_holdings" && issue.accountId && (
-                  <Button size="sm" variant="ghost" onClick={() => rebuild.mutate(issue.accountId!)} disabled={rebuild.isPending} title="Re-read the broker's reports, the stored splits and the ledger as it stands now; rows you edited keep the edit">
-                    Rebuild
+                  <Button size="sm" variant="ghost" onClick={() => rebuild.mutate(issue.accountId!)} disabled={rebuild.isPending} title={t("reconcile.rebuild.hint")}>
+                    {t("reconcile.rebuild.button")}
                   </Button>
                 )}
                 <Link to={issue.route} className="whitespace-nowrap text-xs text-sky-700 hover:underline dark:text-sky-400">
-                  {ROUTE_LABELS[issue.route]} →
+                  {t("reconcile.pages.goTo", { page: t(ROUTE_LABELS[issue.route]) })}
                 </Link>
               </li>
             ))}

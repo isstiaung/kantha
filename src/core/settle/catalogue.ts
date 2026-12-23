@@ -4,10 +4,17 @@
 // period to ask for, and passwords only to say the app asks at import and never stores them. There is
 // deliberately no broker holdings export anywhere:
 // holdings are rebuilt from the Tax P&L and checked against the depository CAS.
+//
+// The words themselves are in the catalog (src/strings/en/reconcile.json: `guides`, `planSources`, `planGroups`). A guide
+// or a source here names each of its texts by key, and the object built from it asks the catalog for the text when it is read,
+// never when this module loads, so it follows the language set by then. What code reads as data stays here as written: ids,
+// institutions, the `account` a file goes into (parsed below, and the name accounts are created and matched by), file names.
 
 import type { AccountType } from "@/core/model/enums";
 import { loadPrivateGuideText, withPrivateText } from "./privateText";
-import type { DocumentGuide, PlanGroup, PlanSource } from "./types";
+import type { DocumentGuide, PlanGroup, PlanSource, StatementCadence } from "./types";
+import { labelsOf, lazily } from "./lazyText";
+import { t, type StringKey } from "@/strings";
 
 /** The guides' general wording, before any text of your own (privateText.ts). */
 export function generalGuides(): readonly DocumentGuide[] {
@@ -16,75 +23,100 @@ export function generalGuides(): readonly DocumentGuide[] {
 
 // -- Document guides ----------------------------------------------------------------------------------------------------
 
-const PDF_PASSWORD = "If the PDF has a password, the app asks for it at import and never stores it.";
-const FULL_HISTORY = "The dates the item names. For a full history, every FY since the account opened.";
+/** A guide as written here: its texts by their keys in the catalog, everything else as the guide has it. */
+type GuideSpec = Omit<DocumentGuide, "title" | "steps" | "format" | "range" | "notes" | "cadence"> & {
+  title: StringKey;
+  steps: StringKey;
+  format: StringKey;
+  range: StringKey;
+  notes?: readonly StringKey[];
+  cadence?: Omit<StatementCadence, "note"> & { note?: StringKey };
+};
+
+/** The guide a spec stands for: each text read from the catalog when it is asked for. */
+function guideOf(spec: GuideSpec): DocumentGuide {
+  const { title, steps, format, range, notes, cadence, ...rest } = spec;
+  const guide = { ...rest } as DocumentGuide;
+  lazily(guide, "title", () => t(title));
+  lazily(guide, "steps", () => t(steps));
+  lazily(guide, "format", () => t(format));
+  lazily(guide, "range", () => t(range));
+  if (notes) lazily(guide, "notes", () => notes.map((key) => t(key)));
+  if (cadence) {
+    const { note, ...when } = cadence;
+    const built: StatementCadence = { ...when };
+    if (note) lazily(built, "note", () => t(note));
+    guide.cadence = built;
+  }
+  return guide;
+}
 
 // The general wording. Your own notes can stand in for a guide's text (privateText.ts).
-const GENERAL_GUIDES: readonly DocumentGuide[] = [
+const GUIDE_SPECS: readonly GuideSpec[] = [
   // Zerodha
   {
     id: "zerodha-funds-statement",
     cadence: { every: "year", availableAfterDays: 10 },
     institution: "Zerodha",
-    title: "Funds statement (ledger)",
-    steps: "console.zerodha.com → Funds → Statement → segment Equity → set the dates to one financial year (1 Apr to 31 Mar) → View → Download XLSX. Repeat for each year the item names.",
-    format: "XLSX / CSV",
-    range: "The FYs the item names. For a full history, every FY since the account opened.",
+    title: "reconcile.guides.zerodhaFundsStatement.title",
+    steps: "reconcile.guides.zerodhaFundsStatement.steps",
+    format: "reconcile.guides.formats.xlsxCsv",
+    range: "reconcile.guides.zerodhaFundsStatement.range",
     saveAs: "zerodha/zerodha-funds-statement-FY2025-26.xlsx",
     notes: [
-      "It itemises every pay-in, pay-out, charge, DP and AMC debit and interest credit, so it explains a cash difference between two year-end balances.",
-      "Money to and from the bank already comes from the bank statements, so this file is only needed where the cash does not agree.",
+      "reconcile.guides.zerodhaFundsStatement.note1",
+      "reconcile.guides.zerodhaFundsStatement.note2",
     ],
     account: "Zerodha · Kite-Coin",
     accountType: "broker",
   },
   {
     id: "zerodha-tradebook-equity",
-    cadence: { every: "quarter", availableAfterDays: 5, note: "Or monthly, whenever you trade." },
+    cadence: { every: "quarter", availableAfterDays: 5, note: "reconcile.guides.zerodhaTradebookEquity.cadenceNote" },
     institution: "Zerodha",
-    title: "Tradebook (equity)",
-    steps: "console.zerodha.com → Reports → Tradebook → segment Equity → set the dates to one financial year (1 Apr to 31 Mar) → View → Download CSV. Repeat for each year.",
-    format: "CSV (XLSX also reads)",
-    range: "Whole financial years, 1 Apr to 31 Mar, every FY since the account opened. A file that overlaps one already imported adds nothing twice.",
+    title: "reconcile.guides.zerodhaTradebookEquity.title",
+    steps: "reconcile.guides.zerodhaTradebookEquity.steps",
+    format: "reconcile.guides.formats.csvXlsxAlsoReads",
+    range: "reconcile.guides.zerodhaTradebookEquity.range",
     saveAs: "zerodha/tradebook-<client id>-EQ-FY2025-26.csv",
     notes: [
-      "Every buy and sell on the exchange: shares, ETFs, SGBs and listed bonds.",
-      "Bonuses, splits, demergers and bonds bought elsewhere are not in it; the Tax P&L fills those in.",
-      "Import the tradebooks before the Tax P&L files.",
+      "reconcile.guides.zerodhaTradebookEquity.note1",
+      "reconcile.guides.zerodhaTradebookEquity.note2",
+      "reconcile.guides.zerodhaTradebookEquity.note3",
     ],
     account: "Zerodha · Kite-Coin",
     accountType: "broker",
   },
   {
     id: "zerodha-tradebook-mf",
-    cadence: { every: "quarter", availableAfterDays: 5, note: "Or monthly, whenever you buy or sell a fund." },
+    cadence: { every: "quarter", availableAfterDays: 5, note: "reconcile.guides.zerodhaTradebookMf.cadenceNote" },
     institution: "Zerodha",
-    title: "Tradebook (mutual funds, Coin)",
-    steps: "console.zerodha.com → Reports → Tradebook → segment Mutual funds → set the dates to one financial year (1 Apr to 31 Mar) → View → Download CSV. Repeat for each year.",
-    format: "CSV (XLSX also reads)",
-    range: "Whole financial years, 1 Apr to 31 Mar, every FY since the first Coin order.",
+    title: "reconcile.guides.zerodhaTradebookMf.title",
+    steps: "reconcile.guides.zerodhaTradebookMf.steps",
+    format: "reconcile.guides.formats.csvXlsxAlsoReads",
+    range: "reconcile.guides.zerodhaTradebookMf.range",
     saveAs: "zerodha/tradebook-<client id>-MF-FY2025-26.csv",
     notes: [
-      "With the Tax P&L, it rebuilds the Coin funds you hold; the CDSL / NSDL statement checks them.",
-      "Coin keeps the units in demat, so these funds belong in the Zerodha account, never in a CAMS folio account.",
+      "reconcile.guides.zerodhaTradebookMf.note1",
+      "reconcile.guides.zerodhaTradebookMf.note2",
     ],
     account: "Zerodha · Kite-Coin",
     accountType: "broker",
   },
   {
     id: "zerodha-taxpnl",
-    cadence: { every: "quarter", availableAfterDays: 5, note: "Each quarter (Q1–Q4); the full year's file after 31 Mar." },
+    cadence: { every: "quarter", availableAfterDays: 5, note: "reconcile.guides.zerodhaTaxpnl.cadenceNote" },
     institution: "Zerodha",
-    title: "Tax P&L",
-    steps: "console.zerodha.com → Reports → Tax P&L → choose the financial year → Download XLSX. Repeat for each year.",
-    format: "XLSX",
-    range: "Every FY since the account opened. Download the current FY again once it ends.",
+    title: "reconcile.guides.zerodhaTaxpnl.title",
+    steps: "reconcile.guides.zerodhaTaxpnl.steps",
+    format: "reconcile.guides.formats.xlsx",
+    range: "reconcile.guides.zerodhaTaxpnl.range",
     saveAs: "zerodha/taxpnl-<client id>-2025_2026-Q1-Q4.xlsx",
     notes: [
-      "It carries the year's charges, DP and AMC debits, dividends, interest and the opening and closing ledger balances.",
-      "The app works out what you own from its lots, so no other list from Zerodha is needed.",
-      "A part-year file is replaced when the full year's file is imported.",
-      "Import it after the tradebooks.",
+      "reconcile.guides.zerodhaTaxpnl.note1",
+      "reconcile.guides.zerodhaTaxpnl.note2",
+      "reconcile.guides.zerodhaTaxpnl.note3",
+      "reconcile.guides.zerodhaTaxpnl.note4",
     ],
     account: "Zerodha · Kite-Coin",
     accountType: "broker",
@@ -93,23 +125,20 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
   // Holdings and mutual funds
   {
     id: "depository-cas",
-    cadence: { every: "month", availableAfterDays: 15, note: "Emailed around the 10th–15th of the next month after a month with a transaction; half-yearly (to 30 Sep and 31 Mar) when none.", activityOnly: { counts: "units", quiet: "half" } },
+    cadence: { every: "month", availableAfterDays: 15, note: "reconcile.guides.depositoryCas.cadenceNote", activityOnly: { counts: "units", quiet: "half" } },
     institution: "CDSL / NSDL",
-    title: "Consolidated account statement (demat CAS)",
+    title: "reconcile.guides.depositoryCas.title",
     steps:
-      "Latest month: search your email for the consolidated account statement from CDSL or NSDL and save the PDF. " +
-      "It comes every month in which anything moved, and at least every six months. " +
-      "A past month: cdslindia.com → Investors → CAS → log in with your PAN and the OTP → choose the month → it is emailed. " +
-      "Or nsdl.co.in → NSDL e-CAS → log in with your PAN and the OTP → choose the month → it is emailed.",
-    format: "PDF (password)",
-    range: "The month the item names (its month-end), and the latest month.",
+      "reconcile.guides.depositoryCas.steps",
+    format: "reconcile.guides.formats.pdfPassword",
+    range: "reconcile.guides.depositoryCas.range",
     saveAs: "checkpoints/cdsl-nsdl-cas-2026-09.pdf",
     notes: [
-      "One of the two depositories sends a single statement for every demat account under your PAN, whichever broker it is with.",
-      "Import it right after the broker's own files, before a bond platform's report: it gives the broker's account its demat number, which is how the app knows the platform's bonds sit in the same demat.",
-      "Import the same PDF into each account whose holdings it lists: each broker's account, a bond platform with a demat of its own, and the fund folios held outside demat. Not into a platform whose bonds sit in a broker's demat.",
-      "The reader is fitted to a CDSL-issued statement; an NSDL-issued layout is not verified yet.",
-      "The app asks for the PDF's password at import (your PAN in capitals) and never stores it. Keeping the file name it came with is fine.",
+      "reconcile.guides.depositoryCas.note1",
+      "reconcile.guides.depositoryCas.note2",
+      "reconcile.guides.depositoryCas.note3",
+      "reconcile.guides.depositoryCas.note4",
+      "reconcile.guides.depositoryCas.note5",
     ],
     account: "Zerodha · Kite-Coin; then Wint Wealth · Bonds; then CAMS KFintech · Folios",
     accountType: "broker",
@@ -118,21 +147,18 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "cams-cas",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "CAMS / KFintech",
-    title: "Consolidated account statement (mutual funds, detailed)",
+    title: "reconcile.guides.camsCas.title",
     steps:
-      "camsonline.com → Investors → Statements → CAS (CAMS + KFintech) → Statement type: Detailed (includes transactions) → " +
-      "Period: Specific period, from the earliest date offered to today → Folio listing: with zero-balance folios → " +
-      "enter your PAN and email → choose a password → Submit. The PDF arrives by email. " +
-      "Or mfcentral.com → log in → Reports → CAS → Detailed.",
-    format: "PDF (password)",
-    range: "From inception to today, in one request.",
+      "reconcile.guides.camsCas.steps",
+    format: "reconcile.guides.formats.pdfPassword",
+    range: "reconcile.guides.camsCas.range",
     saveAs: "mf/cams-cas-detailed-2026-10-29.pdf",
     notes: [
-      "It lists every folio at every fund house, closed ones included, from inception.",
-      "Import it into its own account, never into a broker's. It is for the folios held outside demat (a depository statement lists them under \"mutual fund folios\").",
-      "It also lists the funds held in demat (bought through a broker). The app leaves those out and says how many: they are already in the broker's account.",
-      "A segregated portfolio held in demat is settled with the fund's Events, using the depository statements as evidence.",
-      "You choose the PDF's password in the form; the app asks for it at import and never stores it.",
+      "reconcile.guides.camsCas.note1",
+      "reconcile.guides.camsCas.note2",
+      "reconcile.guides.camsCas.note3",
+      "reconcile.guides.camsCas.note4",
+      "reconcile.guides.camsCas.note5",
     ],
     account: "CAMS KFintech · Folios",
     accountType: "mf_folio_set",
@@ -143,35 +169,34 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "bank-statement-hdfc",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "HDFC Bank",
-    title: "Savings account statement",
-    steps: "HDFC NetBanking → Accounts → Account Statement → choose the account → set the period from the day the account opened (or the dates the item names) to today → Download as PDF.",
-    format: "PDF",
-    range: "The dates the item names. One PDF from the day the account opened to today covers the whole history.",
+    title: "reconcile.guides.bankStatementHdfc.title",
+    steps: "reconcile.guides.bankStatementHdfc.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.bankStatementHdfc.range",
     saveAs: "banks/hdfc-<account>_<from>_TO_<today>.pdf",
     notes: [
-      "NetBanking gives older years only as PDF, and one PDF covers every year. Keeping the bank's own file name is fine.",
-      "Do not also import an XLS for dates a PDF already covers: the two print narrations differently, so duplicates slip through.",
-      PDF_PASSWORD,
+      "reconcile.guides.bankStatementHdfc.note1",
+      "reconcile.guides.bankStatementHdfc.note2",
+      "reconcile.guides.shared.pdfPassword",
     ],
     account: "HDFC · Savings",
     accountType: "bank",
   },
   {
     id: "bank-statement-axis",
-    cadence: { every: "month", availableAfterDays: 5, note: "Axis also emails a monthly statement." },
+    cadence: { every: "month", availableAfterDays: 5, note: "reconcile.guides.bankStatementAxis.cadenceNote" },
     institution: "Axis Bank",
-    title: "Monthly relationship statement (PDF), or the NetBanking statement for the current period",
+    title: "reconcile.guides.bankStatementAxis.title",
     steps:
-      "Past months: search your email for the Axis Bank monthly relationship statement of each month the item names → save the PDF. " +
-      "Current period: Axis NetBanking → Accounts → Statement → choose the account → custom period, up to 12 months per file, from the month after the last PDF → Download as Excel (XLS).",
-    format: "PDF (monthly) / XLS (current period)",
-    range: "Each month the item names. The monthly PDFs cover the whole life of the account; use XLS only for the months after the last PDF.",
+      "reconcile.guides.bankStatementAxis.steps",
+    format: "reconcile.guides.formats.pdfMonthlyXlsCurrentPeriod",
+    range: "reconcile.guides.bankStatementAxis.range",
     saveAs: "banks/axis/2026-09.pdf",
     notes: [
-      "The monthly statement also carries the Deposit(s) summary: each FD's rate, principal, maturity and end date.",
-      "It also prints a Forex card's own table: import the PDFs of the months the card was open into the Forex card's account too (never an XLS), leaving out a month whose statement has no Forex card table.",
-      "If a month's email is missing, ask Axis for a duplicate statement through NetBanking service requests or the branch.",
-      PDF_PASSWORD,
+      "reconcile.guides.bankStatementAxis.note1",
+      "reconcile.guides.bankStatementAxis.note2",
+      "reconcile.guides.bankStatementAxis.note3",
+      "reconcile.guides.shared.pdfPassword",
     ],
     account: "Axis · Savings (and the Forex months into Axis · Forex, SGD)",
     accountType: "bank",
@@ -179,15 +204,13 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
   {
     id: "axis-forex-statement",
     institution: "Axis Bank",
-    title: "Forex card statement",
+    title: "reconcile.guides.axisForexStatement.title",
     steps:
-      "For days whose monthly relationship statement prints no Forex card table: " +
-      "Axis Bank customer care, or NetBanking → Service requests → ask for the Forex card's statement for the dates the item names → save the PDF. " +
-      "If Axis cannot supply it, press Adjust to statements beside the Forex card's account on Reconcile.",
-    format: "PDF",
-    range: "The dates the item names.",
+      "reconcile.guides.axisForexStatement.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.axisForexStatement.range",
     saveAs: "banks/axis/forex-<yyyy-mm>.pdf",
-    notes: ["No reader is fitted to this layout: it goes through the column mapper.", PDF_PASSWORD],
+    notes: ["reconcile.guides.axisForexStatement.note1", "reconcile.guides.shared.pdfPassword"],
     account: "Axis · Forex (SGD)",
     accountType: "bank",
   },
@@ -195,12 +218,12 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "bank-statement-canara",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "Canara Bank",
-    title: "Savings account statement",
-    steps: "Canara NetBanking (or the Canara ai1 app) → Accounts → Account Statement → choose the account → set the period → Download as CSV.",
-    format: "CSV",
-    range: "The dates the item names. For a full history, since the account opened; several years per file is fine.",
+    title: "reconcile.guides.bankStatementCanara.title",
+    steps: "reconcile.guides.bankStatementCanara.steps",
+    format: "reconcile.guides.formats.csv",
+    range: "reconcile.guides.bankStatementCanara.range",
     saveAs: "banks/canara/canara-savings-FY2025-26.csv",
-    notes: ["Import the CSV as downloaded; the app reads its =\"…\" cells.", "The PPF account has its own statement."],
+    notes: ["reconcile.guides.bankStatementCanara.note1", "reconcile.guides.bankStatementCanara.note2"],
     account: "Canara · Savings",
     accountType: "bank",
   },
@@ -208,12 +231,12 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "bank-statement-jupiter",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "Jupiter",
-    title: "Savings account statement",
-    steps: "Jupiter app → your savings account → Statements → choose the dates → Download as Excel (XLSX). The account is held at Federal Bank; its statement is the same file.",
-    format: "XLSX",
-    range: "Since the account opened. The app gives one calendar year a file: download each year, the opening year from the day the account opened.",
+    title: "reconcile.guides.bankStatementJupiter.title",
+    steps: "reconcile.guides.bankStatementJupiter.steps",
+    format: "reconcile.guides.formats.xlsx",
+    range: "reconcile.guides.bankStatementJupiter.range",
     saveAs: "banks/jupiter/AccountStatement_01-JAN-2025_to_31-DEC-2025.xlsx",
-    notes: ["Import the files as downloaded, every year together.", "Money moved to a Pot leaves this statement's balance; the Pot's own balance is not in the file."],
+    notes: ["reconcile.guides.bankStatementJupiter.note1", "reconcile.guides.bankStatementJupiter.note2"],
     account: "Jupiter · Savings",
     accountType: "bank",
   },
@@ -221,12 +244,12 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "bank-statement-boi",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "Bank of India",
-    title: "Savings account statement",
-    steps: "BOI Star Connect NetBanking (or the BOI Omni Neo app) → Accounts → Account Statement → choose the account → set the period → Download as Excel (or PDF).",
-    format: "XLS / CSV / PDF",
-    range: "The dates the item names. For a full history, since the account opened; one FY per file if the portal limits the range.",
+    title: "reconcile.guides.bankStatementBoi.title",
+    steps: "reconcile.guides.bankStatementBoi.steps",
+    format: "reconcile.guides.formats.xlsCsvPdf",
+    range: "reconcile.guides.bankStatementBoi.range",
     saveAs: "banks/boi/boi-savings-FY2025-26.xls",
-    notes: ["FD interest and TDS show on this statement; each FD's terms are on its deposit advice.", PDF_PASSWORD],
+    notes: ["reconcile.guides.bankStatementBoi.note1", "reconcile.guides.shared.pdfPassword"],
     account: "Bank of India · Savings",
     accountType: "bank",
   },
@@ -234,12 +257,12 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "bank-statement-dbs",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "DBS Bank (Singapore)",
-    title: "SGD account statement",
-    steps: "DBS digibank (internet banking or the digibank app) → the SGD account → Transaction History → set the period → Download CSV. Older months: e-Statements → each month → PDF.",
-    format: "CSV / PDF",
-    range: "The dates the item names. For a full history, since the account opened.",
+    title: "reconcile.guides.bankStatementDbs.title",
+    steps: "reconcile.guides.bankStatementDbs.steps",
+    format: "reconcile.guides.formats.csvPdf",
+    range: "reconcile.guides.bankStatementDbs.range",
     saveAs: "banks/dbs/dbs-sgd-2026.csv",
-    notes: ["Amounts are in SGD; the app converts them at each day's rate."],
+    notes: ["reconcile.guides.bankStatementDbs.note1"],
     account: "DBS · SGD savings (cash in SGD)",
     accountType: "bank",
   },
@@ -247,66 +270,66 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
   // Card statements
   {
     id: "card-statement-hdfc",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementHdfc.cadenceNote", activityOnly: { counts: "any" } },
     institution: "HDFC Bank",
-    title: "Credit card statement",
-    steps: "HDFC NetBanking → Cards → Credit Cards → Enquire → View Statement → each month the item names → Download. Or mycards.hdfcbank.com → Statements. Months the site no longer lists: the monthly statement emails.",
-    format: "PDF / XLS",
-    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    title: "reconcile.guides.cardStatementHdfc.title",
+    steps: "reconcile.guides.cardStatementHdfc.steps",
+    format: "reconcile.guides.formats.pdfXls",
+    range: "reconcile.guides.cardStatementHdfc.range",
     saveAs: "cards/hdfc-card-2026-09.pdf",
-    notes: ["Prefer XLS where offered; older PDF layouts differ.", PDF_PASSWORD],
+    notes: ["reconcile.guides.cardStatementHdfc.note1", "reconcile.guides.shared.pdfPassword"],
     account: "HDFC · Credit card",
     accountType: "credit_card",
   },
   {
     id: "card-statement-axis",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementAxis.cadenceNote", activityOnly: { counts: "any" } },
     institution: "Axis Bank",
-    title: "Credit card statement",
-    steps: "Axis NetBanking or Axis Mobile → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
-    format: "PDF / XLS",
-    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    title: "reconcile.guides.cardStatementAxis.title",
+    steps: "reconcile.guides.cardStatementAxis.steps",
+    format: "reconcile.guides.formats.pdfXls",
+    range: "reconcile.guides.cardStatementAxis.range",
     saveAs: "cards/axis-card-2026-09.pdf",
-    notes: ["Prefer XLS where offered; older PDF layouts differ.", PDF_PASSWORD],
+    notes: ["reconcile.guides.cardStatementAxis.note1", "reconcile.guides.shared.pdfPassword"],
     account: "Axis · Credit card",
     accountType: "credit_card",
   },
   {
     id: "card-statement-amex",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementAmex.cadenceNote", activityOnly: { counts: "any" } },
     institution: "American Express",
-    title: "Card statement",
-    steps: "americanexpress.com/in → Log in → Statements & Activity → choose the statement period → Download → CSV (or PDF). Repeat for each month.",
-    format: "CSV / XLS / PDF",
-    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    title: "reconcile.guides.cardStatementAmex.title",
+    steps: "reconcile.guides.cardStatementAmex.steps",
+    format: "reconcile.guides.formats.csvXlsPdf",
+    range: "reconcile.guides.cardStatementAmex.range",
     saveAs: "cards/amex-2026-09.csv",
-    notes: ["For months older than the site lists, ask Amex customer service for copies."],
+    notes: ["reconcile.guides.cardStatementAmex.note1"],
     account: "American Express · Card",
     accountType: "credit_card",
   },
   {
     id: "card-statement-icici",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementIcici.cadenceNote", activityOnly: { counts: "any" } },
     institution: "ICICI Bank",
-    title: "Amazon Pay credit card statement",
-    steps: "ICICI NetBanking or iMobile Pay → Cards → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
-    format: "PDF / XLS",
-    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    title: "reconcile.guides.cardStatementIcici.title",
+    steps: "reconcile.guides.cardStatementIcici.steps",
+    format: "reconcile.guides.formats.pdfXls",
+    range: "reconcile.guides.cardStatementIcici.range",
     saveAs: "cards/icici-amazonpay-card-2026-09.pdf",
-    notes: [PDF_PASSWORD],
+    notes: ["reconcile.guides.shared.pdfPassword"],
     account: "ICICI · Amazon Pay credit card",
     accountType: "credit_card",
   },
   {
     id: "card-statement-sbi",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed.", activityOnly: { counts: "any" } },
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementSbi.cadenceNote", activityOnly: { counts: "any" } },
     institution: "SBI Card",
-    title: "Credit card statement",
-    steps: "sbicard.com or the SBI Card app → Log in → Statements → each month the item names → Download. Months the site no longer lists: the monthly statement emails.",
-    format: "PDF / XLS",
-    range: "Each statement month the item names. For a full history, every month since the card was issued.",
+    title: "reconcile.guides.cardStatementSbi.title",
+    steps: "reconcile.guides.cardStatementSbi.steps",
+    format: "reconcile.guides.formats.pdfXls",
+    range: "reconcile.guides.cardStatementSbi.range",
     saveAs: "cards/sbi-card-2026-09.pdf",
-    notes: [PDF_PASSWORD],
+    notes: ["reconcile.guides.shared.pdfPassword"],
     account: "SBI Card · Credit card",
     accountType: "credit_card",
   },
@@ -316,27 +339,27 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "fd-advice",
     noReader: true,
     institution: "The bank or NBFC",
-    title: "Deposit advice (FD receipt)",
-    steps: "NetBanking or the app → Deposits (Fixed or Term deposits) → open the deposit → View details or Download advice. Or the advice emailed or handed over when the deposit was opened.",
-    format: "PDF / screenshot",
-    range: "One advice per deposit: the one the item names, closed ones too.",
+    title: "reconcile.guides.fdAdvice.title",
+    steps: "reconcile.guides.fdAdvice.steps",
+    format: "reconcile.guides.formats.pdfScreenshot",
+    range: "reconcile.guides.fdAdvice.range",
     notes: [
-      "Read off the principal, rate, start date, maturity date, payout (at maturity, or monthly or quarterly interest) and compounding (most banks compound quarterly).",
-      "Interest and TDS on the savings statement are matched to the deposit.",
+      "reconcile.guides.fdAdvice.note1",
+      "reconcile.guides.fdAdvice.note2",
     ],
   },
   {
     id: "fd-advice-hdfc",
     institution: "HDFC Bank",
-    title: "Fixed Deposit Summary",
-    steps: "HDFC NetBanking → Accounts → Fixed Deposits → Fixed Deposit Summary → Download (PDF).",
-    format: "PDF",
-    range: "As of today: it lists every open deposit.",
+    title: "reconcile.guides.fdAdviceHdfc.title",
+    steps: "reconcile.guides.fdAdviceHdfc.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.fdAdviceHdfc.range",
     saveAs: "banks/hdfc/hdfc-fd-summary-2026-10-28.pdf",
     notes: [
-      "Import it into the HDFC savings account. It records each deposit's terms and holds no transactions.",
-      "A closed deposit's terms come from its own advice or from the savings statement.",
-      PDF_PASSWORD,
+      "reconcile.guides.fdAdviceHdfc.note1",
+      "reconcile.guides.fdAdviceHdfc.note2",
+      "reconcile.guides.shared.pdfPassword",
     ],
     account: "HDFC · Savings",
     accountType: "bank",
@@ -344,15 +367,13 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
   {
     id: "fd-advice-axis",
     institution: "Axis Bank",
-    title: "Deposit(s) summary in the monthly relationship statement",
+    title: "reconcile.guides.fdAdviceAxis.title",
     steps:
-      "Search your email for the Axis Bank monthly relationship statement of the month the item names → save the PDF. " +
-      "Its Deposit(s) summary prints each FD's rate, principal, maturity value, term and end date. " +
-      "One deposit's advice: Axis NetBanking → Deposits → the deposit → Download advice.",
-    format: "PDF",
-    range: "The month the item names; the latest month for open deposits.",
+      "reconcile.guides.fdAdviceAxis.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.fdAdviceAxis.range",
     saveAs: "banks/axis/2026-09.pdf",
-    notes: ["Import it into the Axis savings account; it is the same file as the bank statement.", PDF_PASSWORD],
+    notes: ["reconcile.guides.fdAdviceAxis.note1", "reconcile.guides.shared.pdfPassword"],
     account: "Axis · Savings",
     accountType: "bank",
   },
@@ -360,11 +381,11 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "fd-advice-canara",
     noReader: true,
     institution: "Canara Bank",
-    title: "Deposit advice (FD receipt)",
-    steps: "Canara NetBanking (or the ai1 app) → Accounts → Deposit accounts → the deposit → Account details → Download the deposit receipt. Or ask the branch for the deposit advice.",
-    format: "PDF / screenshot",
-    range: "The deposit the item names, closed ones too.",
-    notes: ["It states the principal, rate, start date, maturity date, payout and compounding.", "Enter its terms on the deposit under Fixed income → Deposits found in bank statements."],
+    title: "reconcile.guides.fdAdviceCanara.title",
+    steps: "reconcile.guides.fdAdviceCanara.steps",
+    format: "reconcile.guides.formats.pdfScreenshot",
+    range: "reconcile.guides.fdAdviceCanara.range",
+    notes: ["reconcile.guides.fdAdviceCanara.note1", "reconcile.guides.fdAdviceCanara.note2"],
     account: "Canara · Savings",
     accountType: "bank",
   },
@@ -372,29 +393,26 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "fd-advice-boi",
     noReader: true,
     institution: "Bank of India",
-    title: "Deposit advice (FD receipt)",
-    steps: "BOI Star Connect NetBanking → Accounts → Term Deposits → the deposit → Account details → Download the deposit advice. Or ask the branch for it.",
-    format: "PDF / screenshot",
-    range: "The deposit the item names, closed ones too.",
+    title: "reconcile.guides.fdAdviceBoi.title",
+    steps: "reconcile.guides.fdAdviceBoi.steps",
+    format: "reconcile.guides.formats.pdfScreenshot",
+    range: "reconcile.guides.fdAdviceBoi.range",
     saveAs: "deposits/boi/boi-fd-<deposit number tail>.pdf",
-    notes: ["It states the principal, rate, start date, maturity date, payout and compounding.", "Interest and TDS show on the BOI savings statement."],
+    notes: ["reconcile.guides.fdAdviceBoi.note1", "reconcile.guides.fdAdviceBoi.note2"],
     account: "Bank of India · FDs",
     accountType: "fd_platform",
   },
   {
     id: "bond-terms",
     institution: "Issuer / platform / NSDL",
-    title: "Bond terms (coupon, face value, maturity, repayment schedule)",
+    title: "reconcile.guides.bondTerms.title",
     steps:
-      "Find the bond's ISIN on the platform's page for it, or in the CDSL / NSDL statement. " +
-      "Look it up: indiabondinfo.nsdl.com → search by ISIN → coupon rate, frequency, face value, maturity and redemption schedule. " +
-      "Or nsdl.co.in → ISIN search. " +
-      "Or the issuer's information memorandum or key information document, linked from the platform's bond page or the NSE / BSE debt listing.",
-    format: "PDF / web page / screenshot",
-    range: "The bond the item names.",
+      "reconcile.guides.bondTerms.steps",
+    format: "reconcile.guides.formats.pdfWebPageScreenshot",
+    range: "reconcile.guides.bondTerms.range",
     notes: [
-      "Needed: coupon rate, coupon frequency, face value per unit, maturity date, and any amortisation or part-redemption schedule.",
-      "A bond that repays principal in parts needs its schedule: it decides both the cash coming back and the value left.",
+      "reconcile.guides.bondTerms.note1",
+      "reconcile.guides.bondTerms.note2",
     ],
   },
 
@@ -402,75 +420,73 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
   {
     id: "gold-invoice",
     institution: "Jeweller / BIS",
-    title: "Purchase invoice or hallmark (HUID)",
+    title: "reconcile.guides.goldInvoice.title",
     steps:
-      "Find the jeweller's invoice: it states the net weight, purity and price. " +
-      "Or read the hallmark on the piece: the BIS mark, the purity number (999 or 995 is 24k, 916 is 22k, 750 is 18k, 585 is 14k) and a six-character HUID. " +
-      "BIS Care app → Verify HUID → enter the HUID → it shows the purity and the jeweller.",
-    format: "PDF / photo",
-    range: "The piece the item names.",
+      "reconcile.guides.goldInvoice.steps",
+    format: "reconcile.guides.formats.pdfPhoto",
+    range: "reconcile.guides.goldInvoice.range",
     notes: [
-      "Enter the net gold weight from the invoice, not the gross weight with stones.",
-      "HUID marking is required on hallmarked jewellery sold from July 2021; older pieces may carry only the purity number.",
+      "reconcile.guides.goldInvoice.note1",
+      "reconcile.guides.goldInvoice.note2",
     ],
   },
   {
     id: "manual-valuation",
     institution: "Wherever the value is shown",
-    title: "Dated value (screenshot or statement)",
-    steps: "Open the place that shows the holding's current value (the platform's app or site, or its latest statement) → screenshot it with the date visible, or download the statement → in this app, Market → Add manual price for that date.",
-    format: "Screenshot / PDF",
-    range: "Today, or the date the item names.",
-    notes: ["For things no price feed knows, such as an unlisted holding.", "A dated value goes stale; refresh it when the item comes back."],
+    title: "reconcile.guides.manualValuation.title",
+    steps: "reconcile.guides.manualValuation.steps",
+    format: "reconcile.guides.formats.screenshotPdf",
+    range: "reconcile.guides.manualValuation.range",
+    notes: ["reconcile.guides.manualValuation.note1", "reconcile.guides.manualValuation.note2"],
   },
   {
     id: "manual-template",
     institution: "You",
-    title: "Your own record (the app's CSV template)",
+    title: "reconcile.guides.manualTemplate.title",
     steps:
-      "Import → Download template → open the CSV in a spreadsheet → one row per trade, deposit, withdrawal, fee or income, from your order e-mails, the broker's order history or your notes → save it in Documents/statements (own/my-trades.csv, say) → Import Documents/statements.",
-    format: "CSV",
-    range: "What no statement can be had for: trades from before an institution's statements start, an account that gives no statement.",
+      "reconcile.guides.manualTemplate.steps",
+    format: "reconcile.guides.formats.csv",
+    range: "reconcile.guides.manualTemplate.range",
     saveAs: "own/my-trades.csv",
     notes: [
-      "Columns: date (YYYY-MM-DD), account (Institution · Name, or the institution alone), type (buy, sell, deposit, withdraw, fee, income, transfer_in, transfer_out), asset (INFY, AAPL; empty for money), quantity, price, amount, currency (the trade's money: INR, USD…), fee, fee_in (the currency of the fee, when it is not the trade's), note.",
-      "A buy or sell needs the quantity and either the price or the amount (quantity × price); the app works out the other. An order e-mail's \"Average price\" is the price, its \"Trade value\" the amount.",
-      "Shares held abroad: currency is the trade's own (USD, say), and the app takes that day's exchange rate for the rupee cost.",
-      "A row missing what it needs is not booked; the import and To settle say which row and what to fill. Edit the file and import again: the newest version of the file replaces the one before, corrections included.",
-      "Several accounts can share one file. An account the app does not have yet is created as the file names it.",
-      "time (HH:MM, the time in India) orders a day's rows; reference is the transaction's own (an order number, a UPI reference, a demat transfer's). A row repeating another of its account with the same reference is read once, and units moved out of one account and into another under the same reference are one transfer.",
+      "reconcile.guides.manualTemplate.note1",
+      "reconcile.guides.manualTemplate.note2",
+      "reconcile.guides.manualTemplate.note3",
+      "reconcile.guides.manualTemplate.note4",
+      "reconcile.guides.manualTemplate.note5",
+      "reconcile.guides.manualTemplate.note6",
     ],
   },
   {
     id: "ghostfolio-activities",
     institution: "Ghostfolio, Maybe",
-    title: "Bring history from Ghostfolio (its activities) or Maybe (its trades)",
+    title: "reconcile.guides.ghostfolioActivities.title",
     steps:
-      "Ghostfolio → Activities → Export (JSON), or the activities CSV you keep for it → save it in Documents/statements/<area>/ keeping the name ghostfolio-export…json (a JSON file is read only when its name says ghostfolio) → Import Documents/statements. Maybe: export the trades CSV and save it the same way.",
-    format: "JSON / CSV",
-    range: "All activities.",
+      "reconcile.guides.ghostfolioActivities.steps",
+    format: "reconcile.guides.formats.jsonCsv",
+    range: "reconcile.guides.ghostfolioActivities.range",
     saveAs: "stocks/ghostfolio-export.json",
     notes: [
-      "BUY and SELL are trades, DIVIDEND and INTEREST income, FEE a fee. Items and liabilities are listed on To settle: they are manual values here.",
-      "Each Ghostfolio account is its own account here (Platform · Account); one the app does not have yet is created as named.",
+      "reconcile.guides.ghostfolioActivities.note1",
+      "reconcile.guides.ghostfolioActivities.note2",
     ],
   },
 
   // Plan guides
   {
     id: "stable-bonds-report",
-    cadence: { every: "quarter", availableAfterDays: 10, note: "The FY's report each year, and after each new purchase." },
+    cadence: { every: "quarter", availableAfterDays: 10, note: "reconcile.guides.stableBondsReport.cadenceNote" },
     institution: "Stable Money (Stable Bonds)",
-    title: "Consolidated investment report (bonds)",
-    steps: "Stable Money app → Bonds → Reports → Consolidated investment report → choose the financial year → Download (a PDF; an older XLSX reads the same). Repeat for each FY since your first bond.",
-    format: "PDF",
-    range: "Every FY since the first bond purchase. Download the current FY again once it ends.",
+    title: "reconcile.guides.stableBondsReport.title",
+    steps: "reconcile.guides.stableBondsReport.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.stableBondsReport.range",
     saveAs: "bonds/investment-report_FY25-26_Stable_Bonds_2026-12-20.pdf",
     notes: [
-      "Each buy arrives in your demat at its clean value; the accrued interest paid on top is kept aside.",
-      "Coupons and repayments are not taken from its payout summary: they come from the broker's Tax P&L and the bank credits, so nothing counts twice.",
-      "The bonds sit in your broker's demat. Import that broker's Tax P&L and the CDSL / NSDL statement first: the demat number links the two accounts.",
-      "Keeping Stable's own file name is fine.",
+      "reconcile.guides.stableBondsReport.note1",
+      "reconcile.guides.stableBondsReport.note2",
+      "reconcile.guides.stableBondsReport.note3",
+      "reconcile.guides.stableBondsReport.note4",
     ],
     account: "Stable Money · Bonds",
     accountType: "bond_platform",
@@ -479,69 +495,67 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "stable-fd-receipts",
     noReader: true,
     institution: "Stable Money (partner banks and NBFCs)",
-    title: "FD receipts",
+    title: "reconcile.guides.stableFdReceipts.title",
     steps:
-      "Stable Money app → FDs → each FD, matured and closed ones too → Download receipt. " +
-      "Else the partner bank's or NBFC's deposit advice, emailed at booking.",
-    format: "PDF",
-    range: "Every FD, closed ones too.",
+      "reconcile.guides.stableFdReceipts.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.stableFdReceipts.range",
     saveAs: "deposits/stable-money-fd-<partner>-<start date>.pdf",
     notes: [
-      "No reader for receipts: enter each FD's terms with Fixed income → + FD or bond. Interest and maturity credits are matched from the bank statement.",
-      "An FD with a partner bank or NBFC booked here belongs here, not under that partner's own account.",
-      PDF_PASSWORD,
+      "reconcile.guides.stableFdReceipts.note1",
+      "reconcile.guides.stableFdReceipts.note2",
+      "reconcile.guides.shared.pdfPassword",
     ],
     account: "Stable Money · FDs",
     accountType: "fd_platform",
   },
   {
     id: "wint-holdings",
-    cadence: { every: "quarter", availableAfterDays: 10, note: "The FY's report each year, and after each new purchase." },
+    cadence: { every: "quarter", availableAfterDays: 10, note: "reconcile.guides.wintHoldings.cadenceNote" },
     institution: "Wint Wealth",
-    title: "Investment transactions report (all time)",
-    steps: "Wint Wealth app or wintwealth.com → Reports → Investment transactions → All time → Download XLSX.",
-    format: "XLSX",
-    range: "All time, repaid holdings too.",
+    title: "reconcile.guides.wintHoldings.title",
+    steps: "reconcile.guides.wintHoldings.steps",
+    format: "reconcile.guides.formats.xlsx",
+    range: "reconcile.guides.wintHoldings.range",
     saveAs: "bonds/WintWealth_Report_INVESTMENT_TRANSACTIONS_ALL_TIME.xlsx",
     notes: [
-      "Read as a fixed-income holdings table: one table per year, a row with an ISIN is a bond. Check the review before importing.",
-      "Coupons and principal repayments come from the bank credits.",
-      "Wint's bonds sit in a demat in Wint's name: import the CDSL / NSDL statement into this account too, as its holdings check.",
-      "Repayment schedules are not read from it; fetch one only for a bond an item names.",
-      "Keeping Wint's own file name is fine.",
+      "reconcile.guides.wintHoldings.note1",
+      "reconcile.guides.wintHoldings.note2",
+      "reconcile.guides.wintHoldings.note3",
+      "reconcile.guides.wintHoldings.note4",
+      "reconcile.guides.wintHoldings.note5",
     ],
     account: "Wint Wealth · Bonds",
     accountType: "bond_platform",
   },
   {
     id: "ppf-statement",
-    cadence: { every: "year", availableAfterDays: 15, note: "After 31 Mar, once the year's interest is credited." },
+    cadence: { every: "year", availableAfterDays: 15, note: "reconcile.guides.ppfStatement.cadenceNote" },
     institution: "Canara Bank",
-    title: "PPF account statement",
-    steps: "Canara NetBanking (or the ai1 app) → Accounts → the PPF account → Account Statement → from the opening date to today → Download (CSV or PDF). Or have the PPF passbook updated at the branch and scan it.",
-    format: "CSV / PDF",
-    range: "Whole FYs, since the account opened (interest is credited once a year, on 31 March).",
+    title: "reconcile.guides.ppfStatement.title",
+    steps: "reconcile.guides.ppfStatement.steps",
+    format: "reconcile.guides.formats.csvPdf",
+    range: "reconcile.guides.ppfStatement.range",
     saveAs: "retirement/ppf-canara-statement.pdf",
-    notes: ["The PDF has its own reader; a CSV is read with the PPF preset. Interest credits become INTEREST, a penalty debit a FEE.", "The latest statement balance values the account; no interest is assumed after it."],
+    notes: ["reconcile.guides.ppfStatement.note1", "reconcile.guides.ppfStatement.note2"],
     account: "Canara · PPF",
     accountType: "ppf",
   },
   {
     id: "epf-passbook",
-    cadence: { every: "quarter", availableAfterDays: 15, note: "Quarterly, or at least once a year." },
+    cadence: { every: "quarter", availableAfterDays: 15, note: "reconcile.guides.epfPassbook.cadenceNote" },
     institution: "EPFO",
-    title: "EPF passbook",
+    title: "reconcile.guides.epfPassbook.title",
     steps:
-      "passbook.epfindia.gov.in → log in with your UAN → choose each Member ID (one per employer) → Download passbook (PDF). " +
-      "If that site is down: unifiedportal-mem.epfindia.gov.in → View → Passbook, or the UMANG app → EPFO → View Passbook.",
-    format: "PDF / XLS",
-    range: "Every Member ID, from the first contribution.",
+      "reconcile.guides.epfPassbook.steps",
+    format: "reconcile.guides.formats.pdfXls",
+    range: "reconcile.guides.epfPassbook.range",
     saveAs: "retirement/epf-passbook-<member-id>.pdf",
     notes: [
-      "Contributions are paid by the employer, so they never reach a bank statement; the passbook is their only record.",
-      "Interest is credited once a year.",
-      "An XLS from the portal is read directly; a PDF goes through the table reader, whose column grouping is not verified yet.",
-      "An employer that runs its own PF trust keeps its own passbook; ask the trust for those years.",
+      "reconcile.guides.epfPassbook.note1",
+      "reconcile.guides.epfPassbook.note2",
+      "reconcile.guides.epfPassbook.note3",
+      "reconcile.guides.epfPassbook.note4",
     ],
     account: "EPFO · <employer>, one account per Member ID",
     accountType: "epf",
@@ -550,12 +564,12 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "nps-transactions",
     cadence: { every: "quarter", availableAfterDays: 10 },
     institution: "Protean CRA (NPS)",
-    title: "NPS transaction statement",
-    steps: "Protean CRA site (cra-nsdl.com) → log in with your PRAN → Transaction Statement → Tier I → one financial year at a time, from the year the account opened to this one → Download as CSV. Repeat for Tier II if you have one.",
-    format: "PDF / CSV",
-    range: "Every financial year since the account opened (the site gives one year a file), Tier I and Tier II.",
+    title: "reconcile.guides.npsTransactions.title",
+    steps: "reconcile.guides.npsTransactions.steps",
+    format: "reconcile.guides.formats.pdfCsv",
+    range: "reconcile.guides.npsTransactions.range",
     saveAs: "retirement/nps-tier1-2026-27.csv",
-    notes: ["It lists contributions by scheme (E, C, G, A), the units bought and the charges.", "If your PRAN is with KFintech or CAMS as CRA, use that CRA's site; the statement is the same.", PDF_PASSWORD],
+    notes: ["reconcile.guides.npsTransactions.note1", "reconcile.guides.npsTransactions.note2", "reconcile.guides.shared.pdfPassword"],
     account: "NPS · Tier I (and NPS · Tier II)",
     accountType: "nps",
   },
@@ -563,34 +577,33 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "company-fd-statement",
     noReader: true,
     institution: "The company",
-    title: "FD statement and interest certificate",
+    title: "reconcile.guides.companyFdStatement.title",
     steps:
-      "The company's site or app → Login → Fixed deposits → each FD → Statement of account and Interest certificate → Download (PDF). " +
-      "The FD receipt gives the rate, start, maturity and payout.",
-    format: "PDF",
-    range: "Every FD, closed ones too; the interest certificate for each FY.",
+      "reconcile.guides.companyFdStatement.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.companyFdStatement.range",
     saveAs: "deposits/<company>/fd-statement.pdf",
     notes: [
-      "No reader for it: enter each FD's terms with Fixed income → + FD or bond. Interest and maturity credits are matched from the bank statement.",
-      "After a merger the certificate has the new company's name; the FD is the same.",
-      "An FD booked through a platform belongs under that platform.",
-      PDF_PASSWORD,
+      "reconcile.guides.companyFdStatement.note1",
+      "reconcile.guides.companyFdStatement.note2",
+      "reconcile.guides.companyFdStatement.note3",
+      "reconcile.guides.shared.pdfPassword",
     ],
     account: "<company> · FDs",
     accountType: "fd_platform",
   },
   {
     id: "equitylist-grants",
-    cadence: { every: "year", availableAfterDays: 15, note: "And whenever grants vest." },
+    cadence: { every: "year", availableAfterDays: 15, note: "reconcile.guides.equitylistGrants.cadenceNote" },
     institution: "EquityList",
-    title: "Option grants and vesting schedules",
-    steps: "EquityList (the link in your grant email) → Grants → Export (CSV or Excel). Also download each grant letter (PDF) for reference.",
-    format: "CSV / XLSX",
-    range: "Every grant, vested and unvested.",
+    title: "reconcile.guides.equitylistGrants.title",
+    steps: "reconcile.guides.equitylistGrants.steps",
+    format: "reconcile.guides.formats.csvXlsx",
+    range: "reconcile.guides.equitylistGrants.range",
     saveAs: "us/equitylist-grants-2026-10-29.csv",
     notes: [
-      "The export is what is imported; grant letters are not read.",
-      "Vested options are valued at the share's price less the strike. If the share is listed, choose its instrument; else enter a price by hand. The strike is in the currency the grant states.",
+      "reconcile.guides.equitylistGrants.note1",
+      "reconcile.guides.equitylistGrants.note2",
     ],
     account: "EquityList · <company> ESOP",
     accountType: "esop_plan",
@@ -599,17 +612,16 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "indmoney-us-statement",
     cadence: { every: "year", availableAfterDays: 15 },
     institution: "INDmoney",
-    title: "US stocks transaction statement",
+    title: "reconcile.guides.indmoneyUsStatement.title",
     steps:
-      "INDmoney app → US Stocks → Reports → Trades Report → all dates → Download (Excel). " +
-      "If the app also offers a transaction statement of the wallet (deposits, dividends, US tax withheld), download that as CSV or Excel too.",
-    format: "XLSX / CSV",
-    range: "Since the first trade; one file can hold every year.",
+      "reconcile.guides.indmoneyUsStatement.steps",
+    format: "reconcile.guides.formats.xlsxCsv",
+    range: "reconcile.guides.indmoneyUsStatement.range",
     saveAs: "us/indmoney-trades-report-2026.xlsx",
     notes: [
-      "The Trades Report lists each buy and sell with its commission, checked against its own totals; it has no wallet deposits, dividends or withdrawals.",
-      "Money the bank sent abroad (a debit printing the dollars and the rate) is recorded arriving here: confirm each on Transfers.",
-      "A wallet transaction statement, when there is one, also lists dividends and the US tax withheld on them. A PDF statement is not read.",
+      "reconcile.guides.indmoneyUsStatement.note1",
+      "reconcile.guides.indmoneyUsStatement.note2",
+      "reconcile.guides.indmoneyUsStatement.note3",
     ],
     account: "INDmoney · US Stocks (cash in USD)",
     accountType: "broker",
@@ -618,17 +630,15 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "digital-gold-statement",
     noReader: true,
     institution: "SafeGold / MMTC-PAMP / Augmont",
-    title: "Digital gold transaction statement",
+    title: "reconcile.guides.digitalGoldStatement.title",
     steps:
-      "Open the app you bought through (Paytm, PhonePe or Google Pay) → Gold → the page names the provider (SafeGold, MMTC-PAMP or Augmont) → " +
-      "Transactions → download, or screenshot each purchase and sale. " +
-      "Each purchase's invoice from the provider was emailed and states the grams, rate and GST.",
-    format: "PDF / screenshot",
-    range: "Every purchase and sale, and today's balance in grams.",
+      "reconcile.guides.digitalGoldStatement.steps",
+    format: "reconcile.guides.formats.pdfScreenshot",
+    range: "reconcile.guides.digitalGoldStatement.range",
     saveAs: "gold/digital-gold-2026-10-29.pdf",
     notes: [
-      "No reader for it: enter each purchase and sale with Transactions → + Transaction, on an instrument of purity 24 carat (999).",
-      "The gold sits in the provider's vault; the app values it at the Indian gold rate.",
+      "reconcile.guides.digitalGoldStatement.note1",
+      "reconcile.guides.digitalGoldStatement.note2",
     ],
     account: "SafeGold (or the provider) · Digital gold",
     accountType: "physical",
@@ -637,37 +647,36 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
     id: "physical-gold-list",
     noReader: true,
     institution: "You",
-    title: "Physical gold inventory",
+    title: "reconcile.guides.physicalGoldList.title",
     steps:
-      "List each piece: item, net grams, purity (24k, 22k, 18k), purchase date, cost in INR. " +
-      "Then enter each piece as a purchase in the account that holds it (Transactions → + Transaction).",
-    format: "Entered by hand",
-    range: "Everything you hold.",
-    notes: ["Purity comes from the invoice or the hallmark (916 is 22k, 750 is 18k)."],
+      "reconcile.guides.physicalGoldList.steps",
+    format: "reconcile.guides.formats.enteredByHand",
+    range: "reconcile.guides.physicalGoldList.range",
+    notes: ["reconcile.guides.physicalGoldList.note1"],
     account: "Bank Locker · Physical Gold",
     accountType: "physical",
   },
   {
     id: "hdfcsec-trades",
     institution: "HDFC Securities",
-    title: "Trade book (transaction statement)",
-    steps: "hdfcsec.com → Log in → Reports → Equity → Trade book (or Transaction statement) → set the dates to one financial year → Download Excel. Repeat for each year.",
-    format: "XLS",
-    range: FULL_HISTORY,
+    title: "reconcile.guides.hdfcsecTrades.title",
+    steps: "reconcile.guides.hdfcsecTrades.steps",
+    format: "reconcile.guides.formats.xls",
+    range: "reconcile.guides.shared.fullHistory",
     saveAs: "hdfcsec/hdfcsec-trades-FY2025-26.xls",
-    notes: ["Contract notes in your email cover a year the report does not reach.", "Import the CDSL / NSDL statement into this account too, as its holdings check."],
+    notes: ["reconcile.guides.hdfcsecTrades.note1", "reconcile.guides.hdfcsecTrades.note2"],
     account: "HDFC Securities · Demat",
     accountType: "broker",
   },
   {
     id: "hdfcsec-ledger",
     institution: "HDFC Securities",
-    title: "Ledger (funds statement)",
-    steps: "hdfcsec.com → Log in → Reports → Ledger → set the dates to one financial year → Download Excel. Repeat for each year.",
-    format: "XLS",
-    range: FULL_HISTORY,
+    title: "reconcile.guides.hdfcsecLedger.title",
+    steps: "reconcile.guides.hdfcsecLedger.steps",
+    format: "reconcile.guides.formats.xls",
+    range: "reconcile.guides.shared.fullHistory",
     saveAs: "hdfcsec/hdfcsec-ledger-FY2025-26.xls",
-    notes: ["It itemises pay-ins, pay-outs and charges, so it explains a cash difference."],
+    notes: ["reconcile.guides.hdfcsecLedger.note1"],
     account: "HDFC Securities · Demat",
     accountType: "broker",
   },
@@ -676,13 +685,15 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = [
   {
     id: "account-statement",
     institution: "The institution",
-    title: "Account statement for the period",
-    steps: "The institution's site or app → Statements (or Reports) → the account → the dates the item names → Download, as CSV or Excel where offered, else PDF.",
-    format: "CSV / XLS / PDF",
-    range: "The dates the item names.",
-    notes: [PDF_PASSWORD],
+    title: "reconcile.guides.accountStatement.title",
+    steps: "reconcile.guides.accountStatement.steps",
+    format: "reconcile.guides.formats.csvXlsPdf",
+    range: "reconcile.guides.accountStatement.range",
+    notes: ["reconcile.guides.shared.pdfPassword"],
   },
 ];
+
+const GENERAL_GUIDES: readonly DocumentGuide[] = GUIDE_SPECS.map(guideOf);
 
 export const DOCUMENT_GUIDES: readonly DocumentGuide[] = withPrivateText(GENERAL_GUIDES, loadPrivateGuideText());
 
@@ -744,12 +755,15 @@ const CARD_LATER = String.raw`.*(?<![a-z])(?:credit[\W_]*)?(?:cards?|cc)`;
 // in a narration it names whichever party banks there (an IFSC, a UPI handle's bank half, the payer's bank in a NEFT
 // credit), so it cannot say the money went to the user's own account at that bank.
 
-export const PLAN_SOURCES: readonly PlanSource[] = [
+/** A plan source as written here: its title by its key in the catalog. */
+type PlanSourceSpec = Omit<PlanSource, "title"> & { title: StringKey };
+
+const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
   // Banks
   {
     id: "axis-bank",
     institution: "Axis Bank",
-    title: "Axis Bank savings, FDs and Forex card",
+    title: "reconcile.planSources.axisBank",
     group: "banks",
     accountType: "bank",
     institutionMatch: named("axis"),
@@ -760,7 +774,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "boi-savings",
     institution: "Bank of India",
-    title: "Bank of India savings",
+    title: "reconcile.planSources.boiSavings",
     group: "banks",
     accountType: "bank",
     institutionMatch: named(String.raw`(?:${BOI})(?![a-z])(?!${DEPOSIT_LATER})`),
@@ -771,7 +785,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "canara-bank",
     institution: "Canara Bank",
-    title: "Canara Bank savings",
+    title: "reconcile.planSources.canaraBank",
     group: "banks",
     accountType: "bank",
     institutionMatch: named(String.raw`canara(?![\W_]*(?:robeco|hsbc))`),
@@ -782,7 +796,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "dbs-singapore",
     institution: "DBS Bank (Singapore)",
-    title: "DBS Singapore SGD account",
+    title: "reconcile.planSources.dbsSingapore",
     group: "banks",
     accountType: "bank",
     institutionMatch: named("dbs"),
@@ -794,7 +808,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "hdfc-bank",
     institution: "HDFC Bank",
-    title: "HDFC Bank savings and FDs",
+    title: "reconcile.planSources.hdfcBank",
     group: "banks",
     accountType: "bank",
     institutionMatch: named(String.raw`hdfc(?![\W_]*sec)`),
@@ -805,7 +819,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "jupiter-bank",
     institution: "Jupiter",
-    title: "Jupiter (Federal Bank) savings",
+    title: "reconcile.planSources.jupiterBank",
     group: "banks",
     accountType: "bank",
     institutionMatch: named("jupiter"),
@@ -818,7 +832,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "hdfc-securities",
     institution: "HDFC Securities",
-    title: "HDFC Securities trades and ledger",
+    title: "reconcile.planSources.hdfcSecurities",
     group: "broker",
     accountType: "broker",
     institutionMatch: named(String.raw`hdfc[\W_]*sec(?:urities)?`),
@@ -829,7 +843,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "zerodha",
     institution: "Zerodha",
-    title: "Zerodha tradebooks and Tax P&L",
+    title: "reconcile.planSources.zerodha",
     group: "broker",
     accountType: "broker",
     institutionMatch: named("zerodha"),
@@ -844,7 +858,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "depository-cas",
     institution: "CDSL / NSDL",
-    title: "CDSL / NSDL demat statements",
+    title: "reconcile.planSources.depositoryCas",
     group: "checkpoints",
     // Imported into the broker accounts as holding checkpoints; it never gets an account of its own.
     accountType: "broker",
@@ -858,7 +872,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "stable-bonds",
     institution: "Stable Money (bonds)",
-    title: "Stable Money bonds (Stable Bonds)",
+    title: "reconcile.planSources.stableBonds",
     group: "fixed_income",
     accountType: "bond_platform",
     // "Stable Money" as an account's institution, "Stable Bonds" as the report's file name and parser id (stable_bonds_report).
@@ -871,7 +885,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "wint-wealth",
     institution: "Wint Wealth",
-    title: "Wint Wealth bonds and SDIs",
+    title: "reconcile.planSources.wintWealth",
     group: "fixed_income",
     accountType: "bond_platform",
     // "Wint Wealth" as an account's institution, "WintWealth_Report_…" as the report's file name; never "WINTER".
@@ -887,7 +901,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "bajaj-finance",
     institution: "Bajaj Finance",
-    title: "Bajaj Finance FDs",
+    title: "reconcile.planSources.bajajFinance",
     group: "fixed_income",
     accountType: "fd_platform",
     institutionMatch: named(String.raw`bajaj[\W_]*fin(?:ance|serv)`),
@@ -898,7 +912,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "boi-fds",
     institution: "Bank of India FDs",
-    title: "Bank of India FDs",
+    title: "reconcile.planSources.boiFds",
     group: "fixed_income",
     accountType: "fd_platform",
     institutionMatch: named(String.raw`(?:${BOI})(?![a-z])${DEPOSIT_LATER}`),
@@ -909,7 +923,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "lic-housing-finance",
     institution: "LIC Housing Finance",
-    title: "LIC Housing Finance FDs",
+    title: "reconcile.planSources.licHousingFinance",
     group: "fixed_income",
     accountType: "fd_platform",
     institutionMatch: named(String.raw`lic[\W_]*(?:housing|hfl)`),
@@ -920,7 +934,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "mahindra-finance",
     institution: "Mahindra Finance",
-    title: "Mahindra Finance FDs",
+    title: "reconcile.planSources.mahindraFinance",
     group: "fixed_income",
     accountType: "fd_platform",
     institutionMatch: named(String.raw`mahindra[\W_]*fin(?:ance|ancial)?`),
@@ -931,7 +945,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "shriram-finance",
     institution: "Shriram Finance",
-    title: "Shriram Finance FDs",
+    title: "reconcile.planSources.shriramFinance",
     group: "fixed_income",
     accountType: "fd_platform",
     institutionMatch: named("shriram"),
@@ -943,7 +957,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "stable-fds",
     institution: "Stable Money (FDs)",
-    title: "Stable Money FDs",
+    title: "reconcile.planSources.stableFds",
     group: "fixed_income",
     accountType: "fd_platform",
     // Never "Stable Bonds": the bond report's file must not count as the FDs being in.
@@ -955,7 +969,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "sundaram-finance",
     institution: "Sundaram Finance",
-    title: "Sundaram Finance FDs",
+    title: "reconcile.planSources.sundaramFinance",
     group: "fixed_income",
     accountType: "fd_platform",
     institutionMatch: named(String.raw`sundaram[\W_]*fin(?:ance)?`),
@@ -968,7 +982,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "ppf-canara",
     institution: "Canara Bank PPF",
-    title: "PPF at Canara Bank",
+    title: "reconcile.planSources.ppfCanara",
     group: "retirement",
     accountType: "ppf",
     institutionMatch: named(String.raw`ppf|public[\W_]*provident[\W_]*fund`),
@@ -980,7 +994,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "epf",
     institution: "EPFO",
-    title: "EPF passbooks",
+    title: "reconcile.planSources.epf",
     group: "retirement",
     accountType: "epf",
     institutionMatch: named(String.raw`epfo?|uan|employees?'?[\W_]*provident[\W_]*fund`),
@@ -993,7 +1007,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "nps",
     institution: "NPS (Protean CRA)",
-    title: "NPS transaction statement",
+    title: "reconcile.planSources.nps",
     group: "retirement",
     accountType: "nps",
     institutionMatch: named(String.raw`nps|pran|national[\W_]*pension|protean|cra`),
@@ -1013,7 +1027,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "cams-kfintech",
     institution: "CAMS / KFintech",
-    title: "CAMS + KFintech mutual fund statement",
+    title: "reconcile.planSources.camsKfintech",
     group: "mf",
     accountType: "mf_folio_set",
     institutionMatch: named(String.raw`cams|kfin(?:tech)?|karvy|mf[\W_]*central|mutual[\W_]*funds?`),
@@ -1027,7 +1041,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "equitylist",
     institution: "EquityList",
-    title: "EquityList option grants",
+    title: "reconcile.planSources.equitylist",
     group: "us",
     accountType: "esop_plan",
     institutionMatch: named(String.raw`equity[\W_]*list|esops?`),
@@ -1038,7 +1052,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "indmoney-us",
     institution: "INDmoney",
-    title: "INDmoney US stocks",
+    title: "reconcile.planSources.indmoneyUs",
     group: "us",
     accountType: "broker",
     institutionMatch: named(String.raw`ind[\W_]*money|indstocks|indwealth`),
@@ -1052,7 +1066,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "digital-gold",
     institution: "Digital gold (SafeGold / MMTC-PAMP / Augmont)",
-    title: "digital gold bought through Paytm, PhonePe or Google Pay",
+    title: "reconcile.planSources.digitalGold",
     group: "gold",
     // Held, not cash: purchases are paid from outside and sales leave.
     accountType: "physical",
@@ -1065,7 +1079,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "physical-gold",
     institution: "Physical gold",
-    title: "physical gold",
+    title: "reconcile.planSources.physicalGold",
     group: "gold",
     accountType: "physical",
     institutionMatch: named(String.raw`physical|locker|home|jewel+e?ry|jewel+ers?`),
@@ -1078,7 +1092,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "amex-card",
     institution: "American Express card",
-    title: "American Express card",
+    title: "reconcile.planSources.amexCard",
     group: "cards",
     accountType: "credit_card",
     institutionMatch: named(String.raw`amex|american[\W_]*express`),
@@ -1090,7 +1104,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "axis-card",
     institution: "Axis Bank credit card",
-    title: "Axis credit card",
+    title: "reconcile.planSources.axisCard",
     group: "cards",
     accountType: "credit_card",
     institutionMatch: named(String.raw`axis(?![a-z])(?!.*forex)${CARD_LATER}`),
@@ -1101,7 +1115,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "hdfc-card",
     institution: "HDFC Bank credit card",
-    title: "HDFC credit card",
+    title: "reconcile.planSources.hdfcCard",
     group: "cards",
     accountType: "credit_card",
     institutionMatch: named(String.raw`hdfc(?![a-z])(?![\W_]*sec)${CARD_LATER}`),
@@ -1113,7 +1127,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "icici-card",
     institution: "ICICI Bank Amazon Pay card",
-    title: "ICICI Amazon Pay credit card",
+    title: "reconcile.planSources.iciciCard",
     group: "cards",
     accountType: "credit_card",
     institutionMatch: named(String.raw`(?:icici|amazon[\W_]*pay)(?![a-z])${CARD_LATER}`),
@@ -1125,7 +1139,7 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   {
     id: "sbi-card",
     institution: "SBI Card",
-    title: "SBI Card",
+    title: "reconcile.planSources.sbiCard",
     group: "cards",
     accountType: "credit_card",
     institutionMatch: named(String.raw`sbi[\W_]*cards?|(?:sbi|state[\W_]*bank[\W_]*of[\W_]*india)(?![a-z])${CARD_LATER}`),
@@ -1135,17 +1149,30 @@ export const PLAN_SOURCES: readonly PlanSource[] = [
   },
 ];
 
-export const PLAN_GROUP_LABELS: Record<PlanGroup, string> = {
-  banks: "Banks",
-  cards: "Credit cards",
-  broker: "Brokers",
-  mf: "Mutual funds",
-  us: "US stocks and ESOPs",
-  fixed_income: "Fixed income",
-  retirement: "Retirement",
-  gold: "Gold",
-  checkpoints: "Cross-checks",
+export const PLAN_SOURCES: readonly PlanSource[] = PLAN_SOURCE_SPECS.map(({ title, ...rest }) => lazily({ ...rest } as PlanSource, "title", () => t(title)));
+
+/** A plan source's title as the pages show it, by its id; null for an id no source has. */
+export function planSourceTitle(sourceId: string): string | null {
+  return PLAN_SOURCES.find((s) => s.id === sourceId)?.title ?? null;
+}
+
+const PLAN_GROUP_KEY: Record<PlanGroup, StringKey> = {
+  banks: "reconcile.planGroups.banks",
+  cards: "reconcile.planGroups.cards",
+  broker: "reconcile.planGroups.broker",
+  mf: "reconcile.planGroups.mf",
+  us: "reconcile.planGroups.us",
+  fixed_income: "reconcile.planGroups.fixedIncome",
+  retirement: "reconcile.planGroups.retirement",
+  gold: "reconcile.planGroups.gold",
+  checkpoints: "reconcile.planGroups.crossChecks",
 };
+
+/** What a group of the import plan is called. */
+export const planGroupLabel = (group: PlanGroup): string => t(PLAN_GROUP_KEY[group]);
+
+/** The same as a map, for code that reads it as one: each label is asked for when it is read. */
+export const PLAN_GROUP_LABELS: Record<PlanGroup, string> = labelsOf(PLAN_GROUP_KEY);
 
 // -- Lookups by account -------------------------------------------------------------------------------------------------
 

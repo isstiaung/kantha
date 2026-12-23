@@ -23,6 +23,7 @@ import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import { isBalancePlug } from "@/core/credits";
 import { isCardBillPaid } from "@/core/transfers/match";
+import { t } from "@/strings";
 import { categoryOf, type SpendCategory } from "./categories";
 import type { MerchantMarks } from "./marks";
 import { partyOf, type Party } from "./party";
@@ -70,7 +71,19 @@ const mirrored = (t: Transaction): boolean => ((t.raw as Record<string, unknown>
 const WAIVED = /\bWAIVER\b|\bWAIVED\b|\bREVERSAL OF (?:FEE|CHARGE|INTEREST)|\bFEE REVERSAL\b|\bCHARGES? REVERS/i;
 const GIVEN = /CASH\s*BACK|\bREWARDS?\b|CREDIT\s+ADJUSTMENT/i;
 /** "SBI Card" is a card already; "HDFC" is "the HDFC card". */
-const cardOf = (a: Account): string => (/\bcards?\b/i.test(a.institution) ? a.institution : `${a.institution} card`);
+const cardOf = (a: Account): string => (/\bcards?\b/i.test(a.institution) ? a.institution : t("spending.parties.card", { institution: a.institution }));
+
+/** The names of the lines that are a statement's own, not somebody paid: shown, never stored (a fixed party cannot be filed). */
+const NAMES = {
+  cardBill: (a: Account): string => t("spending.parties.cardBill", { card: cardOf(a) }),
+  cashbackOnBills: (): string => t("spending.parties.cashbackOnBills"),
+  transferCharges: (): string => t("spending.parties.transferCharges"),
+  paidBackBy: (payer: string): string => t("spending.parties.paidBackBy", { payer }),
+  cardUnseen: (a: Account): string => t("spending.parties.cardUnseen", { card: cardOf(a) }),
+  fees: (a: Account): string => t("spending.parties.fees", { institution: a.institution }),
+  cashback: (a: Account): string => t("spending.parties.cashback", { institution: a.institution }),
+  cardPayments: (a: Account): string => t("spending.parties.cardPayments", { card: cardOf(a) }),
+};
 
 export function spending(input: SpendingInput): Spending {
   const accountById = new Map(input.accounts.map((a) => [a.id, a]));
@@ -108,36 +121,36 @@ export function spending(input: SpendingInput): Spending {
       // the card's side the app created, whichever row of the two carries what is left
       const card = [t, ...others.map((id) => txnById.get(id))].find((o) => o && mirrored(o) && accountById.get(o.accountId)?.type === "credit_card");
       const cardAccount = card ? accountById.get(card.accountId) : undefined;
-      if (cardAccount) drafts.push(fix(`BILL:${cardAccount.institution}`, `${cardOf(cardAccount)} bill`, "cardBills"));
-      else if (inr.lt(0)) drafts.push(fix("OWN:BACK", "Cashback on bills paid through an app", "cashback"));
-      else drafts.push(fix("OWN:CHARGE", "Charges on moves between your accounts", "fees"));
+      if (cardAccount) drafts.push(fix(`BILL:${cardAccount.institution}`, NAMES.cardBill(cardAccount), "cardBills"));
+      else if (inr.lt(0)) drafts.push(fix("OWN:BACK", NAMES.cashbackOnBills(), "cashback"));
+      else drafts.push(fix("OWN:CHARGE", NAMES.transferCharges(), "fees"));
       continue;
     }
     if (e.paidBackBy !== undefined) {
       // a payer of income paying back what the owner spent for it: one line a payer, beside the card payments made for the owner
-      drafts.push(fix(`BACK:${payerKey(e.paidBackBy) ?? e.paidBackBy}`, `Paid back by ${e.paidBackBy}`, "paidForYou"));
+      drafts.push(fix(`BACK:${payerKey(e.paidBackBy) ?? e.paidBackBy}`, NAMES.paidBackBy(e.paidBackBy), "paidForYou"));
       continue;
     }
     if (account.type === "credit_card" && isBalancePlug(t)) {
-      drafts.push(fix(`UNSEEN:${account.institution}`, `${cardOf(account)}: spent in months with no statement here`, "cardBills"));
+      drafts.push(fix(`UNSEEN:${account.institution}`, NAMES.cardUnseen(account), "cardBills"));
       continue;
     }
     if (t.type === "FEE") {
-      drafts.push(fix(`FEES:${account.institution}`, `${account.institution} fees and charges`, "fees"));
+      drafts.push(fix(`FEES:${account.institution}`, NAMES.fees(account), "fees"));
       continue;
     }
     if (account.type === "credit_card" && inr.lt(0)) {
       const n = t.narration ?? "";
       if (WAIVED.test(n)) {
-        drafts.push(fix(`FEES:${account.institution}`, `${account.institution} fees and charges`, "fees"));
+        drafts.push(fix(`FEES:${account.institution}`, NAMES.fees(account), "fees"));
         continue;
       }
       if (GIVEN.test(n)) {
-        drafts.push(fix(`GIVEN:${account.institution}`, `${account.institution} cashback and rewards`, "cashback"));
+        drafts.push(fix(`GIVEN:${account.institution}`, NAMES.cashback(account), "cashback"));
         continue;
       }
       if (isCardBillPaid(n)) {
-        drafts.push(fix(`PAID:${account.institution}`, `Payments into ${cardOf(account)} with no bank debit here`, "paidForYou"));
+        drafts.push(fix(`PAID:${account.institution}`, NAMES.cardPayments(account), "paidForYou"));
         continue;
       }
     }

@@ -32,7 +32,8 @@ import {
 import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
 import { fmtMoney } from "@/ui/format";
 import type { FixedIncomeHolding } from "./hooks";
-import { CONVENTION_LABELS, ROUNDING_LABELS } from "./labels";
+import { conventionLabel, roundingLabel } from "./labels";
+import { t, type StringKey } from "@/strings";
 
 export interface FixedIncomeFormOutput {
   kind: FixedIncomeKind;
@@ -81,9 +82,16 @@ interface Draft {
   assumed: AssumableKey[];
 }
 
-const COMPOUNDING_LABELS: Record<Compounding, string> = { monthly: "Monthly", quarterly: "Quarterly", half_yearly: "Half-yearly", yearly: "Yearly", simple: "Simple interest" };
-const PAYOUT_LABELS: Record<Payout, string> = { cumulative: "Cumulative (reinvested)", monthly: "Monthly payout", quarterly: "Quarterly payout", half_yearly: "Half-yearly payout", yearly: "Yearly payout", at_maturity: "At maturity" };
-const COUPON_LABELS: Record<CouponFrequency, string> = { monthly: "Monthly", quarterly: "Quarterly", half_yearly: "Half-yearly", yearly: "Yearly", at_maturity: "At maturity" };
+const COMPOUNDING_KEY: Record<Compounding, StringKey> = { monthly: "fixedincome.form.monthly", quarterly: "fixedincome.form.quarterly", half_yearly: "fixedincome.form.halfYearly", yearly: "fixedincome.form.yearly", simple: "fixedincome.form.simple" };
+const PAYOUT_KEY: Record<Payout, StringKey> = {
+  cumulative: "fixedincome.form.paidOutCumulative",
+  monthly: "fixedincome.form.paidOutMonthly",
+  quarterly: "fixedincome.form.paidOutQuarterly",
+  half_yearly: "fixedincome.form.paidOutHalfYearly",
+  yearly: "fixedincome.form.paidOutYearly",
+  at_maturity: "fixedincome.form.paidOutAtMaturity",
+};
+const COUPON_KEY: Record<CouponFrequency, StringKey> = { monthly: "fixedincome.form.monthly", quarterly: "fixedincome.form.quarterly", half_yearly: "fixedincome.form.halfYearly", yearly: "fixedincome.form.yearly", at_maturity: "fixedincome.form.atMaturity" };
 
 function draftFrom(initial: FixedIncomeHolding | undefined, accounts: Account[]): Draft {
   const t = initial?.terms;
@@ -221,13 +229,13 @@ export function FixedIncomeForm({
 
   function submit() {
     setLocalError(null);
-    if (!f.name.trim()) return setLocalError("Give the holding a name");
-    if (!editing && !f.accountId) return setLocalError("Pick the account it is held in");
-    if (f.rate.trim() !== "" && Number(f.rate) < 0) return setLocalError("Rate cannot be negative");
-    if (isBond && !/^\d+$/.test(f.units.trim() || "1")) return setLocalError("Units must be a whole number above zero");
-    if (isBond && Number(f.units.trim() || "1") <= 0) return setLocalError("Units must be a whole number above zero");
-    if (f.autoRenew && f.termMonths.trim() !== "" && !/^\d+$/.test(f.termMonths.trim())) return setLocalError("The renewal term is a whole number of months");
-    if (!terms) return setLocalError(isRd ? "Check instalment, months, rate and dates: maturity must be after the start date" : "Check principal, rate and dates: maturity must be after the start date");
+    if (!f.name.trim()) return setLocalError(t("fixedincome.form.errorName"));
+    if (!editing && !f.accountId) return setLocalError(t("fixedincome.form.errorAccount"));
+    if (f.rate.trim() !== "" && Number(f.rate) < 0) return setLocalError(isBond ? t("fixedincome.form.errorYieldNegative") : t("fixedincome.form.errorRateNegative"));
+    if (isBond && !/^\d+$/.test(f.units.trim() || "1")) return setLocalError(t("fixedincome.form.errorUnits"));
+    if (isBond && Number(f.units.trim() || "1") <= 0) return setLocalError(t("fixedincome.form.errorUnits"));
+    if (f.autoRenew && f.termMonths.trim() !== "" && !/^\d+$/.test(f.termMonths.trim())) return setLocalError(t("fixedincome.form.errorRenewalTerm"));
+    if (!terms) return setLocalError(isRd ? t("fixedincome.form.errorTermsRd") : isBond ? t("fixedincome.form.errorTermsBond") : t("fixedincome.form.errorTermsFd"));
     onSubmit({
       kind: f.kind,
       name: f.name.trim(),
@@ -240,7 +248,10 @@ export function FixedIncomeForm({
     });
   }
 
-  const assumedHint = (k: AssumableKey, what: string) => (assumed(k) ? `${what} is assumed: no bank figure gave it. Edit it from the deposit advice.` : undefined);
+  const assumedHint = (k: "rate" | "maturityDate") => (assumed(k) ? (k === "rate" ? t("fixedincome.form.rateEstimated") : t("fixedincome.form.maturityEstimated")) : undefined);
+  const issuer = f.issuer.trim();
+  const fitted = terms?.convention !== undefined;
+  const conventionHint = defaults.known ? (fitted ? t("fixedincome.form.conventionUsualFitted", { issuer }) : t("fixedincome.form.conventionUsual", { issuer })) : fitted ? t("fixedincome.form.conventionNoFigureFitted") : t("fixedincome.form.conventionNoFigure");
 
   return (
     <form
@@ -251,25 +262,25 @@ export function FixedIncomeForm({
       }}
     >
       <div className="grid grid-cols-3 gap-3">
-        <Field label="Kind">
+        <Field label={t("fixedincome.form.kind")}>
           <Select value={f.kind} disabled={editing} onChange={(e) => set("kind", e.target.value as FixedIncomeKind)}>
-            <option value="fd">Fixed deposit</option>
-            <option value="rd">Recurring deposit</option>
-            <option value="bond">Bond / NCD / SDI</option>
+            <option value="fd">{t("fixedincome.form.kindFd")}</option>
+            <option value="rd">{t("fixedincome.form.kindRd")}</option>
+            <option value="bond">{t("fixedincome.form.kindBond")}</option>
           </Select>
         </Field>
-        <Field label="Name" className="col-span-2">
-          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={isBond ? "Sample NBFC 9.5% NCD 2027" : "Sample Bank FD 24M"} />
+        <Field label={t("fixedincome.form.name")} className="col-span-2">
+          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={isBond ? t("fixedincome.form.namePlaceholderBond") : t("fixedincome.form.namePlaceholderDeposit")} />
         </Field>
-        <Field label="Issuer" hint="Bank or borrower">
+        <Field label={t("fixedincome.form.issuer")} hint={t("fixedincome.form.issuerHint")}>
           <Input value={f.issuer} onChange={(e) => set("issuer", e.target.value)} />
         </Field>
-        <Field label="Platform" hint="Stable Money, Wint Wealth, branch">
+        <Field label={t("fixedincome.form.platform")} hint={t("fixedincome.form.platformHint")}>
           <Input value={f.platform} onChange={(e) => set("platform", e.target.value)} />
         </Field>
-        <Field label="Account">
+        <Field label={t("terms.account")}>
           <Select value={f.accountId} disabled={editing} onChange={(e) => set("accountId", e.target.value)}>
-            <option value="">{accounts.length === 0 ? "No FD/bond/bank accounts yet" : "Pick an account"}</option>
+            <option value="">{accounts.length === 0 ? t("fixedincome.form.noAccounts") : t("fixedincome.form.chooseAccount")}</option>
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.institution} · {a.name}
@@ -279,41 +290,41 @@ export function FixedIncomeForm({
         </Field>
 
         {!isBond && (
-          <Field label={isRd ? "RD number" : "Deposit number"} hint={isRd ? "As the bank prints it: its instalment debits carry it, so they are linked to this RD in Deposits found" : "Optional: as the bank prints it"}>
-            <Input value={f.reference} onChange={(e) => set("reference", e.target.value)} placeholder="optional" />
+          <Field label={isRd ? t("fixedincome.form.rdNumber") : t("fixedincome.form.depositNumber")} hint={isRd ? t("fixedincome.form.rdNumberHint") : t("fixedincome.form.depositNumberHint")}>
+            <Input value={f.reference} onChange={(e) => set("reference", e.target.value)} placeholder={t("fixedincome.form.optional")} />
           </Field>
         )}
         {isRd ? (
           <>
-            <Field label="Monthly instalment" hint="INR">
+            <Field label={t("fixedincome.form.instalment")} hint={t("fixedincome.form.inInr")}>
               <Input required inputMode="decimal" value={f.instalment} onChange={(e) => set("instalment", e.target.value)} />
             </Field>
-            <Field label="Instalments" hint="Number of months">
+            <Field label={t("fixedincome.form.instalments")} hint={t("fixedincome.form.instalmentsHint")}>
               <Input required inputMode="numeric" value={f.months} onChange={(e) => set("months", e.target.value)} />
             </Field>
           </>
         ) : (
-          <Field label={isBond ? "Amount invested" : "Principal"} hint="INR">
-            <Input required inputMode="decimal" value={f.principal} onChange={(e) => set("principal", e.target.value)} placeholder="100000" />
+          <Field label={isBond ? t("fixedincome.form.amountInvested") : t("fixedincome.form.principal")} hint={t("fixedincome.form.inInr")}>
+            <Input required inputMode="decimal" value={f.principal} onChange={(e) => set("principal", e.target.value)} placeholder={t("fixedincome.form.principalPlaceholder")} />
           </Field>
         )}
-        <Field label={isBond ? "Yield % p.a." : "Interest rate % p.a."} hint={assumedHint("rate", "This rate")}>
-          <Input required inputMode="decimal" value={f.rate} onChange={(e) => setOwn("rate", e.target.value, "rate")} placeholder="8.25" />
+        <Field label={isBond ? t("fixedincome.form.yield") : t("fixedincome.form.interestRate")} hint={assumedHint("rate")}>
+          <Input required inputMode="decimal" value={f.rate} onChange={(e) => setOwn("rate", e.target.value, "rate")} placeholder={t("fixedincome.form.ratePlaceholder")} />
         </Field>
         {!isRd && <div />}
-        <Field label={isBond ? "Purchase date" : "Start date"}>
+        <Field label={isBond ? t("fixedincome.form.purchaseDate") : t("fixedincome.form.startDate")}>
           <Input required type="date" value={f.startDate} onChange={(e) => set("startDate", e.target.value)} />
         </Field>
-        <Field label="Maturity date" hint={assumedHint("maturityDate", "This date")}>
+        <Field label={t("fixedincome.form.maturityDate")} hint={assumedHint("maturityDate")}>
           <Input required type="date" value={f.maturityDate} onChange={(e) => setOwn("maturityDate", e.target.value, "maturityDate")} />
         </Field>
         <div className="flex flex-col gap-2">
           {!isBond && (
-            <Checkbox label="Renews automatically at maturity (the date rolls to the next term as it passes)" checked={f.autoRenew} onChange={(e) => set("autoRenew", e.target.checked)} />
+            <Checkbox label={t("fixedincome.form.autoRenew")} checked={f.autoRenew} onChange={(e) => set("autoRenew", e.target.checked)} />
           )}
           {!isBond && f.autoRenew && (
-            <Field label="Renews every (months)" hint={assumed("termMonths") ? "Assumed: the bank's term is not on record. Set it from the deposit advice." : "The term each renewal runs for"}>
-              <Input inputMode="numeric" value={f.termMonths} placeholder="12" onChange={(e) => setOwn("termMonths", e.target.value, "termMonths")} />
+            <Field label={t("fixedincome.form.renewsEvery")} hint={assumed("termMonths") ? t("fixedincome.form.renewsEveryEstimated") : t("fixedincome.form.renewsEveryHint")}>
+              <Input inputMode="numeric" value={f.termMonths} placeholder={t("fixedincome.form.renewsEveryPlaceholder")} onChange={(e) => setOwn("termMonths", e.target.value, "termMonths")} />
             </Field>
           )}
         </div>
@@ -321,46 +332,46 @@ export function FixedIncomeForm({
         {!isBond && (
           <>
             {!isRd && (
-              <Field label="Payout">
+              <Field label={t("fixedincome.form.interestPaidOut")}>
                 <Select value={f.payout} onChange={(e) => set("payout", e.target.value as Payout)}>
                   {PAYOUTS.map((p) => (
                     <option key={p} value={p}>
-                      {PAYOUT_LABELS[p]}
+                      {t(PAYOUT_KEY[p])}
                     </option>
                   ))}
                 </Select>
               </Field>
             )}
             {!isRd && (
-              <Field label="Compounding" hint="Used for cumulative deposits">
+              <Field label={t("fixedincome.form.compounding")} hint={t("fixedincome.form.compoundingHint")}>
                 <Select value={f.compounding} onChange={(e) => set("compounding", e.target.value as Compounding)}>
                   {COMPOUNDINGS.map((c) => (
                     <option key={c} value={c}>
-                      {COMPOUNDING_LABELS[c]}
+                      {t(COMPOUNDING_KEY[c])}
                     </option>
                   ))}
                 </Select>
               </Field>
             )}
-            <Field label="Maturity amount (bank's figure)" hint="From the deposit advice or summary; the way interest is worked out is checked against it">
-              <Input inputMode="decimal" value={f.maturityAmount} onChange={(e) => set("maturityAmount", e.target.value)} placeholder="optional" />
+            <Field label={t("fixedincome.form.maturityAmount")} hint={t("fixedincome.form.maturityAmountHint")}>
+              <Input inputMode="decimal" value={f.maturityAmount} onChange={(e) => set("maturityAmount", e.target.value)} placeholder={t("fixedincome.form.optional")} />
             </Field>
-            <Field label="How the bank works out interest" hint={f.convention ? undefined : `Assumed: ${defaults.known ? `${f.issuer.trim()}'s usual` : "no bank figure"}${terms?.convention ? ", matched to the maturity amount" : ""}`}>
+            <Field label={t("fixedincome.form.convention")} hint={f.convention ? undefined : conventionHint}>
               <Select value={f.convention} onChange={(e) => set("convention", e.target.value as Convention | "")}>
-                <option value="">Default · {CONVENTION_LABELS[terms ? conventionOf(terms) : defaults.convention]}</option>
+                <option value="">{t("fixedincome.form.defaultChoice", { choice: conventionLabel(terms ? conventionOf(terms) : defaults.convention) })}</option>
                 {CONVENTIONS.map((c) => (
                   <option key={c} value={c}>
-                    {CONVENTION_LABELS[c]}
+                    {conventionLabel(c)}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label="Maturity amount rounding">
+            <Field label={t("fixedincome.form.rounding")}>
               <Select value={f.rounding} onChange={(e) => set("rounding", e.target.value as MaturityRounding | "")}>
-                <option value="">Default · {ROUNDING_LABELS[terms ? roundingOf(terms) : defaults.rounding]}</option>
+                <option value="">{t("fixedincome.form.defaultChoice", { choice: roundingLabel(terms ? roundingOf(terms) : defaults.rounding) })}</option>
                 {ROUNDINGS.map((r) => (
                   <option key={r} value={r}>
-                    {ROUNDING_LABELS[r]}
+                    {roundingLabel(r)}
                   </option>
                 ))}
               </Select>
@@ -370,23 +381,23 @@ export function FixedIncomeForm({
 
         {isBond && (
           <>
-            <Field label="Units" hint="Number of bonds">
+            <Field label={t("fixedincome.form.units")} hint={t("fixedincome.form.unitsHint")}>
               <Input inputMode="decimal" value={f.units} disabled={editing} onChange={(e) => set("units", e.target.value)} />
             </Field>
-            <Field label="Face value per unit" hint="Defaults to amount ÷ units">
-              <Input inputMode="decimal" value={f.faceValue} onChange={(e) => set("faceValue", e.target.value)} placeholder="1000" />
+            <Field label={t("fixedincome.form.faceValue")} hint={t("fixedincome.form.faceValueHint")}>
+              <Input inputMode="decimal" value={f.faceValue} onChange={(e) => set("faceValue", e.target.value)} placeholder={t("fixedincome.form.faceValuePlaceholder")} />
             </Field>
-            <Field label="ISIN">
-              <Input value={f.isin} onChange={(e) => set("isin", e.target.value.toUpperCase())} placeholder="INE000000000" />
+            <Field label={t("fixedincome.form.isin")}>
+              <Input value={f.isin} onChange={(e) => set("isin", e.target.value.toUpperCase())} placeholder={t("fixedincome.form.isinPlaceholder")} />
             </Field>
-            <Field label="Coupon % p.a." hint="On face value; defaults to yield">
+            <Field label={t("fixedincome.form.coupon")} hint={t("fixedincome.form.couponHint")}>
               <Input inputMode="decimal" value={f.couponRate} onChange={(e) => set("couponRate", e.target.value)} />
             </Field>
-            <Field label="Coupon frequency">
+            <Field label={t("fixedincome.form.couponFrequency")}>
               <Select value={f.couponFrequency} onChange={(e) => set("couponFrequency", e.target.value as CouponFrequency)}>
                 {COUPON_FREQUENCIES.map((c) => (
                   <option key={c} value={c}>
-                    {COUPON_LABELS[c]}
+                    {t(COUPON_KEY[c])}
                   </option>
                 ))}
               </Select>
@@ -396,10 +407,10 @@ export function FixedIncomeForm({
       </div>
 
       {!editing && (
-        <Field label="How it was paid for" hint="From another account: the deposit is recorded at what was paid, and nothing is taken from this account's cash (that account's statement already shows the money leaving). From this account's cash: for a platform that holds a wallet, the cost is taken from it.">
+        <Field label={t("fixedincome.form.paidFor")} hint={t("fixedincome.form.paidForHint")}>
           <Select value={f.booking} onChange={(e) => set("booking", e.target.value as Booking)}>
-            <option value="opening_balance">From another account</option>
-            <option value="buy">From this account's cash</option>
+            <option value="opening_balance">{t("fixedincome.form.paidFromOther")}</option>
+            <option value="buy">{t("fixedincome.form.paidFromThis")}</option>
           </Select>
         </Field>
       )}
@@ -409,33 +420,35 @@ export function FixedIncomeForm({
           <>
             {preview.today && (
               <span>
-                By these terms: worth today <span className="num font-medium">{fmtMoney(preview.today)}</span> ·{" "}
+                {t("fixedincome.form.previewToday")} <span className="num font-medium">{fmtMoney(preview.today)}</span> ·{" "}
               </span>
             )}
             <span>
-              At maturity <span className="num font-medium">{fmtMoney(preview.maturity)}</span>
-              {isBond && " (face value; coupons are paid out)"}
+              {t("fixedincome.form.previewMaturity")} <span className="num font-medium">{fmtMoney(preview.maturity)}</span>
+              {isBond && ` ${t("fixedincome.form.previewBond")}`}
             </span>
             {preview.gap && !preview.gap.isZero() && (
               <div className="mt-1 text-amber-700 dark:text-amber-400">
-                The bank's figure is {fmtMoney(preview.maturity.minus(preview.gap))}: these terms are {fmtMoney(preview.gap.abs())} {preview.gap.gt(0) ? "over" : "under"} it. Check the rate, the dates and how the bank works out interest.
+                {preview.gap.gt(0)
+                  ? t("fixedincome.form.previewOver", { bank: fmtMoney(preview.maturity.minus(preview.gap)), difference: fmtMoney(preview.gap.abs()) })
+                  : t("fixedincome.form.previewUnder", { bank: fmtMoney(preview.maturity.minus(preview.gap)), difference: fmtMoney(preview.gap.abs()) })}
               </div>
             )}
-            {preview.gap && preview.gap.isZero() && <div className="mt-1 text-green-700 dark:text-green-400">Matches the bank's maturity amount to the rupee.</div>}
+            {preview.gap && preview.gap.isZero() && <div className="mt-1 text-green-700 dark:text-green-400">{t("fixedincome.form.previewAgrees")}</div>}
           </>
         ) : (
-          <span>Enter {isRd ? "instalment, months" : "principal"}, rate, start and maturity to preview the accrual.</span>
+          <span>{isRd ? t("fixedincome.form.previewEmptyRd") : isBond ? t("fixedincome.form.previewEmptyBond") : t("fixedincome.form.previewEmptyFd")}</span>
         )}
       </div>
 
-      <Field label="Notes">
+      <Field label={t("fixedincome.form.notes")}>
         <Textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
       <ErrorText error={localError ?? error} />
       <div className="flex justify-end gap-2 pt-1">
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
         <Button variant="primary" type="submit" disabled={pending}>
-          {editing ? "Save" : "Add"}
+          {editing ? t("terms.actions.save") : t("terms.actions.add")}
         </Button>
       </div>
     </form>

@@ -3,6 +3,7 @@
 // every move to another page while any run is, and says why in the app's own dialog.
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { useBlocker } from "react-router";
+import { currentLocale, t } from "@/strings";
 import { Button, Dialog } from "@/ui/primitives";
 
 type Register = (id: string, label: string | null) => void;
@@ -36,18 +37,17 @@ export function RunGuard({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (blocker.state === "blocked" && runs.size === 0) blocker.reset();
   }, [blocker, runs.size]);
-  const what = [...runs.values()];
+  // the runs by name, joined as the language joins a list ("The import and the rebuild")
+  const what = new Intl.ListFormat(currentLocale(), { style: "long", type: "conjunction" }).format([...runs.values()]);
   return (
     <RunGuardContext.Provider value={register}>
       {children}
-      <Dialog open={blocker.state === "blocked"} onClose={() => blocker.reset?.()} title="Still running" width="max-w-md">
+      <Dialog open={blocker.state === "blocked"} onClose={() => blocker.reset?.()} title={t("app.running.title")} width="max-w-md">
         <div className="space-y-4 text-sm">
-          <p>
-            {what.length ? what.join(" and ") : "A run"} {what.length > 1 ? "are" : "is"} still in progress on this page. Stay here until it finishes: its progress and any password it asks for show only on this page.
-          </p>
+          <p>{runs.size === 0 ? t("app.running.messageUnnamed") : t("app.running.message", { count: runs.size, what })}</p>
           <div className="flex justify-end">
             <Button variant="primary" onClick={() => blocker.reset?.()}>
-              Stay on this page
+              {t("app.running.stay")}
             </Button>
           </div>
         </div>

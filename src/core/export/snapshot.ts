@@ -7,7 +7,67 @@ import { netWorthAt, type NetWorthPoint } from "@/core/engine/networth";
 import type { ValuedPosition } from "@/core/engine/valuation";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
+import type { AccountStatus, AccountType, AssetClass, Geography, InstrumentKind } from "@/core/model/enums";
 import { loadEngineInput } from "@/core/reconcile/load";
+import { t, type StringKey } from "@/strings";
+
+// What an export shows for a stored value: the same texts the pages show (app.labels), never the stored code. A value with no
+// label (one a later version stores) is shown as it is.
+const ASSET_CLASS_KEYS: Record<AssetClass, StringKey> = {
+  equity: "app.labels.assetClass.equity",
+  debt: "app.labels.assetClass.debt",
+  gold: "app.labels.assetClass.gold",
+  real_estate: "app.labels.assetClass.real_estate",
+  cash: "app.labels.assetClass.cash",
+  liability: "app.labels.assetClass.liability",
+  projected: "app.labels.assetClass.projected",
+};
+const GEOGRAPHY_KEYS: Record<Geography, StringKey> = {
+  india: "app.labels.geography.india",
+  us: "app.labels.geography.us",
+  singapore: "app.labels.geography.singapore",
+  global: "app.labels.geography.global",
+};
+const KIND_KEYS: Record<InstrumentKind, StringKey> = {
+  equity: "app.labels.instrumentKind.equity",
+  etf: "app.labels.instrumentKind.etf",
+  mf: "app.labels.instrumentKind.mf",
+  sgb: "app.labels.instrumentKind.sgb",
+  bond: "app.labels.instrumentKind.bond",
+  sdi: "app.labels.instrumentKind.sdi",
+  fd: "app.labels.instrumentKind.fd",
+  option_grant: "app.labels.instrumentKind.option_grant",
+  gold_physical: "app.labels.instrumentKind.gold_physical",
+  real_estate: "app.labels.instrumentKind.real_estate",
+  nps_scheme: "app.labels.instrumentKind.nps_scheme",
+  cash: "app.labels.instrumentKind.cash",
+  index: "app.labels.instrumentKind.index",
+};
+const ACCOUNT_TYPE_KEYS: Record<AccountType, StringKey> = {
+  bank: "app.labels.accountType.bank",
+  broker: "app.labels.accountType.broker",
+  mf_folio_set: "app.labels.accountType.mf_folio_set",
+  esop_plan: "app.labels.accountType.esop_plan",
+  fd_platform: "app.labels.accountType.fd_platform",
+  bond_platform: "app.labels.accountType.bond_platform",
+  epf: "app.labels.accountType.epf",
+  ppf: "app.labels.accountType.ppf",
+  nps: "app.labels.accountType.nps",
+  credit_card: "app.labels.accountType.credit_card",
+  physical: "app.labels.accountType.physical",
+  property: "app.labels.accountType.property",
+};
+const ACCOUNT_STATUS_KEYS: Record<AccountStatus, StringKey> = {
+  active: "app.labels.accountStatus.active",
+  dormant: "app.labels.accountStatus.dormant",
+  closed: "app.labels.accountStatus.closed",
+};
+const labelFrom = (keys: Record<string, StringKey>) => (value: string): string => (Object.hasOwn(keys, value) ? t(keys[value]!) : value);
+export const assetClassLabel = labelFrom(ASSET_CLASS_KEYS);
+export const geographyLabel = labelFrom(GEOGRAPHY_KEYS);
+export const kindLabel = labelFrom(KIND_KEYS);
+export const accountTypeLabel = labelFrom(ACCOUNT_TYPE_KEYS);
+export const accountStatusLabel = labelFrom(ACCOUNT_STATUS_KEYS);
 
 export interface HoldingRow {
   account: Account | undefined;

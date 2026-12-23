@@ -21,6 +21,12 @@ import { defaultAssetClassForAccount, type ValuationContext } from "@/core/engin
 import { InKindMoves, acquiredOn, carryLots, costMovedOut, exchangeTradeDay, insertByDate, returnsCapital } from "@/core/engine/positions";
 import type { AnalyticsContext } from "./context";
 import { addMonths, fyLabel, indianFy } from "./periods";
+import { noteDay, noteInstrument } from "./flows";
+import { t } from "@/strings";
+
+/** The note a sale of more than was held carries, as the page says it. */
+const soldMoreThanHeld = (ctx: ValuationContext, sale: Pick<RealisedSale, "date" | "instrumentId">): string =>
+  t("returns.realised.soldMoreThanHeld", { date: noteDay(sale.date), instrument: noteInstrument(ctx, sale.instrumentId) });
 
 export interface ConsumedLot {
   acquiredTxnId: string;
@@ -391,7 +397,7 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     }
     totalInr = totalInr.plus(s.gainInr);
   }
-  for (const s of filtered) if (s.oversold) warnings.push(`${s.date} ${s.txnId}: sold more than held; uncovered quantity carries zero cost`);
+  for (const s of filtered) if (s.oversold) warnings.push(soldMoreThanHeld(a.ctx, s));
 
   return { sales: filtered, byFy: [...byFyMap.values()].sort((x, y) => x.fy - y.fy), totalInr, unitFees: feesKept, unitFeesInr, warnings };
 }

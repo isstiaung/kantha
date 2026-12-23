@@ -12,6 +12,7 @@ import { ONE, type Dec } from "@/core/model/decimal";
 import { daysBetween } from "@/core/model/dates";
 import { FUND_RAIL_RE } from "@/core/reconcile/balance";
 import { remittanceOf, remittanceRefs } from "./remittanceText";
+import { t } from "@/strings";
 
 export const DEFAULT_MAX_DAYS = 3;
 export const DEFAULT_FX_TOLERANCE_PCT = 1.5;
@@ -760,13 +761,20 @@ export interface HintResult {
 }
 
 /** Does this leg's narration point at that account: its name, or its bank's code as the only bank it names? */
-function legNamesAccount(narration: string | null, account: Account): string | null {
-  if (narrationNamesAccount(narration, account)) return `names ${account.institution}`;
+function legNamesAccount(narration: string | null, account: Account): "account" | "bank" | null {
+  if (narrationNamesAccount(narration, account)) return "account";
   const bank = bankOfAccount(account);
   const banks = counterpartyBanks(narration);
-  if (bank !== null && banks.size === 1 && isBankOf([...banks][0]!, bank)) return `names ${account.institution}'s bank code`;
+  if (bank !== null && banks.size === 1 && isBankOf([...banks][0]!, bank)) return "bank";
   return null;
 }
+
+/** The word a narration uses for a payment between accounts ("NEFT", "ACH"), and the hint that says so. */
+function transferKeyword(out: Transaction, inn: Transaction): string | null {
+  const kw = TRANSFER_KEYWORDS.exec(out.narration ?? "") ?? TRANSFER_KEYWORDS.exec(inn.narration ?? "");
+  return kw ? kw[1]!.toUpperCase() : null;
+}
+const keywordHint = (word: string): string => t("transfers.hints.narrationSays", { word });
 
 export function narrationHints(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account): HintResult {
   const hints: string[] = [];
@@ -776,27 +784,27 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
 
   const outNames = legNamesAccount(out.narration, toAccount);
   if (outNames) {
-    hints.push(`outflow narration ${outNames}`);
+    hints.push(outNames === "account" ? t("transfers.hints.fromNamesAccount", { institution: toAccount.institution }) : t("transfers.hints.fromNamesBank", { institution: toAccount.institution }));
     score += 0.6;
   }
   const inNames = legNamesAccount(inn.narration, fromAccount);
   if (inNames) {
-    hints.push(`inflow narration ${inNames}`);
+    hints.push(inNames === "account" ? t("transfers.hints.toNamesAccount", { institution: fromAccount.institution }) : t("transfers.hints.toNamesBank", { institution: fromAccount.institution }));
     score += 0.6;
   }
   const toLast4 = accountTails(toAccount).find((n) => carriesLast4(outText, n));
   if (toLast4) {
-    hints.push(`outflow narration carries ${toAccount.name} last-4 ${toLast4}`);
+    hints.push(t("transfers.hints.fromCarriesDigits", { account: toAccount.name, digits: toLast4 }));
     score += 0.6;
   }
   const fromLast4 = accountTails(fromAccount).find((n) => carriesLast4(inText, n));
   if (fromLast4) {
-    hints.push(`inflow narration carries ${fromAccount.name} last-4 ${fromLast4}`);
+    hints.push(t("transfers.hints.toCarriesDigits", { account: fromAccount.name, digits: fromLast4 }));
     score += 0.6;
   }
   // a bill paid through a service that pays card bills: the bank names the service, the card says it was paid
   if (!outNames && !toLast4 && toAccount.type === "credit_card" && inn.type === "CARD_PAYMENT" && isCardBillPaid(inn.narration) && paysCardBills(out.narration)) {
-    hints.push("outflow goes to a service that pays card bills, and the card shows a payment received");
+    hints.push(t("transfers.hints.cardBillService"));
     // both lines speak here, the bank's and the card's: with the payment's own keyword it holds a day apart, as such a
     // service often pays the card the day after it is paid
     score += 0.7;
@@ -804,15 +812,15 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
   const ref = sharedReference(out.narration, inn.narration);
   const own = ref ? null : bindingReference(out, inn);
   if (ref) {
-    hints.push(`both narrations carry reference …${ref.slice(-4)}`);
+    hints.push(t("transfers.hints.sharedReference", { tail: ref.slice(-4) }));
     score += 0.6;
   } else if (own) {
-    hints.push(`both carry reference …${own.slice(-4)}`);
+    hints.push(t("transfers.hints.sameReference", { tail: own.slice(-4) }));
     score += 0.6;
   }
-  const kw = TRANSFER_KEYWORDS.exec(out.narration ?? "") ?? TRANSFER_KEYWORDS.exec(inn.narration ?? "");
+  const kw = transferKeyword(out, inn);
   if (kw) {
-    hints.push(`transfer keyword "${kw[1]!.toUpperCase()}"`);
+    hints.push(keywordHint(kw));
     score += 0.3;
   }
   return { score: Math.min(1, score), hints };
@@ -829,23 +837,23 @@ export function narrationHints(out: Transaction, inn: Transaction, fromAccount: 
  */
 
 export function pairContradiction(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account): string | null {
-  if (isReversal(inn.narration) && !narrationNamesAccount(inn.narration, fromAccount)) return "the inflow is a reversal or refund, not money from the other account";
-  if (isReversal(out.narration) && !narrationNamesAccount(out.narration, toAccount)) return "the outflow is a reversal, not money to the other account";
-  if (toAccount.type === "credit_card" && CARD_OWN_CREDIT_RE.test(inn.narration ?? "") && !narrationNamesAccount(inn.narration, fromAccount)) return "the card's credit is a cashback, waiver or adjustment from the card itself, not a payment from the other account";
+  if (isReversal(inn.narration) && !narrationNamesAccount(inn.narration, fromAccount)) return t("transfers.reasons.toIsReversal");
+  if (isReversal(out.narration) && !narrationNamesAccount(out.narration, toAccount)) return t("transfers.reasons.fromIsReversal");
+  if (toAccount.type === "credit_card" && CARD_OWN_CREDIT_RE.test(inn.narration ?? "") && !narrationNamesAccount(inn.narration, fromAccount)) return t("transfers.reasons.cardOwnCredit");
   // money collected through the mutual-fund rails buys fund units: it reaches a broker's or a registrar's account, never a pension,
   // a deposit or another bank account, whatever sum arrives there the same week
-  if (FUND_RAIL_RE.test(out.narration ?? "") && toAccount.type !== "broker" && toAccount.type !== "mf_folio_set") return "the outflow pays for fund units through the clearing corporation, not money to this account";
-  if (toAccount.type === "bank" && paysMerchant(out.narration)) return "the outflow pays a merchant (card, POS, gateway or UPI merchant payment)";
-  if (fromAccount.type === "bank" && paysMerchant(inn.narration)) return "the inflow comes from a merchant (card, POS, gateway or UPI merchant payment)";
+  if (FUND_RAIL_RE.test(out.narration ?? "") && toAccount.type !== "broker" && toAccount.type !== "mf_folio_set") return t("transfers.reasons.fundPurchase");
+  if (toAccount.type === "bank" && paysMerchant(out.narration)) return t("transfers.reasons.fromPaysShop");
+  if (fromAccount.type === "bank" && paysMerchant(inn.narration)) return t("transfers.reasons.toFromShop");
   // the same payment reference on both legs is one payment: a bank code or a name read off either narration does not undo that
   if (sharedReference(out.narration, inn.narration) || bindingReference(out, inn)) return null;
   const toBank = bankOfAccount(toAccount);
   const outBanks = counterpartyBanks(out.narration);
-  if (toBank !== null && outBanks.size > 0 && ![...outBanks].some((b) => isBankOf(b, toBank))) return `the outflow went to an account at ${[...outBanks].join(" / ")}, not at ${toAccount.institution}`;
+  if (toBank !== null && outBanks.size > 0 && ![...outBanks].some((b) => isBankOf(b, toBank))) return t("transfers.reasons.fromOtherBank", { banks: [...outBanks].join(" / "), institution: toAccount.institution });
   const fromBank = bankOfAccount(fromAccount);
   const inBanks = counterpartyBanks(inn.narration);
-  if (fromBank !== null && inBanks.size > 0 && ![...inBanks].some((b) => isBankOf(b, fromBank))) return `the inflow came from an account at ${[...inBanks].join(" / ")}, not at ${fromAccount.institution}`;
-  if (namesDifferentParties(out.narration, inn.narration)) return "the two narrations name different parties";
+  if (fromBank !== null && inBanks.size > 0 && ![...inBanks].some((b) => isBankOf(b, fromBank))) return t("transfers.reasons.toOtherBank", { banks: [...inBanks].join(" / "), institution: fromAccount.institution });
+  if (namesDifferentParties(out.narration, inn.narration)) return t("transfers.reasons.differentNames");
   return null;
 }
 
@@ -855,12 +863,12 @@ export type PairJudgement = { ok: true; suggestion: TransferSuggestion } | { ok:
 
 /** Score a pair, or say why it is not one. */
 export function judgePair(out: Transaction, inn: Transaction, fromAccount: Account, toAccount: Account, fx: FxIndex, opts: MatchOptions): PairJudgement {
-  if (out.accountId === inn.accountId) return { ok: false, reason: "both legs are in the same account" };
+  if (out.accountId === inn.accountId) return { ok: false, reason: t("transfers.reasons.sameAccount") };
   const gap = daysBetween(out.tradeDate, inn.tradeDate);
   const dScore = dateScore(gap, opts.maxDays);
-  if (dScore === 0) return { ok: false, reason: `${Math.abs(gap)} days apart (more than ${opts.maxDays})` };
+  if (dScore === 0) return { ok: false, reason: t("transfers.reasons.tooFarApart", { count: Math.abs(gap), max: opts.maxDays }) };
   const amount = matchAmount(out, inn, fx, opts.fxTolerancePct) ?? billPaidWithCashback(out, inn, toAccount);
-  if (!amount) return { ok: false, reason: "the amounts differ" };
+  if (!amount) return { ok: false, reason: t("transfers.reasons.amountsDiffer") };
   const contradiction = pairContradiction(out, inn, fromAccount, toAccount);
   if (contradiction) return { ok: false, reason: contradiction };
   const hint = narrationHints(out, inn, fromAccount, toAccount);
@@ -920,7 +928,7 @@ export function penaliseAmbiguity(suggestions: TransferSuggestion[]): TransferSu
     // an ambiguous pair never links itself: a perfect pair with a rival as good would land exactly on the bar, and which of
     // the two Confirm all took would then depend on the order the rows were stored in
     const score = Math.min(s.score * AMBIGUITY_FACTOR, RIVALLED_CEILING);
-    return { ...s, score, confidence: confidenceFor(score), hints: [...s.hints, "other candidates share a leg"] };
+    return { ...s, score, confidence: confidenceFor(score), hints: [...s.hints, t("transfers.hints.sharedTransaction")] };
   });
   // equal pairs are ordered by what the rows print, ids last, so the list reads the same whatever order rows were stored in
   const content = (s: TransferSuggestion) => [s.from.tradeDate, s.to.tradeDate, s.fromAccount.institution, s.fromAccount.name, s.toAccount.institution, s.toAccount.name, s.from.narration ?? "", s.to.narration ?? "", s.to.amount.toFixed()].join("|");
@@ -957,6 +965,9 @@ export function assessLink(out: Transaction, inn: Transaction, fromAccount: Acco
   if (!j.ok) return { score: 0, reasons: [j.reason] };
   const s = j.suggestion;
   if (s.score >= AUTO_CONFIRM_SCORE) return { score: s.score, reasons: [] };
-  const named = s.hints.filter((h) => !h.startsWith("transfer keyword"));
-  return { score: s.score, reasons: [named.length === 0 ? "neither narration names the other account or carries a shared reference" : `only ${named.join("; ")}`] };
+  // every hint but the narration's word for a payment, which names no account
+  const kw = transferKeyword(out, inn);
+  const keyword = kw ? keywordHint(kw) : null;
+  const named = s.hints.filter((h) => h !== keyword);
+  return { score: s.score, reasons: [named.length === 0 ? t("transfers.reasons.nothingTies") : t("transfers.reasons.onlyHints", { hints: named.join("; ") })] };
 }

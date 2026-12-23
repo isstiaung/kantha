@@ -6,10 +6,30 @@ import { releaseDepositPayouts } from "@/core/fixedincome/payouts";
 import { refetchAfterEdit } from "@/core/market/autofetch";
 import { getMarketSettings, MARKET_SETTINGS_KEY } from "@/core/market/refresh";
 import { clearFeedPrices } from "@/core/market/store";
+import { fieldList } from "@/core/model/labels";
 import * as repo from "@/core/repo";
+import { t, type StringKey } from "@/strings";
 import { describeInstrument, instrumentRefOf, instrumentsInCreationOrder, need, resolveInstrument, type InstrumentRef } from "../refs";
 import { defineAction } from "../registry";
 import { changedFields } from "./fields";
+
+/** An instrument's fields as an edit's line names them. */
+const INSTRUMENT_FIELD: Record<string, StringKey> = {
+  kind: "core.fields.instrument.kind",
+  name: "core.fields.instrument.name",
+  symbol: "core.fields.instrument.symbol",
+  isin: "core.fields.instrument.isin",
+  exchange: "core.fields.instrument.exchange",
+  currency: "core.fields.instrument.currency",
+  assetClass: "core.fields.instrument.assetClass",
+  subClass: "core.fields.instrument.subClass",
+  geography: "core.fields.instrument.geography",
+  liquidity: "core.fields.instrument.liquidity",
+  identifiers: "core.fields.instrument.identifiers",
+  priceSource: "core.fields.instrument.priceSource",
+  manualValued: "core.fields.instrument.manualValued",
+  notes: "core.fields.instrument.notes",
+};
 
 export const instrumentCreate = defineAction({
   kind: "instrument.create",
@@ -33,7 +53,7 @@ export const instrumentCreate = defineAction({
     }
     return repo.createInstrument(db, p);
   },
-  describe: (p) => `Create instrument ${describeInstrument({ isin: p.isin ?? null, kind: p.kind, symbol: p.symbol ?? null, name: p.name })}`,
+  describe: (p) => t("core.decisions.instrumentCreate", { instrument: describeInstrument({ isin: p.isin ?? null, kind: p.kind, symbol: p.symbol ?? null, name: p.name }) }),
 });
 
 // spacing, case and punctuation aside, as accounts are matched
@@ -64,7 +84,7 @@ export const instrumentUpdate = defineAction({
   kind: "instrument.update",
   async prepare(db, input: { id: string; patch: Partial<repo.InstrumentInput> }): Promise<InstrumentUpdate> {
     const current = await repo.getInstrument(db, input.id);
-    if (!current) throw new Error("Instrument not found");
+    if (!current) throw new Error(t("core.errors.notFound.instrument"));
     return { instrument: await instrumentRefOf(db, input.id), patch: changedFields(current, input.patch) };
   },
   async apply(db, p: InstrumentUpdate) {
@@ -76,7 +96,11 @@ export const instrumentUpdate = defineAction({
     if (refetchAfterEdit(before, after)) await forgetFeedPrices(db, after.id);
     return after;
   },
-  describe: (p) => `Edit instrument ${describeInstrument(p.instrument)}${Object.keys(p.patch).length ? `: ${Object.keys(p.patch).join(", ")}` : ""}`,
+  describe: (p) => {
+    const instrument = describeInstrument(p.instrument);
+    const changed = Object.keys(p.patch);
+    return changed.length ? t("core.decisions.instrumentUpdate", { instrument, fields: fieldList(changed, INSTRUMENT_FIELD) }) : t("core.decisions.instrumentUpdateNothing", { instrument });
+  },
 });
 
 export const instrumentDelete = defineAction({
@@ -88,7 +112,7 @@ export const instrumentDelete = defineAction({
     await releaseDepositPayouts(db, id);
     await repo.deleteInstrument(db, id);
   },
-  describe: (p) => `Delete instrument ${describeInstrument(p.instrument)}`,
+  describe: (p) => t("core.decisions.instrumentDelete", { instrument: describeInstrument(p.instrument) }),
 });
 
 /** Clears an instrument's feed prices and what the refresh remembers of fetching them. */

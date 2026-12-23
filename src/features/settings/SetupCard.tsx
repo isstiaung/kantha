@@ -9,21 +9,20 @@ import { useAutoPrices } from "@/features/market/hooks";
 import { today } from "@/core/model/dates";
 import { pickFiles, pickSavePath, readBytes, statementsDir, writeBytes } from "@/platform";
 import { useConfirm } from "@/ui/confirm";
+import { t } from "@/strings";
 import { Button, Card, ErrorText } from "@/ui/primitives";
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** What a load did, in a sentence. */
+/** What a load did, a sentence for each outcome. */
 function outcomeLine(r: ReplayResult): string {
-  const parts = [`${plural(r.applied, "decision")} applied`];
-  if (r.failed > 0) parts.push(`${r.failed} could not apply`);
-  if (r.waiting > 0) parts.push(`${r.waiting} waiting for statement files`);
-  return `${parts.join(", ")}.`;
+  const parts = [t("settings.decisions.outcome.applied", { count: r.applied })];
+  if (r.failed > 0) parts.push(t("settings.decisions.outcome.failed", { count: r.failed }));
+  if (r.waiting > 0) parts.push(t("settings.decisions.outcome.waiting", { count: r.waiting }));
+  return parts.join(" ");
 }
 
 /**
- * Settings → Setup. Every change made by hand is kept as a decision; Save setup writes them to a file, and after Start over
- * Load setup brings them back. Each applies once the statement files it was made after are imported again, in the original order.
+ * Settings → Decisions. Every change made by hand is kept as a decision; Save decisions writes them to a file, and after
+ * Delete all data, Load decisions brings them back. Each applies once the statement files it was made after are imported again, in the original order.
  */
 export function SetupCard() {
   const { db } = useDb();
@@ -41,13 +40,13 @@ export function SetupCard() {
     setError(null);
     setMsg(null);
     try {
-      const path = await pickSavePath({ defaultName: `setup-${today()}.json`, extensions: ["json"], title: "Save your setup", defaultDir: await statementsDir() });
+      const path = await pickSavePath({ defaultName: `setup-${today()}.json`, extensions: ["json"], title: t("settings.decisions.saveDialog"), defaultDir: await statementsDir() });
       if (path === null) {
-        setMsg("Not saved.");
+        setMsg(t("app.state.cancelled"));
         return;
       }
       await writeBytes(path, new TextEncoder().encode(await serialiseSetup(db)));
-      setMsg(`Saved ${plural(s?.total ?? 0, "decision")} to ${path}.`);
+      setMsg(t("settings.decisions.saved", { count: s?.total ?? 0, path }));
     } catch (e) {
       setError(e);
     } finally {
@@ -60,29 +59,27 @@ export function SetupCard() {
     setError(null);
     setMsg(null);
     try {
-      const [path] = await pickFiles({ multiple: false, extensions: ["json"], title: "Choose a setup file", defaultPath: await statementsDir() });
+      const [path] = await pickFiles({ multiple: false, extensions: ["json"], title: t("settings.decisions.chooseDialog"), defaultPath: await statementsDir() });
       if (!path) {
-        setMsg("No file chosen.");
+        setMsg(t("app.state.cancelled"));
         return;
       }
       const setup = parseSetup(new TextDecoder().decode(await readBytes(path)));
       const ok = await ask(
         <>
-          <p>
-            Load {plural(setup.decisions.length, "decision")} from {path.split(/[\\/]/).pop()}?
-          </p>
-          <p className="mt-2 text-neutral-500">Each applies once the statement files it was made after are imported again, in the order they were made. Those whose files are already here apply now.</p>
+          <p>{t("settings.decisions.loadConfirm", { count: setup.decisions.length, file: path.split(/[\\/]/).pop() ?? path })}</p>
+          <p className="mt-2 text-neutral-500">{t("settings.decisions.loadConfirmHint")}</p>
         </>,
-        "Load setup",
+        t("settings.decisions.loadAction"),
       );
       if (!ok) {
-        setMsg("Not loaded.");
+        setMsg(t("app.state.cancelled"));
         return;
       }
       // the replay writes the ledger as an import does: under the ledger lock
       const r = await withLedgerLock(db, () => loadSetup(db, setup));
       await qc.invalidateQueries();
-      setMsg(`Loaded. ${outcomeLine(r)}`);
+      setMsg(`${t("settings.decisions.loaded")} ${outcomeLine(r)}`);
       // instruments the decisions created or re-dated get their prices in the background
       autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
     } catch (e) {
@@ -97,10 +94,10 @@ export function SetupCard() {
     setMsg(null);
     const ok = await ask(
       <>
-        <p>Stop waiting for {file.filename}?</p>
-        <p className="mt-2 text-neutral-500">The decisions waiting for it apply now, in their order, as if it were back. Do this only for a file you no longer have or will not import again; a decision whose rows are missing without it is listed under "could not apply".</p>
+        <p>{t("settings.decisions.skipConfirm", { file: file.filename })}</p>
+        <p className="mt-2 text-neutral-500">{t("settings.decisions.skipConfirmHint")}</p>
       </>,
-      "Stop waiting",
+      t("settings.decisions.skipAction"),
     );
     if (!ok) return;
     setBusy("skip");
@@ -111,7 +108,7 @@ export function SetupCard() {
         return replayWaiting(db);
       });
       await qc.invalidateQueries();
-      setMsg(`No longer waiting for ${file.filename}. ${outcomeLine(r)}`);
+      setMsg(`${t("settings.decisions.skipped", { file: file.filename })} ${outcomeLine(r)}`);
       autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
     } catch (e) {
       setError(e);
@@ -123,38 +120,34 @@ export function SetupCard() {
   return (
     <Card className="mt-4 p-4">
       {confirmDialog}
-      <h2 className="mb-1 text-sm font-semibold">Setup</h2>
-      <p className="mb-3 text-xs text-neutral-500">
-        Everything you change by hand (accounts, rows you enter or edit, imports you delete) is kept as a decision. Save your setup before you start over; afterwards, load it and import your statements again. Each decision applies once the files it was made after are back, in the order you made them.
-      </p>
+      <h2 className="mb-1 text-sm font-semibold">{t("settings.decisions.title")}</h2>
+      <p className="mb-3 text-xs text-neutral-500">{t("settings.decisions.intro")}</p>
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" disabled={busy !== null || !s || s.total === 0} onClick={() => void save()}>
-          {busy === "save" ? "Saving…" : "Save setup…"}
+          {busy === "save" ? t("settings.decisions.saving") : t("settings.decisions.save")}
         </Button>
-        <Button disabled={busy !== null || !s || s.total > 0} onClick={() => void load()} title={s && s.total > 0 ? "A setup loads only into a database with no decisions, right after Start over" : undefined}>
-          {busy === "load" ? "Loading…" : "Load setup…"}
+        <Button disabled={busy !== null || !s || s.total > 0} onClick={() => void load()} title={s && s.total > 0 ? t("settings.decisions.loadDisabled") : undefined}>
+          {busy === "load" ? t("settings.decisions.loading") : t("settings.decisions.load")}
         </Button>
       </div>
       {s && (
         <div className="mt-3 space-y-1 text-xs">
           <p>
             {s.total === 0
-              ? "No decisions recorded yet."
+              ? t("settings.decisions.none")
               : s.applied === s.total
-                ? `${plural(s.total, "decision")} recorded, all applied.`
-                : `${plural(s.total, "decision")} recorded: ${s.applied} applied.`}
+                ? t("settings.decisions.allApplied", { count: s.total })
+                : t("settings.decisions.someApplied", { count: s.total, applied: s.applied })}
           </p>
           {s.waiting > 0 && (
             <div className="text-amber-700 dark:text-amber-400">
-              <p>
-                {s.waiting} waiting for {s.waitingFor.length === 1 ? "this statement file" : "these statement files"} to be imported:
-              </p>
+              <p>{t("settings.decisions.waitingFor", { count: s.waitingFor.length, waiting: s.waiting })}</p>
               <ul className="mt-1 space-y-1 pl-5">
                 {s.waitingFor.map((f) => (
                   <li key={f.sha256} className="flex flex-wrap items-center gap-2">
                     <span className="break-all">{f.filename}</span>
                     <Button size="sm" disabled={busy !== null} onClick={() => void skip(f)}>
-                      Stop waiting for this file
+                      {t("settings.decisions.skipFile")}
                     </Button>
                   </li>
                 ))}
@@ -163,11 +156,11 @@ export function SetupCard() {
           )}
           {s.failed.length > 0 && (
             <div className="text-red-700 dark:text-red-400">
-              <p>{s.failed.length} could not apply:</p>
+              <p>{t("settings.decisions.failedList", { count: s.failed.length })}</p>
               <ul className="mt-1 list-disc space-y-0.5 pl-5">
                 {s.failed.map((f) => (
                   <li key={f.seq}>
-                    {f.what}: {f.message}
+                    {t("settings.decisions.failedItem", { what: f.what, why: f.message })}
                   </li>
                 ))}
               </ul>
@@ -175,7 +168,7 @@ export function SetupCard() {
           )}
           {s.notNeeded.length > 0 && (
             <div className="text-neutral-600 dark:text-neutral-400">
-              <p>{s.notNeeded.length} no longer needed (applied with nothing left to do):</p>
+              <p>{t("settings.decisions.notNeededList", { count: s.notNeeded.length })}</p>
               <ul className="mt-1 list-disc space-y-0.5 pl-5">
                 {s.notNeeded.map((f) => (
                   <li key={f.seq}>{f.what}</li>

@@ -3,6 +3,7 @@
 // staring at react-router's developer error page.
 
 import { isRouteErrorResponse, Link, useRouteError } from "react-router";
+import { t } from "@/strings";
 import { Button, Card, PageHeader } from "@/ui/primitives";
 
 export function RouteError() {
@@ -11,15 +12,15 @@ export function RouteError() {
   const message = error instanceof Error ? error.message : String(error);
   return (
     <>
-      <PageHeader title="Something went wrong" subtitle="This page hit an error while rendering. Your data is not affected." />
+      <PageHeader title={t("app.pageError.title")} subtitle={t("app.pageError.subtitle")} />
       <Card className="p-5">
         <pre className="mono max-h-40 overflow-auto whitespace-pre-wrap text-xs text-red-700 dark:text-red-400">{message}</pre>
         <div className="mt-4 flex gap-2">
           <Button variant="primary" onClick={() => window.location.reload()}>
-            Reload
+            {t("app.pageError.reload")}
           </Button>
           <Link to="/" className="inline-flex items-center rounded-md border border-neutral-300 px-3 py-1.5 text-sm dark:border-neutral-700">
-            Go to dashboard
+            {t("app.pageError.toDashboard")}
           </Link>
         </div>
       </Card>
@@ -30,9 +31,9 @@ export function RouteError() {
 export function NotFoundPage() {
   return (
     <>
-      <PageHeader title="Page not found" subtitle="There is nothing at this address." />
+      <PageHeader title={t("app.notFound.title")} subtitle={t("app.notFound.subtitle")} />
       <Link to="/" className="text-sm underline">
-        Back to the dashboard
+        {t("app.pageError.toDashboard")}
       </Link>
     </>
   );

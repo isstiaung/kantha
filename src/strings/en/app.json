@@ -1,0 +1,156 @@
+{
+  "name": "Kantha",
+  "menu": {
+    "dashboard": "Dashboard",
+    "returns": "Returns",
+    "cashFlow": "Cash flow",
+    "spending": "Spending",
+    "allocation": "Allocation",
+    "goals": "Goals",
+    "transactions": "Transactions",
+    "transfers": "Transfers",
+    "accounts": "Accounts",
+    "instruments": "Instruments",
+    "fixedIncome": "Fixed income",
+    "marketData": "Market data",
+    "import": "Import",
+    "sources": "Sources",
+    "reconcile": "Reconcile",
+    "settings": "Settings"
+  },
+  "preview": {
+    "before": "Browser preview: nothing is saved, and the data is lost when the page is loaded again. Run",
+    "command": "npm run tauri dev",
+    "after": "for the real app."
+  },
+  "data": {
+    "opening": "Opening your data…",
+    "openFailed": "Could not open your data",
+    "openHint": "Nothing was changed. Close the app and open it again. If it keeps failing, keep a note of the message above."
+  },
+  "pageError": {
+    "title": "Could not show this page",
+    "subtitle": "Nothing was changed.",
+    "reload": "Load the page again",
+    "toDashboard": "Go to the dashboard"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "subtitle": "There is nothing at this address."
+  },
+  "running": {
+    "title": "Still running",
+    "messageUnnamed": "Something is still in progress on this page. Stay here until it finishes: its progress and any password it asks for show only on this page.",
+    "message": {
+      "one": "{what} is still in progress on this page. Stay here until it finishes: its progress and any password it asks for show only on this page.",
+      "other": "{what} are still in progress on this page. Stay here until they finish: their progress and any password they ask for show only on this page."
+    },
+    "stay": "Stay on this page"
+  },
+  "confirm": {
+    "title": "Please confirm",
+    "continue": "Continue"
+  },
+  "dialog": {
+    "close": "Close"
+  },
+  "load": {
+    "failed": "Could not load {what}",
+    "thisPage": "this page",
+    "hint": "Nothing was changed. Open the page again, or restart the app if it keeps failing."
+  },
+  "format": {
+    "none": "—",
+    "pending": "…",
+    "dateRange": "{from} to {to}"
+  },
+  "state": {
+    "cancelled": "Cancelled. Nothing was changed."
+  },
+  "currency": {
+    "other": "Other…",
+    "codePlaceholder": "Currency code, such as NZD"
+  },
+  "reader": {
+    "ownLayout": "Your own column layout"
+  },
+  "labels": {
+    "transactionType": {
+      "BUY": "Buy",
+      "SELL": "Sell",
+      "DIVIDEND": "Dividend",
+      "INTEREST": "Interest",
+      "COUPON": "Coupon",
+      "REWARD": "Reward",
+      "DEPOSIT": "Deposit",
+      "WITHDRAWAL": "Withdrawal",
+      "FEE": "Fee",
+      "TAX": "Tax",
+      "SPLIT": "Split",
+      "BONUS": "Bonus",
+      "CORP_ACTION": "Corporate action",
+      "CARD_SPEND": "Card spend",
+      "CARD_PAYMENT": "Card payment",
+      "MATURITY": "Maturity",
+      "OPENING_BALANCE": "Opening balance",
+      "GRANT": "Grant",
+      "VEST": "Vest",
+      "EXERCISE": "Exercise",
+      "EXPIRE": "Expiry"
+    },
+    "instrumentKind": {
+      "equity": "Equity",
+      "etf": "ETF",
+      "mf": "Mutual fund",
+      "sgb": "SGB",
+      "bond": "Bond",
+      "sdi": "SDI",
+      "fd": "Fixed deposit",
+      "option_grant": "Option grant",
+      "gold_physical": "Physical gold",
+      "real_estate": "Property",
+      "nps_scheme": "NPS scheme",
+      "cash": "Cash",
+      "index": "Index"
+    },
+    "accountType": {
+      "bank": "Bank",
+      "broker": "Broker",
+      "mf_folio_set": "MF folios",
+      "esop_plan": "ESOP plan",
+      "fd_platform": "FD platform",
+      "bond_platform": "Bond platform",
+      "epf": "EPF",
+      "ppf": "PPF",
+      "nps": "NPS",
+      "credit_card": "Credit card",
+      "physical": "Physical assets",
+      "property": "Property"
+    },
+    "accountStatus": {
+      "active": "Active",
+      "dormant": "Dormant",
+      "closed": "Closed"
+    },
+    "geography": {
+      "india": "India",
+      "us": "US",
+      "singapore": "Singapore",
+      "global": "Global"
+    },
+    "assetClass": {
+      "equity": "Equity",
+      "debt": "Debt",
+      "gold": "Gold and silver",
+      "real_estate": "Real estate",
+      "cash": "Cash",
+      "liability": "Liabilities",
+      "projected": "Projected"
+    },
+    "liquidity": {
+      "liquid": "Liquid",
+      "locked": "Locked",
+      "illiquid": "Illiquid"
+    }
+  }
+}

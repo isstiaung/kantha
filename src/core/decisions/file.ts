@@ -4,6 +4,7 @@
 import type { Db } from "@/core/db/drizzle";
 import { isIsoDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { t } from "@/strings";
 import { isActionKind } from "./actions";
 import { loadDecisions, noteImportsAgainNow, requiredFileNames, type ReplayResult, type RequiredFile } from "./journal";
 import type { AccountRef } from "./refs";
@@ -44,9 +45,10 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isTimestamp = (v: unknown): v is string => typeof v === "string" && isIsoDate(v.slice(0, 10)) && !Number.isNaN(Date.parse(v));
 
-function onlyKeys(o: Record<string, unknown>, allowed: readonly string[], where: string): void {
+/** `said` words the fault: it is given the fields that are not a setup file's, as the file writes them. */
+function onlyKeys(o: Record<string, unknown>, allowed: readonly string[], said: (fields: string) => string): void {
   const extra = Object.keys(o).filter((k) => !allowed.includes(k));
-  if (extra.length > 0) throw new Error(`${where} has fields a setup file does not have: ${extra.join(", ")}`);
+  if (extra.length > 0) throw new Error(said(extra.join(", ")));
 }
 
 /** A setup file's text, checked field by field; any fault is an error that says where. */
@@ -55,59 +57,59 @@ export function parseSetup(text: string): SetupFile {
   try {
     v = JSON.parse(text);
   } catch (e) {
-    throw new Error(`Not a setup file: it is not JSON (${e instanceof Error ? e.message : String(e)})`);
+    throw new Error(t("core.setup.notJson", { reason: e instanceof Error ? e.message : String(e) }));
   }
-  if (!isObject(v) || v.kind !== SETUP_KIND) throw new Error("Not a setup file: it does not say it is a kantha setup");
-  if (v.version !== SETUP_VERSION) throw new Error(`This setup file is version ${String(v.version)}; this app reads version ${SETUP_VERSION}`);
-  onlyKeys(v, ["kind", "version", "savedAt", "decisions", "files"], "The setup file");
-  if (!isTimestamp(v.savedAt)) throw new Error("The setup file has no valid savedAt time");
-  if (!Array.isArray(v.files)) throw new Error("The setup file has no list of files");
+  if (!isObject(v) || v.kind !== SETUP_KIND) throw new Error(t("core.setup.notSetup"));
+  if (v.version !== SETUP_VERSION) throw new Error(t("core.setup.version", { version: String(v.version), reads: SETUP_VERSION }));
+  onlyKeys(v, ["kind", "version", "savedAt", "decisions", "files"], (fields) => t("core.setup.extraFields.top", { fields }));
+  if (!isTimestamp(v.savedAt)) throw new Error(t("core.setup.noSavedTime"));
+  if (!Array.isArray(v.files)) throw new Error(t("core.setup.noFiles"));
   const files: RequiredFile[] = [];
   const named = new Set<string>();
   v.files.forEach((f, i) => {
-    const where = `File ${i + 1}`;
-    if (!isObject(f)) throw new Error(`${where} is not a file entry`);
-    onlyKeys(f, ["sha256", "filename", "source", "account", "period"], where);
-    if (typeof f.sha256 !== "string" || !SHA256.test(f.sha256)) throw new Error(`${where} has no valid SHA-256`);
-    if (typeof f.filename !== "string" || f.filename.trim() === "") throw new Error(`${where} has no file name`);
-    if (named.has(f.sha256)) throw new Error(`${where} names a file listed before it`);
+    const number = i + 1;
+    if (!isObject(f)) throw new Error(t("core.setup.file.notEntry", { number }));
+    onlyKeys(f, ["sha256", "filename", "source", "account", "period"], (fields) => t("core.setup.extraFields.file", { number, fields }));
+    if (typeof f.sha256 !== "string" || !SHA256.test(f.sha256)) throw new Error(t("core.setup.file.noFingerprint", { number }));
+    if (typeof f.filename !== "string" || f.filename.trim() === "") throw new Error(t("core.setup.file.noName", { number }));
+    if (named.has(f.sha256)) throw new Error(t("core.setup.file.repeated", { number }));
     named.add(f.sha256);
     const file: RequiredFile = { sha256: f.sha256, filename: f.filename };
     // what it was imported as (optional: a file saved before these were kept has only its name)
     if (f.source !== undefined) {
-      if (typeof f.source !== "string" || f.source.trim() === "") throw new Error(`${where} has an invalid source`);
+      if (typeof f.source !== "string" || f.source.trim() === "") throw new Error(t("core.setup.file.badReader", { number }));
       file.source = f.source;
     }
     if (f.account !== undefined) {
       const a = f.account;
-      if (!isObject(a) || !["institution", "name", "type", "currency"].every((k) => typeof a[k] === "string") || (a.last4 !== undefined && typeof a.last4 !== "string") || (a.n !== undefined && (typeof a.n !== "number" || !Number.isInteger(a.n) || a.n < 0))) throw new Error(`${where} has an invalid account`);
-      onlyKeys(a, ["institution", "name", "type", "currency", "last4", "n"], `${where}'s account`);
+      if (!isObject(a) || !["institution", "name", "type", "currency"].every((k) => typeof a[k] === "string") || (a.last4 !== undefined && typeof a.last4 !== "string") || (a.n !== undefined && (typeof a.n !== "number" || !Number.isInteger(a.n) || a.n < 0))) throw new Error(t("core.setup.file.badAccount", { number }));
+      onlyKeys(a, ["institution", "name", "type", "currency", "last4", "n"], (fields) => t("core.setup.extraFields.fileAccount", { number, fields }));
       file.account = a as unknown as AccountRef;
     }
     if (f.period !== undefined) {
       const p = f.period;
-      if (!isObject(p) || typeof p.from !== "string" || typeof p.to !== "string" || !isIsoDate(p.from) || !isIsoDate(p.to) || p.from > p.to) throw new Error(`${where} has an invalid period`);
+      if (!isObject(p) || typeof p.from !== "string" || typeof p.to !== "string" || !isIsoDate(p.from) || !isIsoDate(p.to) || p.from > p.to) throw new Error(t("core.setup.file.badPeriod", { number }));
       file.period = { from: p.from, to: p.to };
     }
     files.push(file);
   });
-  if (!Array.isArray(v.decisions)) throw new Error("The setup file has no list of decisions");
+  if (!Array.isArray(v.decisions)) throw new Error(t("core.setup.noDecisions"));
   const decisions: SetupDecision[] = [];
   let lastSeq = 0;
   v.decisions.forEach((d, i) => {
-    let where = `Decision ${i + 1}`;
-    if (!isObject(d)) throw new Error(`${where} is not a decision`);
-    if (typeof d.seq !== "number" || !Number.isInteger(d.seq) || d.seq < 1) throw new Error(`${where} has no valid seq number`);
-    where = `Decision ${d.seq}`;
-    if (d.seq <= lastSeq) throw new Error(`${where} comes after decision ${lastSeq}: decisions must be in increasing order`);
+    // a decision is named by its place in the file until its own number is read, then by that
+    if (!isObject(d)) throw new Error(t("core.setup.decision.notDecision", { number: i + 1 }));
+    if (typeof d.seq !== "number" || !Number.isInteger(d.seq) || d.seq < 1) throw new Error(t("core.setup.decision.noNumber", { number: i + 1 }));
+    const number = d.seq;
+    if (d.seq <= lastSeq) throw new Error(t("core.setup.decision.outOfOrder", { number, previous: lastSeq }));
     lastSeq = d.seq;
-    onlyKeys(d, ["seq", "kind", "payload", "requires", "recordedAt"], where);
-    if (typeof d.kind !== "string" || !isActionKind(d.kind)) throw new Error(`${where} is of a kind this app does not know: ${String(d.kind)}`);
-    if (!isObject(d.payload)) throw new Error(`${where} has no payload`);
-    if (!Array.isArray(d.requires) || !d.requires.every((s): s is string => typeof s === "string" && SHA256.test(s))) throw new Error(`${where} has an invalid list of required files`);
+    onlyKeys(d, ["seq", "kind", "payload", "requires", "recordedAt"], (fields) => t("core.setup.extraFields.decision", { number, fields }));
+    if (typeof d.kind !== "string" || !isActionKind(d.kind)) throw new Error(t("core.setup.decision.unknownKind", { number, kind: String(d.kind) }));
+    if (!isObject(d.payload)) throw new Error(t("core.setup.decision.noContent", { number }));
+    if (!Array.isArray(d.requires) || !d.requires.every((s): s is string => typeof s === "string" && SHA256.test(s))) throw new Error(t("core.setup.decision.badRequires", { number }));
     const unnamed = d.requires.filter((s) => !named.has(s));
-    if (unnamed.length > 0) throw new Error(`${where} requires a file the setup file does not name (${unnamed[0]!.slice(0, 12)}…)`);
-    if (!isTimestamp(d.recordedAt)) throw new Error(`${where} has no valid recordedAt time`);
+    if (unnamed.length > 0) throw new Error(t("core.setup.decision.unnamedFile", { number, file: unnamed[0]!.slice(0, 12) }));
+    if (!isTimestamp(d.recordedAt)) throw new Error(t("core.setup.decision.noTime", { number }));
     decisions.push({ seq: d.seq, kind: d.kind, payload: d.payload as Payload, requires: [...d.requires], recordedAt: d.recordedAt });
   });
   return { kind: SETUP_KIND, version: SETUP_VERSION, savedAt: v.savedAt, decisions, files };

@@ -3,6 +3,7 @@
 // general text, field by field. The app works the same without the file.
 
 import type { DocumentGuide } from "./types";
+import { over } from "./lazyText";
 
 /** Your own text for a guide: any field given replaces the general one (notes as a whole list). */
 export type PrivateGuideText = Partial<Pick<DocumentGuide, "title" | "steps" | "range" | "saveAs" | "notes">>;
@@ -13,7 +14,8 @@ export type PrivateGuideTexts = Readonly<Record<string, PrivateGuideText>>;
 export function withPrivateText(guides: readonly DocumentGuide[], extra: PrivateGuideTexts): DocumentGuide[] {
   return guides.map((g) => {
     const own = Object.hasOwn(extra, g.id) ? extra[g.id] : undefined;
-    return own ? { ...g, ...own } : g;
+    // a guide's general texts are read from the catalog when asked for: laid over without reading them now
+    return own ? over<DocumentGuide>(g, own) : g;
   });
 }
 

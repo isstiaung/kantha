@@ -18,6 +18,7 @@ import { fundHouseWords } from "@/core/reconcile";
 import { confirmTransfer, unlinkTransfer } from "@/core/transfers";
 import { PAID_ROLE, fundEventOf, fundEventRoleOf, planFundEvents, windUpPayouts, type PlannedEvent, type WantedRow } from "./plan";
 import { checkEvent, otherInstrumentOf, parseFundEvent, type FundEvent, type FundEventDraft, type PaidTo } from "./types";
+import { t } from "@/strings";
 
 export * from "./types";
 export { PAID_ROLE, eventOrder, fundEventOf, fundEventRoleOf, planFundEvents, windUpPayouts, type EventFacts, type PlannedEvent, type WantedRow } from "./plan";
@@ -26,6 +27,8 @@ export { PAID_ROLE, eventOrder, fundEventOf, fundEventRoleOf, planFundEvents, wi
 export const CREDIT_WINDOW_DAYS = 15;
 
 const accountLabel = (a: Pick<Account, "institution" | "name">) => `${a.institution} · ${a.name}`;
+/** Why an event's money could not be linked to its bank credit. */
+const creditNotLinked = (reason: string): string => t("instruments.eventProblem.creditNotLinked", { reason });
 
 interface Loaded {
   rows: FundEventRow[];
@@ -200,7 +203,7 @@ export async function applyFundEvents(db: Db, instrumentId?: string): Promise<Ap
           await confirmTransfer(db, { fromTxnId: t.id, toTxnId: w.linkTo, reviewed: true, note: "A fund's payout" });
         } catch (err) {
           // the credit was linked elsewhere since the plan was made: the money stays out of transfer matching until it is picked again
-          result.problems.set(p.event.id, [...(result.problems.get(p.event.id) ?? []), `The bank credit could not be linked: ${(err as Error).message}`]);
+          result.problems.set(p.event.id, [...(result.problems.get(p.event.id) ?? []), creditNotLinked((err as Error).message)]);
           await db.update(transactions).set({ flowClass: "internal" }).where(eq(transactions.id, t.id));
         }
         result.changed++;
@@ -237,7 +240,7 @@ export async function saveFundEvent(db: Db, draft: FundEventDraft): Promise<Fund
   let before: string | null = null;
   if (draft.id) {
     const prior = await repo.getFundEvent(db, draft.id);
-    if (!prior) throw new Error("That event is gone.");
+    if (!prior) throw new Error(t("instruments.eventError.eventGone"));
     before = prior.instrumentId;
     saved = await repo.updateFundEvent(db, draft.id, input);
   } else saved = await repo.createFundEvent(db, input);
@@ -248,7 +251,7 @@ export async function saveFundEvent(db: Db, draft: FundEventDraft): Promise<Fund
 
 /** Save several events at once (a wind-up's tranches), then write their rows. */
 export async function saveFundEvents(db: Db, drafts: readonly FundEventDraft[]): Promise<FundEventRow[]> {
-  const problems = drafts.flatMap((d, k) => checkEvent(d).map((p) => `Payout ${k + 1}: ${p}`));
+  const problems = drafts.flatMap((d, k) => checkEvent(d).map((problem) => t("instruments.eventCheck.payment", { number: k + 1, problem })));
   if (problems.length > 0) throw new Error(problems.join(" "));
   const saved: FundEventRow[] = [];
   for (const d of drafts) {
@@ -274,9 +277,9 @@ export async function instrumentsReachedByEvents(db: Db, instrumentId: string): 
 /** A side pocket's own instrument: a fund of the same class as the main one, known by its ISIN. */
 export async function createSidePocketInstrument(db: Db, main: Instrument, input: { name: string; isin: string | null }): Promise<Instrument> {
   const name = input.name.trim();
-  if (!name) throw new Error("Give the side pocket a name.");
+  if (!name) throw new Error(t("instruments.eventError.sideName"));
   const isin = input.isin?.trim().toUpperCase() || null;
-  if (isin && !/^IN[A-Z0-9]{10}$/.test(isin)) throw new Error("An Indian ISIN is 12 characters and starts with IN.");
+  if (isin && !/^IN[A-Z0-9]{10}$/.test(isin)) throw new Error(t("instruments.eventError.sideIsin"));
   if (isin) {
     const existing = await repo.findInstrumentByIdentifier(db, { isin });
     if (existing) return existing;
@@ -285,6 +288,15 @@ export async function createSidePocketInstrument(db: Db, main: Instrument, input
 }
 
 // -- The Events list ----------------------------------------------------------------------------------------------------
+
+/** Where a payout's money went, as the Events list shows it. */
+export type PaidToView =
+  | { kind: "untracked" }
+  /** The credit it was linked to is no longer in the ledger. */
+  | { kind: "creditGone" }
+  /** A credit whose account is not known any more. */
+  | { kind: "credit" }
+  | { kind: "creditIn"; account: string; date: IsoDate; narration: string | null };
 
 export interface FundEventView {
   event: FundEvent | null;
@@ -295,8 +307,8 @@ export interface FundEventView {
   facts: PlannedEvent["facts"] | null;
   /** The rows it wrote. */
   rows: Transaction[];
-  /** Where the payout's money went, in words: "HDFC Bank · Savings, 15 Apr 2021" or "an account not in the app". */
-  paidTo: string | null;
+  /** Where the payout's money went, for the page to say: the credit's account, day and narration, or an account the app lacks. */
+  paidTo: PaidToView | null;
   /** The event moves units into this instrument rather than out of it (a side pocket's or a merger's target). */
   incoming: boolean;
 }
@@ -317,16 +329,16 @@ export async function fundEventViews(db: Db, instrumentId: string): Promise<Fund
     const p = planned.get(row.id);
     const event = p?.event ?? null;
     const rows = rowsOf.get(row.id) ?? [];
-    let paidTo: string | null = null;
+    let paidTo: PaidToView | null = null;
     const paid = rows.find((t) => fundEventRoleOf(t) === PAID_ROLE);
     if (paid) {
       const r = (paid.raw as Record<string, unknown> | null) ?? {};
-      if (r.untracked) paidTo = "an account not in the app";
-      else if (r.creditMissing) paidTo = "a bank credit that is gone";
+      if (r.untracked) paidTo = { kind: "untracked" };
+      else if (r.creditMissing) paidTo = { kind: "creditGone" };
       else {
         const credit = l.ledger.find((t) => t.id === r.paidTo);
         const a = credit ? l.accounts.get(credit.accountId) : undefined;
-        paidTo = credit && a ? `${accountLabel(a)}, ${credit.tradeDate}${credit.narration ? `: ${credit.narration}` : ""}` : "a bank credit";
+        paidTo = credit && a ? { kind: "creditIn", account: accountLabel(a), date: credit.tradeDate, narration: credit.narration ?? null } : { kind: "credit" };
       }
     }
     out.push({ event, row, problems: p?.problems ?? l.unreadable.get(row.id) ?? [], facts: p?.facts ?? null, rows, paidTo, incoming: row.instrumentId !== instrumentId });
@@ -404,7 +416,7 @@ export async function proposeEvent(db: Db, input: ProposeInput): Promise<FundEve
     db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks),
     repo.pricesFor(db, input.instrumentId),
   ]);
-  if (!instrument) throw new Error("That instrument is gone.");
+  if (!instrument) throw new Error(t("instruments.eventError.instrumentGone"));
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const own = input.eventId === undefined ? ledger : ledger.filter((t) => fundEventOf(t) !== input.eventId);
   const now = today();

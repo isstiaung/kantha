@@ -6,8 +6,9 @@ import { useAccounts, useAppSettings, useDbMutation, useEngineInput } from "@/ap
 import { netWorthAt } from "@/core/engine/networth";
 import { today } from "@/core/model/dates";
 import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
-import { fmtDate, titleCase, fmtMoney } from "@/ui/format";
-import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
+import { t } from "@/strings";
+import { fmtDate, fmtMoney } from "@/ui/format";
+import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS, countryLabel } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
 import { NewPropertyForm, PropertyUpdateForm, propertyHolding as heldProperty } from "./PropertyDialog";
 import { MoneyIn } from "./MoneyIn";
@@ -66,38 +67,38 @@ export function AccountsPage() {
   return (
     <>
       <PageHeader
-        title="Accounts"
-        subtitle="Where things are held — one per institution account, folio set or card."
+        title={t("accounts.page.title")}
+        subtitle={t("accounts.page.subtitle")}
         actions={
           <div className="flex gap-2">
-            <Button onClick={() => setAddingProperty(true)}>+ Property</Button>
+            <Button onClick={() => setAddingProperty(true)}>{t("accounts.page.addProperty")}</Button>
             <Button variant="primary" onClick={() => setEditing("new")}>
-              + Account
+              {t("accounts.page.addAccount")}
             </Button>
           </div>
         }
       />
       {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
       {note && <div className="mb-3 text-xs text-neutral-600">{note}</div>}
-      {loadGate([accounts], "the accounts") ?? (rows.length === 0 ? (
+      {loadGate([accounts], t("accounts.page.what")) ?? (rows.length === 0 ? (
         <EmptyState
-          title="No accounts yet"
-          hint="Start with the bank accounts — they are the money-flow spine everything else reconciles against."
-          action={<Button onClick={() => setEditing("new")}>Add your first account</Button>}
+          title={t("accounts.page.emptyTitle")}
+          hint={t("accounts.page.emptyHint")}
+          action={<Button onClick={() => setEditing("new")}>{t("accounts.page.addFirst")}</Button>}
         />
       ) : (
         <Table>
           <thead>
             <tr>
-              <SortTh col="institution" sort={sort} onSort={setSort}>Institution</SortTh>
-              <SortTh col="name" sort={sort} onSort={setSort}>Account</SortTh>
-              <SortTh col="type" sort={sort} onSort={setSort}>Type</SortTh>
-              <SortTh col="currency" sort={sort} onSort={setSort}>Currency</SortTh>
-              <SortTh col="country" sort={sort} onSort={setSort}>Country</SortTh>
-              <SortTh col="status" sort={sort} onSort={setSort}>Status</SortTh>
-              <SortTh col="openedAt" sort={sort} onSort={setSort}>Opened</SortTh>
-              <Th right>Cash (₹)</Th>
-              <Th right>Holdings (₹)</Th>
+              <SortTh col="institution" sort={sort} onSort={setSort}>{t("terms.institution")}</SortTh>
+              <SortTh col="name" sort={sort} onSort={setSort}>{t("terms.account")}</SortTh>
+              <SortTh col="type" sort={sort} onSort={setSort}>{t("accounts.columns.type")}</SortTh>
+              <SortTh col="currency" sort={sort} onSort={setSort}>{t("terms.currency")}</SortTh>
+              <SortTh col="country" sort={sort} onSort={setSort}>{t("accounts.columns.country")}</SortTh>
+              <SortTh col="status" sort={sort} onSort={setSort}>{t("accounts.columns.status")}</SortTh>
+              <SortTh col="openedAt" sort={sort} onSort={setSort}>{t("accounts.columns.openedOn")}</SortTh>
+              <Th right>{t("accounts.columns.cash")}</Th>
+              <Th right>{t("accounts.columns.holdings")}</Th>
               <Th />
             </tr>
           </thead>
@@ -108,27 +109,27 @@ export function AccountsPage() {
                 <Td className="font-medium">{a.name}</Td>
                 <Td>{ACCOUNT_TYPE_LABELS[a.type]}</Td>
                 <Td className="num">{a.currency}</Td>
-                <Td>{a.country}</Td>
+                <Td>{countryLabel(a.country)}</Td>
                 <Td>
-                  <Badge tone={a.status === "active" ? "green" : a.status === "dormant" ? "amber" : "neutral"}>{titleCase(a.status)}</Badge>
+                  <Badge tone={a.status === "active" ? "green" : a.status === "dormant" ? "amber" : "neutral"}>{ACCOUNT_STATUS_LABELS[a.status]}</Badge>
                 </Td>
                 <Td className="num">{fmtDate(a.openedAt)}</Td>
                 <Td right className="num">
-                  {values === null ? "…" : values.get(a.id)?.cash ? fmtMoney(values.get(a.id)!.cash!, "INR") : values.get(a.id)?.cashNoFx ? <span className="text-amber-700 dark:text-amber-300">no {a.currency}→INR rate</span> : <span className="text-neutral-400">—</span>}
+                  {values === null ? t("app.format.pending") : values.get(a.id)?.cash ? fmtMoney(values.get(a.id)!.cash!, "INR") : values.get(a.id)?.cashNoFx ? <span className="text-amber-700 dark:text-amber-300">{t("accounts.row.noExchangeRate", { currency: a.currency })}</span> : <span className="text-neutral-400">{t("app.format.none")}</span>}
                 </Td>
                 <Td right className="num">
-                  {values === null ? "…" : (() => {
+                  {values === null ? t("app.format.pending") : (() => {
                     const v = values.get(a.id);
-                    if (!v || (!v.holdings && !v.unpriced && !v.atCost)) return <span className="text-neutral-400">—</span>;
+                    if (!v || (!v.holdings && !v.unpriced && !v.atCost)) return <span className="text-neutral-400">{t("app.format.none")}</span>;
                     const notes = [
-                      ...(v.atCost ? [`${v.atCost} holding${v.atCost === 1 ? "" : "s"} without a price, counted at what was paid`] : []),
-                      ...(v.unpriced ? [`${v.unpriced} holding${v.unpriced === 1 ? "" : "s"} without a price or a rate to INR, not counted`] : []),
+                      ...(v.atCost ? [t("accounts.row.atCostNote", { count: v.atCost })] : []),
+                      ...(v.unpriced ? [t("accounts.row.noPriceNote", { count: v.unpriced })] : []),
                     ];
                     return (
                       <span title={notes.length ? notes.join("; ") : undefined}>
                         {v.holdings ? fmtMoney(v.holdings, "INR") : ""}
-                        {v.atCost ? <span className="ml-1 text-amber-700 dark:text-amber-300">{v.atCost} at cost</span> : null}
-                        {v.unpriced ? <span className="ml-1 text-amber-700 dark:text-amber-300">+{v.unpriced} unpriced</span> : null}
+                        {v.atCost ? <span className="ml-1 text-amber-700 dark:text-amber-300">{t("accounts.row.atCost", { count: v.atCost })}</span> : null}
+                        {v.unpriced ? <span className="ml-1 text-amber-700 dark:text-amber-300">{t("accounts.row.noPrice", { count: v.unpriced })}</span> : null}
                       </span>
                     );
                   })()}
@@ -136,11 +137,11 @@ export function AccountsPage() {
                 <Td right>
                   <div className="flex justify-end gap-1">
                     <Button size="sm" variant="ghost" onClick={() => setEditing(a)}>
-                      Edit
+                      {t("accounts.row.edit")}
                     </Button>
                     {a.type === "property" && propertyHolding(a) && (
                       <Button size="sm" variant="ghost" onClick={() => setPropertyFor(a)}>
-                        Value & share…
+                        {t("accounts.row.valueAndShare")}
                       </Button>
                     )}
                     <Button
@@ -154,10 +155,10 @@ export function AccountsPage() {
                         setBalanceStarts(a.type === "credit_card");
                       }}
                     >
-                      Statement balance…
+                      {t("accounts.row.statementBalance")}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => setRemoving(a)}>
-                      Delete
+                      {t("terms.actions.delete")}
                     </Button>
                   </div>
                 </Td>
@@ -168,19 +169,19 @@ export function AccountsPage() {
       ))}
       {(accounts.data ?? []).some((a) => a.type === "bank") && <MoneyIn />}
 
-      <Dialog open={removing !== null} onClose={() => setRemoving(null)} title="Delete this account" width="max-w-md">
+      <Dialog open={removing !== null} onClose={() => setRemoving(null)} title={t("accounts.delete.title")} width="max-w-md">
         {removing && (
           <div className="flex flex-col gap-3 text-sm">
             <p>
               <span className="font-medium">
                 {removing.institution} · {removing.name}
               </span>{" "}
-              and everything in it go: its imports, transactions, checkpoints and valuations. Transfer links to other accounts are removed and those legs become unclassified again. Instruments it held stay. The statements can be imported again afterwards.
+              {t("accounts.delete.after")}
             </p>
             {remove.error ? <ErrorText error={remove.error} /> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setRemoving(null)} disabled={remove.isPending}>
-                Cancel
+                {t("terms.actions.cancel")}
               </Button>
               <Button
                 type="button"
@@ -191,21 +192,21 @@ export function AccountsPage() {
                   remove.mutate(id, { onSuccess: () => setRemoving(null) });
                 }}
               >
-                Delete account and its data
+                {t("accounts.delete.confirm")}
               </Button>
             </div>
           </div>
         )}
       </Dialog>
-      <Dialog open={addingProperty} onClose={() => setAddingProperty(false)} title="Add a property" width="max-w-lg">
+      <Dialog open={addingProperty} onClose={() => setAddingProperty(false)} title={t("accounts.property.title")} width="max-w-lg">
         {addingProperty && <NewPropertyForm onDone={() => setAddingProperty(false)} onCancel={() => setAddingProperty(false)} />}
       </Dialog>
-      <Dialog open={propertyFor !== null} onClose={() => setPropertyFor(null)} title={propertyFor ? propertyFor.name : "Property"} width="max-w-md">
+      <Dialog open={propertyFor !== null} onClose={() => setPropertyFor(null)} title={propertyFor ? propertyFor.name : t("accounts.property.fallbackTitle")} width="max-w-md">
         {propertyFor && propertyHolding(propertyFor) && (
           <PropertyUpdateForm account={propertyFor} instrumentId={propertyHolding(propertyFor)!.instrumentId} currentShare={propertyHolding(propertyFor)!.share} onDone={() => setPropertyFor(null)} onCancel={() => setPropertyFor(null)} />
         )}
       </Dialog>
-      <Dialog open={balanceFor !== null} onClose={() => setBalanceFor(null)} title="Statement balance" width="max-w-md">
+      <Dialog open={balanceFor !== null} onClose={() => setBalanceFor(null)} title={t("terms.statementBalance")} width="max-w-md">
         {balanceFor && (
           <form
             className="flex flex-col gap-3 text-sm"
@@ -215,34 +216,34 @@ export function AccountsPage() {
             }}
           >
             <p className="text-neutral-600 dark:text-neutral-400">
-              {balanceFor.type === "credit_card" ? "Enter the amount owed on a statement, usually the latest. What you owe from then on comes off your net worth." : "Enter a balance a statement of this account printed. The account is brought to it on that day."}
+              {balanceFor.type === "credit_card" ? t("accounts.balance.introCard") : t("accounts.balance.intro")}
             </p>
-            <Field label="Statement date">
+            <Field label={t("accounts.balance.date")}>
               <Input type="date" required value={balanceDate} onChange={(e) => setBalanceDate(e.target.value)} />
             </Field>
-            <Field label={balanceFor.type === "credit_card" ? `Amount owed (${balanceFor.currency})` : `Balance (${balanceFor.currency})`}>
-              <Input inputMode="decimal" required value={balanceAmount} onChange={(e) => setBalanceAmount(e.target.value)} placeholder="0.00" />
+            <Field label={balanceFor.type === "credit_card" ? t("accounts.balance.owed", { currency: balanceFor.currency }) : t("accounts.balance.amount", { currency: balanceFor.currency })}>
+              <Input inputMode="decimal" required value={balanceAmount} onChange={(e) => setBalanceAmount(e.target.value)} placeholder={t("accounts.balance.amountPlaceholder")} />
             </Field>
             <label className="flex items-start gap-2">
               <input type="checkbox" className="mt-0.5" checked={balanceStarts} onChange={(e) => setBalanceStarts(e.target.checked)} />
               <span>
-                Start the account from this statement
-                <span className="block text-xs text-neutral-500">Money moved to or from it before this day is not counted in it: payments to a card before its first statement here stay spending. Leave it off when the account's earlier transfers were real money in or out.</span>
+                {t("accounts.balance.startHere")}
+                <span className="block text-xs text-neutral-500">{t("accounts.balance.startHereHint")}</span>
               </span>
             </label>
             {statementBalance.error ? <ErrorText error={statementBalance.error} /> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setBalanceFor(null)} disabled={statementBalance.isPending}>
-                Cancel
+                {t("terms.actions.cancel")}
               </Button>
               <Button type="submit" variant="primary" disabled={statementBalance.isPending || !balanceDate || !balanceAmount}>
-                Save
+                {t("terms.actions.save")}
               </Button>
             </div>
           </form>
         )}
       </Dialog>
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New account" : "Edit account"}>
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("accounts.form.newTitle") : t("accounts.form.editTitle")}>
         {editing !== null && (
           <AccountForm
             key={editing === "new" ? "new" : editing.id}
@@ -259,7 +260,7 @@ export function AccountsPage() {
                     // an account closed on a date ends at zero: the action closes it and writes off what the ledger still holds
                     onSuccess: ({ account, writtenOff }) => {
                       setEditing(null);
-                      if (account.status === "closed" && account.closedAt) setNote(writtenOff ? `${account.name}: balance of ${fmtMoney(writtenOff.amount.neg(), writtenOff.currency)} on ${fmtDate(account.closedAt)} written off on closing.` : null);
+                      if (account.status === "closed" && account.closedAt) setNote(writtenOff ? t("accounts.closed.writtenOff", { account: account.name, amount: fmtMoney(writtenOff.amount.neg(), writtenOff.currency), date: fmtDate(account.closedAt) }) : null);
                     },
                   },
                 );

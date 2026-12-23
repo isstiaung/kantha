@@ -1,6 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { goalLinks, goals, type Goal, type GoalLink } from "@/core/db/schema";
+import { t } from "@/strings";
 
 // schema.ts exports no insert types for goals; derive them here.
 type NewGoal = typeof goals.$inferInsert;
@@ -46,7 +47,7 @@ export async function listGoalLinks(db: Db, goalId?: string): Promise<GoalLink[]
 }
 
 export async function addGoalLink(db: Db, input: GoalLinkInput): Promise<GoalLink> {
-  if (!input.accountId && !input.instrumentId) throw new Error("A goal link needs an account or an instrument");
+  if (!input.accountId && !input.instrumentId) throw new Error(t("core.errors.goalLinkNeedsTarget"));
   const id = newId();
   await db.insert(goalLinks).values({ ...input, id });
   return (await db.query.goalLinks.findFirst({ where: eq(goalLinks.id, id) }))!;

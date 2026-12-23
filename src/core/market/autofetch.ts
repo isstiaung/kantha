@@ -10,6 +10,7 @@ import { feedKey, quietNoFeed } from "./noFeed";
 import { sourceIdsFor } from "./resolve";
 import { earliestFeedPriceDate } from "./store";
 import { ACCRUAL_SOURCE } from "./types";
+import { t } from "@/strings";
 
 /** Whether a refresh can price the instrument from a feed: not valued by hand, not accrued from its terms, a source applies. */
 export function pricedByFeed(instr: Instrument): boolean {
@@ -58,7 +59,7 @@ export function refetchAfterEdit(before: Instrument, after: Instrument): boolean
 /** A refresh that was queued when the data was replaced (Start over, Restore): it never ran. */
 export class RefreshDropped extends Error {
   constructor() {
-    super("The refresh was not run: the data was replaced while it waited.");
+    super(t("market.error.refreshDropped"));
     this.name = "RefreshDropped";
   }
 }

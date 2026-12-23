@@ -39,6 +39,7 @@ import { toColumnMapping, type BuiltinPreset } from "./presets";
 import { instrumentIdLookup, resolveInstruments } from "./resolve";
 import { checkpointFromRows, openingBalanceFromRows, PRINTED_BALANCE, printedPlaceOf, type InstrumentRef } from "./toTransactions";
 import type { CanonicalRow, Grid } from "./types";
+import { t } from "@/strings";
 
 const GENERIC = "generic";
 
@@ -135,7 +136,7 @@ export async function readStatement(file: StatementFileInput, reader: Reader, ac
     );
     return { file, reader, source: reader.parser.id, rows: parsed.rows, parsed, mapping: null, errors: [] };
   }
-  if (!file.grid) throw new Error(`${file.filename}: the file could not be read as a table`);
+  if (!file.grid) throw new Error(t("imports.errors.notATable", { file: file.filename }));
   const mapping =
     reader.kind === "preset"
       ? toColumnMapping(reader.preset, file.grid, account.currency)
@@ -252,11 +253,11 @@ export function datedLinesOf(parsed: Pick<ParseResult, "rows" | "reportedIncome"
   }
   for (const x of parsed.reportedIncome ?? []) {
     const key = incomeKey({ kind: x.kind, date: x.date, isin: x.instrumentRef.isin ?? null, symbol: x.instrumentRef.symbol ?? null, amount: x.amount, currency: x.currency });
-    out.push({ key: `income|${key}`, date: x.date, label: `${x.date} ${x.kind === "DIVIDEND" ? "dividend" : "interest"} ${x.instrumentRef.symbol ?? x.instrumentRef.isin ?? ""} ${x.amount.toFixed(2)}` });
+    out.push({ key: `income|${key}`, date: x.date, label: t(x.kind === "DIVIDEND" ? "imports.rowLabel.dividend" : "imports.rowLabel.interest", { date: x.date, name: x.instrumentRef.symbol ?? x.instrumentRef.isin ?? "", amount: x.amount.toFixed(2) }) });
   }
   for (const l of parsed.lots ?? []) {
     const key = lotKey({ ...l, isin: l.instrumentRef.isin ?? null, symbol: l.instrumentRef.symbol ?? null });
-    out.push({ key: `lot|${key}`, date: l.exitDate, label: `${l.exitDate} sold ${l.quantity.toFixed()} ${l.instrumentRef.symbol ?? l.instrumentRef.isin ?? ""}` });
+    out.push({ key: `lot|${key}`, date: l.exitDate, label: t("imports.rowLabel.sold", { date: l.exitDate, quantity: l.quantity.toFixed(), name: l.instrumentRef.symbol ?? l.instrumentRef.isin ?? "" }) });
   }
   return out;
 }
@@ -281,8 +282,8 @@ async function batchLines(db: Db, b: ImportBatch): Promise<DatedLine[]> {
     const inst = t.instrumentId ? instruments.get(t.instrumentId) : undefined;
     return { key: `row|${t.tradeDate}|${t.type}|${t.amount.toFixed()}|${inst?.isin ?? inst?.symbol ?? ""}|${t.quantity?.toFixed() ?? ""}|${(t.narration ?? "").replace(/\s+/g, " ").trim()}`, date: t.tradeDate, label: rowLabel(t) };
   });
-  for (const x of await repo.listReportedIncome(db, { importBatchId: b.id })) out.push({ key: `income|${incomeKey(x)}`, date: x.date, label: `${x.date} ${x.kind === "DIVIDEND" ? "dividend" : "interest"} ${x.symbol ?? x.isin ?? ""} ${x.amount.toFixed(2)}` });
-  for (const l of await repo.listReportedLots(db, { importBatchId: b.id })) out.push({ key: `lot|${lotKey(l)}`, date: l.exitDate, label: `${l.exitDate} sold ${l.quantity.toFixed()} ${l.symbol ?? l.isin ?? ""}` });
+  for (const x of await repo.listReportedIncome(db, { importBatchId: b.id })) out.push({ key: `income|${incomeKey(x)}`, date: x.date, label: t(x.kind === "DIVIDEND" ? "imports.rowLabel.dividend" : "imports.rowLabel.interest", { date: x.date, name: x.symbol ?? x.isin ?? "", amount: x.amount.toFixed(2) }) });
+  for (const l of await repo.listReportedLots(db, { importBatchId: b.id })) out.push({ key: `lot|${lotKey(l)}`, date: l.exitDate, label: t("imports.rowLabel.sold", { date: l.exitDate, quantity: l.quantity.toFixed(), name: l.symbol ?? l.isin ?? "" }) });
   return out;
 }
 
@@ -385,8 +386,8 @@ export async function periodConflict(db: Db, read: ReadStatement, accountId: str
   if (read.reader.kind !== "parser" || !period || !read.parsed) return null;
   const c = await importConflicts(db, { source: read.source, accountId, period, sha256: read.file.sha256, features: featuresOf(read.parsed) });
   if (c.duplicate) return { skip: `already imported as ${c.duplicate.filename}` };
-  if (c.containing) return { skip: `${c.containing.filename} already covers ${period.from} to ${period.to}`, coveredBy: [c.containing.id] };
-  if (c.partial.length > 0) return { skip: `its period overlaps ${c.partial.map((b) => b.filename).join(", ")} only partly; delete that import first or download a report covering both` };
+  if (c.containing) return { skip: t("imports.skip.alreadyCovers", { file: c.containing.filename, from: period.from, to: period.to }), coveredBy: [c.containing.id] };
+  if (c.partial.length > 0) return { skip: t("imports.skip.overlapsPartly", { files: c.partial.map((b) => b.filename).join(", ") }) };
   if (c.replaces.length > 0) {
     // the same bytes the app now keeps more of: the import of them is replaced
     if (c.replaces.some((b) => b.sha256 === read.file.sha256)) return { replaces: c.replaces.map((b) => b.filename) };
@@ -398,7 +399,7 @@ export async function periodConflict(db: Db, read: ReadStatement, accountId: str
     // it has nothing the import of the longer one lacks, and replacing that import would take rows off the ledger. Nothing
     // new, so the longer one stays whichever is read first, and reading the folder again changes nothing.
     if (!bringsAny(more) && held) {
-      return { skip: `${names.join(", ")} already record${names.length === 1 ? "s" : ""} ${period.from} to ${period.to} with rows this file does not have, and nothing in this file is new`, coveredBy: c.replaces.map((b) => b.id), nothingNew: true };
+      return { skip: t("imports.skip.alreadyRecordMore", { count: names.length, files: names.join(", "), from: period.from, to: period.to }), coveredBy: c.replaces.map((b) => b.id), nothingNew: true };
     }
     // two downloads of one period, as against a longer one replacing the shorter downloads inside it
     const samePeriod = c.replaces.every((b) => samePeriodAs(b, period));
@@ -408,12 +409,12 @@ export async function periodConflict(db: Db, read: ReadStatement, accountId: str
       const kept = await pickedDownload(db, read.file.sha256, c.replaces.map((b) => b.sha256));
       if (kept === read.file.sha256) return { replaces: names };
       const keptBatch = c.replaces.find((b) => b.sha256 === kept);
-      if (keptBatch) return { skip: `you kept ${keptBatch.filename} for ${period.from} to ${period.to}`, coveredBy: [keptBatch.id], nothingNew: true };
+      if (keptBatch) return { skip: t("imports.skip.youKept", { file: keptBatch.filename, from: period.from, to: period.to }), coveredBy: [keptBatch.id], nothingNew: true };
       const mine = datedLinesOf(read.parsed);
       const onlyMine: DatedLine[] = [...more.rows.map((r) => ({ key: "", date: r.tradeDate, label: rowLabel(r) })), ...datedLinesOf({ rows: [], reportedIncome: more.income, lots: more.lots })];
       const choose = [summaryOf(read.file.sha256, read.file.filename, mine, onlyMine)];
       for (const b of c.replaces) choose.push(summaryOf(b.sha256, b.filename, await batchLines(db, b), beyond.get(b.id) ?? []));
-      return { skip: `${names.join(", ")} ${names.length === 1 ? "is" : "are"} also a download of ${period.from} to ${period.to}, and each has rows the other lacks: choose the one to keep`, choose };
+      return { skip: t("imports.skip.alsoDownload", { count: names.length, files: names.join(", "), from: period.from, to: period.to }), choose };
     }
     // the same dated lines, different period sums: the later figures are kept, whichever arrives first
     if (samePeriod && !bringsAny(more) && !held) {
@@ -426,7 +427,7 @@ export async function periodConflict(db: Db, read: ReadStatement, accountId: str
         const theirs = { last, sums: sumsOf(rows), sha256: b.sha256 };
         if (laterFigures(mine, theirs)) continue;
         const same = mine.last === theirs.last && mine.sums.eq(theirs.sums);
-        return { skip: same ? `${b.filename} already records ${period.from} to ${period.to}, and nothing in this file is new` : `${b.filename} already records ${period.from} to ${period.to} with the same dated lines and the later figures`, coveredBy: [b.id], nothingNew: true };
+        return { skip: same ? t("imports.skip.alreadyRecords", { file: b.filename, from: period.from, to: period.to }) : t("imports.skip.alreadyRecordsLater", { file: b.filename, from: period.from, to: period.to }), coveredBy: [b.id], nothingNew: true };
       }
     }
     return { replaces: names };
@@ -539,7 +540,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   // the owner's record: a later version of the file stands, an earlier one this version changes is replaced
   const version = await templateVersion(db, read, account.id);
   if (version?.later) {
-    out.skipped = `a later version of ${read.file.filename} (of ${version.later.day}) is already in`;
+    out.skipped = t("imports.skip.laterVersion", { file: read.file.filename, day: version.later.day });
     out.nothingNew = true;
     return out;
   }
@@ -672,7 +673,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
       await rederiveOpeningPlugs(db, account.id, opening?.date ?? read.rows.reduce((m, r) => (r.tradeDate < m ? r.tradeDate : m), read.rows[0]?.tradeDate ?? "9999-12-31"));
       if (await hasStatementStarts(db, account.id)) await adjustToStatementCheckpoints(db, account.id);
     }
-    out.skipped = "nothing new: every row is already on the ledger";
+    out.skipped = t("imports.skip.everyRowImported");
     out.nothingNew = true;
     return out;
   }
@@ -797,7 +798,7 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
   lines.push(...out.deposits);
   if (committed) {
     out.incomeMatched = (await attributeReportedIncome(db)).length;
-    if (out.incomeMatched > 0) lines.push(`Matched ${out.incomeMatched} dividend / interest payment${out.incomeMatched === 1 ? "" : "s"} to bank credits.`);
+    if (out.incomeMatched > 0) lines.push(t("imports.follow.incomeLinked", { count: out.incomeMatched }));
     // a payout deposit's interest is the bank credit its terms foretell: after the reported lines have taken theirs
     lines.push(...(await attributeInterestPaidToBank(db)));
     // money back from a broker's overnight fund in a later file than it went in: before the holdings are rebuilt on the cash
@@ -840,7 +841,7 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
     // adjustment stays listed on To settle
     if (await hasStatementStarts(db, account.id)) {
       out.gaps = (await adjustToStatementCheckpoints(db, account.id)).length;
-      if (out.gaps > 0) lines.push(`Recorded ${out.gaps} balance adjustment${out.gaps === 1 ? "" : "s"} where a statement's rows do not add up to the balance it prints (listed on To settle).`);
+      if (out.gaps > 0) lines.push(t("imports.follow.adjustments", { count: out.gaps }));
     }
   }
   // bonds the reconstruction or a redemption changed are priced from their evidence
@@ -857,7 +858,7 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
   // run, `auto: false`) replays after them, so a decision about a link or other side those steps make meets it
   // (the account decisions go now all the same: the next file, and the steps, must meet the accounts the user made)
   const replay: ReplayResult = await afterImportCommitted(db, { accountsOnly: input.auto === false });
-  if (replay.applied > 0) lines.push(`${replay.applied} saved decision${replay.applied === 1 ? "" : "s"} applied.`);
-  for (const o of replay.outcomes) if (o.status === "failed") lines.push(`Could not apply: ${o.what}. ${o.message ?? ""}`.trim());
+  if (replay.applied > 0) lines.push(t("imports.decisions.applied", { count: replay.applied }));
+  for (const o of replay.outcomes) if (o.status === "failed") lines.push(o.message ? t("imports.decisions.couldNotApplyWhy", { what: o.what, reason: o.message }) : t("imports.decisions.couldNotApply", { what: o.what }));
   return { lines, ...out, replay };
 }

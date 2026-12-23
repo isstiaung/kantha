@@ -1,0 +1,94 @@
+{
+  "page": {
+    "count": {
+      "one": "{total} transaction",
+      "other": "{total} transactions"
+    },
+    "add": "+ Transaction",
+    "loadingWhat": "the transactions",
+    "emptyTitle": "No transactions",
+    "emptyNoAccounts": "Add an account first, then add transactions by hand or import a statement.",
+    "empty": "Import a statement, or add a transaction by hand.",
+    "newTitle": "New transaction",
+    "editTitle": "Edit transaction"
+  },
+  "filter": {
+    "account": "Filter by account",
+    "allAccounts": "All accounts",
+    "type": "Filter by type",
+    "allTypes": "All types",
+    "fromDate": "From date",
+    "toDate": "To date",
+    "search": "Search narration",
+    "searchPlaceholder": "Search narration…",
+    "onlyThese": "Only the transactions of {what}",
+    "showAll": "Show all transactions"
+  },
+  "table": {
+    "type": "Type",
+    "instrumentAndNarration": "Instrument and narration",
+    "unknownAccount": "Unknown account",
+    "balanceAdjustment": "Balance adjustment",
+    "writeOff": "Write-off",
+    "noMoneyMoved": "No money moved. This is the cost of the holding.",
+    "feesAndTax": "Fees and tax {amount}",
+    "rebuilt": "Rebuilt",
+    "rebuiltHint": "Rebuilt from the broker's statements and the price source. To change it, correct the statement it is built from.",
+    "edit": "Edit",
+    "delete": "Delete transaction",
+    "deleteAsk": "Delete this transaction?",
+    "range": "{first} to {last} of {total}",
+    "firstPage": "First page",
+    "previous": "← Previous",
+    "next": "Next →",
+    "lastPage": "Last page"
+  },
+  "form": {
+    "type": "Type",
+    "instrumentOptional": "Optional: says which holding a dividend or interest came from",
+    "cashOnly": "No instrument (cash only)",
+    "amount": "Amount (before fees and tax)",
+    "amountComputed": "Quantity × price = {amount}",
+    "amountHint": "Filled from quantity × price. Type a total to use it instead.",
+    "amountPlaceholder": "Quantity × price",
+    "fees": "Fees",
+    "taxes": "Taxes",
+    "taxesLabel": "Taxes (STT, TDS, tax withheld)",
+    "accountCurrency": "This account's cash is in {currency}",
+    "notes": "Notes",
+    "feeRefund": "Recorded as a refund: a fee given back",
+    "taxRefund": "Recorded as a refund: a tax given back",
+    "errors": {
+      "account": "Account must be chosen.",
+      "instrument": "Instrument must be chosen: {type} needs one.",
+      "amount": "Amount must be given, or quantity and price.",
+      "amountSign": "Amount must have no minus sign: the type already says which way the money moved.",
+      "notANumber": "{field} must be a number: {value}"
+    }
+  },
+  "credits": {
+    "bucket": {
+      "interest": "Interest",
+      "dividends": "Dividends",
+      "investments": "From your investments",
+      "ownAccounts": "From your own accounts",
+      "rest": "Other credits"
+    },
+    "notCounted": {
+      "balances": {
+        "one": "opening balance or balance adjustment",
+        "other": "opening balances or balance adjustments"
+      },
+      "reversals": {
+        "one": "payment that came back",
+        "other": "payments that came back"
+      }
+    },
+    "period": {
+      "month": "This month",
+      "fy": "This financial year",
+      "lastFy": "Last financial year",
+      "custom": "Dates you choose"
+    }
+  }
+}

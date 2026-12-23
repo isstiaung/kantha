@@ -10,6 +10,8 @@ import type { Transaction } from "@/core/db/schema";
 import { Decimal, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { TransactionType } from "@/core/model/enums";
+import { transactionTypeLabel } from "@/core/model/labels";
+import { t } from "@/strings";
 
 export interface Lot {
   txnId: string;
@@ -466,7 +468,7 @@ export class PositionBook {
       case "EXERCISE":
       case "EXPIRE":
         // not built: the options would leave the book, the shares and the money paid arrive (the transaction form does not offer these types)
-        if (txn.instrumentId !== null) this.warn(txn, `${txn.type} is not built yet: the vested options stay in the book as they were`);
+        if (txn.instrumentId !== null) this.warn(txn, t("core.positions.notHandled", { type: transactionTypeLabel(txn.type) }));
         return;
     }
   }
@@ -482,11 +484,11 @@ export class PositionBook {
   /** Vested options arrive as units at no cost, each lot with its strike (the row's price, else its grant's). */
   private applyVest(txn: Transaction): void {
     if (txn.instrumentId === null || txn.quantity === null || !txn.quantity.gt(0)) {
-      this.warn(txn, "VEST without instrument or units ignored");
+      this.warn(txn, t("core.positions.vestIgnored", { type: transactionTypeLabel(txn.type) }));
       return;
     }
     const strike = txn.price ?? this.grants.get(grantKeys(txn)[0]!) ?? this.grants.get(grantKeys(txn)[1]!) ?? null;
-    if (strike === null) this.warn(txn, "VEST whose strike neither the row nor a grant gives: its options are not valued");
+    if (strike === null) this.warn(txn, t("core.positions.vestNoStrike"));
     this.addLot(txn, txn.instrumentId, txn.quantity, ZERO, { strike });
   }
 
@@ -496,7 +498,7 @@ export class PositionBook {
     const cost = txn.amount.plus(txn.fees).plus(txn.taxes);
     this.cash(txn, cost.neg());
     if (txn.instrumentId === null) {
-      this.warn(txn, "BUY without instrument; only the cash leg was applied");
+      this.warn(txn, t("core.positions.noInstrumentMoneyOnly", { type: transactionTypeLabel(txn.type) }));
       return;
     }
     this.addLot(txn, txn.instrumentId, unitQuantity(txn), cost);
@@ -508,7 +510,7 @@ export class PositionBook {
     this.cash(txn, net);
     if (returnsCapital(txn)) return; // a return of capital: its cost already left the lots
     if (txn.instrumentId === null) {
-      this.warn(txn, `${txn.type} without instrument; only the cash leg was applied`);
+      this.warn(txn, t("core.positions.noInstrumentMoneyOnly", { type: transactionTypeLabel(txn.type) }));
       return;
     }
     const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
@@ -516,7 +518,7 @@ export class PositionBook {
     if (txn.quantity !== null) qty = txn.quantity.abs();
     else if (pos.quantity.gt(0)) qty = pos.quantity;
     else {
-      this.warn(txn, `${txn.type} without quantity on an empty position; nothing removed`);
+      this.warn(txn, t("core.positions.noQuantityNothingHeld", { type: transactionTypeLabel(txn.type) }));
       qty = ZERO;
     }
     const removed = this.removeFifo(txn, pos, qty, exchangeTradeDay(txn));
@@ -525,7 +527,7 @@ export class PositionBook {
 
   private applyReward(txn: Transaction): void {
     if (txn.instrumentId === null) {
-      this.warn(txn, "REWARD without instrument; treated as cash");
+      this.warn(txn, t("core.positions.noInstrumentAsCash", { type: transactionTypeLabel(txn.type) }));
       this.cash(txn, txn.amount);
       return;
     }
@@ -541,7 +543,8 @@ export class PositionBook {
       if (from) {
         const into = this.book.get(instrumentKey(txn.accountId, txn.instrumentId))!;
         if (carryLots(into.lots, { accountId: txn.accountId, txnId: txn.id, quantity: txn.quantity.abs() }, from.lots)) this.recomputeCost(into);
-        else this.warn(txn, `its units left ${from.accountId} earlier under the same reference, but their lots could not be carried here; it keeps its own amount as cost`);
+        // the account by its id: the page that shows the warning puts its name there (describeLedgerWarning)
+        else this.warn(txn, t("core.positions.lotsNotCarriedHere", { account: from.accountId }));
       }
     } else this.cash(txn, txn.amount);
   }
@@ -555,7 +558,7 @@ export class PositionBook {
       if (arrival) {
         const into = this.book.get(instrumentKey(arrival.accountId, txn.instrumentId));
         if (into && carryLots(into.lots, arrival, taken)) this.recomputeCost(into);
-        else this.warn(txn, `its units arrived in ${arrival.accountId}, but their lots could not be carried there; that side keeps its own amount as cost`);
+        else this.warn(txn, t("core.positions.lotsNotCarriedThere", { account: arrival.accountId }));
       }
     } else {
       this.cash(txn, txn.amount.plus(txn.fees).neg());
@@ -564,7 +567,7 @@ export class PositionBook {
 
   private applyCorporateAction(txn: Transaction): void {
     if (txn.instrumentId === null) {
-      this.warn(txn, `${txn.type} without instrument ignored`);
+      this.warn(txn, t("core.positions.noInstrumentIgnored", { type: transactionTypeLabel(txn.type) }));
       return;
     }
     const fraction = costMovedOut(txn);
@@ -641,7 +644,7 @@ export class PositionBook {
     if (pos.currency !== txn.currency && !costNative.isZero()) {
       // the position's money is that of what it cost: units that came at no cost (a reward, a bonus) set none
       if (pos.lots.every((l) => l.costNative.isZero()) && pos.realizedNative.isZero()) pos.currency = txn.currency;
-      else this.warn(txn, `currency ${txn.currency} differs from position currency ${pos.currency}; its cost counts in ${pos.currency} at the rate of its day`);
+      else this.warn(txn, t("core.positions.currencyDiffers", { currency: txn.currency, holdingCurrency: pos.currency }));
     }
     let lotQty = quantity;
     let lotCost = costNative;
@@ -654,6 +657,7 @@ export class PositionBook {
       pos.quantity = pos.quantity.plus(cover);
       lotQty = quantity.minus(cover);
       lotCost = costNative.minus(coverCost);
+      // read by its words (describeLedgerWarning, src/core/reconcile/index.ts): kept here, as written
       this.warn(txn, `covers ${cover.toFixed()} units sold short earlier; cost ${coverCost.toFixed()} booked as realised`);
       if (lotQty.isZero()) {
         this.recomputeCost(pos);
@@ -696,7 +700,7 @@ export class PositionBook {
     // what leaves, in the position's currency (a lot paid in another at its day's rate)
     const inPosition = (piece: Lot): Dec => {
       const c = lotCostIn(pos.currency, piece, this.fx);
-      if (c === null) this.warn(txn, `the cost of a lot paid in ${piece.currency} could not be put in ${pos.currency}: it is left out of the realised figure`);
+      if (c === null) this.warn(txn, t("core.positions.costNotConverted", { currency: piece.currency, holdingCurrency: pos.currency }));
       return c ?? ZERO;
     };
     const take = (i: number): void => {
@@ -732,6 +736,7 @@ export class PositionBook {
     }
     while (remaining.gt(0) && lots.length > 0) take(0);
     if (remaining.gt(0)) {
+      // read by its words (describeLedgerWarning, src/core/reconcile/index.ts): kept here, as written
       this.warn(txn, `removes ${remaining.toFixed()} more of ${pos.instrumentId} than held; quantity goes negative`);
     }
     pos.quantity = pos.quantity.minus(qty);
@@ -744,7 +749,7 @@ export class PositionBook {
     const held = pos.quantity;
     const newHeld = held.minus(remove);
     if (held.lte(0) || newHeld.lte(0)) {
-      if (newHeld.lt(0)) this.warn(txn, `removes ${remove.toFixed()} of ${pos.instrumentId} but only ${held.toFixed()} held`);
+      if (newHeld.lt(0)) this.warn(txn, t("core.positions.removesMoreThanHeld", { units: remove.toFixed(), instrument: pos.instrumentId ?? "", held: held.toFixed() }));
       pos.lots.length = 0;
       pos.quantity = newHeld;
       this.recomputeCost(pos);
@@ -783,8 +788,12 @@ export class PositionBook {
     else delete pos.costMixed;
   }
 
+  /**
+   * A warning's line: the row's day, its type in words, then its id and its account's, which the page that shows the warning
+   * turns into names (describeLedgerWarning, src/core/reconcile/index.ts), and what is wrong.
+   */
   private warn(txn: Transaction, msg: string): void {
-    this.warnings.push(`${txn.tradeDate} ${txn.type} ${txn.id} [${txn.accountId}]: ${msg}`);
+    this.warnings.push(`${txn.tradeDate} ${transactionTypeLabel(txn.type)} ${txn.id} [${txn.accountId}]: ${msg}`);
   }
 }
 

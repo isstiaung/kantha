@@ -1,0 +1,86 @@
+{
+  "page": {
+    "loadWhat": "your spending",
+    "subtitle": "Who you paid, what on and when, {from} to {to}",
+    "emptyTitle": "Nothing spent yet",
+    "emptyHint": "Import a bank or credit card statement to see who you paid, what on and when.",
+    "allTime": "All time"
+  },
+  "spent": "Spent",
+  "category": "Category",
+  "openTransactions": "Open the transactions",
+  "tiles": {
+    "spent": "Spent, {period}",
+    "spentSoFar": "Spent, {period} so far",
+    "perMonth": "A month, on average",
+    "perMonthNote": "the total spread evenly over these days",
+    "topMonth": "The month you spent most",
+    "biggest": "The biggest single spend",
+    "biggestNote": "{payee}, {date}"
+  },
+  "when": {
+    "title": "When",
+    "lastMonths": {
+      "one": "The last month.",
+      "other": "The last {count} months."
+    },
+    "mostInMonths": "The most in these months"
+  },
+  "what": {
+    "title": "What on",
+    "ofTotal": "Of the total",
+    "open": "Who the money went to",
+    "whoHeader": "{category}: who",
+    "note": "Adds up to Spending on the Cash flow page for the same days. A credit card's bill is not counted; its purchases are. Where a card's statements are missing, what it came to owe in those months counts as spending on the day before its next statement. An amount with a minus sign is money back: a payment into a card that no bank account here made (someone else paid it, or its bank debit is waiting on Transfers), cashback, or refunds larger than what was spent."
+  },
+  "who": {
+    "title": "Who",
+    "intro": "Everyone you paid in these days, the most first, less what they paid back. Change a category that is wrong; every payment to them follows, and it stays that way.",
+    "filedByYou": "Filed by you",
+    "filedUnderLabel": "What {payee} is filed under"
+  },
+  "biggest": {
+    "title": "Biggest single spends",
+    "note": "Card spending with no statement in the app is left out here: it is many purchases, not one."
+  },
+  "labels": {
+    "categoryPeriod": "{category} · {period}",
+    "payeeCategoryPeriod": "{payee} · {category} · {period}",
+    "payeePeriod": "{payee} · {period}",
+    "payeeDate": "{payee} · {date}"
+  },
+  "categories": {
+    "groceries": "Groceries",
+    "food": "Eating out and food delivery",
+    "shopping": "Shopping",
+    "travel": "Travel and stays",
+    "transport": "Car, fuel and getting around",
+    "bills": "Phone, internet and utilities",
+    "home": "Rent and home",
+    "health": "Health",
+    "fun": "Entertainment",
+    "software": "Subscriptions and software",
+    "education": "Education",
+    "insurance": "Insurance",
+    "giving": "Gifts and donations",
+    "people": "Paid to people",
+    "cash": "Cash withdrawn",
+    "apps": "Payment apps (shop not named)",
+    "fees": "Fees, interest and charges",
+    "cardBills": "Card spending with no statement here",
+    "otherSpending": "Other",
+    "paidForYou": "Paid back to you, or paid into a card for you",
+    "cashback": "Cashback and rewards"
+  },
+  "parties": {
+    "card": "{institution} card",
+    "cardBill": "{card} bill",
+    "cashbackOnBills": "Cashback on bills paid through an app",
+    "transferCharges": "Charges on transfers between your accounts",
+    "paidBackBy": "Paid back by {payer}",
+    "cardUnseen": "{card}: spent in months with no statement here",
+    "fees": "{institution} fees and charges",
+    "cashback": "{institution} cashback and rewards",
+    "cardPayments": "Payments into {card} with no bank debit here"
+  }
+}

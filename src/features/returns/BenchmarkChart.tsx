@@ -4,6 +4,7 @@ import type { EChartsOption } from "echarts";
 import type { IsoDate } from "@/core/model/dates";
 import { INK, SURFACE, usePrefersDark } from "@/features/dashboard/palette";
 import { fmtPct } from "@/ui/format";
+import { t } from "@/strings";
 
 export interface GrowthLine {
   name: string;
@@ -55,7 +56,7 @@ export function BenchmarkChart({ dates, lines }: { dates: IsoDate[]; lines: Grow
           const date = new Date(first.axisValue).toISOString().slice(0, 10);
           const rows = arr.map((s) => {
             const v = s.value[1];
-            const txt = v === null || v === undefined ? "no price" : `${v.toFixed(1)} (${fmtPct(v - 100)})`;
+            const txt = v === null || v === undefined ? t("returns.chart.noPrice") : `${v.toFixed(1)} (${fmtPct(v - 100)})`;
             return `${s.marker} ${s.seriesName}<span style="float:right;margin-left:16px;font-variant-numeric:tabular-nums">${txt}</span>`;
           });
           return `<div style="font-weight:600;margin-bottom:4px">${date}</div>${rows.join("<br/>")}`;

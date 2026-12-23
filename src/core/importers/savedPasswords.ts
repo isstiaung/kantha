@@ -5,6 +5,7 @@
 // the list's rules: its text form, adding without duplicates, removing, and the order of trying (the one that worked last goes
 // first, so a run of one bank's statements opens each on the first saved try).
 import { PdfPasswordError } from "./pdf/extract";
+import { t } from "@/strings";
 
 export interface SavedPassword {
   id: string;
@@ -263,5 +264,5 @@ export class SavedPasswords {
 
 function reasonOf(e: unknown): string {
   const text = e instanceof Error ? e.message : typeof e === "string" ? e : "";
-  return text.trim() || "The saved passwords could not be reached";
+  return text.trim() || t("imports.errors.passwordsUnreachable");
 }

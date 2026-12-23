@@ -7,7 +7,7 @@ import { allTransferLinks } from "@/core/credits";
 import { perform } from "@/core/decisions";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
-import { biggest, byCategory, byMonth, byParty, CATEGORY_LABEL, MARKABLE, spending, spendTotal, type PartyLine, type SpendCategory, type Spending } from "@/core/spending";
+import { biggest, byCategory, byMonth, byParty, categoryLabel, MARKABLE, spending, spendTotal, type PartyLine, type SpendCategory, type Spending } from "@/core/spending";
 import { merchantMarks } from "@/core/spending/marks";
 import { useDb } from "@/app/DbProvider";
 import { useDbMutation } from "@/app/queries";
@@ -15,20 +15,21 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
 import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
+import { currentLocale, t, type StringKey } from "@/strings";
 import { SpendingChart, type MonthBar } from "./SpendingChart";
 
-const STEPS: Record<CashFlowStep, string> = { fy: "Financial years", year: "Calendar years", month: "Months" };
+const STEP_KEY: Record<CashFlowStep, StringKey> = { fy: "cashflow.steps.fy", year: "cashflow.steps.year", month: "cashflow.steps.month" };
 const ALL = "all";
 const PARTIES_SHOWN = 25;
 const IN_CATEGORY_SHOWN = 15;
 const BIGGEST_SHOWN = 20;
 const CHART_MONTHS = 24;
-const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 type Filed = { merchant: string; keys: string[]; category: SpendCategory | null };
 type Open = (ids: string[], label: string) => void;
 
-const monthLabel = (month: string): string => `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+/** A calendar month ("2025-04") as the reader's language names it. */
+const monthLabel = (month: string): string => new Intl.DateTimeFormat(currentLocale(), { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
 
 /** Every calendar month from one day's to another's, oldest first. */
 function monthsBetween(from: IsoDate, to: IsoDate): string[] {
@@ -81,7 +82,7 @@ export function SpendingPage() {
 
   const range = useMemo(() => {
     if (!first || periods.length === 0) return null;
-    if (picked === ALL) return { key: ALL, label: "All time", from: first, to: asOf, soFar: true, before: null as { from: IsoDate; to: IsoDate } | null };
+    if (picked === ALL) return { key: ALL, label: t("spending.page.allTime"), from: first, to: asOf, soFar: true, before: null as { from: IsoDate; to: IsoDate } | null };
     const p = periods.find((x) => x.key === picked) ?? periods[periods.length - 1]!;
     const prior = yearBefore(p);
     return { key: p.key, label: step === "month" ? monthLabel(p.label) : p.label, from: p.from < first ? first : p.from, to: p.to, soFar: p.soFar, before: prior.to >= first ? prior : null };
@@ -113,15 +114,15 @@ export function SpendingPage() {
     };
   }, [spent, range, openCategory]);
 
-  if (error) return loadGate([{ isPending: false, error }], "your spending");
-  const waiting = loadGate([links, payers, credits, marks], "your spending");
+  if (error) return loadGate([{ isPending: false, error }], t("spending.page.loadWhat"));
+  const waiting = loadGate([links, payers, credits, marks], t("spending.page.loadWhat"));
   if (waiting) return waiting;
-  if (isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
+  if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   if (!spent || !range || !view || !first || spent.items.length === 0) {
     return (
       <>
-        <PageHeader title="Spending" />
-        <EmptyState title="Nothing spent yet" hint="Import a bank or card statement to see who you paid, what on and when." />
+        <PageHeader title={t("terms.spending")} />
+        <EmptyState title={t("spending.page.emptyTitle")} hint={t("spending.page.emptyHint")} />
       </>
     );
   }
@@ -143,11 +144,11 @@ export function SpendingPage() {
   return (
     <>
       <PageHeader
-        title="Spending"
-        subtitle={`Who you paid, what on and when, ${fmtDate(range.from)} to ${fmtDate(range.to)}`}
+        title={t("terms.spending")}
+        subtitle={t("spending.page.subtitle", { from: fmtDate(range.from), to: fmtDate(range.to) })}
         actions={
           <div className="flex flex-wrap items-center gap-1">
-            {(Object.keys(STEPS) as CashFlowStep[]).map((s) => (
+            {(Object.keys(STEP_KEY) as CashFlowStep[]).map((s) => (
               <Button
                 key={s}
                 size="sm"
@@ -158,47 +159,55 @@ export function SpendingPage() {
                   pick(picked === ALL ? ALL : null);
                 }}
               >
-                {STEPS[s]}
+                {t(STEP_KEY[s])}
               </Button>
             ))}
-            <Select aria-label="Period" className="ml-2 w-44" value={range.key} onChange={(e) => pick(e.target.value)}>
-              {[...periods].reverse().map((p) => (
-                <option key={p.key} value={p.key}>
-                  {step === "month" ? monthLabel(p.label) : p.label}
-                  {p.soFar ? " so far" : ""}
-                </option>
-              ))}
-              <option value={ALL}>All time</option>
+            <Select aria-label={t("terms.period")} className="ml-2 w-44" value={range.key} onChange={(e) => pick(e.target.value)}>
+              {[...periods].reverse().map((p) => {
+                const period = step === "month" ? monthLabel(p.label) : p.label;
+                return (
+                  <option key={p.key} value={p.key}>
+                    {p.soFar ? t("cashflow.period.labelSoFar", { period }) : period}
+                  </option>
+                );
+              })}
+              <option value={ALL}>{t("spending.page.allTime")}</option>
             </Select>
           </div>
         }
       />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile
-          label={`Spent, ${range.label}${range.soFar && range.key !== ALL ? " so far" : ""}`}
+          label={range.soFar && range.key !== ALL ? t("spending.tiles.spentSoFar", { period: range.label }) : t("spending.tiles.spent", { period: range.label })}
           value={fmtInrCompact(view.total)}
-          note={changeOfTotal === null ? fmtMoney(view.total, "INR", 0) : `${fmtChange(changeOfTotal)} on ${range.soFar ? "the same days a year" : "the year"} before`}
+          note={
+            changeOfTotal === null
+              ? fmtMoney(view.total, "INR", 0)
+              : range.soFar
+                ? t("cashflow.period.onSameDaysBefore", { change: fmtChange(changeOfTotal) })
+                : t("cashflow.period.onYearBefore", { change: fmtChange(changeOfTotal) })
+          }
         />
-        <Tile label="A month, on average" value={fmtInrCompact(view.perMonth)} note="the total spread evenly over these days" />
-        <Tile label="The month you spent most" value={view.topMonth ? monthLabel(view.topMonth.month) : "—"} note={view.topMonth ? fmtMoney(view.topMonth.inr, "INR", 0) : ""} />
-        <Tile label="The biggest single spend" value={top ? fmtInrCompact(top.inr) : "—"} note={top ? `${nameOf(top.party)}, ${fmtDate(top.date)}` : ""} />
+        <Tile label={t("spending.tiles.perMonth")} value={fmtInrCompact(view.perMonth)} note={t("spending.tiles.perMonthNote")} />
+        <Tile label={t("spending.tiles.topMonth")} value={view.topMonth ? monthLabel(view.topMonth.month) : "—"} note={view.topMonth ? fmtMoney(view.topMonth.inr, "INR", 0) : ""} />
+        <Tile label={t("spending.tiles.biggest")} value={top ? fmtInrCompact(top.inr) : "—"} note={top ? t("spending.tiles.biggestNote", { payee: nameOf(top.party), date: fmtDate(top.date) }) : ""} />
       </div>
 
-      <h2 className="mb-2 text-sm font-semibold">When</h2>
+      <h2 className="mb-2 text-sm font-semibold">{t("spending.when.title")}</h2>
       <Card className="mb-6 p-4">
         <SpendingChart bars={view.bars} />
-        {range.key === ALL && <p className="mt-1 text-xs text-neutral-500">The last {view.bars.length} months.</p>}
+        {range.key === ALL && <p className="mt-1 text-xs text-neutral-500">{t("spending.when.lastMonths", { count: view.bars.length })}</p>}
       </Card>
 
-      <h2 className="mb-2 text-sm font-semibold">What on</h2>
+      <h2 className="mb-2 text-sm font-semibold">{t("spending.what.title")}</h2>
       <Table>
         <thead>
           <tr>
-            <Th>Category</Th>
-            <Th right>Amount</Th>
-            <Th right>Of the total</Th>
-            <Th right>Rows</Th>
-            <Th right>On a year before</Th>
+            <Th>{t("spending.category")}</Th>
+            <Th right>{t("terms.amount")}</Th>
+            <Th right>{t("spending.what.ofTotal")}</Th>
+            <Th right>{t("terms.transactions")}</Th>
+            <Th right>{t("cashflow.period.changeHeader")}</Th>
           </tr>
         </thead>
         <tbody>
@@ -213,17 +222,17 @@ export function SpendingPage() {
                       type="button"
                       className="font-medium underline decoration-neutral-300 underline-offset-2 hover:decoration-current"
                       aria-expanded={isOpen}
-                      title="Who the money went to"
+                      title={t("spending.what.open")}
                       onClick={() => {
                         setOpenCategory(isOpen ? null : c.category);
                         setAllInCategory(false);
                       }}
                     >
-                      {CATEGORY_LABEL[c.category]}
+                      {categoryLabel(c.category)}
                     </button>
                   </Td>
                   <Td right>
-                    <Amount value={c.inr} onClick={() => open(c.txnIds, `${CATEGORY_LABEL[c.category]} · ${range.label}`)} />
+                    <Amount value={c.inr} onClick={() => open(c.txnIds, t("spending.labels.categoryPeriod", { category: categoryLabel(c.category), period: range.label }))} />
                   </Td>
                   <Td right>{view.total.gt(0) && c.inr.gt(0) ? fmtPct(c.inr.div(view.total).times(100).toNumber()) : "—"}</Td>
                   <Td right>{c.count}</Td>
@@ -238,9 +247,9 @@ export function SpendingPage() {
                         <Table>
                           <thead>
                             <tr>
-                              <Th>{CATEGORY_LABEL[c.category]}: who</Th>
-                              <Th right>Rows</Th>
-                              <Th right>Amount</Th>
+                              <Th>{t("spending.what.whoHeader", { category: categoryLabel(c.category) })}</Th>
+                              <Th right>{t("terms.transactions")}</Th>
+                              <Th right>{t("terms.amount")}</Th>
                             </tr>
                           </thead>
                           <tbody>
@@ -249,7 +258,7 @@ export function SpendingPage() {
                                 <Td>{l.party.name}</Td>
                                 <Td right>{l.count}</Td>
                                 <Td right>
-                                  <Amount value={l.inr} onClick={() => open(l.txnIds, `${l.party.name} · ${CATEGORY_LABEL[c.category]} · ${range.label}`)} />
+                                  <Amount value={l.inr} onClick={() => open(l.txnIds, t("spending.labels.payeeCategoryPeriod", { payee: l.party.name, category: categoryLabel(c.category), period: range.label }))} />
                                 </Td>
                               </tr>
                             ))}
@@ -257,7 +266,7 @@ export function SpendingPage() {
                         </Table>
                         {shownInCategory.length < view.inCategory.length && (
                           <Button size="sm" className="mt-2" onClick={() => setAllInCategory(true)}>
-                            Show all {view.inCategory.length}
+                            {t("terms.actions.showAll", { count: view.inCategory.length })}
                           </Button>
                         )}
                       </section>
@@ -268,7 +277,7 @@ export function SpendingPage() {
             );
           })}
           <tr className="font-medium">
-            <Td>Spent</Td>
+            <Td>{t("spending.spent")}</Td>
             <Td right>
               <span className="num">{fmtMoney(view.total, "INR", 0)}</span>
             </Td>
@@ -281,45 +290,45 @@ export function SpendingPage() {
         </tbody>
       </Table>
       <p className="mt-2 text-xs text-neutral-500">
-        Adds up to Spending on the Cash flow page for the same days. A card's bill is not counted; its purchases are. Where a card's statements are missing, what it came to owe in those months counts as spending on the day before its next statement. An amount with a minus sign is money that came back: a payment into a card that no bank account here made (someone else paid it, or its bank debit is waiting on Transfers), cashback, or refunds larger than what was spent.
+        {t("spending.what.note")}
       </p>
 
       <section className="mt-8">
-        <h2 className="text-sm font-semibold">Who</h2>
-        <p className="mb-2 text-xs text-neutral-500">Everyone you paid in these days, the most first, less what they paid back. Change a category that is wrong; every payment to them follows, and it stays that way.</p>
+        <h2 className="text-sm font-semibold">{t("spending.who.title")}</h2>
+        <p className="mb-2 text-xs text-neutral-500">{t("spending.who.intro")}</p>
         <Table>
           <thead>
             <tr>
-              <Th>Paid to</Th>
-              <Th>Category</Th>
-              <Th right>Rows</Th>
-              <Th>From</Th>
-              <Th>To</Th>
-              <Th right>Total</Th>
+              <Th>{t("terms.payee")}</Th>
+              <Th>{t("spending.category")}</Th>
+              <Th right>{t("terms.transactions")}</Th>
+              <Th>{t("cashflow.payers.firstPayment")}</Th>
+              <Th>{t("cashflow.payers.lastPayment")}</Th>
+              <Th right>{t("terms.total")}</Th>
             </tr>
           </thead>
           <tbody>
             {shownParties.map((l) => (
               <tr key={l.party.key} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                 <Td>
-                  <span className="font-medium">{l.party.name}</span> {l.party.marked && <Badge tone="blue">you filed it</Badge>}
+                  <span className="font-medium">{l.party.name}</span> {l.party.marked && <Badge tone="blue">{t("spending.who.filedByYou")}</Badge>}
                 </Td>
                 <Td>
                   {l.party.fixed ? (
-                    <span className="text-neutral-500">{CATEGORY_LABEL[l.category]}</span>
+                    <span className="text-neutral-500">{categoryLabel(l.category)}</span>
                   ) : (
                     <>
-                      <Select aria-label={`What ${l.party.name} is filed under`} className="w-64" disabled={file.isPending} value={l.category} onChange={(e) => onFile(l, e.target.value as SpendCategory)}>
-                        {!MARKABLE.includes(l.category) && <option value={l.category}>{CATEGORY_LABEL[l.category]}</option>}
+                      <Select aria-label={t("spending.who.filedUnderLabel", { payee: l.party.name })} className="w-64" disabled={file.isPending} value={l.category} onChange={(e) => onFile(l, e.target.value as SpendCategory)}>
+                        {!MARKABLE.includes(l.category) && <option value={l.category}>{categoryLabel(l.category)}</option>}
                         {MARKABLE.map((c) => (
                           <option key={c} value={c}>
-                            {CATEGORY_LABEL[c]}
+                            {categoryLabel(c)}
                           </option>
                         ))}
                       </Select>
                       {l.party.marked && (
                         <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" disabled={file.isPending} onClick={() => onFile(l, null)}>
-                          Undo
+                          {t("terms.actions.undo")}
                         </button>
                       )}
                     </>
@@ -329,7 +338,7 @@ export function SpendingPage() {
                 <Td>{fmtDate(l.first)}</Td>
                 <Td>{fmtDate(l.last)}</Td>
                 <Td right>
-                  <Amount value={l.inr} onClick={() => open(l.txnIds, `${l.party.name} · ${range.label}`)} />
+                  <Amount value={l.inr} onClick={() => open(l.txnIds, t("spending.labels.payeePeriod", { payee: l.party.name, period: range.label }))} />
                 </Td>
               </tr>
             ))}
@@ -337,7 +346,7 @@ export function SpendingPage() {
         </Table>
         {shownParties.length < view.parties.length && (
           <Button size="sm" className="mt-2" onClick={() => setAllParties(true)}>
-            Show all {view.parties.length}
+            {t("terms.actions.showAll", { count: view.parties.length })}
           </Button>
         )}
         <ErrorText error={file.error} />
@@ -345,14 +354,14 @@ export function SpendingPage() {
 
       {view.biggest.length > 0 && (
         <section className="mt-8">
-          <h2 className="mb-2 text-sm font-semibold">Biggest single spends</h2>
+          <h2 className="mb-2 text-sm font-semibold">{t("spending.biggest.title")}</h2>
           <Table>
             <thead>
               <tr>
-                <Th>Date</Th>
-                <Th>Paid to</Th>
-                <Th>Category</Th>
-                <Th right>Amount</Th>
+                <Th>{t("terms.date")}</Th>
+                <Th>{t("terms.payee")}</Th>
+                <Th>{t("spending.category")}</Th>
+                <Th right>{t("terms.amount")}</Th>
               </tr>
             </thead>
             <tbody>
@@ -360,15 +369,15 @@ export function SpendingPage() {
                 <tr key={`${i.txnId}:${n}`} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                   <Td>{fmtDate(i.date)}</Td>
                   <Td>{nameOf(i.party)}</Td>
-                  <Td>{CATEGORY_LABEL[i.category]}</Td>
+                  <Td>{categoryLabel(i.category)}</Td>
                   <Td right>
-                    <Amount value={i.inr} onClick={() => open([i.txnId], `${nameOf(i.party)} · ${fmtDate(i.date)}`)} />
+                    <Amount value={i.inr} onClick={() => open([i.txnId], t("spending.labels.payeeDate", { payee: nameOf(i.party), date: fmtDate(i.date) }))} />
                   </Td>
                 </tr>
               ))}
             </tbody>
           </Table>
-          <p className="mt-2 text-xs text-neutral-500">Card spending with no statement in the app is left out here: it is many purchases, not one.</p>
+          <p className="mt-2 text-xs text-neutral-500">{t("spending.biggest.note")}</p>
         </section>
       )}
     </>
@@ -388,7 +397,7 @@ function Tile({ label, value, note }: { label: string; value: string; note: Reac
 /** An amount that opens its rows. */
 function Amount({ value, onClick }: { value: Dec; onClick: () => void }) {
   return (
-    <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" title="Open the rows" onClick={onClick}>
+    <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" title={t("spending.openTransactions")} onClick={onClick}>
       {fmtMoney(value, "INR", 0)}
     </button>
   );

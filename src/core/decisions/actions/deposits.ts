@@ -32,6 +32,7 @@ import type { AssumableKey } from "@/core/fixedincome/terms";
 import { D } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { t } from "@/strings";
 import {
   accountRefOf,
   describeAccount,
@@ -62,7 +63,7 @@ const depositRefOf = async (db: Db, c: Pick<DepositCandidate, "accountId" | "ref
 async function candidateOf(db: Db, ref: DepositRef): Promise<DepositCandidate> {
   const accountId = need(await resolveAccount(db, ref.account)).id;
   const c = (await scan(db)).candidates.find((x) => x.accountId === accountId && x.reference === ref.reference);
-  if (!c) throw new TargetNotFound(`No deposit …${ref.reference.slice(-6)} found in ${describeAccount(ref.account)}`);
+  if (!c) throw new TargetNotFound(t("core.refs.missing.deposit", { number: ref.reference.slice(-6), account: describeAccount(ref.account) }));
   return c;
 }
 
@@ -72,17 +73,18 @@ async function undoAppAdded(db: Db, c: DepositCandidate): Promise<void> {
   const entry = await appAddedDepositOf(db, c);
   if (!entry) return;
   const why = await undoAppAddedDeposit(db, entry);
-  if (why) throw new Error(`Deposit …${c.reference.slice(-6)} was added by the app after an import and cannot be taken back: ${why}`);
+  if (why) throw new Error(t("core.errors.depositAddedByApp", { number: c.reference.slice(-6), reason: why }));
 }
 
-const describeDeposit = (ref: DepositRef) => `deposit …${ref.reference.slice(-6)} in ${describeAccount(ref.account)}`;
+/** What a found deposit's texts name it by: the end of its printed number, and its account. */
+const depositValues = (ref: DepositRef) => ({ number: ref.reference.slice(-6), account: describeAccount(ref.account) });
 
 export const depositsAddAll = defineAction({
   kind: "deposits.addAll",
   retry: true,
   ledger: true,
   apply: (db, _p: Record<string, never>, ctx) => adoptAllWithDefaults(db, ctx.today),
-  describe: () => "Deposits found: add all with the app's values",
+  describe: () => t("core.decisions.depositsAddAll"),
 });
 
 /** What the Add dialog submitted, as kept: the rate as an exact string. */
@@ -106,7 +108,7 @@ export const depositAdd = defineAction({
     const { ratePct, ...rest } = p.opts;
     return adoptDeposit(db, c, { ...rest, ...(ratePct !== undefined ? { ratePct: D(ratePct) } : {}), asOf: ctx.today }, partner);
   },
-  describe: (p) => `Deposits found: add ${describeDeposit(p.deposit)}${p.partner ? ` and …${p.partner.slice(-6)}` : ""}`,
+  describe: (p) => (p.partner ? t("core.decisions.depositAddWithPartner", { ...depositValues(p.deposit), partner: p.partner.slice(-6) }) : t("core.decisions.depositAdd", { ...depositValues(p.deposit) })),
 });
 
 export const depositInstalments = defineAction({
@@ -115,7 +117,7 @@ export const depositInstalments = defineAction({
   ledger: true,
   prepare: async (db, c: DepositCandidate): Promise<{ deposit: DepositRef }> => ({ deposit: await depositRefOf(db, c) }),
   apply: async (db, p: { deposit: DepositRef }) => adoptInstalments(db, await candidateOf(db, p.deposit)),
-  describe: (p) => `Deposits found: link the late instalments of ${describeDeposit(p.deposit)}`,
+  describe: (p) => t("core.decisions.depositInstalments", { ...depositValues(p.deposit) }),
 });
 
 type Closure = { credit: LedgerRowRef; instrument: InstrumentRef };
@@ -126,18 +128,18 @@ export const depositClosure = defineAction({
   ledger: true,
   async prepare(db, input: { o: OrphanClosure; instrumentId: string }): Promise<Closure> {
     const credit = input.o.principalCredits[0] ?? input.o.interestCredits[0];
-    if (!credit) throw new Error("That closure has no credit");
+    if (!credit) throw new Error(t("core.errors.notFound.closureCredit"));
     return { credit: await ledgerRowRefOf(db, credit.id), instrument: await instrumentRefOf(db, input.instrumentId) };
   },
   async apply(db, p: Closure) {
     const credit = need(await resolveLedgerRow(db, p.credit)).id;
     const o = (await scan(db)).orphans.find((x) => [...x.principalCredits, ...x.interestCredits].some((t) => t.id === credit));
-    if (!o) throw new TargetNotFound(`No closure credit ${describeRow(p.credit)} without its deposit`);
+    if (!o) throw new TargetNotFound(t("core.refs.missing.closure", { transaction: describeRow(p.credit) }));
     const instrumentId = need(await resolveInstrument(db, p.instrument)).id;
     await forgetAppAddedDeposit(db, instrumentId);
     return adoptClosure(db, o, instrumentId);
   },
-  describe: (p) => `Deposits found: close ${describeInstrument(p.instrument)} with ${describeRow(p.credit)}`,
+  describe: (p) => t("core.decisions.depositClosure", { instrument: describeInstrument(p.instrument), transaction: describeRow(p.credit) }),
 });
 
 export const depositIgnore = defineAction({
@@ -149,19 +151,19 @@ export const depositIgnore = defineAction({
     for (const c of (await scan(db)).candidates) if (c.reference === p.reference) await undoAppAdded(db, c);
     await setDepositIgnored(db, p.reference, true);
   },
-  describe: (p) => `Deposits found: ignore …${p.reference.slice(-6)}`,
+  describe: (p) => t("core.decisions.depositIgnore", { number: p.reference.slice(-6) }),
 });
 
 export const depositUnignore = defineAction({
   kind: "deposit.unignore",
   accounts: accountsNamedIn,
   apply: (db, p: { reference: string }) => setDepositIgnored(db, p.reference, false),
-  describe: (p) => `Deposits found: stop ignoring …${p.reference.slice(-6)}`,
+  describe: (p) => t("core.decisions.depositUnignore", { number: p.reference.slice(-6) }),
 });
 
-function termsFrom(t: Record<string, string>): FixedIncomeTerms {
-  const terms = parseTerms(t, (t.kind ?? "fd") as FixedIncomeKind);
-  if (!terms) throw new Error("These terms are incomplete");
+function termsFrom(kept: Record<string, string>): FixedIncomeTerms {
+  const terms = parseTerms(kept, (kept.kind ?? "fd") as FixedIncomeKind);
+  if (!terms) throw new Error(t("core.errors.termsIncomplete"));
   return terms;
 }
 
@@ -220,7 +222,7 @@ export const fixedIncomeCreate = defineAction({
     await attributeInterestPaidToBank(db);
     return booked;
   },
-  describe: (p) => `Fixed income: add ${p.name} in ${describeAccount(p.account)}`,
+  describe: (p) => t("core.decisions.fixedIncomeCreate", { name: p.name, account: describeAccount(p.account) }),
 });
 
 type HoldingUpdate = { instrument: InstrumentRef; name: string; isin: string | null; terms: Record<string, string>; notes: string | null };
@@ -246,5 +248,5 @@ export const fixedIncomeUpdate = defineAction({
     await attributeInterestPaidToBank(db);
     return updated;
   },
-  describe: (p) => `Fixed income: edit the terms of ${describeInstrument(p.instrument)}`,
+  describe: (p) => t("core.decisions.fixedIncomeUpdate", { instrument: describeInstrument(p.instrument) }),
 });

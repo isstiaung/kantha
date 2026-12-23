@@ -1,31 +1,33 @@
 import { NavLink, Outlet } from "react-router";
 import { isTauri } from "@/platform/env";
+import { t, type StringKey } from "@/strings";
 import { RunGuard } from "./runGuard";
 
-const nav = [
-  { to: "/", label: "Dashboard" },
-  { to: "/returns", label: "Returns" },
-  { to: "/cash-flow", label: "Cash flow" },
-  { to: "/spending", label: "Spending" },
-  { to: "/allocation", label: "Allocation" },
-  { to: "/goals", label: "Goals" },
-  { to: "/transactions", label: "Transactions" },
-  { to: "/transfers", label: "Transfers" },
-  { to: "/accounts", label: "Accounts" },
-  { to: "/instruments", label: "Instruments" },
-  { to: "/fixed-income", label: "Fixed income" },
-  { to: "/market", label: "Market data" },
-  { to: "/import", label: "Import" },
-  { to: "/sources", label: "Sources" },
-  { to: "/reconcile", label: "Reconcile" },
-  { to: "/settings", label: "Settings" },
+// the menu, in sentence case; "Reconcile" is the page's name everywhere
+const nav: readonly { to: string; label: StringKey }[] = [
+  { to: "/", label: "app.menu.dashboard" },
+  { to: "/returns", label: "app.menu.returns" },
+  { to: "/cash-flow", label: "app.menu.cashFlow" },
+  { to: "/spending", label: "app.menu.spending" },
+  { to: "/allocation", label: "app.menu.allocation" },
+  { to: "/goals", label: "app.menu.goals" },
+  { to: "/transactions", label: "app.menu.transactions" },
+  { to: "/transfers", label: "app.menu.transfers" },
+  { to: "/accounts", label: "app.menu.accounts" },
+  { to: "/instruments", label: "app.menu.instruments" },
+  { to: "/fixed-income", label: "app.menu.fixedIncome" },
+  { to: "/market", label: "app.menu.marketData" },
+  { to: "/import", label: "app.menu.import" },
+  { to: "/sources", label: "app.menu.sources" },
+  { to: "/reconcile", label: "app.menu.reconcile" },
+  { to: "/settings", label: "app.menu.settings" },
 ];
 
 export function Layout() {
   return (
     <div className="flex h-full">
       <aside className="flex w-52 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="px-4 py-4 text-sm font-semibold tracking-tight">Kantha</div>
+        <div className="px-4 py-4 text-sm font-semibold tracking-tight">{t("app.name")}</div>
         <nav className="flex flex-col gap-0.5 px-2">
           {nav.map((n) => (
             <NavLink
@@ -40,7 +42,7 @@ export function Layout() {
                 }`
               }
             >
-              {n.label}
+              {t(n.label)}
             </NavLink>
           ))}
         </nav>
@@ -48,7 +50,7 @@ export function Layout() {
       <main className="min-w-0 flex-1 overflow-auto">
         {!isTauri() && (
           <div className="border-b border-amber-200 bg-amber-50 px-6 py-1.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
-            Browser preview — in-memory database, lost on reload. Run <code>npm run tauri dev</code> for the real app.
+            {t("app.preview.before")} <code>{t("app.preview.command")}</code> {t("app.preview.after")}
           </div>
         )}
         <div className="mx-auto max-w-7xl px-6 py-6">

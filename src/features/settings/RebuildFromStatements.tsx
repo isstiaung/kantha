@@ -1,5 +1,5 @@
-// Settings → Rebuild from statements…: the whole start-over in one go, with one confirmation. Save a results snapshot (as
-// of the last complete day), save the setup, start over (a backup first, as Start over takes it), load the setup,
+// Settings → Rebuild from statements…: the whole rebuild in one go, with one confirmation. Export the results (as
+// of the last complete day), save the decisions, delete all data (a backup first), load the decisions,
 // import the statements folder (every file, as the folder import plans it, with the copies the app kept of files imported before
 // that the folder no longer holds, so every saved decision finds its files), refresh all prices until every history is complete
 // (three tries at most), and compare with the snapshot. Every file goes to Documents/statements under a dated name. A step that
@@ -21,21 +21,33 @@ import { marketRunner, replacingData } from "@/features/market/runner";
 import { clearDir, createBackupAt, importsDir, statementsDir, writeBytes } from "@/platform";
 import { useConfirm } from "@/ui/confirm";
 import { fmtDate } from "@/ui/format";
+import { t, type StringKey } from "@/strings";
 import { Badge, Button, Card, Dialog } from "@/ui/primitives";
 import { ComparisonView, notFinalAfter, type Comparison } from "./RebuildCheck";
 
 type StepId = "snapshot" | "setup" | "startOver" | "load" | "import" | "prices" | "compare";
 type StepState = "pending" | "running" | "done" | "failed";
 
-const STEPS: readonly { id: StepId; label: string }[] = [
-  { id: "snapshot", label: "Save a results snapshot" },
-  { id: "setup", label: "Save the setup" },
-  { id: "startOver", label: "Start over (backup first)" },
-  { id: "load", label: "Load the setup" },
-  { id: "import", label: "Import the statements folder" },
-  { id: "prices", label: "Refresh all prices" },
-  { id: "compare", label: "Compare with the snapshot" },
+const STEPS: readonly { id: StepId; label: StringKey }[] = [
+  { id: "snapshot", label: "settings.rebuild.steps.snapshot" },
+  { id: "setup", label: "settings.rebuild.steps.setup" },
+  { id: "startOver", label: "settings.rebuild.steps.startOver" },
+  { id: "load", label: "settings.rebuild.steps.load" },
+  { id: "import", label: "settings.rebuild.steps.import" },
+  { id: "prices", label: "settings.rebuild.steps.prices" },
+  { id: "compare", label: "settings.rebuild.steps.compare" },
 ];
+/** The step that saves the backup and deletes the data: a run stopped after it began has changed the data. */
+const BACKUP_STEP = STEPS.findIndex((s) => s.id === "startOver") + 1;
+
+const STEP_STATE: Record<StepState, StringKey> = { pending: "settings.rebuild.state.waiting", running: "settings.rebuild.state.running", done: "settings.rebuild.state.done", failed: "settings.rebuild.state.failed" };
+const LINE_STATE: Record<LineRunState | "waiting", StringKey> = {
+  waiting: "settings.rebuild.state.waiting",
+  running: "settings.rebuild.state.importing",
+  done: "settings.rebuild.state.imported",
+  skipped: "settings.rebuild.state.skipped",
+  failed: "settings.rebuild.state.failed",
+};
 
 const PRICE_TRIES = 3;
 const TONE: Record<StepState, "neutral" | "blue" | "green" | "red"> = { pending: "neutral", running: "blue", done: "green", failed: "red" };
@@ -60,7 +72,7 @@ export function RebuildFromStatements() {
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [showComparison, setShowComparison] = useState(false);
   const [waitingLines, setWaitingLines] = useState<string[]>([]);
-  useGuardWhileRunning("Rebuild from statements", running);
+  useGuardWhileRunning(t("settings.rebuild.runName"), running);
   // set the moment step 3 starts deleting: from then on a failure cannot say "nothing was deleted"
   const wipeStarted = useRef(false);
 
@@ -69,15 +81,16 @@ export function RebuildFromStatements() {
   async function step<T>(id: StepId, fn: (say: (text: string) => void) => Promise<{ value: T; text: string }>): Promise<T> {
     mark(id, "running");
     try {
-      const { value, text } = await fn((t) => mark(id, "running", t));
+      const { value, text } = await fn((said) => mark(id, "running", said));
       mark(id, "done", text);
       return value;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       mark(id, "failed", message);
       const n = STEPS.findIndex((s) => s.id === id) + 1;
-      const after = n > 3 ? " The data is as that step left it; the backup from step 3 has everything as it was before." : wipeStarted.current ? " Deleting the data had started, so some or all of it may be gone; the backup from step 3 has everything as it was before." : " Nothing was deleted.";
-      setStopped(`Stopped at step ${n}, ${STEPS[n - 1]!.label.toLowerCase()}: ${message}${after}`);
+      // nothing was changed unless the deleting had begun: then say exactly what
+      const after = n > BACKUP_STEP ? t("settings.rebuild.stoppedAfterDeleting", { backupStep: BACKUP_STEP }) : wipeStarted.current ? t("settings.rebuild.stoppedWhileDeleting", { backupStep: BACKUP_STEP }) : t("settings.rebuild.stoppedUnchanged");
+      setStopped(`${t("settings.rebuild.stopped", { number: n, step: t(STEPS[n - 1]!.label), why: message })} ${after}`);
       throw new StepFailed(message);
     }
   }
@@ -85,13 +98,10 @@ export function RebuildFromStatements() {
   async function run() {
     const ok = await ask(
       <>
-        <p>Rebuild everything from your statement files?</p>
-        <p className="mt-2 text-neutral-500">
-          The app saves a results snapshot and your setup, backs up the database, deletes all data, loads the setup, imports every statement in Documents/statements (and, for a file imported before that is no longer there, the copy the app kept of it), refreshes all prices and compares the result with the snapshot. Each file
-          is saved to Documents/statements under today's date. A step that fails stops the run there.
-        </p>
+        <p>{t("settings.rebuild.confirm")}</p>
+        <p className="mt-2 text-neutral-500">{t("settings.rebuild.confirmHint")}</p>
       </>,
-      "Rebuild",
+      t("settings.rebuild.confirmAction"),
     );
     if (!ok) return;
     setRunning(true);
@@ -104,7 +114,7 @@ export function RebuildFromStatements() {
     const at = stamp();
     try {
       const dir = await statementsDir();
-      if (!dir || !/[\\/]statements$/.test(dir)) throw new Error("There is no Documents/statements folder to rebuild from. Nothing was changed.");
+      if (!dir || !/[\\/]statements$/.test(dir)) throw new Error(t("settings.rebuild.noFolder"));
       const file = (name: string) => `${dir}/${name}`;
 
       // 1. what the data gives now, as of the last day every price feed has closed
@@ -112,14 +122,14 @@ export function RebuildFromStatements() {
         const asOf = lastCompleteDay();
         let notFinal: string[] = [];
         if (refreshNeededForFinalPrices(await getMarketSettings(db), asOf)) {
-          say(`Refreshing prices first, so those of ${fmtDate(asOf)} are final…`);
+          say(t("settings.check.refreshingFirst", { date: fmtDate(asOf) }));
           notFinal = notFinalAfter(await marketRunner(db).refresh({}), asOf);
         }
-        say("Building the snapshot…");
+        say(t("settings.check.working"));
         const snapshot = await buildSnapshot(db, asOf);
         const path = file(`results-snapshot-${at}.json`);
         await writeBytes(path, new TextEncoder().encode(serializeSnapshot(snapshot)));
-        return { value: snapshot, text: [`${lineCount(snapshot)} lines as of ${fmtDate(asOf)} saved to ${path}.`, ...notFinal].join(" ") };
+        return { value: snapshot, text: [t("settings.rebuild.exported", { count: lineCount(snapshot), date: fmtDate(asOf), path }), ...notFinal].join(" ") };
       });
 
       // 2-5. the setup saved; the kept copies of files imported before but no longer in the folder held; a backup, then the
@@ -165,7 +175,7 @@ export function RebuildFromStatements() {
         let incomplete: string[] = [];
         let errors: string[] = [];
         for (let i = 1; i <= PRICE_TRIES; i++) {
-          say(i === 1 ? "Refreshing…" : `Some histories are incomplete; try ${i} of ${PRICE_TRIES}…`);
+          say(i === 1 ? t("settings.rebuild.refreshing") : t("settings.rebuild.refreshingAgain", { number: i, tries: PRICE_TRIES }));
           const report = await marketRunner(db).refresh({ onProgress: (m) => say(m) });
           await afterPricesFetched(db);
           incomplete = report.incompleteHistory.map((h) => h.name);
@@ -173,8 +183,8 @@ export function RebuildFromStatements() {
           if (incomplete.length === 0) break;
         }
         await qc.invalidateQueries();
-        const bits = [incomplete.length === 0 ? "Every price history is complete." : `Still incomplete after ${PRICE_TRIES} tries: ${incomplete.join(", ")}.`];
-        if (errors.length) bits.push(`Not refreshed: ${errors.join("; ")}.`);
+        const bits = [incomplete.length === 0 ? t("settings.rebuild.historiesComplete") : t("settings.rebuild.historiesIncomplete", { tries: PRICE_TRIES, list: incomplete.join(", ") })];
+        if (errors.length) bits.push(t("settings.rebuild.notRefreshed", { list: errors.join("; ") }));
         return { value: null, text: bits.join(" ") };
       });
 
@@ -186,7 +196,7 @@ export function RebuildFromStatements() {
         // decisions still waiting are differences the comparison cannot name: said plainly, with the files they need
         const waiting = await waitingReport(db, rebuilt.missing);
         setWaitingLines(waiting.lines);
-        return { value: null, text: [c.differences.length === 0 ? "No differences." : `${c.differences.length} difference${c.differences.length === 1 ? "" : "s"}.`, ...waiting.lines].join(" ") };
+        return { value: null, text: [c.differences.length === 0 ? t("settings.rebuild.noDifferences") : t("settings.rebuild.differences", { count: c.differences.length }), ...waiting.lines].join(" ") };
       });
     } catch (e) {
       // a step that failed has said where; anything else stopped the run before its first step
@@ -200,39 +210,35 @@ export function RebuildFromStatements() {
     <Card className="mt-4 p-4">
       {confirmDialog}
       {passwordDialog}
-      <h2 className="mb-1 text-sm font-semibold">Rebuild from statements</h2>
-      <p className="mb-3 text-xs text-neutral-500">
-        Start over and rebuild everything from the files in Documents/statements, in one go: a results snapshot and your setup are saved first, a backup is taken, the setup is loaded, every statement imported, the prices refreshed, and the result
-        compared with the snapshot.
-      </p>
+      <h2 className="mb-1 text-sm font-semibold">{t("settings.rebuild.title")}</h2>
+      <p className="mb-3 text-xs text-neutral-500">{t("settings.rebuild.intro")}</p>
       <Button variant="danger" disabled={running} onClick={() => void run()}>
-        {running ? "Rebuilding…" : "Rebuild from statements…"}
+        {running ? t("settings.rebuild.running") : t("settings.rebuild.start")}
       </Button>
       {steps && (
         <ol className="mt-3 space-y-1.5 text-xs">
           {STEPS.map((s, i) => (
             <li key={s.id}>
               <div className="flex items-center gap-2">
-                <span className="w-4 text-right text-neutral-500">{i + 1}.</span>
-                <span className="font-medium">{s.label}</span>
-                <Badge tone={TONE[steps[s.id].state]}>{steps[s.id].state === "pending" ? "Waiting" : steps[s.id].state === "running" ? "Running" : steps[s.id].state === "done" ? "Done" : "Failed"}</Badge>
+                <span className="w-4 text-right text-neutral-500">{t("settings.rebuild.stepNumber", { number: i + 1 })}</span>
+                <span className="font-medium">{t(s.label)}</span>
+                <Badge tone={TONE[steps[s.id].state]}>{t(STEP_STATE[steps[s.id].state])}</Badge>
               </div>
               {steps[s.id].text && <div className="ml-6 break-all text-neutral-600 dark:text-neutral-400">{steps[s.id].text}</div>}
               {s.id === "import" && lines.length > 0 && (
                 <details className="ml-6 mt-1">
                   <summary className="cursor-pointer text-neutral-500">
-                    {lines.filter((l) => l.state === "done").length} of {lines.filter((l) => l.line.status === "new").length} imported
+                    {t("settings.rebuild.importedOf", { done: lines.filter((l) => l.state === "done").length, total: lines.filter((l) => l.line.status === "new").length })}
                   </summary>
                   <ul className="mt-1 max-h-64 space-y-0.5 overflow-auto">
                     {lines.map((l) => (
                       <li key={l.line.id} className="flex gap-2">
-                        <span className="w-16 shrink-0 text-neutral-500">{l.state === "waiting" ? "Waiting" : l.state === "running" ? "Importing" : l.state === "done" ? "Imported" : l.state === "skipped" ? "Skipped" : "Failed"}</span>
+                        <span className="w-16 shrink-0 text-neutral-500">{t(LINE_STATE[l.state])}</span>
                         <span className="break-all">
-                          {l.line.file.relPath}
-                          {l.line.hint?.part ? ` (${l.line.hint.part})` : ""}: <span className="text-neutral-500">{l.text}</span>
+                          {l.line.hint?.part ? t("settings.rebuild.linePart", { file: l.line.file.relPath, part: l.line.hint.part }) : l.line.file.relPath}: <span className="text-neutral-500">{l.text}</span>
                           {l.line.warnings?.map((w) => (
                             <span key={w} className="block text-amber-700 dark:text-amber-300">
-                              ⚠ {w}
+                              {t("settings.rebuild.warning", { warning: w })}
                             </span>
                           ))}
                         </span>
@@ -249,10 +255,10 @@ export function RebuildFromStatements() {
       {comparison && (
         <div className="mt-3 text-xs">
           {comparison.differences.length === 0 ? (
-            <span className="font-medium text-emerald-700 dark:text-emerald-400">No differences: the rebuild gives every figure in the snapshot.</span>
+            <span className="font-medium text-emerald-700 dark:text-emerald-400">{t("settings.rebuild.noDifferencesLong")}</span>
           ) : (
             <Button size="sm" onClick={() => setShowComparison(true)}>
-              Show the {comparison.differences.length} difference{comparison.differences.length === 1 ? "" : "s"}
+              {t("settings.rebuild.showDifferences", { count: comparison.differences.length })}
             </Button>
           )}
         </div>
@@ -264,7 +270,7 @@ export function RebuildFromStatements() {
           ))}
         </div>
       )}
-      <Dialog open={showComparison && comparison !== null} onClose={() => setShowComparison(false)} title="Rebuild from statements" width="max-w-5xl">
+      <Dialog open={showComparison && comparison !== null} onClose={() => setShowComparison(false)} title={t("settings.rebuild.title")} width="max-w-5xl">
         {comparison && <ComparisonView c={comparison} />}
       </Dialog>
     </Card>

@@ -1,0 +1,68 @@
+{
+  "title": "Goals",
+  "loadWhat": "the goals",
+  "subtitle": "Accounts and holdings set aside for something you are saving for, with a simple projection of their value on its date.",
+  "expectedReturn": "Expected return, % a year",
+  "expectedReturnPlaceholder": "Per goal",
+  "addGoal": "+ Goal",
+  "empty": {
+    "title": "No goals yet",
+    "hint": "Add a goal, then link the accounts or holdings that pay for it.",
+    "action": "Add your first goal"
+  },
+  "delete": {
+    "confirm": "Delete the goal \"{name}\" and its links?"
+  },
+  "dialog": {
+    "new": "New goal",
+    "edit": "Edit goal",
+    "links": "Link holdings to \"{name}\""
+  },
+  "card": {
+    "target": "{amount} by {date}",
+    "monthsLeft": {
+      "zero": "No months left",
+      "one": "{count} month left",
+      "other": "{count} months left"
+    },
+    "expectedReturn": "Expected return {rate} a year",
+    "links": "Links",
+    "edit": "Edit",
+    "funded": "{share} funded",
+    "projected": "Projected on the target date",
+    "over": "Over by {amount}",
+    "short": "Short by {amount}",
+    "reached": "Reached with nothing more put in",
+    "never": "Never",
+    "beforeTarget": "Before the target date",
+    "afterTarget": "After the target date",
+    "monthly": "To put in each month",
+    "monthlyPassed": "The target date has passed",
+    "monthlyHint": "To reach the target amount on its date",
+    "noLinks": "No linked holdings yet",
+    "noPrice": {
+      "one": "{count} holding with no price",
+      "other": "{count} holdings with no price"
+    }
+  },
+  "link": {
+    "instrumentInAccount": "{instrument} in {account}",
+    "what": "Link",
+    "wholeAccount": "Whole account",
+    "oneInstrument": "One instrument",
+    "share": "Share, %",
+    "shareHint": "One holding can be shared between goals",
+    "add": "Add link"
+  },
+  "form": {
+    "name": "Name",
+    "namePlaceholder": "House 2029",
+    "targetAmount": "Target amount (INR)",
+    "targetAmountPlaceholder": "50,00,000",
+    "targetDate": "Target date",
+    "expectedReturnHint": "Used to project the value on the target date",
+    "amountInvalid": "Target amount must be a number above zero.",
+    "dateInvalid": "Target date must be in the future.",
+    "returnInvalid": "Expected return must be between -50% and 100% a year."
+  }
+}

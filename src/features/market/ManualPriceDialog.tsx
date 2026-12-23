@@ -7,6 +7,7 @@ import { useConfirm } from "@/ui/confirm";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { useAddManualPrice, useManualPrices, useRemoveManualPrice } from "./hooks";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
+import { t } from "@/strings";
 
 export function ManualPriceDialog({
   open,
@@ -33,7 +34,7 @@ export function ManualPriceDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title="Add manual price" width="max-w-md">
+    <Dialog open={open} onClose={onClose} title={t("market.byHand.title")} width="max-w-md">
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -49,7 +50,7 @@ export function ManualPriceDialog({
           );
         }}
       >
-        <Field label="Instrument">
+        <Field label={t("terms.instrument")}>
           <Select required value={instrumentId} onChange={(e) => pick(e.target.value)}>
             {instruments.map((i) => (
               <option key={i.id} value={i.id}>
@@ -60,23 +61,23 @@ export function ManualPriceDialog({
           </Select>
         </Field>
         <div className="grid grid-cols-3 gap-3">
-          <Field label="Date">
+          <Field label={t("terms.date")}>
             <Input type="date" required max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
-          <Field label="Price" hint="Per unit, or per gram for gold">
-            <Input required inputMode="decimal" className="num" value={price} placeholder="0.00" onChange={(e) => setPrice(e.target.value)} />
+          <Field label={t("terms.price")} hint={t("market.byHand.priceHint")}>
+            <Input required inputMode="decimal" className="num" value={price} placeholder={t("market.byHand.pricePlaceholder")} onChange={(e) => setPrice(e.target.value)} />
           </Field>
-          <Field label="Currency">
+          <Field label={t("terms.currency")}>
             <CurrencySelect required value={currency} onChange={setCurrency} />
           </Field>
         </div>
-        <p className="text-[11px] text-neutral-500">A manual price replaces the fetched price for that day and is never overwritten by a refresh.</p>
+        <p className="text-[11px] text-neutral-500">{t("market.byHand.note")}</p>
         <ManualPriceList instrumentId={instrumentId} />
         <ErrorText error={add.error} />
         <div className="flex justify-end gap-2 pt-1">
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t("terms.actions.cancel")}</Button>
           <Button variant="primary" type="submit" disabled={add.isPending || !instrumentId}>
-            Save price
+            {t("terms.actions.add")}
           </Button>
         </div>
       </form>
@@ -85,7 +86,7 @@ export function ManualPriceDialog({
 }
 
 /** The prices typed by hand for one instrument, each with a way to take it back (after the app's own confirmation). */
-export function ManualPriceList({ instrumentId, what = "price" }: { instrumentId: string; what?: string }) {
+export function ManualPriceList({ instrumentId, what = t("market.byHand.priceWord") }: { instrumentId: string; what?: string }) {
   const list = useManualPrices(instrumentId);
   const remove = useRemoveManualPrice();
   const [ask, confirmDialog] = useConfirm();
@@ -95,7 +96,7 @@ export function ManualPriceList({ instrumentId, what = "price" }: { instrumentId
   return (
     <div className="text-xs">
       {confirmDialog}
-      <div className="mb-1 font-medium text-neutral-600 dark:text-neutral-400">Entered by hand</div>
+      <div className="mb-1 font-medium text-neutral-600 dark:text-neutral-400">{t("market.byHand.listTitle")}</div>
       <ul className="max-h-40 divide-y divide-neutral-100 overflow-auto rounded border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
         {rows.map((p) => (
           <li key={p.date} className="flex items-center justify-between gap-2 px-2 py-1">
@@ -105,12 +106,12 @@ export function ManualPriceList({ instrumentId, what = "price" }: { instrumentId
               size="sm"
               variant="ghost"
               disabled={remove.isPending}
-              aria-label={`Remove the ${what} of ${fmtDate(p.date)}`}
+              aria-label={t("market.byHand.remove", { what, date: fmtDate(p.date) })}
               onClick={async () => {
-                if (await ask(`Remove the ${what} of ${fmtDate(p.date)} (${fmtMoney(p.price, p.currency)})?`, "Remove")) remove.mutate({ instrumentId, date: p.date });
+                if (await ask(t("market.byHand.removeQuestion", { what, date: fmtDate(p.date), amount: fmtMoney(p.price, p.currency) }), t("terms.actions.remove"))) remove.mutate({ instrumentId, date: p.date });
               }}
             >
-              Remove
+              {t("terms.actions.remove")}
             </Button>
           </li>
         ))}

@@ -18,22 +18,33 @@ import { batchNamesSource, openItems, sourceState, type SourceState } from "./it
 import { loadAccepted, movedSinceAccepted } from "./state";
 import type { PlanGroup, PlanSource } from "./types";
 import { HAND_STATEMENT_SOURCE } from "@/core/importers/opening";
+import { labelsOf } from "./lazyText";
+import { t, type StringKey } from "@/strings";
 
 // -- Groups ---------------------------------------------------------------------------------------------------------------
 
 export type SourceGroupId = "banks" | "indian" | "bonds" | "fds" | "retirement" | "cards" | "us" | "gold" | "property";
 
-export const SOURCE_GROUPS: readonly { id: SourceGroupId; label: string }[] = [
-  { id: "banks", label: "Banks" },
-  { id: "indian", label: "Indian stocks & funds" },
-  { id: "bonds", label: "Bonds" },
-  { id: "fds", label: "Fixed deposits" },
-  { id: "retirement", label: "Retirement" },
-  { id: "cards", label: "Credit cards" },
-  { id: "us", label: "US stocks & ESOPs" },
-  { id: "gold", label: "Gold" },
-  { id: "property", label: "Property" },
-];
+/** The groups in the order the pages list them, each with the key of its name. */
+const SOURCE_GROUP_KEY: Record<SourceGroupId, StringKey> = {
+  banks: "reconcile.sources.groups.banks",
+  indian: "reconcile.sources.groups.indian",
+  bonds: "reconcile.sources.groups.bonds",
+  fds: "reconcile.sources.groups.fds",
+  retirement: "reconcile.sources.groups.retirement",
+  cards: "reconcile.sources.groups.cards",
+  us: "reconcile.sources.groups.us",
+  gold: "reconcile.sources.groups.gold",
+  property: "reconcile.sources.groups.property",
+};
+
+/** Each group's name is asked for when it is read, never when this module loads. */
+export const SOURCE_GROUPS: readonly { id: SourceGroupId; readonly label: string }[] = (Object.keys(SOURCE_GROUP_KEY) as SourceGroupId[]).map((id) => ({
+  id,
+  get label() {
+    return t(SOURCE_GROUP_KEY[id]);
+  },
+}));
 
 const PLAN_GROUP_TO_SOURCE_GROUP: Record<Exclude<PlanGroup, "fixed_income">, SourceGroupId> = {
   banks: "banks",
@@ -82,12 +93,18 @@ function groupOfAccountType(t: AccountType): SourceGroupId {
 
 export type SourceStatus = "imported" | "partly" | "account_only" | "not_started";
 
-export const SOURCE_STATUS_LABELS: Record<SourceStatus, string> = {
-  imported: "Imported",
-  partly: "Partly imported",
-  account_only: "Account only",
-  not_started: "Not started",
+const SOURCE_STATUS_KEY: Record<SourceStatus, StringKey> = {
+  imported: "reconcile.sources.status.imported",
+  partly: "reconcile.sources.status.partly",
+  account_only: "reconcile.sources.status.accountOnly",
+  not_started: "reconcile.sources.status.notStarted",
 };
+
+/** Where a source stands, as the pages say it. */
+export const sourceStatusLabel = (status: SourceStatus): string => t(SOURCE_STATUS_KEY[status]);
+
+/** The same as a map, for code that reads it as one: each label is asked for when it is read. */
+export const SOURCE_STATUS_LABELS: Record<SourceStatus, string> = labelsOf(SOURCE_STATUS_KEY);
 
 const STATUS_OF: Record<SourceState, SourceStatus> = { done: "imported", cash_only: "partly", account_only: "account_only", none: "not_started" };
 
@@ -245,7 +262,7 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     if (!i.id.startsWith("gap:hole:") || !i.accountId) continue;
     const s = i.settlers[0];
     if (!s?.from || !s.to) continue;
-    holes.set(i.accountId, [...(holes.get(i.accountId) ?? []), { kind: "statement", from: s.from, to: s.to, label: `${fmtDay(s.from)} to ${fmtDay(s.to)}` }]);
+    holes.set(i.accountId, [...(holes.get(i.accountId) ?? []), { kind: "statement", from: s.from, to: s.to, label: t("reconcile.settle.period.fromTo", { from: fmtDay(s.from), to: fmtDay(s.to) }) }]);
   }
 
   const sourceAccount = (a: Account): SourceAccount => {
@@ -435,11 +452,11 @@ export function whatTheAppReads(): ReaderGroup[] {
   const groups: ReaderGroup[] = SOURCE_GROUPS.filter((g) => by.has(g.id)).map((g) => ({ id: g.id, label: g.label, readers: by.get(g.id)! }));
   groups.push({
     id: "any",
-    label: "Any other statement",
+    label: t("reconcile.sources.groups.any"),
     readers: [
       {
         id: "generic",
-        label: "Column mapper: any table of dated rows, mapped column by column once and saved as a preset (PPF passbooks come in this way)",
+        label: t("reconcile.sources.ownLayout"),
         kind: "mapper",
         accountTypes: [],
         formats: ["CSV", "XLSX", "XLS", "PDF"],

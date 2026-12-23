@@ -18,11 +18,12 @@ import { declineMirror, replaceMirrorsWithRows, unlinkTransfer } from "@/core/tr
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { FlowClass, TransactionType } from "@/core/model/enums";
+import { fieldList } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { dec } from "@/core/snapshot/build";
+import { t, type StringKey } from "@/strings";
 import {
   accountRefOf,
-  describeAccount,
   describeRow,
   instrumentRefOf,
   ledgerRowRefOf,
@@ -65,12 +66,32 @@ const PLAIN = ["type", "tradeDate", "tradeAt", "currency", "narration", "notes",
 /** Ids of an import or of a group of rows: never set by hand. */
 const NOT_BY_HAND = ["importBatchId", "sourceRowHash", "groupId"] as const;
 
+/** A transaction's fields as an edit's line and an error name them. */
+const TRANSACTION_FIELD: Record<string, StringKey> = {
+  account: "core.fields.transaction.account",
+  instrument: "core.fields.transaction.instrument",
+  type: "core.fields.transaction.type",
+  tradeDate: "core.fields.transaction.tradeDate",
+  tradeAt: "core.fields.transaction.tradeAt",
+  quantity: "core.fields.transaction.quantity",
+  price: "core.fields.transaction.price",
+  amount: "core.fields.transaction.amount",
+  fees: "core.fields.transaction.fees",
+  taxes: "core.fields.transaction.taxes",
+  currency: "core.fields.transaction.currency",
+  fxRateToInr: "core.fields.transaction.fxRateToInr",
+  narration: "core.fields.transaction.narration",
+  notes: "core.fields.transaction.notes",
+  flowClass: "core.fields.transaction.flowClass",
+  raw: "core.fields.transaction.raw",
+};
+
 const decOrNull = (d: Dec | null | undefined): string | null => (d === null || d === undefined ? null : dec(d));
 
 /** Input fields (ids, Decimals) as the journal keeps them; only those present. */
 async function toFields(db: Db, input: Partial<repo.TransactionInput>): Promise<Partial<RowFields>> {
   const out: Record<string, unknown> = {};
-  for (const k of NOT_BY_HAND) if (input[k] !== undefined && input[k] !== null) throw new Error(`A row entered or edited by hand cannot set ${k}`);
+  for (const k of NOT_BY_HAND) if (input[k] !== undefined && input[k] !== null) throw new Error(t("core.errors.setOnlyByImport", { field: k }));
   if (input.accountId !== undefined) out.account = await accountRefOf(db, input.accountId);
   if (input.instrumentId !== undefined) out.instrument = input.instrumentId === null ? null : await instrumentRefOf(db, input.instrumentId);
   for (const k of DECIMALS) if (input[k] !== undefined) out[k] = decOrNull(input[k]);
@@ -88,7 +109,7 @@ async function toInput(db: Db, f: Partial<RowFields>): Promise<Partial<repo.Tran
     const v = f[k];
     if (v === undefined) continue;
     if (k === "amount" || k === "fees" || k === "taxes") {
-      if (v === null) throw new Error(`A row's ${k} cannot be empty`);
+      if (v === null) throw new Error(t("core.errors.transactionFieldEmpty", { field: fieldList([k], TRANSACTION_FIELD) }));
       out[k] = D(v);
     } else out[k] = v === null ? null : D(v);
   }
@@ -142,7 +163,7 @@ export const txnCreate = defineAction({
   ledger: true,
   async prepare(db, input: HandRowInput): Promise<RowFields> {
     const f = await toFields(db, { ...input, instrumentId: input.instrumentId ?? null });
-    if (!f.account) throw new Error("A row needs an account");
+    if (!f.account) throw new Error(t("core.errors.transactionNeedsAccount"));
     return f as RowFields;
   },
   async apply(db, p: RowFields) {
@@ -154,7 +175,7 @@ export const txnCreate = defineAction({
     await followLedger(db, undefined, t);
     return t;
   },
-  describe: (p) => `Enter a row: ${describeAccount(p.account)} ${p.tradeDate} ${p.type} ${p.amount}${p.narration ? ` "${p.narration}"` : ""}`,
+  describe: (p) => t("core.decisions.transactionCreate", { transaction: describeRow(p) }),
 });
 
 type RowUpdate = { row: LedgerRowRef; patch: Partial<RowFields> };
@@ -166,7 +187,7 @@ export const txnUpdate = defineAction({
   /** The row as it was before the edit, and only what the edit changed. */
   async prepare(db, input: { id: string; patch: Partial<HandRowInput> }): Promise<RowUpdate> {
     const current = await repo.getTransaction(db, input.id);
-    if (!current) throw new Error("Transaction not found");
+    if (!current) throw new Error(t("core.errors.notFound.transaction"));
     const before = await toFields(db, { ...current, importBatchId: null, sourceRowHash: null, groupId: null });
     const after = await toFields(db, input.patch);
     const patch: Record<string, unknown> = {};
@@ -187,7 +208,11 @@ export const txnUpdate = defineAction({
     await followLedger(db, before, t);
     return t;
   },
-  describe: (p) => `Edit row ${describeRow(p.row)}${Object.keys(p.patch).length ? `: ${Object.keys(p.patch).join(", ")}` : ""}`,
+  describe: (p) => {
+    const transaction = describeRow(p.row);
+    const changed = Object.keys(p.patch);
+    return changed.length ? t("core.decisions.transactionUpdate", { transaction, fields: fieldList(changed, TRANSACTION_FIELD) }) : t("core.decisions.transactionUpdateNothing", { transaction });
+  },
 });
 
 export const txnDelete = defineAction({
@@ -213,5 +238,5 @@ export const txnDelete = defineAction({
       await revalueAfterDeletion(db, [instrument.id]);
     }
   },
-  describe: (p) => `Delete row ${describeRow(p.row)}`,
+  describe: (p) => t("core.decisions.transactionDelete", { transaction: describeRow(p.row) }),
 });

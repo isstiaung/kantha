@@ -12,6 +12,7 @@ import { isIsoDate } from "@/core/model/dates";
 import { moneyText, parseMoneyInput } from "@/core/model/moneyInput";
 import type { FundEventKind } from "@/core/model/enums";
 import {
+  CREDIT_WINDOW_DAYS,
   paidToCredit,
   proposeEvent,
   proposeWindUp,
@@ -23,6 +24,7 @@ import {
 } from "@/core/fundevents";
 import { Badge, Button, Checkbox, ErrorText, Field, Input, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
+import { t } from "@/strings";
 
 /** A typed number, or null when it is not one. */
 export function decOrNull(s: string): Dec | null {
@@ -46,12 +48,12 @@ function useProposal(instrumentId: string, accountId: string, date: string, paid
 
 function AccountPicker({ proposal, value, onChange }: { proposal: FundEventProposal | undefined; value: string; onChange: (id: string) => void }) {
   const accounts = useAccounts();
-  const options = proposal && proposal.accounts.length > 0 ? proposal.accounts.map((a) => ({ id: a.id, label: `${a.label} (${fmtQty(a.units, 3)} units now)` })) : (accounts.data ?? []).filter((a) => a.type !== "bank" && a.type !== "credit_card").map((a) => ({ id: a.id, label: `${a.institution} · ${a.name}` }));
+  const options = proposal && proposal.accounts.length > 0 ? proposal.accounts.map((a) => ({ id: a.id, label: t("instruments.eventForm.accountUnits", { account: a.label, units: fmtQty(a.units, 3) }) })) : (accounts.data ?? []).filter((a) => a.type !== "bank" && a.type !== "credit_card").map((a) => ({ id: a.id, label: `${a.institution} · ${a.name}` }));
   if (options.length === 1 && options[0]!.id === value) return null;
   return (
-    <Field label="Account that holds it">
+    <Field label={t("instruments.eventForm.account")}>
       <Select value={value} onChange={(e) => onChange(e.target.value)}>
-        {value === "" && <option value="">Pick the account</option>}
+        {value === "" && <option value="">{t("instruments.eventForm.chooseAccount")}</option>}
         {options.map((o) => (
           <option key={o.id} value={o.id}>
             {o.label}
@@ -68,14 +70,14 @@ function PaidToPicker({ credits, value, initial, currency, onPick }: { credits: 
   const earlier = initial?.kind === "credit" && !credits.some((c) => c.txnId === initial.txnId) ? initial : null;
   return (
     <div className="space-y-1">
-      <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Where the money went</div>
+      <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("instruments.eventForm.whereMoneyWent")}</div>
       <div className="max-h-56 overflow-y-auto rounded-md border border-neutral-200 p-2 text-sm dark:border-neutral-800">
-        {credits.length === 0 && !earlier && <div className="text-xs text-neutral-500">No bank credit names a payer within 15 days of the date. Add a payer's name, or change the date.</div>}
+        {credits.length === 0 && !earlier && <div className="text-xs text-neutral-500">{t("instruments.eventForm.noCredits", { days: CREDIT_WINDOW_DAYS })}</div>}
         {earlier && (
           <label className="flex items-start gap-2 py-0.5">
             <input type="radio" name="paidTo" checked={value === earlier.txnId} onChange={() => onPick(earlier.txnId, null)} />
             <span>
-              The credit picked before: {fmtDate(earlier.date)}, {fmtMoney(D(earlier.amount), currency)}
+              {t("instruments.eventForm.creditChosenBefore", { date: fmtDate(earlier.date), amount: fmtMoney(D(earlier.amount), currency) })}
               {earlier.narration ? <span className="text-neutral-500"> · {earlier.narration}</span> : null}
             </span>
           </label>
@@ -86,17 +88,17 @@ function PaidToPicker({ credits, value, initial, currency, onPick }: { credits: 
             <span>
               {fmtDate(c.date)} · {fmtMoney(c.amount, c.currency)} · {c.account}
               <span className="block text-xs text-neutral-500">
-                {c.narration ?? "No narration"} <Badge tone="blue">{c.matched}</Badge>
+                {c.narration ?? t("instruments.eventForm.noNarration")} <Badge tone="blue">{c.matched}</Badge>
               </span>
             </span>
           </label>
         ))}
         <label className="flex items-center gap-2 border-t border-neutral-100 pt-1 dark:border-neutral-800">
           <input type="radio" name="paidTo" checked={value === "untracked"} onChange={() => onPick("untracked", null)} />
-          <span>An account not in the app</span>
+          <span>{t("instruments.events.notInApp")}</span>
         </label>
       </div>
-      {value === "untracked" && <div className="text-[11px] text-neutral-500">The money is recorded as leaving to that account, so net worth stays right. To settle lists it until you import that account and tick its credit here.</div>}
+      {value === "untracked" && <div className="text-[11px] text-neutral-500">{t("instruments.eventForm.notInAppNote")}</div>}
     </div>
   );
 }
@@ -210,14 +212,23 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
     <div className="space-y-3 text-sm">
       <div className="grid grid-cols-2 gap-3">
         <AccountPicker proposal={pr} value={accountId} onChange={setAccountId} />
-        <Field label={kind === "side_pocket" ? "Split date" : kind === "merger" ? "Merger date" : "Date"} hint={pr && isIsoDate(date) ? `${fmtQty(pr.units, 3)} units held, settled, that day${pr.nav ? `; NAV ${pr.nav.price.toFixed()} on ${fmtDate(pr.nav.date)}` : ""}.` : undefined}>
+        <Field
+          label={kind === "side_pocket" ? t("instruments.eventForm.splitDate") : kind === "merger" ? t("instruments.eventForm.mergerDate") : t("terms.date")}
+          hint={
+            pr && isIsoDate(date)
+              ? pr.nav
+                ? t("instruments.eventForm.heldThatDayNav", { units: fmtQty(pr.units, 3), nav: pr.nav.price.toFixed(), date: fmtDate(pr.nav.date) })
+                : t("instruments.eventForm.heldThatDay", { units: fmtQty(pr.units, 3) })
+              : undefined
+          }
+        >
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
       </div>
 
       {kind === "payout_extinguish" && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Units extinguished" hint={final ? "Final: every unit left goes, whatever this says." : "From the fund's statement."}>
+          <Field label={t("instruments.eventForm.unitsCancelled")} hint={final ? t("instruments.eventForm.unitsCancelledHintLast") : t("instruments.eventForm.unitsCancelledHint")}>
             <Input
               inputMode="decimal"
               value={units}
@@ -227,36 +238,38 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
               }}
             />
           </Field>
-          <Field label="Amount paid">
+          <Field label={t("instruments.eventForm.amountPaid")}>
             <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
-          <Checkbox label="Final: extinguishes every unit left" checked={final} onChange={(e) => setFinal(e.target.checked)} />
+          <Checkbox label={t("instruments.eventForm.last")} checked={final} onChange={(e) => setFinal(e.target.checked)} />
         </div>
       )}
 
       {kind === "payout_keep" && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Amount paid">
+          <Field label={t("instruments.eventForm.amountPaid")}>
             <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
           <Field
-            label="Booked as"
+            label={t("instruments.eventForm.countsAs")}
             hint={
               treatment === "return_of_capital"
-                ? `${pr ? `The holding's cost that day is ${fmtMoney(pr.cost, currency)}. ` : ""}The cost goes down by the amount, to nil at most, and anything beyond it is income. Use this only for a wind-up or recovery payment where the units are kept, or a foreign fund's return of capital. Since FY 2020-21 a dividend (IDCW) from an Indian fund is income in full, whatever part the fund calls a capital withdrawal.`
-                : "Income of the holding. The units and their cost stay as they are. A dividend (IDCW) from an Indian fund is always booked this way."
+                ? pr
+                  ? t("instruments.eventForm.countsAsCapitalHintCost", { cost: fmtMoney(pr.cost, currency) })
+                  : t("instruments.eventForm.countsAsCapitalHint")
+                : t("instruments.eventForm.countsAsIncomeHint")
             }
           >
             <Select value={treatment} onChange={(e) => setTreatment(e.target.value as "income" | "return_of_capital")}>
-              <option value="income">Income</option>
-              <option value="return_of_capital">Return of capital</option>
+              <option value="income">{t("instruments.eventForm.income")}</option>
+              <option value="return_of_capital">{t("instruments.eventForm.capitalPaidBack")}</option>
             </Select>
           </Field>
           {treatment === "income" && (
-            <Field label="Income type">
+            <Field label={t("instruments.eventForm.incomeType")}>
               <Select value={incomeType} onChange={(e) => setIncomeType(e.target.value as "DIVIDEND" | "INTEREST")}>
-                <option value="DIVIDEND">Dividend</option>
-                <option value="INTEREST">Interest</option>
+                <option value="DIVIDEND">{t("instruments.eventForm.dividend")}</option>
+                <option value="INTEREST">{t("instruments.eventForm.interest")}</option>
               </Select>
             </Field>
           )}
@@ -265,7 +278,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
 
       {payout && (
         <>
-          <Field label="Paid by" hint="Names the bank credit carries, separated by commas. The fund house's are filled in; add another payer, such as a distributor appointed to pay a wind-up.">
+          <Field label={t("instruments.eventForm.paidBy")} hint={t("instruments.eventForm.paidByHint")}>
             <Input value={paidByText} onChange={(e) => setPaidByText(e.target.value)} />
           </Field>
           <PaidToPicker
@@ -282,37 +295,37 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
               }
             }}
           />
-          {amt && pickedCredit && !pickedCredit.amount.eq(amt) && <div className="text-xs text-amber-700 dark:text-amber-400">The credit is {fmtMoney(pickedCredit.amount, pickedCredit.currency)}; the payout is {fmtMoney(amt, currency)}.</div>}
+          {amt && pickedCredit && !pickedCredit.amount.eq(amt) && <div className="text-xs text-amber-700 dark:text-amber-400">{t("instruments.eventForm.creditDiffers", { credit: fmtMoney(pickedCredit.amount, pickedCredit.currency), amount: fmtMoney(amt, currency) })}</div>}
         </>
       )}
 
       {kind === "side_pocket" && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Side pocket">
+          <Field label={t("instruments.eventForm.sidePocket")}>
             <Select value={side} onChange={(e) => setSide(e.target.value)}>
-              <option value="">Pick its instrument</option>
+              <option value="">{t("instruments.eventForm.chooseSidePocket")}</option>
               {funds.map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.name}
                   {i.isin ? ` (${i.isin})` : ""}
                 </option>
               ))}
-              <option value="new">New instrument…</option>
+              <option value="new">{t("instruments.eventForm.newInstrument")}</option>
             </Select>
           </Field>
           {side === "new" ? (
             <div className="grid grid-cols-2 gap-2">
-              <Field label="Name">
+              <Field label={t("instruments.fields.name")}>
                 <Input value={newName} onChange={(e) => setNewName(e.target.value)} />
               </Field>
-              <Field label="ISIN">
-                <Input value={newIsin} onChange={(e) => setNewIsin(e.target.value)} placeholder="INF…" />
+              <Field label={t("instruments.fields.isin")}>
+                <Input value={newIsin} onChange={(e) => setNewIsin(e.target.value)} placeholder={t("instruments.eventForm.newIsinPlaceholder")} />
               </Field>
             </div>
           ) : (
             <div />
           )}
-          <Field label="Units allotted" hint={`Blank is one per unit held, settled, that day${pr && isIsoDate(date) ? `: ${fmtQty(pr.units, 3)}` : ""}.`}>
+          <Field label={t("instruments.eventForm.unitsAllotted")} hint={pr && isIsoDate(date) ? t("instruments.eventForm.unitsAllottedHintHeld", { units: fmtQty(pr.units, 3) }) : t("instruments.eventForm.unitsAllottedHint")}>
             <Input
               inputMode="decimal"
               value={units}
@@ -323,7 +336,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
             />
           </Field>
           <div />
-          <Field label="Side pocket's NAV on the split" hint="0 when it was valued at nothing.">
+          <Field label={t("instruments.eventForm.navSide")} hint={t("instruments.eventForm.navSideHint")}>
             <Input
               inputMode="decimal"
               value={navSide}
@@ -333,7 +346,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
               }}
             />
           </Field>
-          <Field label="Fund's NAV just before the split" hint={pr?.navBefore ? `The last price before the date was ${pr.navBefore.price.toFixed()} on ${fmtDate(pr.navBefore.date)}.` : "The whole fund's NAV, side pocket included."}>
+          <Field label={t("instruments.eventForm.navTotal")} hint={pr?.navBefore ? t("instruments.eventForm.navTotalHintLast", { nav: pr.navBefore.price.toFixed(), date: fmtDate(pr.navBefore.date) }) : t("instruments.eventForm.navTotalHint")}>
             <Input
               inputMode="decimal"
               value={navTotal}
@@ -344,17 +357,17 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
             />
           </Field>
           <div className="col-span-2 text-xs text-neutral-500">
-            The side pocket takes the cost times its NAV over the whole NAV, and the fund keeps the rest. It is nil when the side pocket was valued at zero.
-            {share && pr && share.gte(0) && share.lt(1) ? ` Here ${share.times(100).toDecimalPlaces(4).toFixed()}% of ${fmtMoney(pr.cost, currency)}: ${fmtMoney(pr.cost.times(share), currency)} moves.` : ""} Its units keep the original purchase dates.
+            {t("instruments.eventForm.costSplit")}
+            {share && pr && share.gte(0) && share.lt(1) ? ` ${t("instruments.eventForm.costSplitHere", { percent: share.times(100).toDecimalPlaces(4).toFixed(), cost: fmtMoney(pr.cost, currency), moved: fmtMoney(pr.cost.times(share), currency) })}` : ""} {t("instruments.eventForm.costSplitDates")}
           </div>
         </div>
       )}
 
       {kind === "merger" && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Merged into">
+          <Field label={t("instruments.eventForm.mergedInto")}>
             <Select value={target} onChange={(e) => setTarget(e.target.value)}>
-              <option value="">Pick the scheme</option>
+              <option value="">{t("instruments.eventForm.chooseFund")}</option>
               {sameKind.map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.name}
@@ -363,8 +376,8 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
             </Select>
           </Field>
           <Field
-            label="New units per old unit"
-            hint={r && pr && isIsoDate(date) ? `${fmtQty(pr.units, 3)} units become ${fmtQty(pr.units.times(r), 3)}. Cost and purchase dates carry over.` : "The old NAV over the new one on the day. Cost and purchase dates carry over."}
+            label={t("instruments.eventForm.ratio")}
+            hint={r && pr && isIsoDate(date) ? t("instruments.eventForm.ratioHintUnits", { units: fmtQty(pr.units, 3), after: fmtQty(pr.units.times(r), 3) }) : t("instruments.eventForm.ratioHint")}
           >
             <Input
               inputMode="decimal"
@@ -378,14 +391,14 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
         </div>
       )}
 
-      <Field label="Note">
-        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" />
+      <Field label={t("instruments.eventForm.note")}>
+        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("instruments.eventForm.notePlaceholder")} />
       </Field>
       <ErrorText error={proposal.error ?? save.error} />
       <div className="flex justify-end gap-2">
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
         <Button variant="primary" disabled={save.isPending || accountId === "" || !isIsoDate(date)} onClick={() => save.mutate(undefined, { onSuccess: onDone })}>
-          {initial ? "Save" : "Add"}
+          {initial ? t("terms.actions.save") : t("terms.actions.add")}
         </Button>
       </div>
     </div>
@@ -431,17 +444,17 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
 
   return (
     <div className="space-y-3 text-sm">
-      <p className="text-xs text-neutral-500">Tick the bank credits of the wind-up. The app proposes one payout per credit, with the units shared by amount and the last one final. Then correct each payout's units from the fund's statement.</p>
+      <p className="text-xs text-neutral-500">{t("instruments.windUp.intro")}</p>
       <div className="grid grid-cols-2 gap-3">
         <AccountPicker proposal={pr} value={accountId} onChange={setAccountId} />
-        <Field label="Paid by" hint="Names the bank credits carry, separated by commas.">
+        <Field label={t("instruments.eventForm.paidBy")} hint={t("instruments.windUp.paidByHint")}>
           <Input value={paidByText} onChange={(e) => setPaidByText(e.target.value)} />
         </Field>
       </div>
       {drafts === null ? (
         <>
           <div className="max-h-64 overflow-y-auto rounded-md border border-neutral-200 p-2 dark:border-neutral-800">
-            {(pr?.credits ?? []).length === 0 && <div className="text-xs text-neutral-500">No bank credit over the holding's life names a payer. Add the payer's name above.</div>}
+            {(pr?.credits ?? []).length === 0 && <div className="text-xs text-neutral-500">{t("instruments.windUp.noCredits")}</div>}
             {(pr?.credits ?? []).map((c) => (
               <label key={c.txnId} className="flex items-start gap-2 py-0.5">
                 <input
@@ -459,7 +472,7 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
                 <span>
                   {fmtDate(c.date)} · {fmtMoney(c.amount, c.currency)} · {c.account}
                   <span className="block text-xs text-neutral-500">
-                    {c.narration ?? "No narration"} <Badge tone="blue">{c.matched}</Badge>
+                    {c.narration ?? t("instruments.eventForm.noNarration")} <Badge tone="blue">{c.matched}</Badge>
                   </span>
                 </span>
               </label>
@@ -467,9 +480,9 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
           </div>
           <ErrorText error={proposal.error ?? error} />
           <div className="flex justify-end gap-2">
-            <Button onClick={onCancel}>Cancel</Button>
+            <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
             <Button variant="primary" disabled={ticked.size === 0 || accountId === ""} onClick={() => void propose()}>
-              One payout per credit
+              {t("instruments.windUp.propose")}
             </Button>
           </div>
         </>
@@ -477,16 +490,16 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
         <>
           {heldAt && (
             <div className="text-xs text-neutral-500">
-              {fmtQty(heldAt.units, 3)} units held, settled, on {fmtDate(heldAt.date)}.
+              {t("instruments.windUp.heldOn", { units: fmtQty(heldAt.units, 3), date: fmtDate(heldAt.date) })}
             </div>
           )}
           <Table>
             <thead>
               <tr>
-                <Th>Date</Th>
-                <Th right>Amount</Th>
-                <Th>Units extinguished</Th>
-                <Th>Credit</Th>
+                <Th>{t("terms.date")}</Th>
+                <Th right>{t("terms.amount")}</Th>
+                <Th>{t("instruments.eventForm.unitsCancelled")}</Th>
+                <Th>{t("instruments.windUp.credit")}</Th>
               </tr>
             </thead>
             <tbody>
@@ -497,24 +510,24 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
                   <Td>
                     <div className="flex items-center gap-2">
                       <Input inputMode="decimal" className="w-32" value={d.params.units} onChange={(e) => setUnitsAt(k, e.target.value)} />
-                      {d.params.final && <Badge tone="amber">final</Badge>}
+                      {d.params.final && <Badge tone="amber">{t("instruments.windUp.last")}</Badge>}
                     </div>
                   </Td>
-                  <Td className="text-xs text-neutral-500">{d.params.paidTo.kind === "credit" ? (d.params.paidTo.narration ?? "") : "An account not in the app"}</Td>
+                  <Td className="text-xs text-neutral-500">{d.params.paidTo.kind === "credit" ? (d.params.paidTo.narration ?? "") : t("instruments.events.notInApp")}</Td>
                 </tr>
               ))}
             </tbody>
           </Table>
-          <div className="text-[11px] text-neutral-500">The final payout extinguishes every unit left, whatever its units say.</div>
+          <div className="text-[11px] text-neutral-500">{t("instruments.windUp.lastNote")}</div>
           <ErrorText error={save.error} />
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setDrafts(null)}>Back</Button>
+            <Button onClick={() => setDrafts(null)}>{t("terms.actions.back")}</Button>
             <Button
               variant="primary"
               disabled={save.isPending}
               onClick={() => save.mutate(drafts.map((d) => ({ ...d, params: { ...d.params, units: clean(d.params.units) } })), { onSuccess: onDone })}
             >
-              Save all {drafts.length}
+              {t("instruments.windUp.saveAll", { count: drafts.length })}
             </Button>
           </div>
         </>

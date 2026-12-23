@@ -8,6 +8,7 @@ import type { TransactionInput } from "@/core/repo";
 import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { txnTypeLabel } from "@/ui/labels";
+import { t } from "@/strings";
 
 /** Types that need an instrument + quantity. */
 const INSTRUMENT_TYPES = new Set<TransactionType>(["BUY", "SELL", "REWARD", "SPLIT", "BONUS", "CORP_ACTION", "MATURITY"]);
@@ -40,7 +41,7 @@ const ESOP_TYPES = new Set<TransactionType>(["GRANT", "VEST", "EXERCISE", "EXPIR
  * nothing would count them; a row already of one of them keeps its own type, so editing it never changes what it is.
  */
 export function typesOffered(current?: TransactionType): TransactionType[] {
-  return TRANSACTION_TYPES.filter((t) => !ESOP_TYPES.has(t) || t === current);
+  return TRANSACTION_TYPES.filter((type) => !ESOP_TYPES.has(type) || type === current);
 }
 
 /** Whether a row of this type may carry a negative amount (enums.ts TRANSACTION_TYPES): a cash opening balance or adjustment, a fee or tax. */
@@ -55,7 +56,7 @@ export function signedAmount(type: TransactionType, instrumentId: string): boole
 export function refundHint(type: TransactionType, amount: string): string | null {
   if (type !== "FEE" && type !== "TAX") return null;
   const a = toDec(amount);
-  return a !== null && a.isNegative() ? `Recorded as a refund: ${type === "FEE" ? "a fee" : "a tax"} given back` : null;
+  return a !== null && a.isNegative() ? (type === "FEE" ? t("transactions.form.feeRefund") : t("transactions.form.taxRefund")) : null;
 }
 
 export function TransactionForm({
@@ -94,15 +95,15 @@ export function TransactionForm({
   // which of quantity / price / amount the user typed: the third follows from the other two until it is typed itself
   const [typed, setTyped] = useState<{ price: boolean; amount: boolean }>({ price: !!initial?.price, amount: !!initial });
   const setLinked = (k: "quantity" | "price" | "amount", v: string) => {
-    const t = { price: k === "price" ? v.trim() !== "" : typed.price, amount: k === "amount" ? v.trim() !== "" : typed.amount };
-    setTyped(t);
+    const now = { price: k === "price" ? v.trim() !== "" : typed.price, amount: k === "amount" ? v.trim() !== "" : typed.amount };
+    setTyped(now);
     setF((p) => {
       const next = { ...p, [k]: v };
       const q = toDec(next.quantity);
       const pr = toDec(next.price);
       const am = toDec(next.amount);
-      if (!t.amount && q && pr) next.amount = q.times(pr).toDecimalPlaces(2).toFixed(2);
-      else if (!t.price && k !== "price" && q && !q.isZero() && am) next.price = am.div(q).toDecimalPlaces(4).toFixed();
+      if (!now.amount && q && pr) next.amount = q.times(pr).toDecimalPlaces(2).toFixed(2);
+      else if (!now.price && k !== "price" && q && !q.isZero() && am) next.price = am.div(q).toDecimalPlaces(4).toFixed();
       return next;
     });
   };
@@ -119,15 +120,15 @@ export function TransactionForm({
 
   function submit() {
     setLocalError(null);
-    if (!f.accountId) return setLocalError("Pick an account");
-    if (needsInstrument && !f.instrumentId) return setLocalError(`${txnTypeLabel(f.type)} needs an instrument`);
+    if (!f.accountId) return setLocalError(t("transactions.form.errors.account"));
+    if (needsInstrument && !f.instrumentId) return setLocalError(t("transactions.form.errors.instrument", { type: txnTypeLabel(f.type) }));
     const amount = toDec(f.amount) ?? (computedAmount ? D(computedAmount) : null);
-    if (!amount) return setLocalError("Amount is required (or quantity × price)");
+    if (!amount) return setLocalError(t("transactions.form.errors.amount"));
     // amounts are kept as entered: the type gives the direction, and only these types may carry a negative amount
     // (enums.ts: an opening balance or adjustment below zero, a fee or tax reversed); anything else is refused, never flipped
-    if (amount.isNegative() && !signedAmount(f.type, f.instrumentId)) return setLocalError("Enter the amount without a minus sign: the type already says which way the money moved");
-    for (const [label, v] of [["Quantity", f.quantity], ["Price", f.price], ["Fees", f.fees], ["Taxes", f.taxes]] as const) {
-      if (v.trim() !== "" && toDec(v) === null) return setLocalError(`${label} is not a number: ${v}`);
+    if (amount.isNegative() && !signedAmount(f.type, f.instrumentId)) return setLocalError(t("transactions.form.errors.amountSign"));
+    for (const [field, v] of [[t("terms.quantity"), f.quantity], [t("terms.price"), f.price], [t("transactions.form.fees"), f.fees], [t("transactions.form.taxes"), f.taxes]] as const) {
+      if (v.trim() !== "" && toDec(v) === null) return setLocalError(t("transactions.form.errors.notANumber", { field, value: v }));
     }
     try {
       onSubmit({
@@ -158,7 +159,7 @@ export function TransactionForm({
       }}
     >
       <div className="grid grid-cols-3 gap-3">
-        <Field label="Account" className="col-span-2">
+        <Field label={t("terms.account")} className="col-span-2">
           <Select
             required
             value={f.accountId}
@@ -175,18 +176,18 @@ export function TransactionForm({
             ))}
           </Select>
         </Field>
-        <Field label="Type">
+        <Field label={t("transactions.form.type")}>
           <Select value={f.type} onChange={(e) => set("type", e.target.value as TransactionType)}>
-            {typesOffered(initial?.type).map((t) => (
-              <option key={t} value={t}>
-                {txnTypeLabel(t)}
+            {typesOffered(initial?.type).map((type) => (
+              <option key={type} value={type}>
+                {txnTypeLabel(type)}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Instrument" className="col-span-2" hint={needsInstrument ? undefined : "Optional — attribute dividends/interest to a holding"}>
+        <Field label={t("terms.instrument")} className="col-span-2" hint={needsInstrument ? undefined : t("transactions.form.instrumentOptional")}>
           <Select value={f.instrumentId} onChange={(e) => set("instrumentId", e.target.value)}>
-            <option value="">— cash only —</option>
+            <option value="">{t("transactions.form.cashOnly")}</option>
             {/* an index is only compared with (Returns → Compare with), never held: not offered, unless this row already names one */}
             {instruments.filter((i) => i.kind !== "index" || i.id === f.instrumentId).map((i) => (
               <option key={i.id} value={i.id}>
@@ -196,39 +197,39 @@ export function TransactionForm({
             ))}
           </Select>
         </Field>
-        <Field label="Date">
+        <Field label={t("terms.date")}>
           <Input type="date" required value={f.tradeDate} onChange={(e) => set("tradeDate", e.target.value)} />
         </Field>
-        <Field label="Quantity">
+        <Field label={t("terms.quantity")}>
           <Input inputMode="decimal" value={f.quantity} onChange={(e) => setLinked("quantity", e.target.value)} placeholder="10" />
         </Field>
-        <Field label="Price">
+        <Field label={t("terms.price")}>
           <Input inputMode="decimal" value={f.price} onChange={(e) => setLinked("price", e.target.value)} placeholder="1500.50" />
         </Field>
-        <Field label="Amount (gross)" hint={refundHint(f.type, f.amount) ?? (typed.amount && computedAmount && toDec(f.amount) && !toDec(f.amount)!.eq(D(computedAmount)) ? `quantity × price = ${computedAmount}` : "filled from quantity × price; type a total to override")}>
-          <Input inputMode="decimal" value={f.amount} onChange={(e) => setLinked("amount", e.target.value)} placeholder="quantity × price" />
+        <Field label={t("transactions.form.amount")} hint={refundHint(f.type, f.amount) ?? (typed.amount && computedAmount && toDec(f.amount) && !toDec(f.amount)!.eq(D(computedAmount)) ? t("transactions.form.amountComputed", { amount: computedAmount }) : t("transactions.form.amountHint"))}>
+          <Input inputMode="decimal" value={f.amount} onChange={(e) => setLinked("amount", e.target.value)} placeholder={t("transactions.form.amountPlaceholder")} />
         </Field>
-        <Field label="Fees">
+        <Field label={t("transactions.form.fees")}>
           <Input inputMode="decimal" value={f.fees} onChange={(e) => set("fees", e.target.value)} />
         </Field>
-        <Field label="Taxes (STT/TDS/withholding)">
+        <Field label={t("transactions.form.taxesLabel")}>
           <Input inputMode="decimal" value={f.taxes} onChange={(e) => set("taxes", e.target.value)} />
         </Field>
-        <Field label="Currency" hint={account && account.currency !== f.currency ? `account cash is ${account.currency}` : undefined}>
+        <Field label={t("terms.currency")} hint={account && account.currency !== f.currency ? t("transactions.form.accountCurrency", { currency: account.currency }) : undefined}>
           <CurrencySelect required value={f.currency} onChange={(c) => set("currency", c)} />
         </Field>
       </div>
-      <Field label="Narration">
+      <Field label={t("terms.narration")}>
         <Input value={f.narration} onChange={(e) => set("narration", e.target.value)} />
       </Field>
-      <Field label="Notes">
+      <Field label={t("transactions.form.notes")}>
         <Textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} className="min-h-14" />
       </Field>
       <ErrorText error={localError ?? error} />
       <div className="flex justify-end gap-2 pt-1">
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
         <Button variant="primary" type="submit" disabled={pending}>
-          {initial ? "Save" : "Add"}
+          {initial ? t("terms.actions.save") : t("terms.actions.add")}
         </Button>
       </div>
     </form>

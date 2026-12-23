@@ -7,6 +7,7 @@ import type { Db } from "@/core/db/drizzle";
 import type { Instrument } from "@/core/db/schema";
 import { perform } from "@/core/decisions";
 import * as repo from "@/core/repo";
+import { t } from "@/strings";
 import { BENCHMARKS, resolveBenchmarks, type BenchmarkId } from "./benchmarks";
 
 /** The instrument each benchmark is made as: an index, tagged with the benchmark and carrying the ticker its feed knows. */
@@ -36,6 +37,6 @@ export async function canStopComparing(db: Db, instrument: Instrument): Promise<
 export async function stopComparing(db: Db, id: BenchmarkId): Promise<void> {
   const instrument = resolveBenchmarks(await repo.listInstruments(db))[id];
   if (!instrument) return;
-  if (!(await canStopComparing(db, instrument))) throw new Error(`${instrument.name} is not an index made only to compare with, so it stays`);
+  if (!(await canStopComparing(db, instrument))) throw new Error(t("returns.compare.cannotStop", { name: instrument.name }));
   await perform(db, "instrument.delete", { id: instrument.id });
 }

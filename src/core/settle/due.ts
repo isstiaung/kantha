@@ -6,15 +6,23 @@
 
 import { addDays, type IsoDate } from "@/core/model/dates";
 import type { DocumentGuide, StatementCadence } from "./types";
+import { labelsOf } from "./lazyText";
+import { t, type StringKey } from "@/strings";
 
 export type DueStatus = "up_to_date" | "due" | "overdue" | "not_started";
 
-export const DUE_STATUS_LABELS: Record<DueStatus, string> = {
-  up_to_date: "Up to date",
-  due: "Due",
-  overdue: "Overdue",
-  not_started: "Not started",
+const DUE_STATUS_KEY: Record<DueStatus, StringKey> = {
+  up_to_date: "reconcile.due.upToDate",
+  due: "reconcile.due.due",
+  overdue: "reconcile.due.overdue",
+  not_started: "reconcile.due.notStarted",
 };
+
+/** Where a source's statements stand, as the pages say it. */
+export const dueStatusLabel = (status: DueStatus): string => t(DUE_STATUS_KEY[status]);
+
+/** The same as a map, for code that reads it as one: each label is asked for when it is read. */
+export const DUE_STATUS_LABELS: Record<DueStatus, string> = labelsOf(DUE_STATUS_KEY);
 
 /** Days past its due date after which a statement is overdue. */
 export const OVERDUE_AFTER_DAYS = 30;

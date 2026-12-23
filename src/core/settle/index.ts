@@ -10,11 +10,12 @@ import { updateFixedIncomeHolding } from "@/core/fixedincome/book";
 import { openItems } from "./items";
 import { loadAccepted, movedSinceAccepted, readSettled, recordSeen, type Acceptance, type SettledItem } from "./state";
 import type { OpenItem, OpenItemKind, Suggestion } from "./types";
+import { t } from "@/strings";
 
 export * from "./types";
-export { acceptItem, reopenItem, type Acceptance, type SettledItem } from "./state";
+export { acceptItem, reopenItem, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Acceptance, type SettledItem } from "./state";
 export { fmtDay, fmtMoney, openItems } from "./items";
-export { guideById, PLAN_GROUP_LABELS } from "./catalogue";
+export { guideById, planGroupLabel, planSourceTitle, PLAN_GROUP_LABELS } from "./catalogue";
 
 export interface SettleList {
   /** Mismatches, doubts and gaps not accepted: largest INR at stake first, those without an amount after. */
@@ -40,8 +41,8 @@ const KIND_RANK: Record<OpenItemKind, number> = { mismatch: 0, doubt: 1, gap: 2,
 export function rankOpen(items: readonly OpenItem[]): OpenItem[] {
   const tier = (i: OpenItem) => (i.atStake === null ? 2 : i.atStake.measure === "unverified" ? 1 : 0);
   return [...items].sort((a, b) => {
-    const t = tier(a) - tier(b);
-    if (t !== 0) return t;
+    const byTier = tier(a) - tier(b);
+    if (byTier !== 0) return byTier;
     const x = a.atStake?.inr ?? null;
     const y = b.atStake?.inr ?? null;
     if (x !== null && y !== null && !x.eq(y)) return y.cmp(x);
@@ -95,13 +96,13 @@ export async function applySuggestion(db: Db, s: Suggestion): Promise<string> {
   const a = s.action;
   if (a.type === "bond_terms") {
     const inst = await repo.getInstrument(db, a.instrumentId);
-    if (!inst) throw new Error("That instrument no longer exists.");
+    if (!inst) throw new Error(t("reconcile.items.errors.instrumentGone"));
     const note = `Terms applied from the suggestion on Reconcile: ${s.basis}.`;
     if (!inst.priceSource) await repo.updateInstrument(db, inst.id, { priceSource: "accrual" });
     const { priceRows } = await updateFixedIncomeHolding(db, inst.id, { terms: a.terms, notes: inst.notes ? `${inst.notes} ${note}` : note });
-    return `${inst.name}: terms applied; ${priceRows} daily values written`;
+    return t("reconcile.items.termsSaved", { name: inst.name, count: priceRows });
   }
-  throw new Error("Unknown suggestion");
+  throw new Error(t("reconcile.items.errors.unknownSuggestion"));
 }
-export { sourceDue, nextPeriodEnd, addMonths, DUE_STATUS_LABELS, OVERDUE_AFTER_DAYS, type DueStatus, type SourceDue, type GuideDue } from "./due";
-export { sourcesOverview, statementsDue, dueNow, whatTheAppReads, sourceGroupOf, SOURCE_GROUPS, SOURCE_STATUS_LABELS, MAX_GAPS, type SourcesOverview, type SourceGroup, type SourceRow, type SourceAccount, type SourceFile, type SourceGap, type SourceStatus, type SourceGroupId, type Reader, type ReaderGroup, type ReadFormat } from "./sources";
+export { sourceDue, nextPeriodEnd, addMonths, dueStatusLabel, DUE_STATUS_LABELS, OVERDUE_AFTER_DAYS, type DueStatus, type SourceDue, type GuideDue } from "./due";
+export { sourcesOverview, statementsDue, dueNow, whatTheAppReads, sourceGroupOf, SOURCE_GROUPS, sourceStatusLabel, SOURCE_STATUS_LABELS, MAX_GAPS, type SourcesOverview, type SourceGroup, type SourceRow, type SourceAccount, type SourceFile, type SourceGap, type SourceStatus, type SourceGroupId, type Reader, type ReaderGroup, type ReadFormat } from "./sources";

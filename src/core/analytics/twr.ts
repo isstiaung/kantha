@@ -27,6 +27,7 @@
 
 import { ONE, ZERO, D, type Dec } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
+import { t } from "@/strings";
 import type { SeriesPoint } from "./context";
 import type { CashFlow } from "./xirr";
 
@@ -74,7 +75,7 @@ function leavesOutOtherHoldings(prev: SeriesPoint, cur: SeriesPoint): boolean {
 export function twr(series: readonly SeriesPoint[], flows: readonly CashFlow[]): TwrResult {
   const pts = [...series].sort(byDate);
   const empty = (reason: string): TwrResult => ({ cumulative: null, annualised: null, days: 0, measuredDays: 0, subPeriods: 0, skipped: 0, growth: [], reason });
-  if (pts.length < 2) return empty("need at least two valuation points");
+  if (pts.length < 2) return empty(t("returns.reasons.oneValue"));
 
   const sorted = flows.filter((f) => !f.amount.isZero()).sort(byDate);
   let fi = 0;
@@ -170,7 +171,7 @@ export function twr(series: readonly SeriesPoint[], flows: readonly CashFlow[]):
 
   const { index, measured, measuredDays, skipped } = st;
   const days = daysBetween(pts[0]!.date, pts[pts.length - 1]!.date);
-  if (measured === 0) return { ...empty("no sub-period had money in it at its start"), days, skipped, growth };
+  if (measured === 0) return { ...empty(t("returns.reasons.nothingInvested")), days, skipped, growth };
   const annualised = measuredDays <= 0 ? null : index.isZero() ? D(-1) : index.pow(D(365).div(measuredDays)).minus(1);
   return {
     cumulative: index.minus(1),

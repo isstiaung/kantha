@@ -8,6 +8,7 @@ import type { InstrumentSeen } from "@/core/importers/bespoke/types";
 import { ACCOUNT_TYPE_LABELS, KIND_LABELS } from "@/ui/labels";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { Badge, Card, Table, Td, Th } from "@/ui/primitives";
+import { t } from "@/strings";
 
 export interface BespokeFile {
   filename: string;
@@ -99,31 +100,26 @@ export function BespokeReview({
       <Card className="p-4">
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <span className="font-medium">{parser.label}</span>
-          {confidence !== undefined && <Badge tone={confidence >= 0.8 ? "green" : "amber"}>{Math.round(confidence * 100)}% match</Badge>}
+          {confidence !== undefined && <Badge tone={confidence >= 0.8 ? "green" : "amber"}>{confidence >= 0.8 ? t("imports.review.fitsWell") : t("imports.review.mayFit")}</Badge>}
           {typeMismatch && (
             <Badge tone="red">
-              This file belongs in a {parser.accountTypes.map((t) => ACCOUNT_TYPE_LABELS[t] ?? t).join(" / ")} account; {account.name} is a {ACCOUNT_TYPE_LABELS[account.type]} account
+              {t("imports.review.wrongAccountType", { types: parser.accountTypes.map((type) => ACCOUNT_TYPE_LABELS[type] ?? type).join(" / "), account: account.name, type: ACCOUNT_TYPE_LABELS[account.type] })}
             </Badge>
           )}
         </div>
         {files.some((f) => f.error) && (
           <ul className="mt-3 text-xs text-red-700 dark:text-red-400">
             {files.filter((f) => f.error).map((f) => (
-              <li key={f.path}>
-                {f.filename}: {f.error}
-              </li>
+              <li key={f.path}>{t("imports.note.file", { file: f.filename, text: f.error ?? "" })}</li>
             ))}
           </ul>
         )}
         {warnings.length > 0 && (
           <details className="mt-3 text-xs">
-            <summary className="cursor-pointer text-amber-800 dark:text-amber-300">{warnings.length} parser notes</summary>
+            <summary className="cursor-pointer text-amber-800 dark:text-amber-300">{t("imports.review.readerNotes", { count: warnings.length })}</summary>
             <ul className="mt-1 max-h-40 overflow-auto text-neutral-600 dark:text-neutral-400">
               {warnings.slice(0, 200).map((w, i) => (
-                <li key={i}>
-                  {files.length > 1 ? `${w.file}: ` : ""}
-                  {w.text}
-                </li>
+                <li key={i}>{files.length > 1 ? t("imports.note.file", { file: w.file, text: w.text }) : w.text}</li>
               ))}
             </ul>
           </details>
@@ -133,20 +129,20 @@ export function BespokeReview({
       {seen.length > 0 && (
         <Card className="p-4">
           <div className="mb-2 flex items-center gap-3 text-sm">
-            <span className="font-medium">Instruments</span>
+            <span className="font-medium">{t("imports.review.instruments")}</span>
             <span className="text-xs text-neutral-500">
-              {seen.length} referenced · {newCount} will be created · {seen.length - newCount} match existing
+              {t("imports.review.instrumentCounts", { named: seen.length, added: newCount, known: seen.length - newCount })}
             </span>
           </div>
           <div className="max-h-64 overflow-auto">
             <Table>
               <thead>
                 <tr>
-                  <Th>In file</Th>
-                  <Th>ISIN</Th>
-                  <Th>Symbol</Th>
-                  <Th>Resolves to</Th>
-                  <Th right>Rows</Th>
+                  <Th>{t("imports.review.thInStatement")}</Th>
+                  <Th>{t("imports.th.isin")}</Th>
+                  <Th>{t("imports.th.symbol")}</Th>
+                  <Th>{t("imports.review.thBecomes")}</Th>
+                  <Th right>{t("imports.th.rows")}</Th>
                 </tr>
               </thead>
               <tbody>
@@ -158,11 +154,11 @@ export function BespokeReview({
                     <Td>
                       {s.existing ? (
                         <span className="text-xs">
-                          <Badge tone="green">existing</Badge> {s.existing.name}
+                          <Badge tone="green">{t("imports.review.existing")}</Badge> {s.existing.name}
                         </span>
                       ) : (
                         <span className="text-xs">
-                          <Badge tone="amber">new</Badge> {KIND_LABELS[s.kind as keyof typeof KIND_LABELS] ?? s.kind}
+                          <Badge tone="amber">{t("imports.review.new")}</Badge> {KIND_LABELS[s.kind as keyof typeof KIND_LABELS] ?? s.kind}
                         </span>
                       )}
                     </Td>
@@ -177,13 +173,18 @@ export function BespokeReview({
 
       {income.length > 0 && (
         <Card className="p-4">
-          <div className="mb-1 text-sm font-medium">Reported dividends &amp; interest</div>
+          <div className="mb-1 text-sm font-medium">{t("imports.review.incomeTitle")}</div>
           <div className="text-xs text-neutral-600 dark:text-neutral-400">
-            {income.filter((i) => i.kind === "DIVIDEND").length} dividend and {income.filter((i) => i.kind === "INTEREST").length} interest payments, {income.reduce((n, i) => n.plus(i.amount), income[0]!.amount.minus(income[0]!.amount)).toFixed(2)} {income[0]!.currency} in all. They were paid to your bank, not to this account, so they are not booked here: after the import each one is matched to the bank credit of the same amount (or 90% of it after TDS) within 60 days of the ex-date, and that credit becomes the instrument's dividend or interest. Unmatched ones show on the Reconcile page.
+            {t("imports.review.incomeCounts", {
+              dividends: income.filter((i) => i.kind === "DIVIDEND").length,
+              interest: income.filter((i) => i.kind === "INTEREST").length,
+              total: fmtMoney(income.reduce((n, i) => n.plus(i.amount), income[0]!.amount.minus(income[0]!.amount)), income[0]!.currency),
+            })}{" "}
+            {t("imports.review.incomeExplained")}
           </div>
           {periods.length > 0 && (
             <div className="mt-2 text-xs text-neutral-500">
-              Covers {periods.map((p) => `${fmtDate(p.from)} – ${fmtDate(p.to)}`).join(", ")}. An earlier import of the same or a shorter period inside it is replaced; the same file again is skipped.
+              {t("imports.review.covers", { periods: periods.map((p) => t("imports.note.range", { from: fmtDate(p.from), to: fmtDate(p.to) })).join(", ") })}
             </div>
           )}
         </Card>
@@ -191,22 +192,22 @@ export function BespokeReview({
 
       {checkpoints.length > 0 && (
         <Card className="p-4">
-          <div className="mb-2 text-sm font-medium">Statement checkpoints</div>
+          <div className="mb-2 text-sm font-medium">{t("imports.review.shownTitle")}</div>
           <ul className="grid grid-cols-2 gap-x-6 gap-y-0.5 text-xs">
             {checkpoints.slice(0, 40).map((c, i) => (
               <li key={i} className="flex justify-between gap-3">
                 <span className="truncate">
-                  {fmtDate(c.date)} · {c.kind === "balance" ? "balance" : refLabel(c.instrumentRef ?? {})}
+                  {fmtDate(c.date)} · {c.kind === "balance" ? t("terms.balance") : refLabel(c.instrumentRef ?? {})}
                   {c.note ? ` · ${c.note}` : ""}
                 </span>
                 <span className="num whitespace-nowrap text-neutral-500">
-                  {c.quantity ? `${fmtQty(c.quantity)} units` : ""}
+                  {c.quantity ? t("imports.review.units", { quantity: fmtQty(c.quantity) }) : ""}
                   {c.quantity && c.value ? " · " : ""}
                   {c.value ? fmtMoney(c.value, c.currency) : ""}
                 </span>
               </li>
             ))}
-            {checkpoints.length > 40 && <li className="text-neutral-500">… {checkpoints.length - 40} more</li>}
+            {checkpoints.length > 40 && <li className="text-neutral-500">{t("imports.count.more", { count: checkpoints.length - 40 })}</li>}
           </ul>
         </Card>
       )}

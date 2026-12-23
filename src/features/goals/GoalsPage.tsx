@@ -12,6 +12,7 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import { GoalForm } from "./GoalForm";
 import { useGoalLinks, useGoals } from "./hooks";
 import { useConfirm } from "@/ui/confirm";
+import { t } from "@/strings";
 
 export function GoalsPage() {
   const [ask, confirmDialog] = useConfirm();
@@ -39,31 +40,31 @@ export function GoalsPage() {
   const accountName = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, `${a.institution} · ${a.name}`])), [accounts.data]);
   const instrumentName = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i.name])), [instruments.data]);
   const linkLabel = (l: GoalLink) => {
-    const parts: string[] = [];
-    if (l.instrumentId) parts.push(instrumentName.get(l.instrumentId) ?? l.instrumentId);
-    if (l.accountId) parts.push(accountName.get(l.accountId) ?? l.accountId);
-    return parts.join(" in ");
+    // a name, and the id only when its record is gone
+    const instrument = l.instrumentId ? (instrumentName.get(l.instrumentId) ?? l.instrumentId) : null;
+    const account = l.accountId ? (accountName.get(l.accountId) ?? l.accountId) : null;
+    if (instrument !== null && account !== null) return t("goals.link.instrumentInAccount", { instrument, account });
+    return instrument ?? account ?? "";
   };
 
   const failed = analyticsError ?? goals.error ?? links.error;
-  if (failed) return loadGate([{ isPending: false, error: failed }], "the goals");
-  if (isLoading || goals.isLoading || links.isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
+  if (failed) return loadGate([{ isPending: false, error: failed }], t("goals.loadWhat"));
+  if (isLoading || goals.isLoading || links.isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
 
   return (
     <>
       {confirmDialog}
       <PageHeader
-        title="Goals"
-        subtitle="Buckets of your holdings earmarked for something, with a simple compounding projection."
+        title={t("goals.title")}
+        subtitle={t("goals.subtitle")}
         actions={
           <div className="flex items-center gap-2">
             <label className="flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-              Assume growth
-              <Input type="number" step="0.5" className="num w-20 py-1" placeholder="per goal" value={growthOverride} onChange={(e) => setGrowthOverride(e.target.value)} />
-              %
+              {t("goals.expectedReturn")}
+              <Input type="number" step="0.5" className="num w-20 py-1" placeholder={t("goals.expectedReturnPlaceholder")} value={growthOverride} onChange={(e) => setGrowthOverride(e.target.value)} />
             </label>
             <Button variant="primary" onClick={() => setEditing("new")}>
-              + Goal
+              {t("goals.addGoal")}
             </Button>
           </div>
         }
@@ -71,7 +72,7 @@ export function GoalsPage() {
       {remove.error && <div className="mb-3"><ErrorText error={remove.error} /></div>}
 
       {progress.length === 0 ? (
-        <EmptyState title="No goals yet" hint="Create a goal, then link the accounts or holdings that fund it." action={<Button onClick={() => setEditing("new")}>Add your first goal</Button>} />
+        <EmptyState title={t("goals.empty.title")} hint={t("goals.empty.hint")} action={<Button onClick={() => setEditing("new")}>{t("goals.empty.action")}</Button>} />
       ) : (
         <div className="grid grid-cols-2 gap-4">
           {progress.map((p) => (
@@ -82,14 +83,14 @@ export function GoalsPage() {
               onEdit={() => setEditing(p.goal)}
               onLinks={() => setLinking(p.goal)}
               onDelete={async () => {
-                if (await ask(`Delete the goal "${p.goal.name}" and its links?`, "Delete")) remove.mutate(p.goal.id);
+                if (await ask(t("goals.delete.confirm", { name: p.goal.name }), t("terms.actions.delete"))) remove.mutate(p.goal.id);
               }}
             />
           ))}
         </div>
       )}
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New goal" : "Edit goal"}>
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("goals.dialog.new") : t("goals.dialog.edit")}>
         {editing !== null && (
           <GoalForm
             key={editing === "new" ? "new" : editing.id}
@@ -105,7 +106,7 @@ export function GoalsPage() {
         )}
       </Dialog>
 
-      <Dialog open={linking !== null} onClose={() => setLinking(null)} title={linking ? `Link holdings to "${linking.name}"` : ""} width="max-w-2xl">
+      <Dialog open={linking !== null} onClose={() => setLinking(null)} title={linking ? t("goals.dialog.links", { name: linking.name }) : ""} width="max-w-2xl">
         {linking && <LinkEditor goal={linking} links={(links.data ?? []).filter((l) => l.goalId === linking.id)} valued={progress.find((p) => p.goal.id === linking.id)} linkLabel={linkLabel} />}
       </Dialog>
     </>
@@ -122,18 +123,22 @@ function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress
         <div>
           <div className="text-base font-semibold">{p.goal.name}</div>
           <div className="text-xs text-neutral-500">
-            {fmtMoney(p.goal.targetAmount, "INR", 0)} by {fmtDate(p.goal.targetDate)} · {p.monthsLeft} months left · assumes {fmtPct(p.growthPct.toNumber())} / yr
+            {[
+              t("goals.card.target", { amount: fmtMoney(p.goal.targetAmount, "INR", 0), date: fmtDate(p.goal.targetDate) }),
+              t("goals.card.monthsLeft", { count: p.monthsLeft }),
+              t("goals.card.expectedReturn", { rate: fmtPct(p.growthPct.toNumber()) }),
+            ].join(" · ")}
           </div>
         </div>
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" onClick={onLinks}>
-            Links
+            {t("goals.card.links")}
           </Button>
           <Button size="sm" variant="ghost" onClick={onEdit}>
-            Edit
+            {t("goals.card.edit")}
           </Button>
           <Button size="sm" variant="ghost" onClick={onDelete}>
-            Delete
+            {t("terms.actions.delete")}
           </Button>
         </div>
       </div>
@@ -141,7 +146,7 @@ function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress
       <div>
         <div className="mb-1 flex items-baseline justify-between text-sm">
           <span className="num font-semibold">{fmtInrCompact(p.linkedValueInr)}</span>
-          <span className="num text-neutral-500">{fmtPct(p.fundedPct.toNumber(), 0)} funded</span>
+          <span className="num text-neutral-500">{t("goals.card.funded", { share: fmtPct(p.fundedPct.toNumber(), 0) })}</span>
         </div>
         <div className="h-2.5 w-full overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
           <div className={`h-full rounded-full ${onTrack ? "bg-emerald-600 dark:bg-emerald-500" : "bg-neutral-900 dark:bg-neutral-100"}`} style={{ width: `${funded}%` }} />
@@ -149,14 +154,19 @@ function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress
       </div>
 
       <div className="grid grid-cols-3 gap-3 text-sm">
-        <Stat label="Projected at target date" value={fmtInrCompact(p.projectedAtTargetInr)} sub={onTrack ? `surplus ${fmtInrCompact(p.projectedShortfallInr.neg())}` : `short ${fmtInrCompact(p.projectedShortfallInr)}`} tone={onTrack ? "green" : "amber"} />
-        <Stat label="Reached by growth alone" value={p.projectedDate ? fmtDate(p.projectedDate) : "never"} sub={p.projectedDate && p.projectedDate <= p.goal.targetDate ? "before target" : "after target"} />
-        <Stat label="Monthly top-up needed" value={p.monthlyContributionInr === null ? "—" : fmtMoney(p.monthlyContributionInr, "INR", 0)} sub={p.monthlyContributionInr === null ? "target date passed" : "to land on target"} />
+        <Stat
+          label={t("goals.card.projected")}
+          value={fmtInrCompact(p.projectedAtTargetInr)}
+          sub={onTrack ? t("goals.card.over", { amount: fmtInrCompact(p.projectedShortfallInr.neg()) }) : t("goals.card.short", { amount: fmtInrCompact(p.projectedShortfallInr) })}
+          tone={onTrack ? "green" : "amber"}
+        />
+        <Stat label={t("goals.card.reached")} value={p.projectedDate ? fmtDate(p.projectedDate) : t("goals.card.never")} sub={p.projectedDate && p.projectedDate <= p.goal.targetDate ? t("goals.card.beforeTarget") : t("goals.card.afterTarget")} />
+        <Stat label={t("goals.card.monthly")} value={p.monthlyContributionInr === null ? "—" : fmtMoney(p.monthlyContributionInr, "INR", 0)} sub={p.monthlyContributionInr === null ? t("goals.card.monthlyPassed") : t("goals.card.monthlyHint")} />
       </div>
 
       <div className="text-xs">
         {p.links.length === 0 ? (
-          <span className="text-neutral-500">No linked holdings yet.</span>
+          <span className="text-neutral-500">{t("goals.card.noLinks")}</span>
         ) : (
           <ul className="flex flex-col gap-0.5">
             {p.links.map((l) => (
@@ -171,7 +181,7 @@ function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress
         )}
         {unpriced > 0 && (
           <div className="mt-1">
-            <Badge tone="amber">{unpriced} unpriced positions</Badge>
+            <Badge tone="amber">{t("goals.card.noPrice", { count: unpriced })}</Badge>
           </div>
         )}
       </div>
@@ -207,7 +217,7 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
   return (
     <div className="flex flex-col gap-4">
       {links.length === 0 ? (
-        <div className="text-sm text-neutral-500">Nothing linked yet.</div>
+        <div className="text-sm text-neutral-500">{t("goals.card.noLinks")}</div>
       ) : (
         <ul className="flex flex-col gap-1 text-sm">
           {links.map((l) => (
@@ -234,7 +244,7 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
               </label>
               <div className="num w-24 text-right">{fmtMoney(valueOf(l.id)?.valueInr ?? D(0), "INR", 0)}</div>
               <Button size="sm" variant="ghost" onClick={() => remove.mutate(l.id)}>
-                Remove
+                {t("terms.actions.remove")}
               </Button>
             </li>
           ))}
@@ -258,16 +268,16 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
           );
         }}
       >
-        <Field label="Link">
+        <Field label={t("goals.link.what")}>
           <Select value={kind} onChange={(e) => setKind(e.target.value as "account" | "instrument")}>
-            <option value="account">Whole account</option>
-            <option value="instrument">One holding</option>
+            <option value="account">{t("goals.link.wholeAccount")}</option>
+            <option value="instrument">{t("goals.link.oneInstrument")}</option>
           </Select>
         </Field>
         {kind === "account" ? (
-          <Field label="Account">
+          <Field label={t("terms.account")}>
             <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-              <option value="">Choose…</option>
+              <option value="">{t("terms.actions.choose")}</option>
               {(accounts.data ?? []).map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.institution} · {a.name}
@@ -276,9 +286,9 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
             </Select>
           </Field>
         ) : (
-          <Field label="Holding">
+          <Field label={t("terms.instrument")}>
             <Select value={instrumentId} onChange={(e) => setInstrumentId(e.target.value)}>
-              <option value="">Choose…</option>
+              <option value="">{t("terms.actions.choose")}</option>
               {(instruments.data ?? []).map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.name}
@@ -287,11 +297,11 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
             </Select>
           </Field>
         )}
-        <Field label="Share %" hint="A holding can serve several goals">
+        <Field label={t("goals.link.share")} hint={t("goals.link.shareHint")}>
           <Input type="number" min={0} max={100} step="5" className="num w-24" value={pct} onChange={(e) => setPct(e.target.value)} />
         </Field>
         <Button variant="primary" type="submit" disabled={!canAdd || add.isPending}>
-          Add link
+          {t("goals.link.add")}
         </Button>
       </form>
       <ErrorText error={add.error ?? update.error ?? remove.error} />

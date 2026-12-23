@@ -4,7 +4,7 @@
 export type { HttpGet, HttpResponse, RetryOptions, Sleep } from "./http";
 export { HttpError, getJson, getText, isNotFound, isRetryableStatus, realSleep, withRetry } from "./http";
 export type { CorporateAction, DailyPoint, FetchResult, FxPoint, FxSource, PriceSource } from "./types";
-export { MANUAL_SOURCE } from "./types";
+export { MANUAL_SOURCE, priceSourceLabel } from "./types";
 export { createDefaultSources, resolveSources, sourceIdsFor, type SourceDeps } from "./resolve";
 export {
   refreshMarketData,

@@ -7,6 +7,7 @@ import { D, type Dec } from "@/core/model/decimal";
 import { addDays, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import type { OpenItem, OpenItemKind } from "./types";
+import { t } from "@/strings";
 
 export const ACCEPTED_KEY = "settle.accepted";
 export const REGISTRY_KEY = "settle.registry";
@@ -51,7 +52,7 @@ export async function loadRegistry(db: Db): Promise<Record<string, RegistryEntry
 /** Accept an item the user cannot settle, with their reason. Nothing is posted to the ledger. */
 export async function acceptItem(db: Db, item: OpenItem, reason: string, on: IsoDate): Promise<void> {
   const why = reason.trim();
-  if (!why) throw new Error("Say why this item cannot be settled; the reason is kept with it.");
+  if (!why) throw new Error(t("reconcile.items.errors.noReason"));
   const accepted = await loadAccepted(db);
   accepted[item.id] = {
     reason: why,

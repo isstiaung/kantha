@@ -22,6 +22,7 @@ import type { OpenItem } from "@/core/settle/types";
 import { declineMirror, deriveLinkedRates, LINKED_RATE_KEY, listDeclined, listRejectedPairs, rowIdentity, unplacedTransfers } from "./index";
 import { isOutflowLeg } from "./match";
 import { REMIT_RE, remittanceOf, remittanceTargets } from "./remittanceText";
+import { currentLocale, t } from "@/strings";
 
 // GST as a bank splits it: central, state or integrated ("010125ABC01111 DPO# CGST COM")
 const CHARGE_RE = /\b(commission|charges?|fees?|[cis]?gst|service tax)\b/i;
@@ -108,7 +109,7 @@ export async function settleRemittances(db: Db): Promise<RemittanceResult> {
   }
   for (const id of changed) if (accounts.find((x) => x.id === id)?.type === "broker") await reconstructAfterLedgerChange(db, id);
   const lines: string[] = [];
-  if (charges > 0) lines.push(`Marked ${charges} remittance charge${charges === 1 ? "" : "s"} as fees.`);
+  if (charges > 0) lines.push(t("transfers.remittances.chargesAsFees", { count: charges }));
   return { lines, accounts: [...changed] };
 }
 
@@ -144,15 +145,18 @@ export async function remittanceItems(db: Db, asOf: IsoDate, cut = false): Promi
     const home = g.legs.reduce((s, l) => s.plus(l.leg.amount), ZERO);
     const dates = g.legs.map((l) => l.leg.tradeDate).sort();
     const ask = key.endsWith("|ask");
-    const names = g.to.map((a) => `${a.institution} · ${a.name}`).join(" or ");
+    const accounts = new Intl.ListFormat(currentLocale(), { type: "disjunction" }).format(g.to.map((a) => `${a.institution} · ${a.name}`));
+    const amount = `${g.currency} ${foreign.toFixed(2)}`;
+    const left =
+      dates[0] === dates[n - 1]
+        ? t("transfers.remittances.leftOnDay", { date: dates[0]!, amount: home.toFixed(2), currency: g.currency })
+        : t("transfers.remittances.leftBetween", { from: dates[0]!, to: dates[n - 1]!, amount: home.toFixed(2), currency: g.currency });
     out.push({
       id: `gap:remittance:${key}`,
       basis: `${n}|${foreign.toFixed()}`,
       kind: "gap",
-      title: ask ? `${n} remittance${n === 1 ? "" : "s"} abroad (${g.currency} ${foreign.toFixed(2)}): which went to ${names}?` : `${n} remittance${n === 1 ? "" : "s"} abroad (${g.currency} ${foreign.toFixed(2)}) and no account here kept in ${g.currency}`,
-      detail: ask
-        ? `From ${dates[0]} to ${dates[n - 1]}, ${home.toFixed(2)} left the bank as ${g.currency}. On Transfers, under "Which account?", choose the account each one reached, or "None of these" for money sent to someone else; until then it reads as spent.`
-        : `From ${dates[0]} to ${dates[n - 1]}, ${home.toFixed(2)} left the bank as ${g.currency}. If it went to an account of yours (a broker or platform kept in ${g.currency}), add that account; if it paid someone else, accept this with that reason.`,
+      title: ask ? t("transfers.remittances.whichAccount", { count: n, amount, accounts }) : t("transfers.remittances.noAccount", { count: n, amount, currency: g.currency }),
+      detail: `${left} ${ask ? t("transfers.remittances.whichAccountDetail") : t("transfers.remittances.noAccountDetail", { currency: g.currency })}`,
       atStake: { amount: home, currency: "INR", inr: home, measure: "unrecorded" },
       settlers: [],
       route: ask ? "/transfers" : "/accounts",

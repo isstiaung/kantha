@@ -8,6 +8,8 @@ import { readBytes } from "@/platform/fs";
 import { tauriExecutor } from "@/platform/tauriExecutor";
 import { loadMigrations } from "@/platform/migrations";
 import { isTauri } from "@/platform/env";
+import { t } from "@/strings";
+import { loadLocale } from "@/strings/locale";
 
 interface DbContextValue {
   db: Db;
@@ -29,6 +31,8 @@ function openDatabase(): Promise<DbContextValue> {
     const exec = isTauri() ? tauriExecutor : await (await import("@/platform/browser/browserExecutor")).createBrowserExecutor();
     await runMigrations(exec, loadMigrations());
     const db = createDb(exec);
+    // the language first: what maintenance reports is text too
+    await loadLocale(db);
     // one-off data maintenance keyed by the rule that needs it; nothing to do on a fresh database
     // maintenance reads each import's kept copy once to record what it covers (importers/recorded.ts)
     if (isTauri()) setStoredFileReader(readBytes);
@@ -61,14 +65,14 @@ export function DbProvider({ children }: { children: ReactNode }) {
   }, []);
 
   if (state.status === "loading") {
-    return <div className="flex h-full items-center justify-center text-sm text-neutral-500">Opening database…</div>;
+    return <div className="flex h-full items-center justify-center text-sm text-neutral-500">{t("app.data.opening")}</div>;
   }
   if (state.status === "error") {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-        <div className="text-lg font-semibold">Could not open the database</div>
+        <div className="text-lg font-semibold">{t("app.data.openFailed")}</div>
         <pre className="max-w-xl whitespace-pre-wrap text-left text-xs text-red-600">{state.error}</pre>
-        <p className="text-xs text-neutral-500">Run inside the Tauri shell (`npm run tauri dev`) or reload for the in-memory browser preview.</p>
+        <p className="text-xs text-neutral-500">{t("app.data.openHint")}</p>
       </div>
     );
   }

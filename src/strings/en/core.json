@@ -1,0 +1,390 @@
+{
+  "types": {
+    "buy": "Buy",
+    "sell": "Sell",
+    "dividend": "Dividend",
+    "interest": "Interest",
+    "coupon": "Coupon",
+    "reward": "Reward",
+    "deposit": "Deposit",
+    "withdrawal": "Withdrawal",
+    "fee": "Fee",
+    "tax": "Tax",
+    "split": "Split",
+    "bonus": "Bonus",
+    "corpAction": "Corporate action",
+    "cardSpend": "Card spend",
+    "cardPayment": "Card payment",
+    "maturity": "Maturity",
+    "openingBalance": "Opening balance",
+    "grant": "Grant",
+    "vest": "Vest",
+    "exercise": "Exercise",
+    "expire": "Expiry"
+  },
+  "units": {
+    "one": "{count} unit",
+    "other": "{count} units"
+  },
+  "fundEvents": {
+    "payoutExtinguish": "payout with units extinguished",
+    "payoutKeep": "payout with units kept",
+    "sidePocket": "side-pocket allotment",
+    "merger": "merger"
+  },
+  "fields": {
+    "account": {
+      "name": "name",
+      "institution": "institution",
+      "type": "type",
+      "currency": "currency",
+      "country": "country",
+      "status": "status",
+      "openedAt": "opening date",
+      "closedAt": "closing date",
+      "identifiers": "identifying numbers",
+      "notes": "notes"
+    },
+    "instrument": {
+      "kind": "kind",
+      "name": "name",
+      "symbol": "symbol",
+      "isin": "ISIN",
+      "exchange": "exchange",
+      "currency": "currency",
+      "assetClass": "asset class",
+      "subClass": "sub-class",
+      "geography": "geography",
+      "liquidity": "liquidity",
+      "identifiers": "identifying codes",
+      "priceSource": "price source",
+      "manualValued": "whether its value is entered by hand",
+      "notes": "notes"
+    },
+    "transaction": {
+      "account": "account",
+      "instrument": "instrument",
+      "type": "type",
+      "tradeDate": "date",
+      "tradeAt": "time",
+      "quantity": "quantity",
+      "price": "price",
+      "amount": "amount",
+      "fees": "fees",
+      "taxes": "taxes",
+      "currency": "currency",
+      "fxRateToInr": "exchange rate",
+      "narration": "narration",
+      "notes": "notes",
+      "flowClass": "what it counts as",
+      "raw": "other details"
+    },
+    "settings": {
+      "baseCurrency": "base currency",
+      "esopVestedInNetWorth": "whether vested options count in net worth",
+      "staleDays": "days after which a price is old",
+      "benchmarks": "benchmarks",
+      "autoAfterImport": "what the app does by itself after an import"
+    }
+  },
+  "refs": {
+    "transaction": {
+      "plain": "{account} {date} {type} {amount}",
+      "withNarration": "{account} {date} {type} {amount} \"{narration}\"",
+      "ofInstrument": "{account} {date} {type} {amount} of {instrument}",
+      "ofInstrumentWithNarration": "{account} {date} {type} {amount} of {instrument} \"{narration}\""
+    },
+    "statementInAccount": "{file} ({account})",
+    "missing": {
+      "account": "There is no account {account}.",
+      "accountFewer": {
+        "one": "There is only {count} account {account}, and this decision is about number {number} of them.",
+        "other": "There are only {count} accounts {account}, and this decision is about number {number} of them."
+      },
+      "instrument": "There is no instrument {instrument}.",
+      "instrumentFewer": {
+        "one": "There is only {count} instrument {instrument}, and this decision is about number {number} of them.",
+        "other": "There are only {count} instruments {instrument}, and this decision is about number {number} of them."
+      },
+      "transaction": "There is no transaction {transaction}.",
+      "transactionFewer": {
+        "one": "There is only {count} transaction {transaction}, and this decision is about number {number} of them.",
+        "other": "There are only {count} transactions {transaction}, and this decision is about number {number} of them."
+      },
+      "import": "There is no import of {statement}.",
+      "goal": "There is no goal \"{name}\".",
+      "goalFewer": {
+        "one": "There is only {count} goal \"{name}\", and this decision is about number {number} of them.",
+        "other": "There are only {count} goals \"{name}\", and this decision is about number {number} of them."
+      },
+      "goalLink": "Goal \"{name}\" has no such link.",
+      "goalLinkFewer": {
+        "one": "Goal \"{name}\" has only {count} such link, and this decision is about number {number} of them.",
+        "other": "Goal \"{name}\" has only {count} such links, and this decision is about number {number} of them."
+      },
+      "fundEvent": "There is no {event} of {instrument} in {account} on {date}.",
+      "fundEventFewer": {
+        "one": "There is only {count} {event} of {instrument} in {account} on {date}, and this decision is about number {number} of them.",
+        "other": "There are only {count} events that are a {event} of {instrument} in {account} on {date}, and this decision is about number {number} of them."
+      },
+      "preset": "There is no column layout of your own named \"{name}\".",
+      "presetFewer": {
+        "one": "There is only {count} column layout of your own named \"{name}\", and this decision is about number {number} of them.",
+        "other": "There are only {count} column layouts of your own named \"{name}\", and this decision is about number {number} of them."
+      },
+      "deposit": "No deposit …{number} is found in the statements of {account}.",
+      "closure": "There is no closing credit {transaction} without its deposit.",
+      "link": "There is no link from {from} to {to}.",
+      "suggestion": "\"{title}\" no longer has a suggestion to apply.",
+      "accepted": "\"{title}\" is not accepted."
+    }
+  },
+  "errors": {
+    "notFound": {
+      "account": "Could not find that account. Nothing was changed.",
+      "instrument": "Could not find that instrument. Nothing was changed.",
+      "transaction": "Could not find that transaction. Nothing was changed.",
+      "goal": "Could not find that goal. Nothing was changed.",
+      "goalLink": "Could not find that goal link. Nothing was changed.",
+      "fundEvent": "Could not find that fund event. Nothing was changed.",
+      "preset": "Could not find that column layout. Nothing was changed.",
+      "import": "Could not find that import. Nothing was changed.",
+      "link": "Could not find that link. Nothing was changed.",
+      "closureCredit": "Could not find a credit for that closure. Nothing was changed."
+    },
+    "rebuiltTransaction": "This transaction is rebuilt from the broker's statements and the price source, so it cannot be changed by hand. Correct the statement it is built from, or add a transaction of your own.",
+    "statementDate": "The statement's date must be filled in.",
+    "statementBalance": "The balance must be the number the statement prints.",
+    "setOnlyByImport": "Could not save the transaction: {field} is set only by an import. Nothing was changed.",
+    "transactionFieldEmpty": "The transaction's {field} must not be empty.",
+    "transactionNeedsAccount": "A transaction must have an account.",
+    "depositAddedByApp": "Deposit …{number} was added by the app after an import and cannot be taken back: {reason}",
+    "termsIncomplete": "The terms must be complete.",
+    "accountStartsLater": "{account} starts on {date}, from its first statement balance entered here; money that moved before that day is not counted in it.",
+    "accountHasTransactions": {
+      "one": "Could not delete the account: it has {count} transaction. Delete it first.",
+      "other": "Could not delete the account: it has {count} transactions. Delete them first."
+    },
+    "goalLinkNeedsTarget": "A goal link needs an account or an instrument",
+    "instrumentInUse": "Could not delete the instrument: it still has {blockers}. Delete them, or move them to another instrument, first.",
+    "blockers": {
+      "transactions": {
+        "one": "{count} transaction",
+        "other": "{count} transactions"
+      },
+      "statementBalances": {
+        "one": "{count} statement balance",
+        "other": "{count} statement balances"
+      },
+      "valuations": {
+        "one": "{count} valuation",
+        "other": "{count} valuations"
+      },
+      "goalLinks": {
+        "one": "{count} goal link",
+        "other": "{count} goal links"
+      },
+      "fundEvents": {
+        "one": "{count} fund event",
+        "other": "{count} fund events"
+      }
+    }
+  },
+  "journal": {
+    "notDeletedImportedAgain": "Not deleted: the file was imported again after it (decision {number})",
+    "unknownDecision": "This app does not know the decision \"{kind}\".",
+    "alreadyHasDecisions": {
+      "one": "The app already has {count} decision. A decisions file loads only when there are none, right after Delete all data.",
+      "other": "The app already has {count} decisions. A decisions file loads only when there are none, right after Delete all data."
+    },
+    "noLongerNeeded": "No longer needed: nothing raises \"{title}\" any more.",
+    "payoutAccepted": "{instrument}: its credits from that sender now count as its interest.",
+    "payoutRejected": "{instrument}: credits from that sender will not be suggested for it again."
+  },
+  "setup": {
+    "notJson": "Could not read this as a decisions file: it is not JSON ({reason}).",
+    "notSetup": "Could not read this as a decisions file: it does not say it is one.",
+    "version": "This decisions file is version {version}; this app reads version {reads}.",
+    "extraFields": {
+      "top": "The decisions file has fields a decisions file does not have: {fields}.",
+      "file": "File {number} has fields a decisions file does not have: {fields}.",
+      "fileAccount": "The account of file {number} has fields a decisions file does not have: {fields}.",
+      "decision": "Decision {number} has fields a decisions file does not have: {fields}."
+    },
+    "noSavedTime": "The decisions file does not say validly when it was saved.",
+    "noFiles": "The decisions file has no list of files.",
+    "noDecisions": "The decisions file has no list of decisions.",
+    "file": {
+      "notEntry": "File {number} is not a file entry.",
+      "noFingerprint": "File {number} has no valid fingerprint of its contents.",
+      "noName": "File {number} has no file name.",
+      "repeated": "File {number} names a file listed before it.",
+      "badReader": "File {number} does not validly say what read it.",
+      "badAccount": "File {number} has an invalid account.",
+      "badPeriod": "File {number} has an invalid period."
+    },
+    "decision": {
+      "notDecision": "Decision {number} is not a decision.",
+      "noNumber": "The decision in place {number} has no valid number of its own.",
+      "outOfOrder": "Decision {number} comes after decision {previous}: decisions must be in increasing order.",
+      "unknownKind": "Decision {number} is of a kind this app does not know: {kind}",
+      "noContent": "Decision {number} does not say what was decided.",
+      "badRequires": "Decision {number} has an invalid list of required files.",
+      "unnamedFile": "Decision {number} requires a file the decisions file does not name ({file}…).",
+      "noTime": "Decision {number} does not validly say when it was made."
+    }
+  },
+  "decisions": {
+    "accountCreate": "Add account {account}",
+    "accountUpdate": "Edit account {account}: {fields}",
+    "accountUpdateNothing": "Edit account {account}",
+    "accountDelete": "Delete account {account} and everything in it",
+    "statementBalance": "Statement balance of {account} on {date}: {balance}",
+    "statementBalanceStart": "Statement balance of {account} on {date}: {balance} (the account starts here)",
+    "instrumentCreate": "Add instrument {instrument}",
+    "instrumentUpdate": "Edit instrument {instrument}: {fields}",
+    "instrumentUpdateNothing": "Edit instrument {instrument}",
+    "instrumentDelete": "Delete instrument {instrument}",
+    "transactionCreate": "Add a transaction: {transaction}",
+    "transactionUpdate": "Edit transaction {transaction}: {fields}",
+    "transactionUpdateNothing": "Edit transaction {transaction}",
+    "transactionDelete": "Delete transaction {transaction}",
+    "importDelete": "Delete the import of {statement}",
+    "importAgain": "{statement}: imported again after its import was deleted",
+    "importAssign": "Import {file} into {account}",
+    "importAssignPart": "Import {file} ({part}) into {account}",
+    "importAssignNowhere": "Do not import {file}",
+    "importAssignPartNowhere": "Do not import {file} ({part})",
+    "importReader": "Read {file} as {reader}",
+    "importPick": "Keep {file} for {from} to {to}, not {others}",
+    "skipFile": "Stop waiting for {file}",
+    "transfersOtherSideAll": "Transfers: add the other side of every transfer that has only one side",
+    "transfersLinkAll": "Transfers: link every possible transfer scoring {score} or more",
+    "transferOtherSide": "Transfers: add the other side of {transaction} in {account}",
+    "transferNoneOf": "Transfers: {transaction} went to none of {accounts}",
+    "transferLink": "Transfers: link {from} → {to}",
+    "transferKeep": "Transfers: keep {from} → {to}",
+    "transferNot": "Transfers: not a transfer, {from} → {to}",
+    "transferUnlink": "Transfers: unlink {from} → {to}",
+    "depositsAddAll": "Deposits found: add all with the app's values",
+    "depositAdd": "Deposits found: add deposit …{number} in {account}",
+    "depositAddWithPartner": "Deposits found: add deposit …{number} in {account} and …{partner}",
+    "depositInstalments": "Deposits found: link the late instalments of deposit …{number} in {account}",
+    "depositClosure": "Deposits found: close {instrument} with {transaction}",
+    "depositIgnore": "Deposits found: ignore …{number}",
+    "depositUnignore": "Deposits found: stop ignoring …{number}",
+    "fixedIncomeCreate": "Fixed income: add {name} in {account}",
+    "fixedIncomeUpdate": "Fixed income: edit the terms of {instrument}",
+    "settleApply": "To settle: apply the suggestion on \"{title}\"",
+    "settleAccept": "To settle: accept \"{title}\" ({reason})",
+    "settleReopen": "To settle: reopen \"{title}\"",
+    "payoutAccept": "To settle: credits from {account} \"{words}\" are the interest of {instrument}",
+    "payoutReject": "To settle: credits from {account} \"{words}\" are not the interest of {instrument}",
+    "reconcileAdjust": "Reconcile: adjust {account} to its statement balances",
+    "reconcileReconstruct": "Reconcile: reconstruct the holdings of {account}",
+    "fundEventAdd": "Fund event: add a {event} of {instrument} on {date}",
+    "fundEventEdit": "Fund event: edit the {event} of {instrument} on {date}",
+    "fundEventsSaveAll": {
+      "one": "Fund events: save {count} payout of {instrument}",
+      "other": "Fund events: save {count} payouts of {instrument}"
+    },
+    "fundEventsSaveNone": "Fund events: save no payouts",
+    "fundEventRemove": "Fund event: remove the {event} of {instrument} in {account} on {date}",
+    "goalCreate": "Goals: add \"{name}\"",
+    "goalUpdate": "Goals: edit goal \"{name}\"",
+    "goalDelete": "Goals: delete goal \"{name}\"",
+    "goalLinkAccount": "Goals: link {account} to goal \"{name}\" at {percent}%",
+    "goalLinkInstrument": "Goals: link {instrument} to goal \"{name}\" at {percent}%",
+    "goalLinkBoth": "Goals: link {instrument} in {account} to goal \"{name}\" at {percent}%",
+    "goalLinkUpdate": "Goals: set a link of goal \"{name}\" to {percent}%",
+    "goalLinkDelete": "Goals: remove a link of goal \"{name}\"",
+    "targetsAssetClass": "Allocation: set the asset class targets",
+    "targetsGeography": "Allocation: set the geography targets",
+    "targetsCurrency": "Allocation: set the currency targets",
+    "priceByHandAdd": "Market data: price entered by hand for {instrument}, {price} {currency} on {date}",
+    "priceByHandRemove": "Market data: remove the price entered by hand for {instrument} on {date}",
+    "settingsSave": "Settings: {fields}",
+    "payerAsAppReads": "Cash flow: {payer} counts as the app reads it",
+    "payerPay": "Cash flow: {payer} counts as pay",
+    "payerPayAndBack": "Cash flow: {payer} counts as pay, and pays you back",
+    "payerOwn": "Cash flow: {payer} counts as your own account",
+    "payerNotPay": "Cash flow: {payer} counts as not pay",
+    "creditAsPayer": "Cash flow: {amount} from {payer} on {date} counts as its payer does",
+    "creditPay": "Cash flow: {amount} from {payer} on {date} counts as pay",
+    "creditBack": "Cash flow: {amount} from {payer} on {date} counts as paid back to you",
+    "payeeFiled": "Spending: file {payee} under {category}",
+    "payeeAsAppReads": "Spending: file {payee} as the app reads it",
+    "presetSave": "Import: save your own column layout \"{name}\""
+  },
+  "positions": {
+    "notHandled": "{type} is not handled yet; the vested options stay as they were",
+    "vestIgnored": "{type} with no instrument or no units; ignored",
+    "vestNoStrike": "neither this vest nor a grant gives the strike price; its options are not valued",
+    "noInstrumentMoneyOnly": "{type} with no instrument; only its money was counted",
+    "noQuantityNothingHeld": "{type} with no quantity where nothing is held; nothing was removed",
+    "noInstrumentAsCash": "{type} with no instrument; counted as cash",
+    "noInstrumentIgnored": "{type} with no instrument; ignored",
+    "lotsNotCarriedHere": "its units left {account} earlier under the same reference, but what they cost could not be carried here; it keeps its own amount as cost",
+    "lotsNotCarriedThere": "its units arrived in {account}, but what they cost could not be carried there; that side keeps its own amount as cost",
+    "currencyDiffers": "its currency {currency} differs from the holding's {holdingCurrency}; its cost counts in {holdingCurrency} at the exchange rate of its day",
+    "costNotConverted": "the cost of units paid for in {currency} could not be put in {holdingCurrency}; it is left out of the realised gain",
+    "removesMoreThanHeld": "removes {units} of {instrument} but only {held} held"
+  },
+  "holdings": {
+    "aFund": "A fund",
+    "aMaturity": "A maturity",
+    "saleReachedBank": "{name}: {amount} sold on {sold} reached the bank on {date}.",
+    "billMatured": "{name}: {units} matured on {date} for {amount}.",
+    "billMaturedToBank": "{name}: {units} matured on {date} for {amount}, paid to the bank.",
+    "maturityReachedBank": "{what}: reached the bank on {date}.",
+    "purchaseLeftBank": "{name}: the {amount} bought on {bought} left the bank on {date}.",
+    "redemptionReachedBank": "{name}: {amount} redeemed on {redeemed} reached the bank on {date}.",
+    "overnightFolio": "Overnight fund: the {put} the broker parked is the folio's purchase of {bought}, and the {back} back on {date} its redemption; the return is counted once, in the folio.",
+    "pensionContribution": "Pension contribution of {amount} on {date}: left the bank on {left}.",
+    "pensionContributionCharges": "Pension contribution of {amount} on {date}: left the bank on {left}, with {charges} of charges.",
+    "overnightReturn": "Overnight fund: {put} put in on {date} came back as {back} on {backDate}.",
+    "bondRedeemed": "{name}: {units} redeemed for {principal}, credited {date}.",
+    "bondRedeemedCoupon": "{name}: {units} redeemed for {principal} with a coupon of {coupon}, credited {date}.",
+    "bondPartRedeemed": "{name}: {units} part-redeemed ({percent}% of the face) for {principal}, credited {date}.",
+    "bondPartRedeemedCoupon": "{name}: {units} part-redeemed ({percent}% of the face) for {principal} with a coupon of {coupon}, credited {date}.",
+    "earlierPricesFetched": {
+      "one": "Fetched the earlier prices of {count} holding that the rebuild dated earlier.",
+      "other": "Fetched the earlier prices of {count} holdings that the rebuild dated earlier."
+    }
+  },
+  "reconstruct": {
+    "income": {
+      "dividend": "dividend",
+      "interest": "interest"
+    },
+    "basis": {
+      "issuePrice": "issue price implied by {perUnit} interest per unit at 2.5%",
+      "faceValue": "face value implied by {perUnit} interest per unit at {coupon}% ({payments} payments a year)",
+      "marketPrice": "market price on {date}",
+      "none": "nothing shows the cost; counted at zero, edit it if you know it",
+      "order": "order {order} in the broker's funds statement, {amount} paid"
+    },
+    "bonusFromPriceSource": "{name}: bonus {ratio} (ex-date {date}) reported by the price source.",
+    "bonusFromSoldLots": "{name}: bonus {ratio} (ex-date {date}) shown by the broker's sold lots (no price source lists it).",
+    "splitFromPriceSource": "{name}: split {ratio} on {date} reported by the price source.",
+    "splitFromSoldLots": "{name}: split {ratio} on {date} shown by the broker's sold lots (no price source lists it).",
+    "splitReadAgain": "{name}: {ratio} on {date} read again once every earlier purchase was placed.",
+    "became": "{before} held became {after}.",
+    "becameWithFraction": "{before} held became {after}; the fractional {fraction} unit is paid in cash, not held.",
+    "alreadyBooked": "{units} of the new units were already there.",
+    "inUnitsAfterSplit": "That is {units} in the units after the split, which the statement uses.",
+    "receivedFree": "{name}: {units} received at no cost on {date} (a bonus, demerger or unit dividend), sold {sold}.",
+    "demergerAllotted": "{name}: {units} allotted in a demerger, arriving {arrival} (held from the parent's purchase on {date}), at apportioned cost {cost}, sold {sold}.",
+    "boughtByOrder": "{name}: {units} bought on {date} for {cost} (order {order}), sold {sold}.",
+    "boughtNoTrade": "{name}: {units} bought on {date} for {cost} (the tradebook has no buy that day), sold {sold}.",
+    "demergerCostNotTraced": "{name}: the demerged company's cost could not be traced to its parent's lots in the broker's statement; the parent keeps its whole cost (edit it if you know it).",
+    "demergerStillHeld": "{name}: {units} allotted for {parent} held from {date} and still held, at apportioned cost {cost}.",
+    "demergerCostMoved": "{parent}: {percent}% of its cost moved to {name} on {date} (the demerger).",
+    "boughtAsIncomeShows": "{name}: {units} bought on {date} for {cost}, as the {income} on {paidOn} shows ({basis}).",
+    "boughtByYearEnd": "{name}: {units} bought by {date}, as the {income} on {paidOn} shows; {cost} each ({basis}; dated by the year in which the broker's balance fell short of the app's by this much).",
+    "boughtBeforeFirstPayment": "{name}: {units} bought by {date}, as the {income} on {paidOn} shows; {cost} each ({basis}; dated the day before the first payment).",
+    "receivedFreeAsIncomeShows": "{name}: {units} received at no cost by {date} (a bonus, a split or units moved in), as the {income} on {paidOn} shows.",
+    "arrivedPaidElsewhere": "{name}: {units} arrived by {date} at {cost} each ({basis}); no year-end balance shows this account paying for them, so they were bought elsewhere (a bond platform?) and are held here.",
+    "orderUnplaced": "Order {order}: {amount} paid on {date}; no statement shows its units yet, so it stands as money out of the account."
+  }
+}

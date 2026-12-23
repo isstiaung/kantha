@@ -9,10 +9,26 @@ import { recordStatementBalance, writeOffOnClose, removeCloseWriteOff } from "@/
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
 import { D } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
+import { fieldList } from "@/core/model/labels";
 import * as repo from "@/core/repo";
+import { t, type StringKey } from "@/strings";
 import { accountRefOf, accountsInCreationOrder, describeAccount, need, resolveAccount, type AccountRef } from "../refs";
 import { accountsNamedIn, noAccounts, defineAction } from "../registry";
 import { changedFields } from "./fields";
+
+/** An account's fields as an edit's line names them. */
+const ACCOUNT_FIELD: Record<string, StringKey> = {
+  name: "core.fields.account.name",
+  institution: "core.fields.account.institution",
+  type: "core.fields.account.type",
+  currency: "core.fields.account.currency",
+  country: "core.fields.account.country",
+  status: "core.fields.account.status",
+  openedAt: "core.fields.account.openedAt",
+  closedAt: "core.fields.account.closedAt",
+  identifiers: "core.fields.account.identifiers",
+  notes: "core.fields.account.notes",
+};
 
 export const accountCreate = defineAction({
   kind: "account.create",
@@ -32,7 +48,7 @@ export const accountCreate = defineAction({
     }
     return repo.createAccount(db, p);
   },
-  describe: (p) => `Create account ${describeAccount(p)}`,
+  describe: (p) => t("core.decisions.accountCreate", { account: describeAccount(p) }),
 });
 
 // spacing, case and punctuation aside: "Wint Wealth" and "WintWealth" are one institution
@@ -49,7 +65,7 @@ export const accountUpdate = defineAction({
   ledger: true,
   async prepare(db, input: { id: string; patch: Partial<repo.AccountInput> }): Promise<AccountUpdate> {
     const current = await repo.getAccount(db, input.id);
-    if (!current) throw new Error("Account not found");
+    if (!current) throw new Error(t("core.errors.notFound.account"));
     return { account: await accountRefOf(db, input.id), patch: changedFields(current, input.patch) };
   },
   async apply(db, p: AccountUpdate, ctx) {
@@ -67,7 +83,11 @@ export const accountUpdate = defineAction({
     }
     return { account, writtenOff };
   },
-  describe: (p) => `Edit account ${describeAccount(p.account)}${Object.keys(p.patch).length ? `: ${Object.keys(p.patch).join(", ")}` : ""}`,
+  describe: (p) => {
+    const account = describeAccount(p.account);
+    const changed = Object.keys(p.patch);
+    return changed.length ? t("core.decisions.accountUpdate", { account, fields: fieldList(changed, ACCOUNT_FIELD) }) : t("core.decisions.accountUpdateNothing", { account });
+  },
 });
 
 export const accountDelete = defineAction({
@@ -88,7 +108,7 @@ export const accountDelete = defineAction({
     await revalueAfterDeletion(db, holdings);
     return result;
   },
-  describe: (p) => `Delete account ${describeAccount(p.account)} and its data`,
+  describe: (p) => t("core.decisions.accountDelete", { account: describeAccount(p.account) }),
 });
 
 type StatementBalance = { account: AccountRef; date: IsoDate; balance: string; trackFrom?: boolean };
@@ -103,9 +123,9 @@ export const accountStatementBalance = defineAction({
   accounts: accountsNamedIn,
   ledger: true,
   async prepare(db, input: { id: string; date: IsoDate; balance: string; trackFrom?: boolean }): Promise<StatementBalance> {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error("Give the statement's date");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error(t("core.errors.statementDate"));
     const balance = D(input.balance);
-    if (!balance.isFinite()) throw new Error("Give the balance the statement prints");
+    if (!balance.isFinite()) throw new Error(t("core.errors.statementBalance"));
     return { account: await accountRefOf(db, input.id), date: input.date, balance: balance.toFixed(), ...(input.trackFrom ? { trackFrom: true } : {}) };
   },
   async apply(db, p: StatementBalance) {
@@ -115,5 +135,8 @@ export const accountStatementBalance = defineAction({
     await dropMirrorsDisprovedByStatements(db, id);
     return adjusted;
   },
-  describe: (p) => `Statement balance of ${describeAccount(p.account)} on ${p.date}: ${p.balance}${p.trackFrom ? " (the account starts here)" : ""}`,
+  describe: (p) => {
+    const values = { account: describeAccount(p.account), date: p.date, balance: p.balance };
+    return p.trackFrom ? t("core.decisions.statementBalanceStart", { ...values }) : t("core.decisions.statementBalance", { ...values });
+  },
 });

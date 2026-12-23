@@ -1,5 +1,6 @@
 // The setup's own decisions: stop waiting for a statement file that will not come back.
 
+import { t } from "@/strings";
 import { defineAction, noAccounts } from "../registry";
 
 type SkipFile = { sha256: string; filename?: string };
@@ -12,5 +13,5 @@ export const decisionSkipFile = defineAction({
   kind: "decision.skipFile",
   accounts: noAccounts,
   apply: async (_db, _p: SkipFile): Promise<void> => undefined,
-  describe: (p) => `Stop waiting for ${p.filename ?? `${p.sha256.slice(0, 12)}…`}`,
+  describe: (p) => t("core.decisions.skipFile", { file: p.filename ?? `${p.sha256.slice(0, 12)}…` }),
 });

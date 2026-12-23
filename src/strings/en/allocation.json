@@ -1,0 +1,53 @@
+{
+  "title": "Allocation",
+  "loadWhat": "the allocation",
+  "empty": {
+    "title": "No transactions yet",
+    "hint": "Add accounts and transactions first."
+  },
+  "dimension": {
+    "geography": "Geography"
+  },
+  "universe": {
+    "portfolio": "Portfolio (investments only)",
+    "netWorth": "Net worth (everything)"
+  },
+  "noPrice": {
+    "one": "{count} holding with no price",
+    "other": "{count} holdings with no price"
+  },
+  "outside": {
+    "note": "Investments only. Not in here: {parts}. Net worth includes everything.",
+    "part": "{name} {value}",
+    "banks": "bank balances",
+    "cards": "credit cards",
+    "property": "property",
+    "bankDeposits": "deposits held in banks",
+    "elsewhere": "other"
+  },
+  "targets": {
+    "byAssetClass": "Target shares and drift by asset class",
+    "byGeography": "Target shares and drift by geography",
+    "byCurrency": "Target shares and drift by currency",
+    "addUpTo": "Target shares add up to {total}",
+    "unsavedAddUpTo": "Unsaved target shares add up to {total}",
+    "edit": "Edit target shares",
+    "actualShare": "Actual share",
+    "targetShare": "Target share",
+    "drift": "Drift",
+    "actualAndTarget": "Actual and target",
+    "barActual": "Actual {actual}",
+    "barActualAndTarget": "Actual {actual} · target {target}"
+  },
+  "rebalance": {
+    "title": "To rebalance",
+    "noTargets": "Enter target shares to see what to move.",
+    "nothing": "Close to your target shares. Nothing worth moving.",
+    "move": {
+      "verb": "Move",
+      "from": "from",
+      "to": "to"
+    },
+    "note": "Moves under {amount} are hidden. Anything without a target share is left as it is."
+  }
+}

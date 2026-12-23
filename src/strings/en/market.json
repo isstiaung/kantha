@@ -1,0 +1,186 @@
+{
+  "page": {
+    "title": "Market data",
+    "subtitle": "Daily prices and exchange rates from free price sources, kept on this computer. A price entered by hand always wins.",
+    "addByHand": "+ Price entered by hand",
+    "refreshHistory": "Refresh full history",
+    "refreshHistoryHint": "Refreshes every instrument's whole price history, from a week before its first transaction",
+    "refreshAll": "Refresh all",
+    "refreshAllRatesOnly": "Refresh all (exchange rates only)",
+    "refreshAllHint": "Refreshes the prices of every instrument with a price source, and the exchange rates",
+    "refreshAllRatesOnlyHint": "No instrument has a price source yet. This refreshes the exchange rates (USD and SGD to INR).",
+    "refreshing": "Refreshing…"
+  },
+  "status": {
+    "lastFullRefresh": "Last full refresh: {when}",
+    "never": "never",
+    "oldAfter": {
+      "one": "A price is old after {count} day (Settings)",
+      "other": "A price is old after {count} days (Settings)"
+    },
+    "withSource": {
+      "one": "{priced} of {count} instrument has a price source",
+      "other": "{priced} of {count} instruments have a price source"
+    },
+    "waiting": "Waiting for the refresh in progress…"
+  },
+  "report": {
+    "instruments": {
+      "one": "Prices refreshed for {count} instrument.",
+      "other": "Prices refreshed for {count} instruments."
+    },
+    "pairs": {
+      "one": "Exchange rates refreshed for {count} currency pair.",
+      "other": "Exchange rates refreshed for {count} currency pairs."
+    },
+    "failed": {
+      "one": "{count} failed.",
+      "other": "{count} failed."
+    },
+    "lastErrors": {
+      "one": "{count} error in the last refresh",
+      "other": "{count} errors in the last refresh"
+    },
+    "incomplete": {
+      "one": "Price history incomplete for {count} fund: {list}. Only the latest price came through, so earlier dates are valued at cost or at an older price. Click Refresh all again.",
+      "other": "Price history incomplete for {count} funds: {list}. Only the latest price came through, so earlier dates are valued at cost or at an older price. Click Refresh all again."
+    },
+    "incompleteItem": "{name} (from {date})"
+  },
+  "prices": {
+    "title": "Prices",
+    "empty": "No instruments yet",
+    "emptyHint": "Add instruments (with a Yahoo symbol or AMFI scheme code), then refresh to get their prices.",
+    "kind": "Kind",
+    "priceSource": "Price source",
+    "latestPrice": "Latest price",
+    "status": "Status",
+    "noSource": "None. Set a symbol or an identifier on the instrument.",
+    "addPrice": "+ Price",
+    "refresh": "Refresh"
+  },
+  "badge": {
+    "byHand": "Prices entered by hand",
+    "noSourceNotHeld": "No price source (not held)",
+    "noPrice": "No price",
+    "historyIncomplete": "Price history incomplete",
+    "old": {
+      "one": "Old price, {count} day",
+      "other": "Old price, {count} days"
+    },
+    "upToDate": "Up to date"
+  },
+  "fx": {
+    "title": "Exchange rates",
+    "empty": "No exchange rates yet. Refresh all gets USD/INR, SGD/INR and USD/SGD, and any other currency your transactions use.",
+    "pair": "Currency pair",
+    "rate": "Exchange rate",
+    "source": "Exchange rate source"
+  },
+  "byHand": {
+    "title": "New price entered by hand",
+    "priceHint": "For each unit, or for each gram of gold",
+    "pricePlaceholder": "0.00",
+    "note": "A price entered by hand replaces the price from a price source for that day, and a refresh never changes it.",
+    "listTitle": "Entered by hand",
+    "priceWord": "price",
+    "remove": "Remove the {what} of {date}",
+    "removeQuestion": "Remove the {what} of {date} ({amount})?"
+  },
+  "auto": {
+    "tryAgain": "Refresh all on the Market data page tries again.",
+    "refreshing": "Refreshing prices for {what}…",
+    "refreshingWaiting": "Refreshing prices for {what}… It starts when the refresh in progress is done.",
+    "failed": "Could not refresh prices: {reason}. Refresh all on the Market data page tries again.",
+    "done": "Prices refreshed.",
+    "failedFor": "Could not refresh prices for {list}.",
+    "incompleteFor": "Only the latest price came through for {list}, so earlier dates are valued at cost.",
+    "failedItem": "{name} ({reason})",
+    "newInstruments": {
+      "one": "{count} new instrument",
+      "other": "{count} new instruments"
+    },
+    "instruments": {
+      "one": "{count} instrument",
+      "other": "{count} instruments"
+    }
+  },
+  "source": {
+    "manual": "Price entered by hand",
+    "accrual": "Worked out from its terms",
+    "statement": "Printed on a statement",
+    "yahoo": "Yahoo Finance",
+    "mfapi": "mfapi.in",
+    "amfi": "AMFI",
+    "gold": "Gold price in India",
+    "frankfurter": "Frankfurter"
+  },
+  "error": {
+    "date": "Date must be a valid date: {date} is not.",
+    "dateInFuture": "Date must not be in the future: {date} is.",
+    "currency": "Currency must be a currency code such as INR or USD: \"{currency}\" is not.",
+    "price": "Price must be a number: \"{price}\" is not.",
+    "priceNotPositive": "Price must be more than zero.",
+    "instrumentGone": "Could not add the price: the instrument has been deleted. Nothing was changed.",
+    "refreshDropped": "Could not refresh prices: the data was replaced while the refresh waited."
+  },
+  "refresh": {
+    "codesFound": {
+      "one": "Found the AMFI scheme code of {count} fund from its ISIN: {list}",
+      "other": "Found the AMFI scheme codes of {count} funds from their ISINs: {list}"
+    },
+    "codesUnlisted": {
+      "one": "{count} fund is not in AMFI's NAV list (closed or merged?): {list}",
+      "other": "{count} funds are not in AMFI's NAV list (closed or merged?): {list}"
+    },
+    "codesFailedButPriced": "{error} (the funds were priced through the AMFI history portal instead)",
+    "askingAgain": "{name}: asking for the full price history again",
+    "stillIncomplete": "{name}: price history still incomplete, only the latest price came through",
+    "navFilled": "{name}: priced at its fund NAV ({fund}, AMFI scheme {code}) from {from} until its exchange price source's first close on {first}",
+    "navEmpty": "{name}: its fund NAV before {first} could not be fetched (an empty answer; asked again at the next refresh)",
+    "navFailed": "{name}: its fund NAV before {first} could not be fetched ({reason})",
+    "splits": {
+      "one": "{name}: {count} split or bonus reported by {source} ({list}); holdings that span it are adjusted",
+      "other": "{name}: {count} splits or bonuses reported by {source} ({list}); holdings that span them are adjusted"
+    },
+    "splitsRemoved": "{name}: {source} no longer lists {list}; removed, and the holdings follow",
+    "splitItem": "{ratio} on {date}",
+    "pricesLeftOut": {
+      "one": "{name}: {count} price from {source} left out as an error of the price source ({dates}: far from the closes on either side)",
+      "other": "{name}: {count} prices from {source} left out as errors of the price source ({dates}: far from the closes on either side)"
+    },
+    "nowAtNav": "{name}: now priced at its fund NAV ({fund}, AMFI scheme {code}, found from its ISIN): its exchange ticker gives no price any more. To use the traded price instead, set its new Yahoo symbol on the Instruments page and clear the AMFI scheme code",
+    "nowPricedAs": "{name}: now priced as {identifiers} (found from its ISIN; the old symbol is no longer listed)",
+    "onlyLatest": "{name}: only the latest price came through from {source}",
+    "pricesFrom": {
+      "one": "{name}: {count} price from {source}",
+      "other": "{name}: {count} prices from {source}"
+    },
+    "earlierFailed": "{name}: the days before {date} could not be fetched from {source} ({reason})",
+    "earlierFilled": {
+      "one": "{name}: {count} day before {date} priced from {source}, where the first price source has none",
+      "other": "{name}: {count} days before {date} priced from {source}, where the first price source has none"
+    },
+    "rates": "Exchange rate {pair}: refreshing {from} to {to}"
+  },
+  "gold": {
+    "ibjaFailed": "IBJA's prices could not be read ({reason}): gold is at the estimate (international price with import duty) until a refresh reads them",
+    "ibjaPdfFailed": "IBJA's 30-day PDF could not be read ({reason}): only the days on its home page were taken; the rest of the month keeps the estimate until a refresh reads it",
+    "ibjaRowsSkipped": "IBJA rows not read, so those days keep the estimate: {list}",
+    "ibjaUnchecked": {
+      "one": "IBJA's price for {count} day was taken without the check against the international price (no USD/INR exchange rate stored for it yet)",
+      "other": "IBJA's prices for {count} days were taken without the check against the international price (no USD/INR exchange rate stored for them yet)"
+    },
+    "offScale": "{date}: 999 at {price} a gram is not within {percent}% of the international price landed with duty ({landed})",
+    "unknownLayout": {
+      "one": "{date}: {count} figure, a layout not known",
+      "other": "{date}: {count} figures, a layout not known"
+    },
+    "openCloseApart": "{date}: opening and closing prices more than {percent}% apart",
+    "no999": "no 999 price",
+    "purityOff": "{purity} at {price} is not {purity}/999 of 999's {fine}",
+    "pdfNotLinked": "its home page no longer links the 30-day PDF",
+    "pdfNoBytes": "the app could not download the file",
+    "pdfNoRows": "no dated rows in it"
+  }
+}

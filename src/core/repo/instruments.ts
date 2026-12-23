@@ -2,6 +2,8 @@ import { eq, asc, count, or, and } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { corporateActions, checkpoints, goalLinks, instrumentAliases, instruments, prices, reportedIncome, transactions, valuations, type Instrument, type NewInstrument } from "@/core/db/schema";
 import { nowIso } from "@/core/model/dates";
+import { wordList } from "@/core/model/labels";
+import { t } from "@/strings";
 import { newId } from "./ids";
 import { countFundEventsFor } from "./fundEvents";
 
@@ -35,23 +37,23 @@ export async function instrumentDeleteBlockers(db: Db, id: string, opts: { excep
   const blockers: string[] = [];
   if (!opts.exceptTransactions) {
     const [{ n: txns } = { n: 0 }] = await db.select({ n: count() }).from(transactions).where(eq(transactions.instrumentId, id));
-    if (txns > 0) blockers.push(`${txns} transaction${txns === 1 ? "" : "s"}`);
+    if (txns > 0) blockers.push(t("core.errors.blockers.transactions", { count: txns }));
   }
   const [{ n: cps } = { n: 0 }] = await db.select({ n: count() }).from(checkpoints).where(eq(checkpoints.instrumentId, id));
-  if (cps > 0) blockers.push(`${cps} statement checkpoint${cps === 1 ? "" : "s"}`);
+  if (cps > 0) blockers.push(t("core.errors.blockers.statementBalances", { count: cps }));
   const [{ n: vals } = { n: 0 }] = await db.select({ n: count() }).from(valuations).where(eq(valuations.instrumentId, id));
-  if (vals > 0) blockers.push(`${vals} valuation${vals === 1 ? "" : "s"}`);
+  if (vals > 0) blockers.push(t("core.errors.blockers.valuations", { count: vals }));
   const [{ n: goals } = { n: 0 }] = await db.select({ n: count() }).from(goalLinks).where(eq(goalLinks.instrumentId, id));
-  if (goals > 0) blockers.push(`${goals} goal link${goals === 1 ? "" : "s"}`);
+  if (goals > 0) blockers.push(t("core.errors.blockers.goalLinks", { count: goals }));
   const events = await countFundEventsFor(db, id);
-  if (events > 0) blockers.push(`${events} fund event${events === 1 ? "" : "s"}`);
+  if (events > 0) blockers.push(t("core.errors.blockers.fundEvents", { count: events }));
   return blockers;
 }
 
 export async function deleteInstrument(db: Db, id: string): Promise<void> {
   // rows that carry money or units stay: the user deletes or re-links them first
   const blockers = await instrumentDeleteBlockers(db, id);
-  if (blockers.length > 0) throw new Error(`Instrument still has ${blockers.join(", ")}; delete or re-link them first`);
+  if (blockers.length > 0) throw new Error(t("core.errors.instrumentInUse", { blockers: wordList(blockers) }));
   // what only describes the instrument goes with it; a reported dividend stays, now without an instrument
   await db.update(reportedIncome).set({ instrumentId: null }).where(eq(reportedIncome.instrumentId, id));
   await db.delete(prices).where(eq(prices.instrumentId, id));

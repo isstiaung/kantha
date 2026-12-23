@@ -30,6 +30,7 @@ import { openItems } from "@/core/settle/items";
 import { loadAccepted, movedSinceAccepted } from "@/core/settle/state";
 import { listTransferLinks } from "@/core/transfers";
 import { writtenByApp } from "@/core/transfers/coverage";
+import { t } from "@/strings";
 import { SNAPSHOT_KIND, SNAPSHOT_VERSION, compareKeys, type ResultsSnapshot, type SectionId, type SnapshotRecord, type SnapshotSection } from "./types";
 
 const INR = "INR";
@@ -241,7 +242,7 @@ export { lastCompleteDay };
 
 /** The results snapshot as of `asOf`. Reads only. */
 export async function buildSnapshot(db: Db, asOf: IsoDate): Promise<ResultsSnapshot> {
-  if (!isIsoDate(asOf)) throw new Error(`Not a date: ${asOf}`);
+  if (!isIsoDate(asOf)) throw new Error(t("settings.check.errors.notADate", { date: asOf }));
   const [input, checkpoints, fundEvents] = await Promise.all([loadEngineInput(db), repo.allCheckpoints(db), repo.listFundEvents(db)]);
   const txns = input.transactions.filter((t) => t.tradeDate <= asOf);
   const inputAsOf: EngineInput = { ...input, transactions: txns };

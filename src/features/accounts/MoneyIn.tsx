@@ -5,18 +5,19 @@ import { useDb } from "@/app/DbProvider";
 import { useEngineInput } from "@/app/queries";
 import {
   allTransferLinks,
-  CREDIT_BUCKET_LABELS,
   CREDIT_BUCKETS,
-  CREDIT_PERIOD_LABELS,
   CREDIT_PERIODS,
+  creditBucketLabel,
   creditPeriodDates,
+  creditPeriodLabel,
   creditsByAccount,
   NOT_COUNTED_KINDS,
-  NOT_COUNTED_LABELS,
+  notCountedLabel,
   type CreditGroup,
   type CreditPeriod,
 } from "@/core/credits";
 import { today } from "@/core/model/dates";
+import { t } from "@/strings";
 import { Input, loadGate, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
@@ -40,21 +41,21 @@ export function MoneyIn() {
     [input.data, links.data, from, to],
   );
   const accountById = useMemo(() => new Map((input.data?.accounts ?? []).map((a) => [a.id, a])), [input.data]);
-  const periodText = from && to ? `${fmtDate(from)} to ${fmtDate(to)}` : "";
+  const periodText = from && to ? t("app.format.dateRange", { from: fmtDate(from), to: fmtDate(to) }) : "";
 
   const open = (group: CreditGroup, what: string, accountId: string) => {
     const a = accountById.get(accountId);
-    const state: TransactionsRowsState = { ids: group.txnIds, label: `${what} · ${a ? `${a.institution} · ${a.name}` : "?"} · ${periodText}`, accountId, from: from ?? undefined, to: to ?? undefined };
+    const state: TransactionsRowsState = { ids: group.txnIds, label: t("accounts.moneyIn.openLabel", { what, account: a ? `${a.institution} · ${a.name}` : t("accounts.moneyIn.unknownAccount"), period: periodText }), accountId, from: from ?? undefined, to: to ?? undefined };
     navigate("/transactions", { state });
   };
   const figure = (group: CreditGroup, currency: string, what: string, accountId: string, strong = false) =>
     group.txnIds.length === 0 ? (
-      <span className="text-neutral-400">—</span>
+      <span className="text-neutral-400">{t("app.format.none")}</span>
     ) : (
       <button
         type="button"
         className={`num underline decoration-neutral-300 underline-offset-2 hover:decoration-current ${strong ? "font-medium" : ""}`}
-        title={`Show the ${group.txnIds.length} row${group.txnIds.length === 1 ? "" : "s"}`}
+        title={t("accounts.moneyIn.show", { count: group.txnIds.length })}
         onClick={() => open(group, what, accountId)}
       >
         {fmtMoney(group.total, currency)}
@@ -65,42 +66,42 @@ export function MoneyIn() {
     <section className="mt-8">
       <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold">Money in</h2>
-          <p className="text-xs text-neutral-500">Money that came into each bank account{periodText ? `, ${periodText}` : ""}, by kind. Interest or a dividend the bank took back is taken off its column. Click a figure to see its rows.</p>
+          <h2 className="text-sm font-semibold">{t("accounts.moneyIn.title")}</h2>
+          <p className="text-xs text-neutral-500">{periodText ? t("accounts.moneyIn.introPeriod", { period: periodText }) : t("accounts.moneyIn.intro")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 [&>*]:w-auto">
-          <Select aria-label="Period" value={period} onChange={(e) => setPeriod(e.target.value as CreditPeriod)} className="w-48">
+          <Select aria-label={t("terms.period")} value={period} onChange={(e) => setPeriod(e.target.value as CreditPeriod)} className="w-48">
             {CREDIT_PERIODS.map((p) => (
               <option key={p} value={p}>
-                {CREDIT_PERIOD_LABELS[p]}
+                {creditPeriodLabel(p)}
               </option>
             ))}
           </Select>
           {period === "custom" && (
             <>
-              <Input aria-label="From date" type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="w-40" />
-              <Input aria-label="To date" type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="w-40" />
+              <Input aria-label={t("accounts.moneyIn.fromDate")} type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="w-40" />
+              <Input aria-label={t("accounts.moneyIn.toDate")} type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="w-40" />
             </>
           )}
         </div>
       </div>
       {period === "custom" && !range ? (
-        <p className="text-xs text-neutral-500">{customFrom && customTo ? "The start date is after the end date." : "Pick a start and an end date."}</p>
+        <p className="text-xs text-neutral-500">{customFrom && customTo ? t("accounts.moneyIn.startAfterEnd") : t("accounts.moneyIn.chooseDates")}</p>
       ) : (
-        loadGate([input, links], "the money in") ??
+        loadGate([input, links], t("accounts.moneyIn.what")) ??
         (credits === null || credits.length === 0 ? (
-          <p className="text-xs text-neutral-500">No bank accounts yet.</p>
+          <p className="text-xs text-neutral-500">{t("accounts.moneyIn.noBankAccounts")}</p>
         ) : (
           <Table>
             <thead>
               <tr>
-                <Th>Bank account</Th>
+                <Th>{t("accounts.moneyIn.bankAccount")}</Th>
                 {CREDIT_BUCKETS.map((b) => (
                   <Th key={b} right>
-                    {CREDIT_BUCKET_LABELS[b]}
+                    {creditBucketLabel(b)}
                   </Th>
                 ))}
-                <Th right>Total</Th>
+                <Th right>{t("terms.total")}</Th>
               </tr>
             </thead>
             <tbody>
@@ -112,24 +113,24 @@ export function MoneyIn() {
                     <Td>
                       <span className="text-neutral-500">{a.institution} · </span>
                       <span className="font-medium">{a.name}</span>
-                      {e.currency !== a.currency && <span className="text-xs text-neutral-500"> ({e.currency} rows)</span>}
+                      {e.currency !== a.currency && <span className="text-xs text-neutral-500"> {t("accounts.moneyIn.otherCurrency", { currency: e.currency })}</span>}
                     </Td>
                     {CREDIT_BUCKETS.map((b) => (
                       <Td key={b} right>
-                        {figure(e.buckets[b], e.currency, CREDIT_BUCKET_LABELS[b], e.accountId)}
+                        {figure(e.buckets[b], e.currency, creditBucketLabel(b), e.accountId)}
                       </Td>
                     ))}
                     <Td right>
-                      {figure({ total: e.total, txnIds: e.txnIds }, e.currency, "Money in", e.accountId, true)}
+                      {figure({ total: e.total, txnIds: e.txnIds }, e.currency, t("accounts.moneyIn.title"), e.accountId, true)}
                       {skipped.map((k) => {
                         const g = e.notCounted[k];
                         const n = g.txnIds.length;
-                        const what = NOT_COUNTED_LABELS[k][n === 1 ? 0 : 1];
+                        const what = notCountedLabel(k, n);
                         return (
                           <div key={k} className="text-[11px] text-neutral-500">
-                            Not counted:{" "}
-                            <button type="button" className="underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(g, `Not counted: ${NOT_COUNTED_LABELS[k][1]}`, e.accountId)}>
-                              {n} {what}, {fmtMoney(g.total, e.currency)}
+                            {t("accounts.moneyIn.notCounted")}{" "}
+                            <button type="button" className="underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(g, t("accounts.moneyIn.notCountedLabel", { what: notCountedLabel(k, 2) }), e.accountId)}>
+                              {t("accounts.moneyIn.notCountedFigure", { count: n, what, amount: fmtMoney(g.total, e.currency) })}
                             </button>
                           </div>
                         );

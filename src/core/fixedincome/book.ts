@@ -11,6 +11,12 @@ import type { InstrumentKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { depositValueOn, unitValueOn, accrualPriceSeriesFor, priceDecimals, fitConvention, maturityGap, maturityValue, monthsPerPeriod, periodEnds, rdInstalmentDates, settleRate, yearFractionBy } from "./accrual";
 import { buildPositionBook } from "@/core/engine/positions";
+import { t } from "@/strings";
+
+// The check lines, worded here: inside the checks `t` is a deposit's terms.
+const maturityDiffers = (printed: string, given: string, difference: string): string => t("fixedincome.check.maturityDiffers", { printed, given, difference });
+const instalmentsMissing = (count: number, ledger: string, expected: string, instalment: string, missing: string): string => t("fixedincome.check.instalmentsMissing", { count, ledger, expected, instalment, missing });
+const instalmentsOver = (count: number, ledger: string, expected: string, instalment: string): string => t("fixedincome.check.instalmentsOver", { count, ledger, expected, instalment });
 import { rdInstalmentsToBook } from "./rdBooking";
 import { atPurchaseYield } from "./bondYield";
 import { couponCreditsPerUnit, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, observedCouponSeries } from "./bondEvidence";
@@ -250,7 +256,7 @@ export async function updateFixedIncomeHolding(
   patch: { name?: string; isin?: string | null; terms: FixedIncomeTerms; notes?: string | null },
 ): Promise<{ instrument: Instrument; priceRows: number }> {
   const existing = await repo.getInstrument(db, instrumentId);
-  if (!existing) throw new Error("Instrument not found");
+  if (!existing) throw new Error(t("fixedincome.error.instrumentGone"));
   let terms = patch.terms;
   const before = termsOf(existing);
   // a closed deposit's rate is the one that pays what the bank paid: a new convention (and the same
@@ -544,7 +550,7 @@ export function depositChecks(instrument: Pick<Instrument, "id" | "name" | "kind
       instrumentId: instrument.id,
       name: instrument.name,
       kind: "maturity_amount_differs",
-      message: `The bank prints ${t.maturityAmount!.toFixed()} at maturity; these terms give ${t.maturityAmount!.plus(gap).toFixed()} (${gap.gt(0) ? "+" : ""}${gap.toFixed()}). Check the rate, dates and convention against the deposit advice.`,
+      message: maturityDiffers(t.maturityAmount!.toFixed(), t.maturityAmount!.plus(gap).toFixed(), `${gap.gt(0) ? "+" : ""}${gap.toFixed()}`),
       expected: t.maturityAmount!,
       actual: t.maturityAmount!.plus(gap),
     });
@@ -562,7 +568,7 @@ export function depositChecks(instrument: Pick<Instrument, "id" | "name" | "kind
         instrumentId: instrument.id,
         name: instrument.name,
         kind: "rd_instalments_missing",
-        message: `The ledger holds ${ledger.toFixed()} of the ${expected.toFixed()} that ${due} instalment${due === 1 ? "" : "s"} of ${t.instalment.toFixed()} make${missing.gt(0) ? ` (${missing.toDecimalPlaces(2).toFixed()} missing): link the missing instalment from the bank statement (Deposits found) or import the month it was paid in` : ": more was paid in than the schedule says; check the instalment and months"}.`,
+        message: missing.gt(0) ? instalmentsMissing(due, ledger.toFixed(), expected.toFixed(), t.instalment.toFixed(), missing.toDecimalPlaces(2).toFixed()) : instalmentsOver(due, ledger.toFixed(), expected.toFixed(), t.instalment.toFixed()),
         expected,
         actual: ledger,
       });

@@ -7,6 +7,7 @@ import type { FundEventRow } from "@/core/db/schema";
 import { Decimal, type Dec } from "@/core/model/decimal";
 import { isIsoDate, type IsoDate } from "@/core/model/dates";
 import { FUND_EVENT_KINDS, type FundEventKind } from "@/core/model/enums";
+import { t, type StringKey } from "@/strings";
 
 /** Where a payout's money went: a bank credit in the ledger, or an account the app does not have. */
 export type PaidTo =
@@ -80,12 +81,15 @@ export type FundEventParams = FundEvent["params"];
 /** What the user saves: an event without its bookkeeping fields (kind still narrows params). */
 export type FundEventDraft = FundEvent extends infer E ? (E extends FundEvent ? Omit<E, "id" | "createdAt" | "updatedAt"> & { id?: string } : never) : never;
 
-export const FUND_EVENT_LABELS: Record<FundEventKind, string> = {
-  payout_extinguish: "Payout, units extinguished",
-  payout_keep: "Payout, units kept",
-  side_pocket: "Side-pocket allotment",
-  merger: "Scheme merger",
+const FUND_EVENT_LABEL_KEY: Record<FundEventKind, StringKey> = {
+  payout_extinguish: "instruments.events.kind.payoutExtinguish",
+  payout_keep: "instruments.events.kind.payoutKeep",
+  side_pocket: "instruments.events.kind.sidePocket",
+  merger: "instruments.events.kind.merger",
 };
+
+/** A kind of fund event as the pages name it; a kind stored before its label existed shows as it is stored. */
+export const fundEventLabel = (kind: string): string => (Object.hasOwn(FUND_EVENT_LABEL_KEY, kind) ? t(FUND_EVENT_LABEL_KEY[kind as FundEventKind]) : kind);
 
 const isDec = (v: unknown): v is string => {
   if (typeof v !== "string" || v.trim() === "") return false;
@@ -112,42 +116,43 @@ function paidTo(v: unknown): PaidTo | null {
  */
 export function checkEvent(e: Pick<FundEvent, "kind" | "date" | "instrumentId" | "accountId"> & { params: unknown }): string[] {
   const out: string[] = [];
-  if (!FUND_EVENT_KINDS.includes(e.kind)) return [`"${String(e.kind)}" is not a kind of fund event.`];
-  if (!isIsoDate(e.date)) out.push("The date is not a date.");
+  if (!FUND_EVENT_KINDS.includes(e.kind)) return [t("instruments.eventCheck.notKind", { kind: String(e.kind) })];
+  if (!isIsoDate(e.date)) out.push(t("instruments.eventCheck.date"));
   const p = (e.params ?? {}) as Record<string, unknown>;
-  const positive = (k: string, what: string) => {
-    if (!isDec(p[k])) out.push(`Enter the ${what}.`);
-    else if (!dec(p[k] as string).gt(0)) out.push(`The ${what} must be more than zero.`);
+  const positive = (k: string, missing: StringKey, notPositive: StringKey) => {
+    if (!isDec(p[k])) out.push(t(missing));
+    else if (!dec(p[k] as string).gt(0)) out.push(t(notPositive));
   };
+  const amountPaid = () => positive("amount", "instruments.eventCheck.amountMissing", "instruments.eventCheck.amountNotPositive");
   const payee = () => {
-    if (!paidTo(p.paidTo)) out.push("Say where the money went: a bank credit, or an account not in the app.");
-    else if ((p.paidTo as PaidTo).kind === "credit" && (p.paidTo as { accountId: string }).accountId === e.accountId) out.push("The bank credit is in the holding's own account; pick a credit in a bank account.");
+    if (!paidTo(p.paidTo)) out.push(t("instruments.eventCheck.whereMissing"));
+    else if ((p.paidTo as PaidTo).kind === "credit" && (p.paidTo as { accountId: string }).accountId === e.accountId) out.push(t("instruments.eventCheck.creditInOwnAccount"));
   };
   switch (e.kind) {
     case "payout_extinguish":
-      positive("amount", "amount paid");
-      if (p.final !== true) positive("units", "units extinguished");
-      else if (p.units !== undefined && p.units !== "" && !isDec(p.units)) out.push("The units are not a number.");
+      amountPaid();
+      if (p.final !== true) positive("units", "instruments.eventCheck.unitsCancelledMissing", "instruments.eventCheck.unitsCancelledNotPositive");
+      else if (p.units !== undefined && p.units !== "" && !isDec(p.units)) out.push(t("instruments.eventCheck.unitsCancelledNotNumber"));
       payee();
       break;
     case "payout_keep":
-      positive("amount", "amount paid");
-      if (p.treatment !== "income" && p.treatment !== "return_of_capital") out.push("Say whether it is income or a return of capital.");
-      if (p.incomeType !== "DIVIDEND" && p.incomeType !== "INTEREST") out.push("Say whether the income is a dividend or interest.");
+      amountPaid();
+      if (p.treatment !== "income" && p.treatment !== "return_of_capital") out.push(t("instruments.eventCheck.countsAsMissing"));
+      if (p.incomeType !== "DIVIDEND" && p.incomeType !== "INTEREST") out.push(t("instruments.eventCheck.incomeTypeMissing"));
       payee();
       break;
     case "side_pocket":
-      if (typeof p.sideInstrumentId !== "string" || p.sideInstrumentId === "") out.push("Pick the side pocket's instrument.");
-      else if (p.sideInstrumentId === e.instrumentId) out.push("The side pocket must be another instrument than the fund itself.");
-      if (p.units !== null && p.units !== undefined && p.units !== "") positive("units", "units allotted");
-      if (!isDec(p.navTotal) || !dec(p.navTotal as string).gt(0)) out.push("Enter the fund's NAV just before the split.");
-      if (!isDec(p.navSide) || dec(p.navSide as string).lt(0)) out.push("Enter the side pocket's NAV on the split (0 when it was valued at nothing).");
-      else if (isDec(p.navTotal) && !dec(p.navSide as string).lt(dec(p.navTotal as string))) out.push("The side pocket's NAV must be below the whole fund's NAV just before the split.");
+      if (typeof p.sideInstrumentId !== "string" || p.sideInstrumentId === "") out.push(t("instruments.eventCheck.sideMissing"));
+      else if (p.sideInstrumentId === e.instrumentId) out.push(t("instruments.eventCheck.sideIsFund"));
+      if (p.units !== null && p.units !== undefined && p.units !== "") positive("units", "instruments.eventCheck.unitsAllottedMissing", "instruments.eventCheck.unitsAllottedNotPositive");
+      if (!isDec(p.navTotal) || !dec(p.navTotal as string).gt(0)) out.push(t("instruments.eventCheck.navTotalMissing"));
+      if (!isDec(p.navSide) || dec(p.navSide as string).lt(0)) out.push(t("instruments.eventCheck.navSideMissing"));
+      else if (isDec(p.navTotal) && !dec(p.navSide as string).lt(dec(p.navTotal as string))) out.push(t("instruments.eventCheck.navSideTooHigh"));
       break;
     case "merger":
-      if (typeof p.toInstrumentId !== "string" || p.toInstrumentId === "") out.push("Pick the scheme the units became.");
-      else if (p.toInstrumentId === e.instrumentId) out.push("A scheme cannot merge into itself.");
-      positive("ratio", "ratio");
+      if (typeof p.toInstrumentId !== "string" || p.toInstrumentId === "") out.push(t("instruments.eventCheck.targetMissing"));
+      else if (p.toInstrumentId === e.instrumentId) out.push(t("instruments.eventCheck.targetIsFund"));
+      positive("ratio", "instruments.eventCheck.ratioMissing", "instruments.eventCheck.ratioNotPositive");
       break;
   }
   return out;

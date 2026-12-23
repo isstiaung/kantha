@@ -5,6 +5,7 @@ import type { CashFlowTotals } from "@/core/cashflow";
 import { ASSET_CLASS_COLORS, INK, SURFACE, usePrefersDark } from "@/features/dashboard/palette";
 import { fmtInrCompact } from "@/ui/format";
 import { D } from "@/core/model/decimal";
+import { t } from "@/strings";
 
 export interface SavingsBar {
   label: string;
@@ -37,20 +38,20 @@ export function SavingsChart({ bars }: { bars: SavingsBar[] }) {
           if (!b) return "";
           const row = (k: string, v: string) => `${k}<span style="float:right;margin-left:16px;font-variant-numeric:tabular-nums">${v}</span>`;
           return `<div style="font-weight:600;margin-bottom:4px">${b.label}</div>${[
-            row("Income", fmtInrCompact(b.totals.income)),
-            row("Spending", fmtInrCompact(b.totals.spending)),
-            row("Saved", fmtInrCompact(b.totals.saved)),
-            row("Savings rate", b.rate),
-            row("Invested", fmtInrCompact(b.totals.invested)),
+            row(t("terms.income"), fmtInrCompact(b.totals.income)),
+            row(t("terms.spending"), fmtInrCompact(b.totals.spending)),
+            row(t("terms.saved"), fmtInrCompact(b.totals.saved)),
+            row(t("terms.savingsRate"), b.rate),
+            row(t("terms.netInvested"), fmtInrCompact(b.totals.invested)),
           ].join("<br/>")}`;
         },
       },
       xAxis: { type: "category", data: bars.map((b) => b.label), axisLine: { lineStyle: { color: ink.grid } }, axisTick: { show: false }, axisLabel: { color: ink.secondary, hideOverlap: true } },
       yAxis: { type: "value", axisLabel: { color: ink.secondary, formatter: (v: number) => fmtInrCompact(D(v)) }, splitLine: { lineStyle: { color: ink.grid } }, axisLine: { show: false } },
       series: [
-        { name: "Income", type: "bar", barGap: "10%", itemStyle: { color: ASSET_CLASS_COLORS.equity[mode], borderRadius: [3, 3, 0, 0] }, data: bars.map((b) => b.totals.income.toNumber()) },
+        { name: t("terms.income"), type: "bar", barGap: "10%", itemStyle: { color: ASSET_CLASS_COLORS.equity[mode], borderRadius: [3, 3, 0, 0] }, data: bars.map((b) => b.totals.income.toNumber()) },
         {
-          name: "Saved",
+          name: t("terms.saved"),
           type: "bar",
           itemStyle: { color: ASSET_CLASS_COLORS.real_estate[mode], borderRadius: [3, 3, 0, 0] },
           label: { show: labelled, position: "top", color: ink.primary, fontSize: 11, formatter: (p) => bars[p.dataIndex]?.rate ?? "" },

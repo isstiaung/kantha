@@ -2,6 +2,7 @@ import { eq, asc, count } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { accounts, transactions, type Account, type NewAccount } from "@/core/db/schema";
 import { nowIso } from "@/core/model/dates";
+import { t } from "@/strings";
 import { newId } from "./ids";
 
 export type AccountInput = Omit<NewAccount, "id" | "createdAt" | "updatedAt">;
@@ -32,6 +33,6 @@ export async function updateAccount(db: Db, id: string, patch: Partial<AccountIn
 /** Deletes only when no transactions reference the account. */
 export async function deleteAccount(db: Db, id: string): Promise<void> {
   const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(transactions).where(eq(transactions.accountId, id));
-  if (n > 0) throw new Error(`Account has ${n} transactions; delete them first`);
+  if (n > 0) throw new Error(t("core.errors.accountHasTransactions", { count: n }));
   await db.delete(accounts).where(eq(accounts.id, id));
 }

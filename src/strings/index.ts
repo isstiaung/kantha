@@ -1,0 +1,92 @@
+// Every word the app shows, in one place. The catalog for a language is the JSON files in its folder, one a part of the
+// app; a text is asked for by its key ("cashflow.payers.title") and filled with what it names ({payer}, {count}). English is
+// the catalog every key is in; another language holds what it has translated and the rest falls back to English.
+//
+// A text whose wording depends on how many is an object of the forms the language has ({ "one": …, "other": … }), chosen by
+// the value given as `count` with the language's own plural rules. Nothing here knows the DOM or Tauri, so `src/core` can ask
+// for a text as well.
+
+import accounts from "./en/accounts.json";
+import allocation from "./en/allocation.json";
+import app from "./en/app.json";
+import cashflow from "./en/cashflow.json";
+import core from "./en/core.json";
+import dashboard from "./en/dashboard.json";
+import fixedincome from "./en/fixedincome.json";
+import goals from "./en/goals.json";
+import imports from "./en/imports.json";
+import instruments from "./en/instruments.json";
+import market from "./en/market.json";
+import reconcile from "./en/reconcile.json";
+import returns from "./en/returns.json";
+import settings from "./en/settings.json";
+import sources from "./en/sources.json";
+import spending from "./en/spending.json";
+import terms from "./en/terms.json";
+import transactions from "./en/transactions.json";
+import transfers from "./en/transfers.json";
+
+export const en = { terms, app, accounts, allocation, cashflow, core, dashboard, fixedincome, goals, imports, instruments, market, reconcile, returns, settings, sources, spending, transactions, transfers };
+
+/** A text, or its forms by number. */
+type Forms = { readonly other: string; readonly zero?: string; readonly one?: string; readonly two?: string; readonly few?: string; readonly many?: string };
+type Leaf = string | Forms;
+type FormName = keyof Forms;
+/** Forms are an object of nothing but form names, `other` among them; a group that merely has a text called "other" is a group. */
+type IsForms<T> = T extends { other: string } ? ([Exclude<keyof T, FormName>] extends [never] ? true : false) : false;
+type Keys<T, P extends string = ""> = T extends string ? P : IsForms<T> extends true ? P : { [K in keyof T & string]: Keys<T[K], P extends "" ? K : `${P}.${K}`> }[keyof T & string];
+
+/** Every key of the English catalog. */
+export type StringKey = Keys<typeof en>;
+export type StringValues = Readonly<Record<string, string | number>>;
+/** A catalog of another language: the same shape, any part of it. */
+export type Catalog = { readonly [k: string]: Leaf | Catalog };
+
+export const DEFAULT_LOCALE = "en";
+const catalogs = new Map<string, Catalog>([[DEFAULT_LOCALE, en as unknown as Catalog]]);
+let locale = DEFAULT_LOCALE;
+let plural = new Intl.PluralRules(DEFAULT_LOCALE);
+
+/** Adds a language (BCP 47 code) or replaces its catalog. */
+export function addCatalog(code: string, catalog: Catalog): void {
+  catalogs.set(code, catalog);
+}
+
+export const locales = (): string[] => [...catalogs.keys()];
+export const currentLocale = (): string => locale;
+
+/** The language texts are given in from now on; one with no catalog is English. */
+export function setLocale(code: string): void {
+  locale = catalogs.has(code) ? code : DEFAULT_LOCALE;
+  plural = new Intl.PluralRules(locale);
+}
+
+const FORM_NAMES: ReadonlySet<string> = new Set(["zero", "one", "two", "few", "many", "other"]);
+/** Whether a part of a catalog is one text's forms by number: nothing but form names, `other` among them, each a text. */
+export const isForms = (x: unknown): x is Forms =>
+  typeof x === "object" && x !== null && typeof (x as { other?: unknown }).other === "string" && Object.entries(x).every(([name, text]) => FORM_NAMES.has(name) && typeof text === "string");
+
+function find(catalog: Catalog | undefined, key: string): Leaf | undefined {
+  let at: Leaf | Catalog | undefined = catalog;
+  for (const part of key.split(".")) {
+    if (at === undefined || typeof at === "string" || isForms(at)) return undefined;
+    at = at[part];
+  }
+  return typeof at === "string" || isForms(at) ? at : undefined;
+}
+
+/** The names a text is filled with: `{name}`. */
+export const placeholders = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
+
+/** The text for `key` in the current language, filled with `values`; `values.count` picks among a text's forms by number. */
+export function t(key: StringKey, values: StringValues = {}): string {
+  const found = find(catalogs.get(locale), key) ?? find(catalogs.get(DEFAULT_LOCALE), key);
+  if (found === undefined) return key;
+  let text: string;
+  if (typeof found === "string") text = found;
+  else {
+    const n = Number(values.count);
+    text = (n === 0 ? found.zero : undefined) ?? found[plural.select(n)] ?? found.other;
+  }
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (values[name] === undefined ? whole : String(values[name])));
+}

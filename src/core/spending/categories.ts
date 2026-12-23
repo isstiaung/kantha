@@ -7,6 +7,8 @@
 //   4. what kind of line it is: cash from a machine, a payment to a person, a payment app that names no shop
 // The owner's mark on a party decides over all of them (marks.ts). None of the lists knows anybody in particular.
 
+import { t, type StringKey } from "@/strings";
+
 export const SPEND_CATEGORIES = [
   "groceries",
   "food",
@@ -32,6 +34,10 @@ export const SPEND_CATEGORIES = [
 ] as const;
 export type SpendCategory = (typeof SPEND_CATEGORIES)[number];
 
+/**
+ * The English names as the journal of decisions stores them ("Spending: file … under …", decisions/actions/goals.ts): kept as
+ * they are for that one use. Everything a page shows asks `categoryLabel` instead.
+ */
 export const CATEGORY_LABEL: Record<SpendCategory, string> = {
   groceries: "Groceries",
   food: "Eating out and food delivery",
@@ -55,6 +61,34 @@ export const CATEGORY_LABEL: Record<SpendCategory, string> = {
   paidForYou: "Paid back to you, or paid into a card for you",
   cashback: "Cashback and rewards",
 };
+
+const CATEGORY_KEY: Record<SpendCategory, StringKey> = {
+  groceries: "spending.categories.groceries",
+  food: "spending.categories.food",
+  shopping: "spending.categories.shopping",
+  travel: "spending.categories.travel",
+  transport: "spending.categories.transport",
+  bills: "spending.categories.bills",
+  home: "spending.categories.home",
+  health: "spending.categories.health",
+  fun: "spending.categories.fun",
+  software: "spending.categories.software",
+  education: "spending.categories.education",
+  insurance: "spending.categories.insurance",
+  giving: "spending.categories.giving",
+  people: "spending.categories.people",
+  cash: "spending.categories.cash",
+  apps: "spending.categories.apps",
+  fees: "spending.categories.fees",
+  cardBills: "spending.categories.cardBills",
+  // a key of a group cannot be "other": that names one of the forms of a text by number
+  other: "spending.categories.otherSpending",
+  paidForYou: "spending.categories.paidForYou",
+  cashback: "spending.categories.cashback",
+};
+
+/** A category's name as shown, in the language of the app. */
+export const categoryLabel = (c: SpendCategory): string => t(CATEGORY_KEY[c]);
 
 /** Categories the owner can file a party under; the rest are what a line is, not what it bought. */
 export const MARKABLE: readonly SpendCategory[] = SPEND_CATEGORIES.filter((c) => c !== "paidForYou" && c !== "cashback" && c !== "cardBills");

@@ -11,6 +11,8 @@ import { autoConfirm, classifyReversals, confirmTransfer, declineMirror, linkInK
 import { remittanceOf } from "@/core/transfers/remittanceText";
 import type { Account } from "@/core/db/schema";
 import { D } from "@/core/model/decimal";
+import { wordList } from "@/core/model/labels";
+import { t } from "@/strings";
 import { accountRefOf, describeAccount, describeRow, ledgerRowRefOf, need, resolveAccount, resolveLedgerRow, TargetNotFound, type AccountRef, type LedgerRowRef } from "../refs";
 import { defineAction } from "../registry";
 
@@ -32,18 +34,19 @@ async function legs(db: Db, p: Pair): Promise<{ fromTxnId: string; toTxnId: stri
 
 async function pairOfLink(db: Db, linkId: string): Promise<Pair> {
   const link = await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, linkId) });
-  if (!link) throw new Error("That transfer link is gone");
+  if (!link) throw new Error(t("core.errors.notFound.link"));
   return pairOf(db, link.outTxnId, link.inTxnId);
 }
 
 async function linkOf(db: Db, p: Pair): Promise<TransferLink> {
   const { fromTxnId, toTxnId } = await legs(db, p);
   const link = await db.query.transferLinks.findFirst({ where: and(eq(transferLinks.outTxnId, fromTxnId), eq(transferLinks.inTxnId, toTxnId)) });
-  if (!link) throw new TargetNotFound(`No transfer link from ${describeRow(p.from)} to ${describeRow(p.to)}`);
+  if (!link) throw new TargetNotFound(t("core.refs.missing.link", { ...pairValues(p) }));
   return link;
 }
 
-const describePair = (p: Pair) => `${describeRow(p.from)} → ${describeRow(p.to)}`;
+/** What a transfer's texts name it by: the transaction the money leaves by, and the one it arrives by. */
+const pairValues = (p: Pair) => ({ from: describeRow(p.from), to: describeRow(p.to) });
 
 export const transfersMirrorAll = defineAction({
   kind: "transfers.mirrorAll",
@@ -57,7 +60,7 @@ export const transfersMirrorAll = defineAction({
     if (n > 0) await rebuildBrokers(db);
     return n;
   },
-  describe: () => "Transfers: create the other side of every one-sided transfer",
+  describe: () => t("core.decisions.transfersOtherSideAll"),
 });
 
 export const transfersAutoConfirm = defineAction({
@@ -68,7 +71,7 @@ export const transfersAutoConfirm = defineAction({
     await classifyReversals(db);
     return autoConfirm(db, p);
   },
-  describe: (p) => `Transfers: confirm every pair scoring ${p.minScore} or more`,
+  describe: (p) => t("core.decisions.transfersLinkAll", { score: p.minScore }),
 });
 
 const isMirror = (t: Transaction | undefined): boolean => !!(t?.raw as Record<string, unknown> | null | undefined)?.mirrorOf;
@@ -109,7 +112,7 @@ export const transferMirror = defineAction({
   async apply(db, p: { leg: LedgerRowRef; to: AccountRef }) {
     return createOtherSide(db, need(await resolveLedgerRow(db, p.leg)), need(await resolveAccount(db, p.to)));
   },
-  describe: (p) => `Transfers: create the other side of ${describeRow(p.leg)} in ${describeAccount(p.to)}`,
+  describe: (p) => t("core.decisions.transferOtherSide", { transaction: describeRow(p.leg), account: describeAccount(p.to) }),
 });
 
 /**
@@ -133,7 +136,7 @@ async function createOtherSide(db: Db, leg: Transaction, to: Account): Promise<T
   const toId = to.id;
   // an account started from a statement balance shows nothing of the money that moved before that day: said, not undone later
   const from = trackedFrom(to);
-  if (from !== null && leg.tradeDate < from) throw new Error(`${to.institution} · ${to.name} starts on ${from}, from its first statement balance entered here; money that moved before that day is not counted in it`);
+  if (from !== null && leg.tradeDate < from) throw new Error(t("core.errors.accountStartsLater", { account: `${to.institution} · ${to.name}`, date: from }));
   // created already (Create all runs after each import): the same other side, not a second one; created in another account
   // (the app's guess from the narration), it gives way to the account chosen here, and Create all does not put it back there
   const existing = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, legId), eq(transferLinks.inTxnId, legId)) });
@@ -178,7 +181,7 @@ export const transferDecline = defineAction({
       await declineMirror(db, leg.id, r.found.id);
     }
   },
-  describe: (p) => `Transfers: ${describeRow(p.leg)} went to none of ${p.accounts.map(describeAccount).join(", ")}`,
+  describe: (p) => t("core.decisions.transferNoneOf", { transaction: describeRow(p.leg), accounts: wordList(p.accounts.map(describeAccount)) }),
 });
 
 export const transferConfirm = defineAction({
@@ -201,7 +204,7 @@ export const transferConfirm = defineAction({
     await undeclinePair(db, fromTxnId, toTxnId);
     return confirmTransfer(db, { fromTxnId, toTxnId, ...(p.note ? { note: p.note } : {}), reviewed: true });
   },
-  describe: (p) => `Transfers: confirm ${describePair(p)}`,
+  describe: (p) => t("core.decisions.transferLink", { ...pairValues(p) }),
 });
 
 export const transferKeep = defineAction({
@@ -209,7 +212,7 @@ export const transferKeep = defineAction({
   ledger: true,
   prepare: (db, input: { linkId: string }): Promise<Pair> => pairOfLink(db, input.linkId),
   apply: async (db, p: Pair) => keepTransferLink(db, (await linkOf(db, p)).id),
-  describe: (p) => `Transfers: keep ${describePair(p)}`,
+  describe: (p) => t("core.decisions.transferKeep", { ...pairValues(p) }),
 });
 
 export const transferReject = defineAction({
@@ -228,7 +231,7 @@ export const transferReject = defineAction({
     if (linked) await unlinkTransfer(db, linked.id);
     await rejectSuggestion(db, fromTxnId, toTxnId);
   },
-  describe: (p) => `Transfers: not a transfer, ${describePair(p)}`,
+  describe: (p) => t("core.decisions.transferNot", { ...pairValues(p) }),
 });
 
 export const transferUnlink = defineAction({
@@ -249,5 +252,5 @@ export const transferUnlink = defineAction({
       if ((await repo.getAccount(db, mirror.accountId))?.type === "broker") await reconstructAfterLedgerChange(db, mirror.accountId);
     } else await declinePair(db, link.outTxnId, link.inTxnId);
   },
-  describe: (p) => `Transfers: unlink ${describePair(p)}`,
+  describe: (p) => t("core.decisions.transferUnlink", { ...pairValues(p) }),
 });

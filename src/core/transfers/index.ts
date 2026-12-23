@@ -3,6 +3,7 @@
 
 import { and, eq, inArray, or } from "drizzle-orm";
 import { remittanceNarration, remittanceOf, remittanceTargets, type Remittance } from "./remittanceText";
+import { t } from "@/strings";
 import type { Db } from "@/core/db/drizzle";
 import { transactions, transferLinks, type Account, type ImportBatch, type Transaction, type TransferLink } from "@/core/db/schema";
 import { NOT_STATEMENT_SOURCES } from "@/core/importers/interop/shared";
@@ -938,16 +939,16 @@ export async function linkInKindPurchases(db: Db): Promise<number> {
 /** Write the counterpart leg in `toAccountId` and link the pair; the new row says what it mirrors. */
 export async function mirrorTransfer(db: Db, legId: string, toAccountId: string, extra: { paysForFunds?: boolean } = {}): Promise<TransferLink> {
   const leg = await repo.getTransaction(db, legId);
-  if (!leg) throw new Error("Transaction not found");
+  if (!leg) throw new Error(t("transfers.errors.otherSideTransactionMissing"));
   const to = (await repo.listAccounts(db)).find((a) => a.id === toAccountId);
-  if (!to) throw new Error("Account not found");
+  if (!to) throw new Error(t("transfers.errors.otherSideAccountMissing"));
   // money sent abroad arrives as the currency the bank bought: the printed amount, at the printed rate
   const remitted = isOutflowLeg(leg) ? remittanceOf(leg) : null;
   const abroad = remitted !== null && remitted.currency === to.currency && to.currency !== leg.currency ? remitted : null;
-  if (to.currency !== leg.currency && !abroad) throw new Error(`${to.institution} · ${to.name} is kept in ${to.currency}; a ${leg.currency} row cannot be its side of the transfer`);
+  if (to.currency !== leg.currency && !abroad) throw new Error(t("transfers.errors.otherSideCurrency", { account: `${to.institution} · ${to.name}`, accountCurrency: to.currency, currency: leg.currency }));
   // checked before the counterpart is written, so a refusal leaves no row behind
   const [taken] = await db.select({ id: transferLinks.id }).from(transferLinks).where(or(eq(transferLinks.outTxnId, leg.id), eq(transferLinks.inTxnId, leg.id)));
-  if (taken) throw new Error("This transaction is already part of a transfer link");
+  if (taken) throw new Error(t("transfers.errors.otherSideAlreadyLinked"));
   const outgoing = isOutflowLeg(leg);
   // a card's inflow is a payment and its outflow a spend; a bank's or broker's are deposits and withdrawals
   const liability = LIABILITY_ACCOUNT_TYPES.has(to.type);
@@ -997,11 +998,11 @@ export interface ConfirmTransferInput {
 
 /** Write a transfer_links row and mark both legs `flowClass = "internal"` so they drop out of income/outflow. */
 export async function confirmTransfer(db: Db, input: ConfirmTransferInput): Promise<TransferLink> {
-  if (input.fromTxnId === input.toTxnId) throw new Error("A transfer needs two different transactions");
+  if (input.fromTxnId === input.toTxnId) throw new Error(t("transfers.errors.linkSameTransaction"));
   const [from, to] = await Promise.all([repo.getTransaction(db, input.fromTxnId), repo.getTransaction(db, input.toTxnId)]);
-  if (!from) throw new Error(`Outflow transaction ${input.fromTxnId} not found`);
-  if (!to) throw new Error(`Inflow transaction ${input.toTxnId} not found`);
-  if (from.accountId === to.accountId) throw new Error("Both legs are in the same account");
+  if (!from) throw new Error(t("transfers.errors.linkFromMissing"));
+  if (!to) throw new Error(t("transfers.errors.linkToMissing"));
+  if (from.accountId === to.accountId) throw new Error(t("transfers.errors.linkSameAccount"));
 
   const existing = await db
     .select({ id: transferLinks.id })
@@ -1012,7 +1013,7 @@ export async function confirmTransfer(db: Db, input: ConfirmTransferInput): Prom
         inArray(transferLinks.inTxnId, [from.id, to.id]),
       ),
     );
-  if (existing.length > 0) throw new Error("One of these transactions is already part of a transfer link");
+  if (existing.length > 0) throw new Error(t("transfers.errors.linkAlreadyLinked"));
 
   const id = repo.newId();
   const now = nowIso();
@@ -1056,7 +1057,7 @@ export async function keepTransferLink(db: Db, linkId: string): Promise<void> {
   const [o, i] = await Promise.all([repo.getTransaction(db, link.outTxnId), repo.getTransaction(db, link.inTxnId)]);
   // a payment and the holding that arrived for it face each other as money leaving and arriving do
   const boughtInKind = o && i && (isOutflowLeg(o) || o.type === "CARD_SPEND") && arrivesInKind(i);
-  if (o && i && !legsFaceEachOther(o, i) && !boughtInKind) throw new Error("This link cannot be kept: both of its rows now move money the same way, so it is not a transfer. Unlink it.");
+  if (o && i && !legsFaceEachOther(o, i) && !boughtInKind) throw new Error(t("transfers.errors.keepSameDirection"));
   await rememberKept(db, link.outTxnId, link.inTxnId);
 }
 
@@ -1089,33 +1090,37 @@ export const HANDOVER_LINK_NOTE = "the account's own statement row took over the
 /** Why a payment's link to the holding that arrived for it no longer fits the rule that made it, or nothing when it does. */
 function inKindLinkMismatch(o: Transaction, i: Transaction, toAccount: Account): string[] {
   const reasons: string[] = [];
-  if (!(isOutflowLeg(o) || o.type === "CARD_SPEND") || !arrivesInKind(i)) return ["the payment no longer pays out, or the holding no longer arrives"];
-  if (o.currency !== i.currency) return [`the legs are in different currencies (${o.currency} out, ${i.currency} in)`];
+  if (!(isOutflowLeg(o) || o.type === "CARD_SPEND") || !arrivesInKind(i)) return [t("transfers.reasons.holdingLinkBroken")];
+  if (o.currency !== i.currency) return [t("transfers.reasons.differentCurrencies", { from: o.currency, to: i.currency })];
   const gap = Math.abs(dayNumber(i.tradeDate) - dayNumber(o.tradeDate));
   // the rule's second part ties a payment through a gateway by its sum alone: not a round one, the same to the paisa, within days
   const bySum = o.amount.eq(i.amount) && !i.amount.mod(100).isZero() && gap <= ONLY_AMOUNT_DAYS;
-  if (!bySum && !narrationNamesAccount(o.narration, toAccount)) reasons.push(`the payment does not name ${toAccount.institution}`);
-  if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(`${gap} days apart (more than ${MIRROR_COUNTERPART_DAYS})`);
-  if (i.amount.minus(o.amount).abs().gt(o.amount.times("0.01"))) reasons.push(`${o.amount.toFixed(2)} paid and the holding arrived at ${i.amount.toFixed(2)}: more than 1% apart`);
+  if (!bySum && !narrationNamesAccount(o.narration, toAccount)) reasons.push(t("transfers.reasons.paymentDoesNotName", { institution: toAccount.institution }));
+  if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(t("transfers.reasons.tooFarApart", { count: gap, max: MIRROR_COUNTERPART_DAYS }));
+  if (i.amount.minus(o.amount).abs().gt(o.amount.times("0.01"))) reasons.push(t("transfers.reasons.holdingAmounts", { paid: o.amount.toFixed(2), arrived: i.amount.toFixed(2) }));
   return reasons;
 }
 
 /** Why a link an account's own row took over no longer fits the rule for created other sides, or nothing when it does. */
 function handoverLinkMismatch(o: Transaction, i: Transaction): string[] {
-  if (!(isOutflowLeg(o) || o.type === "CARD_SPEND") || !isInflowLeg(i)) return ["both rows now move money the same way"];
-  if (o.currency !== i.currency) return [`the legs are in different currencies (${o.currency} out, ${i.currency} in)`];
+  if (!(isOutflowLeg(o) || o.type === "CARD_SPEND") || !isInflowLeg(i)) return [t("transfers.reasons.sameDirection")];
+  if (o.currency !== i.currency) return [t("transfers.reasons.differentCurrencies", { from: o.currency, to: i.currency })];
   const reasons: string[] = [];
-  if (!o.amount.eq(i.amount)) reasons.push(`${o.amount.toFixed(2)} left and ${i.amount.toFixed(2)} arrived`);
+  if (!o.amount.eq(i.amount)) reasons.push(t("transfers.reasons.amounts", { left: o.amount.toFixed(2), arrived: i.amount.toFixed(2) }));
   const gap = Math.abs(dayNumber(i.tradeDate) - dayNumber(o.tradeDate));
-  if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(`${gap} days apart (more than ${MIRROR_COUNTERPART_DAYS})`);
+  if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(t("transfers.reasons.tooFarApart", { count: gap, max: MIRROR_COUNTERPART_DAYS }));
   return reasons;
 }
 
+/** Two linked transactions of different amounts: what left, what arrived, and what the difference counts as meanwhile. */
+const amountsWhileLinked = (o: Transaction, i: Transaction): string =>
+  t("transfers.reasons.amountsWhileLinked", { left: o.amount.toFixed(2), arrived: i.amount.toFixed(2), difference: o.amount.minus(i.amount).abs().toFixed(2) });
+
 export function companionLinkMismatch(o: Transaction, i: Transaction): string[] {
   const reasons: string[] = [];
-  if (!legsFaceEachOther(o, i)) reasons.push("The locker's row now moves money the other way (its purchase became a sale, or the reverse)");
-  if (o.currency !== i.currency) reasons.push(`The legs are in different currencies (${o.currency} out, ${i.currency} in)`);
-  else if (!o.amount.eq(i.amount)) reasons.push(`${o.amount.toFixed(2)} left and ${i.amount.toFixed(2)} arrived: while they stay linked, the ${o.amount.minus(i.amount).abs().toFixed(2)} between them counts as neither spending nor income`);
+  if (!legsFaceEachOther(o, i)) reasons.push(t("transfers.reasons.lockerReversed"));
+  if (o.currency !== i.currency) reasons.push(t("transfers.reasons.differentCurrencies", { from: o.currency, to: i.currency }));
+  else if (!o.amount.eq(i.amount)) reasons.push(amountsWhileLinked(o, i));
   return reasons;
 }
 
@@ -1183,7 +1188,7 @@ export async function doubtfulTransferLinks(db: Db): Promise<DoubtfulLink[]> {
     if (link.note !== null && EVIDENCE_LINK_NOTES.has(link.note)) {
       const fromAccount = accountById.get(o.accountId);
       const toAccount = accountById.get(i.accountId);
-      const reasons = o.currency === i.currency && !o.amount.eq(i.amount) ? [`${o.amount.toFixed(2)} left and ${i.amount.toFixed(2)} arrived: while they stay linked, the ${o.amount.minus(i.amount).abs().toFixed(2)} between them counts as neither spending nor income`] : [];
+      const reasons = o.currency === i.currency && !o.amount.eq(i.amount) ? [amountsWhileLinked(o, i)] : [];
       if (reasons.length > 0 && fromAccount && toAccount) out.push({ link, out: o, in: i, fromAccount, toAccount, score: 0, reasons, better: null, keepable: legsFaceEachOther(o, i) });
       continue;
     }

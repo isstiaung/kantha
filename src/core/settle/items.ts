@@ -32,7 +32,7 @@ import { remittanceItems } from "@/core/transfers/remittances";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 import { MANUAL_SOURCE } from "@/core/market/types";
-import { PLAN_GROUP_LABELS, PLAN_SOURCES, guideById, holdingsGuideFor, sourceForAccount, statementGuideFor } from "./catalogue";
+import { PLAN_SOURCES, guideById, holdingsGuideFor, planGroupLabel, sourceForAccount, statementGuideFor } from "./catalogue";
 import { firstActivityAfter, nextPeriodEnd, nextStatement, type ActivityEvidence } from "./due";
 import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure, StatementCadence } from "./types";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
@@ -43,6 +43,8 @@ import { ownRecordAccounts } from "@/core/transfers";
 import { READER_GUIDES } from "@/core/importers/readerGuides";
 import { EDGE_DAYS, writtenByApp } from "@/core/transfers/coverage";
 import { HAND_STATEMENT_SOURCE, hasStatementStarts } from "@/core/importers/opening";
+import type { AssumableKey } from "@/core/fixedincome/terms";
+import { currentLocale, t, type StringKey } from "@/strings";
 
 /** Days between two statements that still count as joined (a weekend, a statement cut on a holiday). */
 export const HOLE_DAYS = 3;
@@ -90,6 +92,20 @@ export function fmtMoney(amount: Dec, currency: string): string {
 }
 
 const label = (a: Pick<Account, "institution" | "name">) => `${a.institution} · ${a.name}`;
+
+/** "3 units", "1 unit": a number of units as a text shows it. */
+const unitsText = (n: Dec): string => t("reconcile.items.units", { count: n.toFixed() });
+
+/** Names in a row as the language lists them: "A and B". */
+const listOf = (names: readonly string[]): string => new Intl.ListFormat(currentLocale(), { style: "long", type: "conjunction" }).format(names);
+
+/** A term the app may have assumed, as a text names it. */
+const ASSUMED_TERM: Record<AssumableKey, StringKey> = {
+  rate: "reconcile.items.terms.rate",
+  maturityDate: "reconcile.items.terms.maturityDate",
+  termMonths: "reconcile.items.terms.termMonths",
+  couponFrequency: "reconcile.items.terms.couponFrequency",
+};
 
 /** Exchanges whose securities settle into an Indian depository (NSDL / CDSL). */
 const INDIAN_EXCHANGES: ReadonlySet<string> = new Set(["NSE", "BSE"]);
@@ -198,9 +214,32 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
     const a = r.account;
     for (const line of r.lines) {
       if (line.status === "ok" || line.diff === null) continue;
-      const subject = line.basis === "holding" ? (line.instrumentName ?? "a holding") : line.basis === "cash" ? "cash" : "value";
-      const more = line.diff.gt(0) ? "more than" : "less than";
-      const unit = line.measure === "quantity" ? `${line.diff.abs().toFixed()} units` : fmtMoney(line.diff.abs(), line.currency);
+      const more = line.diff.gt(0);
+      const amount = line.measure === "quantity" ? unitsText(line.diff.abs()) : fmtMoney(line.diff.abs(), line.currency);
+      const titleValues = { account: label(a), amount, date: fmtDay(line.date) };
+      const title =
+        line.basis === "holding"
+          ? t(more ? "reconcile.items.mismatch.holdingMore" : "reconcile.items.mismatch.holdingLess", { ...titleValues, holding: line.instrumentName ?? t("reconcile.items.aHolding") })
+          : line.basis === "cash"
+            ? t(more ? "reconcile.items.mismatch.balanceMore" : "reconcile.items.mismatch.balanceLess", titleValues)
+            : t(more ? "reconcile.items.mismatch.valueMore" : "reconcile.items.mismatch.valueLess", titleValues);
+      // what the statement and the ledger each say, with the line's note in brackets when it has one
+      const shown =
+        line.measure === "quantity"
+          ? line.engine === null
+            ? line.note
+              ? t("reconcile.items.mismatch.unitsNoneNote", { statement: line.statement.toFixed(), note: line.note })
+              : t("reconcile.items.mismatch.unitsNone", { statement: line.statement.toFixed() })
+            : line.note
+              ? t("reconcile.items.mismatch.unitsNote", { statement: line.statement.toFixed(), ledger: line.engine.toFixed(), note: line.note })
+              : t("reconcile.items.mismatch.units", { statement: line.statement.toFixed(), ledger: line.engine.toFixed() })
+          : line.engine === null
+            ? line.note
+              ? t("reconcile.items.mismatch.moneyNoneNote", { statement: fmtMoney(line.statement, line.currency), note: line.note })
+              : t("reconcile.items.mismatch.moneyNone", { statement: fmtMoney(line.statement, line.currency) })
+            : line.note
+              ? t("reconcile.items.mismatch.moneyNote", { statement: fmtMoney(line.statement, line.currency), ledger: fmtMoney(line.engine, line.currency), note: line.note })
+              : t("reconcile.items.mismatch.money", { statement: fmtMoney(line.statement, line.currency), ledger: fmtMoney(line.engine, line.currency) });
       const settlers: Settler[] = [];
       // a fund the statement holds none of while the ledger still does: its payouts are recorded on its Events list
       let fundGone: string | null = null;
@@ -209,14 +248,14 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
         const gone = line.statement.isZero() && (line.engine?.gt(0) ?? false);
         if (gone && inst?.kind === "mf") {
           // the statement holds none: what the units became is in the fund house's records and the broker's fund trades
-          settlers.push({ guideId: "cams-cas", to: line.date, why: "it lists every payout and redemption of the fund's folio, and when the units went" });
-          if (a.type === "broker") settlers.push({ guideId: "zerodha-tradebook-mf", to: line.date, why: "a redemption through the broker is a sale in its fund tradebook" });
+          settlers.push({ guideId: "cams-cas", to: line.date, why: t("reconcile.items.mismatch.whyFolio") });
+          if (a.type === "broker") settlers.push({ guideId: "zerodha-tradebook-mf", to: line.date, why: t("reconcile.items.mismatch.whyFundTradebook") });
           fundGone = inst.id;
         } else if (gone && a.type === "broker") {
-          settlers.push({ guideId: "zerodha-tradebook-equity", to: line.date, why: "a sale the ledger lacks is in the tradebook" });
-          settlers.push({ guideId: "depository-cas", to: line.date, why: "an earlier month's statement shows when the units left" });
+          settlers.push({ guideId: "zerodha-tradebook-equity", to: line.date, why: t("reconcile.items.mismatch.whyTradebook") });
+          settlers.push({ guideId: "depository-cas", to: line.date, why: t("reconcile.items.mismatch.whyEarlierMonth") });
         } else {
-          settlers.push({ guideId: holdingsGuideFor(a), to: line.date, why: "it lists what the depository or fund house held for you on that date" });
+          settlers.push({ guideId: holdingsGuideFor(a), to: line.date, why: t("reconcile.items.mismatch.whyHeld") });
         }
       } else {
         const from = await lastAgreed(ctx, a, checkpoints, line);
@@ -225,13 +264,13 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
         const spans = (await coverageNow()).get(a.id) ?? [];
         // statements back to back count as one stretch here, joined or not: what each holds is in the ledger
         const ownCovered = mergeAdjacent(spans).some((s) => s.from <= (from ?? line.date) && s.to >= line.date);
-        if (!ownCovered) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? `it itemises every movement between the balance that agreed on ${fmtDay(from)} and this one` : "it itemises every movement up to this balance" });
+        if (!ownCovered) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? t("reconcile.items.why.movementsBetween", { date: fmtDay(from) }) : t("reconcile.items.why.movementsUpTo") });
         // a broker's funds statement covering the days says nothing of a trade its tradebook lacks, which moves cash too
-        else if (statementGuideFor(a) === "zerodha-funds-statement") settlers.push({ guideId: "zerodha-tradebook-equity", ...(from ? { from } : {}), to: line.date, why: "a trade the ledger lacks moves the account's cash as well" });
+        else if (statementGuideFor(a) === "zerodha-funds-statement") settlers.push({ guideId: "zerodha-tradebook-equity", ...(from ? { from } : {}), to: line.date, why: t("reconcile.items.mismatch.whyTradeMovesCash") });
         for (const o of await staleCounterparts(db, ctx, a, from ?? addDays(line.date, -90), line.date, await coverageNow())) {
-          settlers.push({ guideId: statementGuideFor(o.account), from: o.since, to: line.date, why: `money between ${label(o.account)} and this account after ${fmtDay(o.end)}, where ${label(o.account)}'s statements end, is missing from both` });
+          settlers.push({ guideId: statementGuideFor(o.account), from: o.since, to: line.date, why: t("reconcile.items.mismatch.whyOtherAccount", { other: label(o.account), date: fmtDay(o.end) }) });
         }
-        if (settlers.length === 0) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: "it itemises every movement up to this balance" });
+        if (settlers.length === 0) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: t("reconcile.items.why.movementsUpTo") });
       }
       // units off are worth what a unit was last priced at (the statement's own value per unit has no price history)
       let unitsAtStake: AtStake | null = null;
@@ -244,18 +283,14 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
         // units off rest on the units, not on what a unit is priced at today; money off rests on its amount
         ...(line.measure === "quantity" ? { basis: `units|${line.diff.toFixed()}` } : {}),
         kind: "mismatch",
-        title: `${label(a)}: ${subject === "cash" ? "cash" : subject} is ${unit} ${more} the statement shows on ${fmtDay(line.date)}`,
-        detail:
-          line.measure === "quantity"
-            ? fundGone
-              ? `The statement shows ${line.statement.toFixed()} units; the ledger holds ${line.engine?.toFixed() ?? "none"}.${line.note ? ` ${line.note}.` : ""} A fund wound up or side-pocketed pays its units out in tranches. Record the fund's payouts on its Events list: each one extinguishes units, and the last takes what remains. That settles it.`
-              : `The statement shows ${line.statement.toFixed()} units; the ledger holds ${line.engine?.toFixed() ?? "none"}.${line.note ? ` ${line.note}.` : ""} Units the ledger has no row for (a trade, a corporate action, units paid as a dividend, a fund's payout extinguishing them) are what such a difference usually is.`
-            : `The statement shows ${fmtMoney(line.statement, line.currency)}; the ledger gives ${line.engine === null ? "nothing comparable" : fmtMoney(line.engine, line.currency)}.${line.note ? ` ${line.note}` : ""} A row the statement has and the ledger lacks (a charge, an interest credit, a payment) is what such a difference usually is.`,
+        title,
+        // two whole sentences: what each side says, then what such a difference usually is
+        detail: `${shown} ${line.measure === "quantity" ? (fundGone ? t("reconcile.items.mismatch.fundGone") : t("reconcile.items.mismatch.unitsUsual")) : t("reconcile.items.mismatch.moneyUsual")}`,
         atStake: line.measure === "quantity" ? unitsAtStake : stake(ctx, line.diff, line.currency, "off"),
         settlers,
         accountId: a.id,
         ...(line.instrumentId ? { instrumentId: line.instrumentId } : {}),
-        ...(fundGone ? { route: "/instruments" as const, routeSearch: `?events=${fundGone}`, routeLabel: "Events" } : { route: "/import" as const }),
+        ...(fundGone ? { route: "/instruments" as const, routeSearch: `?events=${fundGone}`, routeLabel: t("reconcile.items.eventsButton") } : { route: "/import" as const }),
       });
     }
   }
@@ -398,15 +433,15 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     const settlers: Settler[] =
       inst.kind === "mf"
         ? [
-            ...(inDemat ? [{ guideId: "depository-cas", ...span, why: "it shows the units in demat: still held, extinguished, or moved to another scheme" }] : []),
-            { guideId: "cams-cas", ...span, why: "it shows the fund's wind-up or merger: units paid out, or moved to another scheme" },
+            ...(inDemat ? [{ guideId: "depository-cas", ...span, why: t("reconcile.items.ended.whyDemat") }] : []),
+            { guideId: "cams-cas", ...span, why: t("reconcile.items.ended.whyFund") },
           ]
-        : [{ guideId: "depository-cas", ...span, why: "it shows what the shares became: delisted, merged or renamed" }];
+        : [{ guideId: "depository-cas", ...span, why: t("reconcile.items.ended.whyShares") }];
     out.push({
       id: `doubt:ended:${inst.id}`,
       basis: `${inst.id}|${unitsOf(positions)}`,
       kind: "doubt",
-      title: `${inst.name}: valued at its last price${last ? ` of ${fmtDay(last)}` : ""}, but its price feed has ended`,
+      title: last ? t("reconcile.items.ended.title", { name: inst.name, date: fmtDay(last) }) : t("reconcile.items.ended.titleNoDate", { name: inst.name }),
       detail: issue.detail ?? issue.title,
       atStake: valueOf(positions),
       settlers,
@@ -429,13 +464,11 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
         id: `doubt:noprice:${id}`,
         basis: `${id}|${unitsOf(positions)}`,
         kind: "doubt",
-        title: `${inst.name}: no price, so it is carried at what it cost`,
-        detail: suggestion
-          ? `Nothing prices it yet. The app can value it from terms it read from the evidence (${suggestion.basis}); apply them below, or enter its own terms.`
-          : `Nothing prices it: no market feed knows it and it has no terms to accrue from. Its terms, or a dated value, settle it.`,
+        title: t("reconcile.items.noPrice.title", { name: inst.name }),
+        detail: suggestion ? t("reconcile.items.noPrice.detailSuggested", { basis: suggestion.basis }) : t("reconcile.items.noPrice.detail"),
         atStake: valueOf(positions),
-        settlers: [{ guideId, why: guideId === "manual-valuation" ? "a dated value is what it is worth that day" : "its terms let the app value it every day" }],
-        ...(suggestion ? { suggestion: { label: "Value it from these terms", basis: suggestion.basis, action: { type: "bond_terms" as const, instrumentId: id, terms: suggestion.terms } } } : {}),
+        settlers: [{ guideId, why: guideId === "manual-valuation" ? t("reconcile.items.why.datedValue") : t("reconcile.items.noPrice.whyTerms") }],
+        ...(suggestion ? { suggestion: { label: t("reconcile.items.noPrice.suggestion"), basis: suggestion.basis, action: { type: "bond_terms" as const, instrumentId: id, terms: suggestion.terms } } } : {}),
         instrumentId: id,
         route: "/instruments",
       });
@@ -444,15 +477,16 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     // deposit or bond terms the app had to assume
     const terms = termsOf(inst);
     if (terms?.assumed && terms.assumed.length > 0) {
-      const which = terms.assumed.map((k) => k.replace(/([A-Z])/g, " $1").toLowerCase()).join(", ");
+      // the terms assumed, each by its name: a list
+      const which = terms.assumed.map((k) => t(ASSUMED_TERM[k])).join(", ");
       out.push({
         id: `doubt:terms:${id}`,
         basis: `${id}|${[...terms.assumed].sort().join(",")}|${unitsOf(positions)}`,
         kind: "doubt",
-        title: `${inst.name}: valued on assumed terms (${which})`,
-        detail: `The statements did not print its ${which}, so the app assumed ${terms.assumed.length === 1 ? "it" : "them"}; the value rests on that. The deposit advice or the bond's terms state them.`,
+        title: t("reconcile.items.terms.title", { name: inst.name, terms: which }),
+        detail: t("reconcile.items.terms.detail", { count: terms.assumed.length, terms: which }),
         atStake: valueOf(positions),
-        settlers: [{ guideId: inst.kind === "bond" || inst.kind === "sdi" ? "bond-terms" : fdAdviceFor(ctx, accountIds), why: "it prints the terms the value is computed from" }],
+        settlers: [{ guideId: inst.kind === "bond" || inst.kind === "sdi" ? "bond-terms" : fdAdviceFor(ctx, accountIds), why: t("reconcile.items.terms.why") }],
         instrumentId: id,
         route: "/fixed-income",
       });
@@ -463,10 +497,10 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
         id: `doubt:purity:${id}`,
         basis: `${id}|${unitsOf(positions)}`,
         kind: "doubt",
-        title: `${inst.name}: valued as 24 carat gold, its purity is assumed`,
-        detail: "Coins and bars are usually 24 carat. Jewellery is usually 22 carat (916) or 18 carat (750), worth about 8% or 25% less a gram. Set its purity on the Instruments page.",
+        title: t("reconcile.items.purity.title", { name: inst.name }),
+        detail: t("reconcile.items.purity.detail"),
         atStake: valueOf(positions),
-        settlers: [{ guideId: "gold-invoice", why: "the invoice or the hallmark states the purity" }],
+        settlers: [{ guideId: "gold-invoice", why: t("reconcile.items.purity.why") }],
         instrumentId: id,
         route: "/instruments",
       });
@@ -494,12 +528,10 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: `doubt:holdings:${a.id}`,
       basis: open.map((v) => `${v.position.instrumentId}:${v.position.quantity.toFixed()}`).sort().join(";"),
       kind: "doubt",
-      title: lastConfirmed
-        ? `${label(a)}: ${open.length} holding${open.length === 1 ? "" : "s"} not confirmed by a depository statement since ${fmtDay(lastConfirmed)}`
-        : `${label(a)}: ${open.length} holding${open.length === 1 ? "" : "s"} no depository statement has confirmed`,
-      detail: `${reconstructed > 0 ? `${reconstructed} rows of this account were reconstructed from the broker's reports, so its holdings rest on that reading. ` : ""}The depository's consolidated statement lists the units actually held; importing it checks every holding against the ledger.`,
+      title: lastConfirmed ? t("reconcile.items.holdings.since", { account: label(a), count: open.length, date: fmtDay(lastConfirmed) }) : t("reconcile.items.holdings.never", { account: label(a), count: open.length }),
+      detail: reconstructed > 0 ? `${t("reconcile.items.holdings.rebuilt", { count: reconstructed })} ${t("reconcile.items.holdings.detail")}` : t("reconcile.items.holdings.detail"),
       atStake: valueOf(open),
-      settlers: [{ guideId: "depository-cas", to: ctx.asOf, why: "it lists every unit held in the demat account at the month's end" }],
+      settlers: [{ guideId: "depository-cas", to: ctx.asOf, why: t("reconcile.items.holdings.why") }],
       accountId: a.id,
       route: "/import",
     });
@@ -537,16 +569,16 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
   }
   for (const [key, h] of [...handValued].sort(([x], [y]) => x.localeCompare(y))) {
     const accountId = key.startsWith("account:") ? key.slice("account:".length) : null;
-    const name = accountId ? label(ctx.accountById.get(accountId) ?? { institution: "?", name: accountId }) : (ctx.instruments.get(key)?.name ?? key);
+    const name = accountId ? label(ctx.accountById.get(accountId) ?? { institution: t("reconcile.items.handValue.unknownInstitution"), name: accountId }) : (ctx.instruments.get(key)?.name ?? key);
     const units = accountId ? "" : `|${unitsOf(h.positions)}`;
     out.push({
       id: `doubt:stale-value:${key}`,
       basis: `${key}|${h.date}${units}`,
       kind: "doubt",
-      title: `${name}: counted at a value typed in on ${fmtDay(h.date)}, ${daysBetween(h.date, ctx.asOf)} days ago`,
-      detail: `Its value in net worth is the last one entered by hand. One more than ${HAND_VALUE_STALE_DAYS} days old may be far from what it is worth now. Add a dated value${h.byPrice ? " (a price on Market data)" : ""}, or accept this with a reason.`,
+      title: t("reconcile.items.handValue.title", { name, date: fmtDay(h.date), count: daysBetween(h.date, ctx.asOf) }),
+      detail: t(h.byPrice ? "reconcile.items.handValue.detailPrice" : "reconcile.items.handValue.detail", { days: HAND_VALUE_STALE_DAYS }),
       atStake: valueOf(h.positions),
-      settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: "a dated value is what it is worth that day" }],
+      settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: t("reconcile.items.why.datedValue") }],
       ...(accountId ? { accountId, route: "/accounts" as const } : { instrumentId: key, route: h.byPrice ? ("/market" as const) : ("/instruments" as const) }),
     });
   }
@@ -560,10 +592,10 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: `doubt:valuation:${inst.id}`,
       basis: inst.id,
       kind: "doubt",
-      title: `${inst.name}: valued by hand, with no recent value`,
-      detail: issue.detail ?? "Add a dated value so it counts in net worth.",
+      title: t("reconcile.items.handValue.noRecentTitle", { name: inst.name }),
+      detail: issue.detail ?? t("reconcile.health.noValue.detail"),
       atStake: null,
-      settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: "a dated value is what it is worth that day" }],
+      settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: t("reconcile.items.why.datedValue") }],
       instrumentId: inst.id,
       route: "/instruments",
     });
@@ -592,10 +624,10 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
         id: `doubt:file-rows:${a.id}:${batch.filename}`,
         basis: batch.toFill.join("\n"),
         kind: "doubt",
-        title: `${batch.filename}: ${n} row${n === 1 ? "" : "s"} for ${label(a)} to look at`,
-        detail: `These rows of a file another app wrote are not on the ledger, or are on it without a value: ${batch.toFill.join("; ")}. Enter what they mean by hand, or correct them in the app the file came from, export it again and import it (Import Documents/statements).`,
+        title: t("reconcile.items.fileRows.title", { file: batch.filename, count: n, account: label(a) }),
+        detail: t("reconcile.items.fileRows.detail", { rows: batch.toFill.join("; ") }),
         atStake: null,
-        settlers: guideId ? [{ guideId, why: "the rows are in the file exported from that app" }] : [],
+        settlers: guideId ? [{ guideId, why: t("reconcile.items.fileRows.why") }] : [],
         accountId: a.id,
         route: "/import",
       });
@@ -605,10 +637,10 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: `doubt:template-fill:${a.id}:${batch.filename}`,
       basis: batch.toFill.join("\n"),
       kind: "doubt",
-      title: `${batch.filename}: ${n} row${n === 1 ? "" : "s"} for ${label(a)} to fill in`,
-      detail: `These rows of your own record are not on the ledger until they say what they need: ${batch.toFill.join("; ")}. Fill them in the file, save it, and import it again (Import Documents/statements): the new version replaces the one before.`,
+      title: t("reconcile.items.ownRecord.title", { file: batch.filename, count: n, account: label(a) }),
+      detail: t("reconcile.items.ownRecord.detail", { rows: batch.toFill.join("; ") }),
       atStake: null,
-      settlers: [{ guideId: "manual-template", why: "the rows to fill are in your own file" }],
+      settlers: [{ guideId: "manual-template", why: t("reconcile.items.ownRecord.why") }],
       accountId: a.id,
       route: "/import",
     });
@@ -616,19 +648,19 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
 
   // a statement whose own rows do not add up to a balance it prints: the app booked the difference so the account follows the
   // bank (after every import). Listed while it is not zero, so a row its reader could not read is not hidden
-  for (const t of ctx.txns) {
-    const raw = (t.raw as Record<string, unknown> | null) ?? {};
-    if (t.type !== "OPENING_BALANCE" || t.instrumentId !== null || raw.adjustment !== "statement_gap" || t.importBatchId === null || t.amount.isZero() || ctx.bridged.has(t.id)) continue;
-    const a = ctx.accountById.get(t.accountId);
+  for (const row of ctx.txns) {
+    const raw = (row.raw as Record<string, unknown> | null) ?? {};
+    if (row.type !== "OPENING_BALANCE" || row.instrumentId !== null || raw.adjustment !== "statement_gap" || row.importBatchId === null || row.amount.isZero() || ctx.bridged.has(row.id)) continue;
+    const a = ctx.accountById.get(row.accountId);
     if (!a) continue;
     out.push({
-      id: `doubt:adjusted:${a.id}:${t.tradeDate}`,
-      basis: t.amount.toFixed(),
+      id: `doubt:adjusted:${a.id}:${row.tradeDate}`,
+      basis: row.amount.toFixed(),
       kind: "doubt",
-      title: `${label(a)}: the statement's rows do not add up to the balance it prints on ${fmtDay(t.tradeDate)}`,
-      detail: `The app booked ${fmtMoney(t.amount, t.currency)} as a balance adjustment on that day so the account follows the bank's figure. A row the reader could not read, or one the bank printed and reversed, is what such a difference usually is. Once the missing row is on the ledger the adjustment goes by itself; or accept it with a reason.`,
-      atStake: stake(ctx, t.amount.abs(), t.currency, "off"),
-      settlers: [{ guideId: statementGuideFor(a), to: t.tradeDate, why: "it itemises every movement up to this balance" }],
+      title: t("reconcile.items.adjusted.title", { account: label(a), date: fmtDay(row.tradeDate) }),
+      detail: t("reconcile.items.adjusted.detail", { amount: fmtMoney(row.amount, row.currency) }),
+      atStake: stake(ctx, row.amount.abs(), row.currency, "off"),
+      settlers: [{ guideId: statementGuideFor(a), to: row.tradeDate, why: t("reconcile.items.why.movementsUpTo") }],
       accountId: a.id,
       route: "/import",
     });
@@ -664,8 +696,8 @@ async function leftForReview(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: "gap:transfer-pairs",
       basis: listBasis(pairs.map((p) => p.from.amount)),
       kind: "gap",
-      title: `${pairs.length} possible transfer${pairs.length === 1 ? "" : "s"} between your accounts to confirm or reject`,
-      detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}. Each scores below the bar the app links at by itself (0.9), or shares a row with another candidate. Until confirmed, both rows count as money spent and earned rather than moved. Confirm each on Transfers, or reject one that is not yours.`,
+      title: t("reconcile.items.possibleTransfers.title", { count: pairs.length }),
+      detail: t("reconcile.items.possibleTransfers.detail", { from: fmtDay(dates[0]!), to: fmtDay(dates.at(-1)!) }),
       atStake: null,
       settlers: [],
       route: "/transfers",
@@ -677,8 +709,11 @@ async function leftForReview(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: "doubt:transfer-links",
       basis: listBasis(doubtful.map((d) => d.out.amount)),
       kind: "doubt",
-      title: `${doubtful.length} linked transfer${doubtful.length === 1 ? "" : "s"} may not be between your accounts, or no longer balance`,
-      detail: `${doubtful.map((d) => `${d.fromAccount.institution} → ${d.toAccount.institution} ${fmtDay(d.out.tradeDate)} ${fmtMoney(d.out.amount, d.out.currency)}: ${d.reasons.join("; ")}`).join(". ")}. Until unlinked they count as money moved, not spent or earned. On Transfers, unlink each that is not yours and keep one that is.`,
+      title: t("reconcile.items.doubtedLinks.title", { count: doubtful.length }),
+      // each link is a text of its own (its reasons, a list, are the Transfers page's); the list of them is joined
+      detail: t("reconcile.items.doubtedLinks.detail", {
+        list: doubtful.map((d) => t("reconcile.items.doubtedLinks.each", { from: d.fromAccount.institution, to: d.toAccount.institution, date: fmtDay(d.out.tradeDate), amount: fmtMoney(d.out.amount, d.out.currency), reasons: d.reasons.join("; ") })).join(". "),
+      }),
       atStake: null,
       settlers: [],
       route: "/transfers",
@@ -697,10 +732,17 @@ async function leftForReview(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: `gap:deposits:${accountId}`,
       basis: listBasis(list.map((c) => c.principal)),
       kind: "gap",
-      title: `${label(a)}: ${list.length} deposit${list.length === 1 ? "" : "s"} found in its statements, not added yet`,
-      detail: `${list.map((c) => `…${c.reference.slice(-6)} from ${fmtDay(c.startDate)}, ${fmtMoney(c.principal, a.currency)}${c.closedDate ? `, closed ${fmtDay(c.closedDate)}` : ""}`).join("; ")}. The app adds a found deposit by itself only when its values fill the Add dialog. Add each from Fixed income → Deposits found, with the rate and maturity from its advice, or ignore one that is not a deposit.`,
+      title: t("reconcile.items.deposits.title", { account: label(a), count: list.length }),
+      detail: t("reconcile.items.deposits.detail", {
+        list: list
+          .map((c) => {
+            const values = { reference: c.reference.slice(-6), date: fmtDay(c.startDate), amount: fmtMoney(c.principal, a.currency) };
+            return c.closedDate ? t("reconcile.items.deposits.eachClosed", { ...values, closed: fmtDay(c.closedDate) }) : t("reconcile.items.deposits.each", { ...values });
+          })
+          .join("; "),
+      }),
       atStake: held.gt(0) ? stake(ctx, held, a.currency, "unrecorded") : null,
-      settlers: [{ guideId: fdAdviceFor(ctx, [accountId]), why: "it prints the deposit's rate and maturity" }],
+      settlers: [{ guideId: fdAdviceFor(ctx, [accountId]), why: t("reconcile.items.deposits.why") }],
       accountId,
       route: "/fixed-income",
     });
@@ -866,12 +908,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
         // the days it spans and what was booked to bridge them
         basis: `${from}|${to}|${unexplained.toFixed()}`,
         kind: "gap",
-        title: `${label(a)}: no statement from ${fmtDay(from)} to ${fmtDay(to)}`,
-        detail: unexplained.gt(0)
-          ? `The balance changes across it, so money moved in these days; the app booked ${fmtMoney(unexplained, a.currency)} as an opening adjustment to bridge it until the statement for these days is imported.`
-          : "Whatever moved in these days is not in the ledger.",
+        title: t("reconcile.items.hole.title", { account: label(a), from: fmtDay(from), to: fmtDay(to) }),
+        detail: unexplained.gt(0) ? t("reconcile.items.hole.detailBridged", { amount: fmtMoney(unexplained, a.currency) }) : t("reconcile.items.hole.detail"),
         atStake: unexplained.gt(0) ? stake(ctx, unexplained, a.currency, "unrecorded") : null,
-        settlers: [{ guideId: statementGuideFor(a), from, to, why: "it lists every movement in those days" }],
+        settlers: [{ guideId: statementGuideFor(a), from, to, why: t("reconcile.items.hole.why") }],
         accountId: a.id,
         route: "/import",
       });
@@ -894,10 +934,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
         // the rows nothing checks: one more, or one fewer, reopens it
         basis: String(own.length),
         kind: "gap",
-        title: `${label(a)}: no statement imported, so nothing checks its ${own.length} rows`,
-        detail: "Its rows were entered or created without a statement behind them; a statement with balances lets the app check them.",
+        title: t("reconcile.items.noStatement.title", { account: label(a), count: own.length }),
+        detail: t("reconcile.items.noStatement.detail"),
         atStake: null,
-        settlers: [{ guideId: statementGuideFor(a), to: ctx.asOf, why: "its balances check every row" }],
+        settlers: [{ guideId: statementGuideFor(a), to: ctx.asOf, why: t("reconcile.items.noStatement.why") }],
         accountId: a.id,
         route: "/import",
       });
@@ -908,10 +948,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
         // the last day covered: a statement that moves it on reopens an acceptance, the days passing do not
         basis: end,
         kind: "gap",
-        title: `${label(a)}: statements end on ${fmtDay(end)}, ${daysBetween(end, ctx.asOf)} days ago`,
-        detail: "Anything since then is missing from the ledger and from net worth.",
+        title: t("reconcile.items.behind.title", { account: label(a), date: fmtDay(end), count: daysBetween(end, ctx.asOf) }),
+        detail: t("reconcile.items.behind.detail"),
         atStake: null,
-        settlers: [{ guideId: statementGuideFor(a), from, to: ctx.asOf, why: "it brings the account up to date" }],
+        settlers: [{ guideId: statementGuideFor(a), from, to: ctx.asOf, why: t("reconcile.items.behind.why") }],
         accountId: a.id,
         route: "/import",
       });
@@ -931,10 +971,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       id: `gap:counterparts:${toId}`,
       basis: listBasis(list.map((m) => m.leg.amount)),
       kind: "gap",
-      title: `${label(to)}: ${list.length} transfer${list.length === 1 ? "" : "s"} from your other accounts ${list.length === 1 ? "has" : "have"} no other side yet`,
-      detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}. Until the other side exists they count as money leaving, and this account is short by them. Transfers → Create all adds them for now; this account's statement replaces them.`,
+      title: t("reconcile.items.otherSides.title", { account: label(to), count: list.length }),
+      detail: t("reconcile.items.otherSides.detail", { from: fmtDay(dates[0]!), to: fmtDay(dates.at(-1)!) }),
       atStake: total.gt(0) ? stake(ctx, total, to.currency, "unrecorded") : null,
-      settlers: [{ guideId: statementGuideFor(to), from: dates[0]!, to: dates.at(-1)!, why: "it shows each of these transfers arriving or leaving" }],
+      settlers: [{ guideId: statementGuideFor(to), from: dates[0]!, to: dates.at(-1)!, why: t("reconcile.items.otherSides.why") }],
       accountId: toId,
       route: "/transfers",
     });
@@ -958,10 +998,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       id: `gap:unplaced:${key}`,
       basis: listBasis(list.map((u) => u.leg.amount)),
       kind: "gap",
-      title: `${fmtMoney(total, INR)} in ${list.length} transfer${list.length === 1 ? "" : "s"} naming ${names.join(" and ")}, without saying which`,
-      detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}${out_ < list.length ? "" : ", all paid out"}. The narration names more than one of your accounts there and no row in either shows the money, so until you say which account each went to, it reads as ${out_ === list.length ? "spent" : "income or spending"}. On Transfers, create each one's other side in its account; the account's own statement replaces it later.`,
+      title: t("reconcile.items.unplaced.title", { amount: fmtMoney(total, INR), count: list.length, accounts: listOf(names) }),
+      detail: t(out_ === list.length ? "reconcile.items.unplaced.detailAllOut" : "reconcile.items.unplaced.detail", { from: fmtDay(dates[0]!), to: fmtDay(dates.at(-1)!) }),
       atStake: total.gt(0) ? stakeInr(total, "unrecorded") : null,
-      settlers: list[0]!.candidates.map((c) => ({ guideId: statementGuideFor(c), from: dates[0]!, to: dates.at(-1)!, why: "its statement shows which of these it received" })),
+      settlers: list[0]!.candidates.map((c) => ({ guideId: statementGuideFor(c), from: dates[0]!, to: dates.at(-1)!, why: t("reconcile.items.unplaced.why") })),
       route: "/transfers",
     });
   }
@@ -983,31 +1023,29 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       id: `gap:income:${accountId}`,
       basis: listBasis(rows.map((r) => r.amount)),
       kind: "gap",
-      title: `${label(a)}: ${rows.length} dividend or interest payment${rows.length === 1 ? "" : "s"} it reported that no bank statement shows`,
-      detail: `From ${fmtDay(dates[0]!)} to ${fmtDay(dates.at(-1)!)}. No bank credit in the ledger matches them. The statement of the bank account they were paid into may not be imported for those days, they may have been paid into an account the app does not have, or the credit may differ from what was reported in its amount or date.`,
+      title: t("reconcile.items.income.title", { account: label(a), count: rows.length }),
+      detail: t("reconcile.items.income.detail", { from: fmtDay(dates[0]!), to: fmtDay(dates.at(-1)!) }),
       atStake: total.gt(0) ? stakeInr(total, "unrecorded") : null,
-      settlers: [{ guideId: "account-statement", from: dates[0]!, to: dates.at(-1)!, why: `the statement of the bank account ${a.institution} pays into, for those days` }],
+      settlers: [{ guideId: "account-statement", from: dates[0]!, to: dates.at(-1)!, why: t("reconcile.items.income.why", { institution: a.institution }) }],
       accountId,
       route: "/import",
     });
   }
 
   // a fund's payout recorded as paid into an account the app does not have, or into a bank credit that is gone
-  for (const t of ctx.txns) {
-    const raw = (t.raw as Record<string, unknown> | null) ?? {};
-    if (raw.fundEventRole !== "paid" || typeof raw.fundEvent !== "string" || !(raw.untracked || raw.creditMissing) || t.tradeDate > ctx.asOf) continue;
+  for (const row of ctx.txns) {
+    const raw = (row.raw as Record<string, unknown> | null) ?? {};
+    if (raw.fundEventRole !== "paid" || typeof raw.fundEvent !== "string" || !(raw.untracked || raw.creditMissing) || row.tradeDate > ctx.asOf) continue;
     const holding = typeof raw.holding === "string" ? ctx.instruments.get(raw.holding) : undefined;
-    const name = holding?.name ?? "A fund";
+    const name = holding?.name ?? t("reconcile.names.aFund");
     out.push({
       id: `gap:payout:${raw.fundEvent}`,
-      basis: `${raw.untracked ? "untracked" : "credit missing"}|${t.tradeDate}|${t.amount.toFixed()}`,
+      basis: `${raw.untracked ? "untracked" : "credit missing"}|${row.tradeDate}|${row.amount.toFixed()}`,
       kind: "gap",
-      title: raw.untracked ? `${name}: ${fmtMoney(t.amount, t.currency)} paid into an account not in the app` : `${name}: ${fmtMoney(t.amount, t.currency)} paid into a bank credit that is gone`,
-      detail: raw.untracked
-        ? `The fund paid it on ${fmtDay(t.tradeDate)}. The ledger has it leaving to an account the app does not have, so net worth is right but the money is not traced. Import that account's statement, then tick the credit in the payout on the fund's Events list.`
-        : `The fund paid it on ${fmtDay(t.tradeDate)}. The bank credit the payout was linked to is no longer in the ledger, perhaps because its statement was deleted. Import the statement again, or tick the credit afresh in the payout on the fund's Events list.`,
-      atStake: stake(ctx, t.amount, t.currency, "unrecorded"),
-      settlers: [{ guideId: "account-statement", from: t.tradeDate, to: addDays(t.tradeDate, 15), why: "the statement of the account the fund paid into shows the credit" }],
+      title: t(raw.untracked ? "reconcile.items.payout.titleNoAccount" : "reconcile.items.payout.titleCreditGone", { name, amount: fmtMoney(row.amount, row.currency) }),
+      detail: t(raw.untracked ? "reconcile.items.payout.detailNoAccount" : "reconcile.items.payout.detailCreditGone", { date: fmtDay(row.tradeDate) }),
+      atStake: stake(ctx, row.amount, row.currency, "unrecorded"),
+      settlers: [{ guideId: "account-statement", from: row.tradeDate, to: addDays(row.tradeDate, 15), why: t("reconcile.items.payout.why") }],
       ...(holding ? { instrumentId: holding.id } : {}),
       route: "/instruments",
       ...(holding ? { routeSearch: `?events=${holding.id}`, routeLabel: "Events" } : {}),
@@ -1027,8 +1065,8 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
         id: `gap:untracked:${u.source.id}`,
         basis: `${hasAccount ? "account" : "none"}|${u.count}|${u.out.toFixed()}`,
         kind: "gap",
-        title: `${u.source.institution}: ${u.count} payment${u.count === 1 ? "" : "s"} to it (${fmtMoney(u.out, INR)}), but ${hasAccount ? "the card's account here does not show them" : "the card has no account here"}`,
-        detail: `From ${fmtDay(u.first)} to ${fmtDay(u.last)}. Until the card's statements are imported, these payments stand in for what was spent on it, and whatever is owed on it now is missing from net worth. If the payments are not to your own card, accept this with that reason.`,
+        title: t(hasAccount ? "reconcile.items.cardPayments.titleAccount" : "reconcile.items.cardPayments.titleNoAccount", { institution: u.source.institution, count: u.count, amount: fmtMoney(u.out, INR) }),
+        detail: t("reconcile.items.cardPayments.detail", { from: fmtDay(u.first), to: fmtDay(u.last) }),
         atStake: null,
         settlers: u.source.guides.map((g) => ({ guideId: g, from: u.first, to: ctx.asOf })),
         sourceId: u.source.id,
@@ -1040,8 +1078,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       id: `gap:untracked:${u.source.id}`,
       basis: `${hasAccount ? "account" : "none"}|${u.count}|${u.out.toFixed()}|${u.back.toFixed()}`,
       kind: "gap",
-      title: `${fmtMoney(u.out, INR)} sent to ${u.source.institution}, ${hasAccount ? "whose account here does not show it" : "which has no account here"}`,
-      detail: `${u.count} payment${u.count === 1 ? "" : "s"} from ${fmtDay(u.first)} to ${fmtDay(u.last)} name it${u.back.gt(0) ? `, and ${fmtMoney(u.back, INR)} came back` : ""}. Until its account is imported, that money reads as spent. If these payments are not to it (a person or shop with a similar name), accept this with that reason.`,
+      title: t(hasAccount ? "reconcile.items.sent.titleAccount" : "reconcile.items.sent.titleNoAccount", { amount: fmtMoney(u.out, INR), institution: u.source.institution }),
+      detail: u.back.gt(0)
+        ? t("reconcile.items.sent.detailBack", { count: u.count, from: fmtDay(u.first), to: fmtDay(u.last), back: fmtMoney(u.back, INR) })
+        : t("reconcile.items.sent.detail", { count: u.count, from: fmtDay(u.first), to: fmtDay(u.last) }),
       atStake: stakeInr(u.out, "unrecorded"),
       settlers: u.source.guides.map((g) => ({ guideId: g, from: u.first, to: ctx.asOf })),
       sourceId: u.source.id,
@@ -1112,13 +1152,21 @@ function planItems(known: (s: PlanSource) => SourceState, untracked: Map<string,
     const state = known(s);
     if (state === "done") continue;
     const u = untracked.get(s.id);
+    // whole sentences, each said only when it applies
+    const detail = [
+      t("reconcile.items.plan.group", { group: planGroupLabel(s.group) }),
+      ...(state === "account_only" ? [t("reconcile.items.plan.accountOnly")] : state === "cash_only" ? [t("reconcile.items.plan.cashOnly")] : []),
+      ...(s.importOrder === null ? [t("reconcile.items.plan.outsideOrder")] : []),
+      ...(u && u.out.gt(0) ? [t("reconcile.items.plan.seen", { amount: fmtMoney(u.out, INR), count: u.count, from: fmtDay(u.first), to: fmtDay(u.last) })] : []),
+      t("reconcile.items.plan.noAccount"),
+    ].join(" ");
     out.push({
       id: `plan:${s.id}`,
       // where the source stands, and the payments seen going to it
       basis: `${state}|${u ? `${u.count}|${u.out.toFixed()}` : "0"}`,
       kind: "plan",
-      title: `Import ${s.title}`,
-      detail: `${PLAN_GROUP_LABELS[s.group]}.${state === "account_only" ? " Its account is set up but holds only rows the app created (the other side of transfers), so what the money bought is not in the ledger until its statement is imported." : state === "cash_only" ? " Its account has cash recorded but no holdings yet, so what the money bought is not in the ledger until its statement is imported." : ""}${s.importOrder === null ? " Not in the suggested order; listed after it." : ""}${u && u.out.gt(0) ? ` ${fmtMoney(u.out, INR)} has been seen going to it (${u.count} payment${u.count === 1 ? "" : "s"}, ${fmtDay(u.first)} to ${fmtDay(u.last)}).` : ""} If you have no account here, accept this with that reason.`,
+      title: t("reconcile.items.plan.title", { source: s.title }),
+      detail,
       atStake: u && u.out.gt(0) ? stakeInr(u.out, "unrecorded") : null,
       settlers: s.guides.map((g) => ({ guideId: g })),
       planOrder: out.length + 1,

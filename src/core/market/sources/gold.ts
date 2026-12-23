@@ -12,6 +12,7 @@ import type { HttpGet } from "../http";
 import type { DailyPoint, FetchResult, PriceSource } from "../types";
 import { fetchYahooDaily } from "./yahoo";
 import { fetchIbjaRates, type IbjaPurity, type IbjaRates } from "./ibja";
+import { t } from "@/strings";
 
 export const GOLD_SOURCE_ID = "gold:india";
 
@@ -155,7 +156,7 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
           const landed = landedOn(date);
           if (fine && landed) {
             if (fine.minus(landed).abs().gt(landed.times(IBJA_LANDED_TOLERANCE))) {
-              offScale.push(`${date}: 999 at ${fine.toFixed(2)} a gram is not within ${IBJA_LANDED_TOLERANCE.times(100).toFixed()}% of the international price landed with duty (${landed.toFixed(2)})`);
+              offScale.push(t("market.gold.offScale", { date, price: fine.toFixed(2), percent: IBJA_LANDED_TOLERANCE.times(100).toFixed(), landed: landed.toFixed(2) }));
               continue;
             }
           } else unchecked++;
@@ -165,11 +166,11 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
           byDate.set(date, session === "am" && date < to ? { date, price: price.toDecimalPlaces(2), currency: "INR", keepStored: true } : { date, price: price.toDecimalPlaces(2), currency: "INR" });
         }
         points.splice(0, points.length, ...[...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)));
-        if (read.failed) notes.push(`IBJA's rates could not be read (${read.failed}): gold is at the estimate (international price with import duty) until a refresh reads them`);
-        else if (read.pdfProblem) notes.push(`IBJA's 30-day PDF could not be read (${read.pdfProblem}): only the days on its home page were taken; the rest of the month keeps the estimate until a refresh reads it`);
+        if (read.failed) notes.push(t("market.gold.ibjaFailed", { reason: read.failed }));
+        else if (read.pdfProblem) notes.push(t("market.gold.ibjaPdfFailed", { reason: read.pdfProblem }));
         const skipped = [...read.skipped, ...offScale];
-        if (skipped.length > 0) notes.push(`IBJA rows not read, so those days keep the estimate: ${skipped.join("; ")}`);
-        if (unchecked > 0) notes.push(`IBJA's rates for ${unchecked} day${unchecked === 1 ? "" : "s"} were taken without the check against the international price (no USD/INR rate stored for them yet)`);
+        if (skipped.length > 0) notes.push(t("market.gold.ibjaRowsSkipped", { list: skipped.join("; ") }));
+        if (unchecked > 0) notes.push(t("market.gold.ibjaUnchecked", { count: unchecked }));
       }
       if (points.length === 0 && missingFx > 0) throw new Error("No USD/INR rate stored yet; refresh FX first");
       return notes.length > 0 ? { points, notes } : { points };

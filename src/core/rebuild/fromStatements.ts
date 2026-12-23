@@ -24,8 +24,10 @@ import { isStatementPath, planFolder, runFolderPlan, type FolderEntry, type Fold
 import { withLedgerLock } from "@/core/ledgerLock";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { t } from "@/strings";
 
-/** Where a kept copy is listed among the folder's files (for display and order): it is not in the folder. */
+/** Where a kept copy is listed among the folder's files (for display and order): it is not in the folder. A path, so a value
+ * and not a text of the catalog. */
 export const KEPT_COPY_FOLDER = "kept copies";
 const KEPT_PATH = "kept-copy:";
 
@@ -72,24 +74,24 @@ export async function holdKeptCopies(
   const held: KeptFile[] = [];
   const missing: MissingCopy[] = [];
   for (const [sha, batches] of [...bySha].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
-    let why = "the app kept no copy of it";
+    let why = t("settings.rebuild.copy.none");
     let got: KeptFile | null = null;
     for (const b of batches) {
       if (!b.storedPath) continue;
       if (!io.readKept) {
-        why = "its kept copy cannot be read here";
+        why = t("settings.rebuild.copy.cannotReadHere");
         continue;
       }
       try {
         const bytes = await io.readKept(b.storedPath);
         if ((await sha256HexBytes(bytes)) !== sha) {
-          why = `its kept copy (${b.storedPath}) is not the file imported`;
+          why = t("settings.rebuild.copy.notTheSame", { path: b.storedPath });
           continue;
         }
         got = { sha256: sha, filename: b.filename, bytes, fileDay: fileDayOf(b) };
         break;
       } catch (e) {
-        why = `its kept copy (${b.storedPath}) could not be read: ${e instanceof Error ? e.message : String(e)}`;
+        why = t("settings.rebuild.copy.unreadable", { path: b.storedPath, why: e instanceof Error ? e.message : String(e) });
       }
     }
     if (got) held.push(got);
@@ -137,8 +139,11 @@ export interface WaitingReport {
 }
 
 const SHOWN = 5;
-const some = (items: readonly string[]) => items.slice(0, SHOWN).join("; ") + (items.length > SHOWN ? `; and ${items.length - SHOWN} more` : "");
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** The first few of a list, and how many more there are. */
+const some = (items: readonly string[]) => {
+  const list = items.slice(0, SHOWN).join("; ");
+  return items.length > SHOWN ? t("settings.list.andMore", { list, count: items.length - SHOWN }) : list;
+};
 
 /** Which saved decisions wait now, and for which files; `missing` says why a file's kept copy could not be imported. */
 export async function waitingReport(db: Db, missing: readonly MissingCopy[] = []): Promise<WaitingReport> {
@@ -160,17 +165,21 @@ export async function waitingReport(db: Db, missing: readonly MissingCopy[] = []
   const waiting = all.filter((d) => d.status === "waiting").length;
   const lines: string[] = [];
   if (waiting > 0) {
-    lines.push(`${plural(waiting, "saved decision")} ${waiting === 1 ? "is" : "are"} not applied: ${waiting === 1 ? "it waits" : "they wait"} for statement files that are not imported.`);
+    lines.push(t("settings.rebuild.waiting.notApplied", { count: waiting }));
     for (const f of out) {
-      const source = f.keptCopy ? `not in the folder, and ${f.keptCopy}` : "not imported";
-      lines.push(`${f.filename} (${source}) is needed by ${plural(f.decisions.length, "decision")}: ${some(f.decisions.map((d) => d.what))}.`);
+      const list = some(f.decisions.map((d) => d.what));
+      lines.push(
+        f.keptCopy
+          ? t("settings.rebuild.waiting.neededNotInFolder", { file: f.filename, why: f.keptCopy, count: f.decisions.length, list })
+          : t("settings.rebuild.waiting.neededNotImported", { file: f.filename, count: f.decisions.length, list }),
+      );
     }
-    if (heldBehind.length > 0) lines.push(`${plural(heldBehind.length, "more decision")} ${heldBehind.length === 1 ? "has its" : "have their"} files but ${heldBehind.length === 1 ? "waits" : "wait"} behind those, as decisions apply in the order they were made: ${some(heldBehind.map((d) => d.what))}.`);
-    lines.push("Put each file in Documents/statements and import it, or in Settings → Setup stop waiting for it.");
+    if (heldBehind.length > 0) lines.push(t("settings.rebuild.waiting.heldBehind", { count: heldBehind.length, list: some(heldBehind.map((d) => d.what)) }));
+    lines.push(t("settings.rebuild.waiting.whatToDo"));
   }
   // a file whose kept copy could not be had but that no waiting decision needs: still named, the data it held is not rebuilt
   const unneeded = missing.filter((m) => !files.has(m.sha256));
-  if (unneeded.length > 0) lines.push(`Not imported again, and not in the folder: ${unneeded.map((m) => `${m.filename} (${m.why})`).join("; ")}.`);
+  if (unneeded.length > 0) lines.push(t("settings.rebuild.waiting.notImportedAgain", { list: unneeded.map((m) => t("settings.rebuild.waiting.fileWhy", { file: m.filename, why: m.why })).join("; ") }));
   return { waiting, failed: all.filter((d) => d.status === "failed").length, files: out, heldBehind, lines };
 }
 
@@ -222,32 +231,32 @@ export async function rebuildFromStatements(db: Db, io: RebuildIo, step: RunStep
     const text = await serialiseSetup(db);
     const path = await io.saveSetup(text);
     const n = parseSetup(text).decisions.length;
-    return { value: text, text: `${plural(n, "decision")} saved to ${path}.` };
+    return { value: text, text: t("settings.rebuild.run.decisionsSaved", { count: n, path }) };
   });
 
   const kept = await step("startOver", async (say) => {
-    say("Reading the folder, and the copies kept of files no longer in it…");
+    say(t("settings.rebuild.run.readingFolder"));
     const folder = await io.folderEntries();
     const copies = await holdKeptCopies(db, folder, io);
-    say("Backing up…");
+    say(t("settings.rebuild.run.backingUp"));
     const backup = await io.backup();
-    say("Deleting all data…");
+    say(t("settings.rebuild.run.deleting"));
     await io.wipe();
-    const bits = [`Backup at ${backup}; the database is empty.`];
-    if (copies.held.length > 0) bits.push(`${plural(copies.held.length, "file")} imported before but no longer in the folder will be imported from the copies the app kept: ${some(copies.held.map((k) => k.filename))}.`);
-    if (copies.missing.length > 0) bits.push(`${plural(copies.missing.length, "file")} imported before ${copies.missing.length === 1 ? "is" : "are"} not in the folder and ${copies.missing.length === 1 ? "has" : "have"} no copy to import: ${some(copies.missing.map((m) => `${m.filename} (${m.why})`))}.`);
+    const bits = [t("settings.rebuild.run.deleted", { path: backup })];
+    if (copies.held.length > 0) bits.push(t("settings.rebuild.run.fromCopies", { count: copies.held.length, list: some(copies.held.map((k) => k.filename)) }));
+    if (copies.missing.length > 0) bits.push(t("settings.rebuild.run.noCopies", { count: copies.missing.length, list: some(copies.missing.map((m) => t("settings.rebuild.waiting.fileWhy", { file: m.filename, why: m.why }))) }));
     return { value: { folder, ...copies }, text: bits.join(" ") };
   });
 
   await step("load", async () => {
     const r = await withLedgerLock(db, () => loadSetup(db, parseSetup(setupText)));
     await io.changed?.();
-    return { value: null, text: `${r.applied} applied now, ${r.waiting} waiting for their statement files${r.failed ? `, ${r.failed} could not apply` : ""}.` };
+    return { value: null, text: [t("settings.rebuild.run.loaded", { applied: r.applied, waiting: r.waiting }), ...(r.failed ? [t("settings.decisions.outcome.failed", { count: r.failed })] : [])].join(" ") };
   });
 
   return step("import", async (say) => {
     const source = withKeptCopies(kept.folder, kept.held, io);
-    const plan = await planFolder(db, source.entries, { read: source.read, fileDay: source.fileDay, passwords: io.passwords, onFile: (i, n, name) => (io.onFile ? io.onFile(i, n, name) : say(name ? `Reading ${i + 1} of ${n}: ${name}` : "Importing…")) });
+    const plan = await planFolder(db, source.entries, { read: source.read, fileDay: source.fileDay, passwords: io.passwords, onFile: (i, n, name) => (io.onFile ? io.onFile(i, n, name) : say(name ? t("settings.rebuild.run.reading", { number: i + 1, total: n, file: name }) : t("settings.rebuild.run.importing"))) });
     io.onPlan?.(plan);
     const run = await runFolderPlan(db, plan.lines, {
       read: source.read,
@@ -258,13 +267,19 @@ export async function rebuildFromStatements(db: Db, io: RebuildIo, step: RunStep
     await io.changed?.();
     const left = plan.lines.filter(leftOut);
     // files that look wrong against the others (a second download, the wrong year, a gap): said, not stopped for
-    const doubtful = [...new Map(plan.lines.filter((l) => l.warnings?.length).map((l) => [l.file.sha256, `${l.file.relPath}: ${l.warnings!.join("; ")}`])).values()];
+    const doubtful = [...new Map(plan.lines.filter((l) => l.warnings?.length).map((l) => [l.file.sha256, t("settings.rebuild.run.fileWarnings", { file: l.file.relPath, warnings: l.warnings!.join("; ") })])).values()];
     const waiting = await waitingReport(db, kept.missing);
-    if (run.failed.length > 0) throw new Error(`${plural(run.failed.length, "file")} failed: ${run.failed.map((f) => `${f.filename} (${f.message})`).join("; ")}.${waiting.lines.length ? ` ${waiting.lines.join(" ")}` : ""}`);
+    if (run.failed.length > 0)
+      throw new Error(
+        [t("settings.rebuild.run.failed", { count: run.failed.length, list: run.failed.map((f) => t("settings.rebuild.waiting.fileWhy", { file: f.filename, why: f.message })).join("; ") }), ...waiting.lines].join(" "),
+      );
     const text = [
-      `${run.done} imported${run.skipped ? `, ${run.skipped} with nothing to import` : ""}${kept.held.length ? ` (${kept.held.length} from kept copies)` : ""}${left.length ? `; not imported (can't read, no account, to import by hand, or a download to choose): ${left.map((l) => l.file.relPath).join(", ")}` : ""}.`,
+      t("settings.rebuild.run.imported", { count: run.done }),
+      ...(run.skipped ? [t("settings.rebuild.run.skipped", { count: run.skipped })] : []),
+      ...(kept.held.length ? [t("settings.rebuild.run.importedFromCopies", { count: kept.held.length })] : []),
+      ...(left.length ? [t("settings.rebuild.run.leftOut", { list: left.map((l) => l.file.relPath).join(", ") })] : []),
       ...run.after,
-      ...(doubtful.length ? [`Check ${plural(doubtful.length, "file")}: ${doubtful.join(" | ")}`] : []),
+      ...(doubtful.length ? [t("settings.rebuild.run.check", { count: doubtful.length, list: doubtful.join(" | ") })] : []),
       ...waiting.lines,
     ].join(" ");
     return { value: { setupText, held: kept.held, missing: kept.missing, plan, run, waiting }, text };

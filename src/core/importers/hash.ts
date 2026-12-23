@@ -2,6 +2,7 @@
 
 import type { TransactionType } from "@/core/model/enums";
 import type { CanonicalRow } from "./types";
+import { t } from "@/strings";
 
 export interface HashedRow {
   row: CanonicalRow;
@@ -178,7 +179,7 @@ export function possibleCrossFileDuplicates(
       const hash = f.hashes[i]!;
       const other = earlier.get(hash) ?? stored.get(hash);
       if (row.balance === undefined && other !== undefined && other !== f.filename) {
-        out.push(`possible duplicate: check — ${f.filename}: ${row.tradeDate} ${row.narration ?? ""} ${row.amount.toFixed()} is taken as the same row as one in ${other}`.replace(/\s+/g, " "));
+        out.push(t("imports.problem.sameRow", { file: f.filename, row: `${row.tradeDate} ${row.narration ?? ""} ${row.amount.toFixed()}`.replace(/\s+/g, " ").trim(), other }));
       }
     });
     f.rows.forEach((_, i) => {

@@ -32,8 +32,10 @@ import { compareTransactions } from "@/core/engine/positions";
 import { D } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { AccountType, FundEventKind, InstrumentKind, TransactionType } from "@/core/model/enums";
+import { fundEventWords, transactionTypeLabel } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { accountBaseKey, accountTail, dec, instrumentBaseKey, stableKeys, UUID_RE } from "@/core/snapshot/build";
+import { t } from "@/strings";
 
 /** An account: institution and name; type, currency and number tail tell apart accounts that share them. */
 export type AccountRef = {
@@ -134,11 +136,6 @@ async function instrumentsInOrder(db: Db): Promise<Instrument[]> {
 }
 export const instrumentsInCreationOrder = instrumentsInOrder;
 
-const ordinal = (n: number): string => {
-  const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
-  return `${n}${s}`;
-};
-
 // -- Accounts -----------------------------------------------------------------------------------------------------------------
 
 export function describeAccount(ref: Pick<AccountRef, "institution" | "name">): string {
@@ -165,16 +162,16 @@ function accountRefFor(a: Account, all: readonly Account[]): AccountRef {
 export async function accountRefOf(db: Db, id: string): Promise<AccountRef> {
   const all = await accountsInOrder(db);
   const a = all.find((x) => x.id === id);
-  if (!a) throw new Error("Account not found");
+  if (!a) throw new Error(t("core.errors.notFound.account"));
   return accountRefFor(a, all);
 }
 
 function resolveAccountIn(all: readonly Account[], ref: AccountRef): Resolved<Account> {
   const alike = accountsAlike(all, ref);
-  if (alike.length === 0) return { missing: `No account ${describeAccount(ref)}` };
+  if (alike.length === 0) return { missing: t("core.refs.missing.account", { account: describeAccount(ref) }) };
   const n = ref.n ?? 0;
   const a = alike[n];
-  return a ? { found: a } : { missing: `Only ${alike.length} accounts ${describeAccount(ref)}, not a ${ordinal(n + 1)}` };
+  return a ? { found: a } : { missing: t("core.refs.missing.accountFewer", { count: alike.length, account: describeAccount(ref), number: n + 1 }) };
 }
 
 export async function resolveAccount(db: Db, ref: AccountRef): Promise<Resolved<Account>> {
@@ -183,9 +180,11 @@ export async function resolveAccount(db: Db, ref: AccountRef): Promise<Resolved<
 
 // -- Instruments --------------------------------------------------------------------------------------------------------------
 
+/** An instrument as a decision's line names it: its name, with its ISIN or else its symbol. Never the key it is told apart by. */
 export function describeInstrument(ref: Pick<InstrumentRef, "isin" | "kind" | "symbol" | "name">): string {
-  const key = instrumentBaseKey(ref);
-  return ref.isin ? `${ref.name.trim()} (${key})` : key;
+  const name = ref.name.trim();
+  const code = ref.isin?.trim() || ref.symbol?.trim() || "";
+  return code && code !== name ? `${name} (${code})` : name;
 }
 
 function instrumentsAlike(all: readonly Instrument[], ref: InstrumentRef): Instrument[] {
@@ -204,16 +203,16 @@ function instrumentRefFor(i: Instrument, all: readonly Instrument[]): Instrument
 export async function instrumentRefOf(db: Db, id: string): Promise<InstrumentRef> {
   const all = await instrumentsInOrder(db);
   const i = all.find((x) => x.id === id);
-  if (!i) throw new Error("Instrument not found");
+  if (!i) throw new Error(t("core.errors.notFound.instrument"));
   return instrumentRefFor(i, all);
 }
 
 function resolveInstrumentIn(all: readonly Instrument[], ref: InstrumentRef): Resolved<Instrument> {
   const alike = instrumentsAlike(all, ref);
-  if (alike.length === 0) return { missing: `No instrument ${describeInstrument(ref)}` };
+  if (alike.length === 0) return { missing: t("core.refs.missing.instrument", { instrument: describeInstrument(ref) }) };
   const n = ref.n ?? 0;
   const i = alike[n];
-  return i ? { found: i } : { missing: `Only ${alike.length} instruments ${describeInstrument(ref)}, not a ${ordinal(n + 1)}` };
+  return i ? { found: i } : { missing: t("core.refs.missing.instrumentFewer", { count: alike.length, instrument: describeInstrument(ref), number: n + 1 }) };
 }
 
 export async function resolveInstrument(db: Db, ref: InstrumentRef): Promise<Resolved<Instrument>> {
@@ -222,10 +221,13 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef): Promise<Res
 
 // -- Ledger rows --------------------------------------------------------------------------------------------------------------
 
-export function describeRow(ref: LedgerRowRef): string {
-  const of = ref.instrument ? ` of ${describeInstrument(ref.instrument)}` : "";
-  const what = ref.narration ? ` "${ref.narration}"` : "";
-  return `${describeAccount(ref.account)} ${ref.tradeDate} ${ref.type} ${ref.amount}${of}${what}`;
+/** A transaction as a decision's line names it: its account, day, type in words and amount, then its instrument and narration when it has them. */
+export function describeRow(ref: Pick<LedgerRowRef, "account" | "tradeDate" | "type" | "amount" | "narration"> & { instrument?: LedgerRowRef["instrument"] }): string {
+  const values = { account: describeAccount(ref.account), date: ref.tradeDate, type: transactionTypeLabel(ref.type), amount: ref.amount };
+  if (ref.instrument && ref.narration) return t("core.refs.transaction.ofInstrumentWithNarration", { ...values, instrument: describeInstrument(ref.instrument), narration: ref.narration });
+  if (ref.instrument) return t("core.refs.transaction.ofInstrument", { ...values, instrument: describeInstrument(ref.instrument) });
+  if (ref.narration) return t("core.refs.transaction.withNarration", { ...values, narration: ref.narration });
+  return t("core.refs.transaction.plain", { ...values });
 }
 
 /**
@@ -235,7 +237,7 @@ export function describeRow(ref: LedgerRowRef): string {
 function rowsAlike(rows: readonly Transaction[], ref: Omit<LedgerRowRef, "account" | "instrument" | "n">, instrumentId: string | null): Transaction[] {
   const amount = D(ref.amount);
   return rows
-    .filter((t) => t.tradeDate === ref.tradeDate && t.type === ref.type && t.amount.eq(amount) && (t.narration ?? null) === ref.narration && t.instrumentId === instrumentId)
+    .filter((x) => x.tradeDate === ref.tradeDate && x.type === ref.type && x.amount.eq(amount) && (x.narration ?? null) === ref.narration && x.instrumentId === instrumentId)
     .sort(compareTransactions);
 }
 
@@ -244,15 +246,15 @@ async function accountRows(db: Db, accountId: string): Promise<Transaction[]> {
 }
 
 export async function ledgerRowRefOf(db: Db, id: string): Promise<LedgerRowRef> {
-  const t = await repo.getTransaction(db, id);
-  if (!t) throw new Error("Transaction not found");
+  const row = await repo.getTransaction(db, id);
+  if (!row) throw new Error(t("core.errors.notFound.transaction"));
   // a reconstructed row is rebuilt from the broker's reports and the feed's prices and splits on every rebuild: a
   // decision about it could not be replayed, since its date and amounts follow prices fetched later
-  if ((t.raw as Record<string, unknown> | null)?.reconstructed) throw new Error("This row is rebuilt from the broker's reports and the price feed, so it cannot be changed by hand. Correct the statement it is built from, or book a row of your own.");
-  const account = await accountRefOf(db, t.accountId);
-  const instrument = t.instrumentId ? await instrumentRefOf(db, t.instrumentId) : null;
-  const ref = { tradeDate: t.tradeDate, type: t.type, amount: dec(t.amount), narration: t.narration ?? null };
-  const n = rowsAlike(await accountRows(db, t.accountId), ref, t.instrumentId).findIndex((x) => x.id === t.id);
+  if ((row.raw as Record<string, unknown> | null)?.reconstructed) throw new Error(t("core.errors.rebuiltTransaction"));
+  const account = await accountRefOf(db, row.accountId);
+  const instrument = row.instrumentId ? await instrumentRefOf(db, row.instrumentId) : null;
+  const ref = { tradeDate: row.tradeDate, type: row.type, amount: dec(row.amount), narration: row.narration ?? null };
+  const n = rowsAlike(await accountRows(db, row.accountId), ref, row.instrumentId).findIndex((x) => x.id === row.id);
   return { account, ...ref, instrument, n };
 }
 
@@ -262,19 +264,20 @@ export async function resolveLedgerRow(db: Db, ref: LedgerRowRef): Promise<Resol
   let instrumentId: string | null = null;
   if (ref.instrument) {
     const inst = await resolveInstrument(db, ref.instrument);
-    if ("missing" in inst) return { missing: `No row ${describeRow(ref)}: ${inst.missing.charAt(0).toLowerCase()}${inst.missing.slice(1)}` };
+    // two sentences: the row that is not there, then the instrument it names that is not there either
+    if ("missing" in inst) return { missing: `${t("core.refs.missing.transaction", { transaction: describeRow(ref) })} ${inst.missing}` };
     instrumentId = inst.found.id;
   }
   const alike = rowsAlike(await accountRows(db, account.found.id), ref, instrumentId);
-  const t = alike[ref.n];
-  if (t) return { found: t };
-  return { missing: alike.length === 0 ? `No row ${describeRow(ref)}` : `Only ${alike.length} rows ${describeRow(ref)}, not a ${ordinal(ref.n + 1)}` };
+  const found = alike[ref.n];
+  if (found) return { found };
+  return { missing: alike.length === 0 ? t("core.refs.missing.transaction", { transaction: describeRow(ref) }) : t("core.refs.missing.transactionFewer", { count: alike.length, transaction: describeRow(ref), number: ref.n + 1 }) };
 }
 
 // -- Imports ------------------------------------------------------------------------------------------------------------------
 
 export function describeImport(ref: ImportRef): string {
-  return ref.account ? `${ref.filename} (${describeAccount(ref.account)})` : ref.filename;
+  return ref.account ? t("core.refs.statementInAccount", { file: ref.filename, account: describeAccount(ref.account) }) : ref.filename;
 }
 
 /** `derived`: the batch's sha256 names no file (DERIVED_BATCH_SOURCES). */
@@ -291,19 +294,19 @@ export async function resolveImport(db: Db, ref: ImportRef): Promise<Resolved<Im
     else if (ref.sha256 === null) return account;
   }
   if (same.length > 1) same = same.filter((b) => b.source === ref.source);
-  if (same.length === 0) return { missing: `No import of ${describeImport(ref)}` };
+  if (same.length === 0) return { missing: t("core.refs.missing.import", { statement: describeImport(ref) }) };
   // the same file imported twice over: the first
   return { found: [...same].sort((x, y) => (x.importedAt < y.importedAt ? -1 : x.importedAt > y.importedAt ? 1 : 0))[0]! };
 }
 
 // -- Goals, fund events, presets: by what they are, then creation order --------------------------------------------------------
 
-/** The nth (from `n`, 0 when absent) of the alike things, or what is missing. */
-function nth<T>(alike: readonly T[], n: number | undefined, what: string): Resolved<T> {
+/** The nth (from `n`, 0 when absent) of the alike things, or what is missing: `missing` says it, given how many there are and which was asked for (1 the first). */
+function nth<T>(alike: readonly T[], n: number | undefined, missing: (count: number, number: number) => string): Resolved<T> {
   const k = n ?? 0;
   const found = alike[k];
   if (found) return { found };
-  return { missing: alike.length === 0 ? `No ${what}` : `Only ${alike.length} ${what}, not a ${ordinal(k + 1)}` };
+  return { missing: missing(alike.length, k + 1) };
 }
 
 /** `n` when the thing is one of several alike (`alike` in creation order). */
@@ -313,20 +316,18 @@ async function goalsInOrder(db: Db): Promise<Goal[]> {
   return db.select().from(goals).orderBy(asc(goals.createdAt), sql`rowid`);
 }
 
-export function describeGoal(ref: GoalRef): string {
-  return `goal "${ref.name}"`;
-}
-
 export async function goalRefOf(db: Db, id: string): Promise<GoalRef> {
   const all = await goalsInOrder(db);
   const g = all.find((x) => x.id === id);
-  if (!g) throw new Error("Goal not found");
+  if (!g) throw new Error(t("core.errors.notFound.goal"));
   const name = g.name.trim();
   return { name, ...nOf(all.filter((x) => x.name.trim() === name), id) };
 }
 
 export async function resolveGoal(db: Db, ref: GoalRef): Promise<Resolved<Goal>> {
-  return nth((await goalsInOrder(db)).filter((x) => x.name.trim() === ref.name), ref.n, describeGoal(ref));
+  return nth((await goalsInOrder(db)).filter((x) => x.name.trim() === ref.name), ref.n, (count, number) =>
+    count === 0 ? t("core.refs.missing.goal", { name: ref.name }) : t("core.refs.missing.goalFewer", { count, name: ref.name, number }),
+  );
 }
 
 /** A goal's links in creation order (insertion: links carry no time). */
@@ -336,7 +337,7 @@ async function linksOf(db: Db, goalId: string): Promise<GoalLink[]> {
 
 export async function goalLinkRefOf(db: Db, id: string): Promise<GoalLinkRef> {
   const link = await db.query.goalLinks.findFirst({ where: eq(goalLinks.id, id) });
-  if (!link) throw new Error("Goal link not found");
+  if (!link) throw new Error(t("core.errors.notFound.goalLink"));
   const ref: GoalLinkRef = {
     goal: await goalRefOf(db, link.goalId),
     account: link.accountId ? await accountRefOf(db, link.accountId) : null,
@@ -354,21 +355,24 @@ export async function resolveGoalLink(db: Db, ref: GoalLinkRef): Promise<Resolve
   if (inst && "missing" in inst) return inst;
   const accountId = account?.found.id ?? null;
   const instrumentId = inst?.found.id ?? null;
-  return nth((await linksOf(db, goal.found.id)).filter((l) => l.accountId === accountId && l.instrumentId === instrumentId), ref.n, `link of ${describeGoal(ref.goal)}`);
+  return nth((await linksOf(db, goal.found.id)).filter((l) => l.accountId === accountId && l.instrumentId === instrumentId), ref.n, (count, number) =>
+    count === 0 ? t("core.refs.missing.goalLink", { name: ref.goal.name }) : t("core.refs.missing.goalLinkFewer", { count, name: ref.goal.name, number }),
+  );
 }
 
 async function fundEventsInOrder(db: Db): Promise<FundEventRow[]> {
   return db.select().from(fundEvents).orderBy(asc(fundEvents.createdAt), sql`rowid`);
 }
 
-export function describeFundEvent(ref: FundEventRef): string {
-  return `${ref.kind.replace(/_/g, " ")} of ${describeInstrument(ref.instrument)} in ${describeAccount(ref.account)} on ${ref.date}`;
+/** What a fund event's texts name it by: its kind in words, its instrument, its account and its day. */
+export function fundEventValues(ref: FundEventRef): { event: string; instrument: string; account: string; date: string } {
+  return { event: fundEventWords(ref.kind), instrument: describeInstrument(ref.instrument), account: describeAccount(ref.account), date: ref.date };
 }
 
 export async function fundEventRefOf(db: Db, id: string): Promise<FundEventRef> {
   const all = await fundEventsInOrder(db);
   const e = all.find((x) => x.id === id);
-  if (!e) throw new Error("That event is gone.");
+  if (!e) throw new Error(t("core.errors.notFound.fundEvent"));
   const ref: FundEventRef = { account: await accountRefOf(db, e.accountId), instrument: await instrumentRefOf(db, e.instrumentId), date: e.date, kind: e.kind };
   return { ...ref, ...nOf(all.filter((x) => x.accountId === e.accountId && x.instrumentId === e.instrumentId && x.date === e.date && x.kind === e.kind), id) };
 }
@@ -379,7 +383,7 @@ export async function resolveFundEvent(db: Db, ref: FundEventRef): Promise<Resol
   const inst = await resolveInstrument(db, ref.instrument);
   if ("missing" in inst) return inst;
   const alike = (await fundEventsInOrder(db)).filter((x) => x.accountId === account.found.id && x.instrumentId === inst.found.id && x.date === ref.date && x.kind === ref.kind);
-  return nth(alike, ref.n, `event ${describeFundEvent(ref)}`);
+  return nth(alike, ref.n, (count, number) => (count === 0 ? t("core.refs.missing.fundEvent", { ...fundEventValues(ref) }) : t("core.refs.missing.fundEventFewer", { count, ...fundEventValues(ref), number })));
 }
 
 async function presetsInOrder(db: Db): Promise<ImportPreset[]> {
@@ -389,12 +393,14 @@ async function presetsInOrder(db: Db): Promise<ImportPreset[]> {
 export async function presetRefOf(db: Db, id: string): Promise<PresetRef> {
   const all = await presetsInOrder(db);
   const p = all.find((x) => x.id === id);
-  if (!p) throw new Error("Preset not found");
+  if (!p) throw new Error(t("core.errors.notFound.preset"));
   return { name: p.name, ...nOf(all.filter((x) => x.name === p.name), id) };
 }
 
 export async function resolvePreset(db: Db, ref: PresetRef): Promise<Resolved<ImportPreset>> {
-  return nth((await presetsInOrder(db)).filter((x) => x.name === ref.name), ref.n, `saved mapping "${ref.name}"`);
+  return nth((await presetsInOrder(db)).filter((x) => x.name === ref.name), ref.n, (count, number) =>
+    count === 0 ? t("core.refs.missing.preset", { name: ref.name }) : t("core.refs.missing.presetFewer", { count, name: ref.name, number }),
+  );
 }
 
 // -- To settle items ----------------------------------------------------------------------------------------------------------

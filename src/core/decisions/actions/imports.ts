@@ -6,6 +6,7 @@ import { attributeInterestPaidToBank, holdingsOfRows, revalueAfterDeletion } fro
 import { deleteImport } from "@/core/importers/commit";
 import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, settleOvernightFunds } from "@/core/holdings/settlement";
 import * as repo from "@/core/repo";
+import { t } from "@/strings";
 import { describeAccount, describeImport, importRefFor, need, resolveImport, type AccountRef, type ImportRef } from "../refs";
 import { defineAction, noAccounts } from "../registry";
 import { isStatementBatch } from "../statements";
@@ -15,7 +16,7 @@ export const importDelete = defineAction({
   ledger: true,
   async prepare(db, input: { batchId: string }): Promise<{ import: ImportRef }> {
     const b = (await repo.listImportBatches(db)).find((x) => x.id === input.batchId);
-    if (!b) throw new Error("Import not found");
+    if (!b) throw new Error(t("core.errors.notFound.import"));
     return { import: await importRefFor(db, b, !isStatementBatch(b)) };
   },
   async apply(db, p: { import: ImportRef }) {
@@ -36,7 +37,7 @@ export const importDelete = defineAction({
     await revalueAfterDeletion(db, holdings);
     return result;
   },
-  describe: (p) => `Delete the import of ${describeImport(p.import)}`,
+  describe: (p) => t("core.decisions.importDelete", { statement: describeImport(p.import) }),
 });
 
 type ImportAgain = { import: ImportRef };
@@ -51,7 +52,7 @@ export const importAgain = defineAction({
   kind: "import.again",
   accounts: noAccounts,
   apply: async (_db, _p: ImportAgain): Promise<void> => undefined,
-  describe: (p) => `${describeImport(p.import)}: imported again after its import was deleted`,
+  describe: (p) => t("core.decisions.importAgain", { statement: describeImport(p.import) }),
 });
 
 type ImportAssign = { sha256: string; filename: string; part: string; account: AccountRef | null };
@@ -67,6 +68,8 @@ export const importAssign = defineAction({
   apply: async (_db, _p: ImportAssign): Promise<void> => undefined,
   describe: (p) => {
     const part = p.part && p.part !== "file" ? p.part.split("|").filter(Boolean).join(", ") : "";
-    return `Import ${p.filename}${part ? ` (${part})` : ""} ${p.account ? `into ${describeAccount(p.account)}` : "nowhere"}`;
+    if (!p.account) return part ? t("core.decisions.importAssignPartNowhere", { file: p.filename, part }) : t("core.decisions.importAssignNowhere", { file: p.filename });
+    const account = describeAccount(p.account);
+    return part ? t("core.decisions.importAssignPart", { file: p.filename, part, account }) : t("core.decisions.importAssign", { file: p.filename, account });
   },
 });

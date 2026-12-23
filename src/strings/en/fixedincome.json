@@ -1,0 +1,353 @@
+{
+  "page": {
+    "title": "Fixed income",
+    "subtitle": "Fixed deposits, bonds and SDIs, valued each day from their terms.",
+    "hideClosed": "Hide closed",
+    "showClosed": "Show closed",
+    "add": "+ Deposit or bond",
+    "loadingWhat": "the fixed-income holdings",
+    "empty": "No fixed-income holdings yet",
+    "noneOpen": "No open holdings",
+    "emptyHint": "Add a deposit or a bond by hand, or import a holdings statement from Stable Money or Wint Wealth. The app values it each day from its terms until it matures.",
+    "titleNew": "New deposit or bond",
+    "titleEdit": "Edit terms"
+  },
+  "totals": {
+    "open": "Open holdings",
+    "paidIn": "Principal and amount invested",
+    "paidInHint": "What you paid in so far: a deposit's principal, a recurring deposit's instalments paid, the amount invested in a bond",
+    "valueTodayHint": "Each holding's value accrued from its terms up to today",
+    "accruedInterest": "Accrued interest",
+    "leftOut": {
+      "one": "{count} holding with incomplete terms is left out of these totals",
+      "other": "{count} holdings with incomplete terms are left out of these totals"
+    }
+  },
+  "table": {
+    "kind": "Kind",
+    "paidIn": "Principal or amount invested",
+    "interestRate": "Interest rate",
+    "start": "Start",
+    "maturity": "Maturity",
+    "nextEvent": "Next event",
+    "status": "Status",
+    "units": {
+      "one": "{units} unit",
+      "other": "{units} units"
+    },
+    "coupon": "Coupon {rate}",
+    "atMaturity": "{amount} at maturity",
+    "termsIncomplete": "Terms incomplete",
+    "edit": "Edit",
+    "estimated": "(estimated)"
+  },
+  "status": {
+    "active": "Active",
+    "matured": "Matured",
+    "upcoming": "Starts later",
+    "closed": "Closed"
+  },
+  "nextEvent": {
+    "maturity": "Maturity {date}",
+    "coupon": "Coupon {date}",
+    "interest": "Interest paid out {date}",
+    "inDays": {
+      "zero": "Today",
+      "one": "Tomorrow",
+      "other": "In {count} days"
+    }
+  },
+  "paidOut": {
+    "monthly": "Interest paid out every month",
+    "quarterly": "Interest paid out every quarter",
+    "half_yearly": "Interest paid out every half-year",
+    "yearly": "Interest paid out every year"
+  },
+  "convention": {
+    "periodic": "Compounded every quarter; a part-quarter earns simple interest",
+    "actAct": "By the day: each quarter earns on its actual days, a 365-day year (366 in a leap year)",
+    "roundingNone": "Not rounded",
+    "roundingNearest": "To the nearest rupee",
+    "roundingDown": "Down to the rupee",
+    "summaryDays": "By actual days",
+    "summaryDaysNearest": "By actual days, to the nearest rupee",
+    "summaryDaysDown": "By actual days, rounded down",
+    "summaryQuarter": "By the quarter",
+    "summaryQuarterNearest": "By the quarter, to the nearest rupee",
+    "summaryQuarterDown": "By the quarter, rounded down",
+    "basisAgrees": "Agrees with the bank's maturity amount",
+    "basisChosen": "Chosen on the deposit",
+    "basisUsual": "The usual way at {issuer}",
+    "basisNone": "No bank figure to check it against"
+  },
+  "term": {
+    "months": {
+      "one": "{count} month",
+      "other": "{count} months"
+    },
+    "days": {
+      "one": "{count} day",
+      "other": "{count} days"
+    },
+    "monthsAndDays": "{months} and {days}",
+    "renewsEvery": "Renews every {term}"
+  },
+  "form": {
+    "kind": "Kind",
+    "kindFd": "Fixed deposit",
+    "kindRd": "Recurring deposit",
+    "kindBond": "Bond, NCD or SDI",
+    "name": "Name",
+    "namePlaceholderBond": "Sample NBFC 9.5% NCD 2027",
+    "namePlaceholderDeposit": "Sample Bank FD 24M",
+    "issuer": "Issuer",
+    "issuerHint": "Bank or borrower",
+    "platform": "Platform",
+    "platformHint": "For example Stable Money, Wint Wealth or a branch",
+    "noAccounts": "No deposit, bond or bank accounts yet",
+    "chooseAccount": "Choose an account",
+    "rdNumber": "RD number",
+    "rdNumberHint": "As the bank prints it. Its instalment debits carry it, so the app links them to this recurring deposit under Deposits found in bank statements.",
+    "depositNumber": "Deposit number",
+    "depositNumberHint": "Optional: as the bank prints it",
+    "optional": "Optional",
+    "instalment": "Monthly instalment",
+    "inInr": "INR",
+    "instalments": "Instalments",
+    "instalmentsHint": "Number of months",
+    "amountInvested": "Amount invested",
+    "principal": "Principal",
+    "principalPlaceholder": "100000",
+    "yield": "Yield % p.a.",
+    "interestRate": "Interest rate % p.a.",
+    "ratePlaceholder": "8.25",
+    "rateEstimated": "This interest rate is estimated: no bank figure gave it. Edit it from the deposit advice.",
+    "maturityEstimated": "This date is estimated: no bank figure gave it. Edit it from the deposit advice.",
+    "purchaseDate": "Purchase date",
+    "startDate": "Start date",
+    "maturityDate": "Maturity date",
+    "autoRenew": "Renews automatically at maturity (the maturity date moves to the next term as it passes)",
+    "renewsEvery": "Renews every (months)",
+    "renewsEveryHint": "The term each renewal runs for",
+    "renewsEveryEstimated": "Estimated: the bank's term is not on record. Set it from the deposit advice.",
+    "renewsEveryPlaceholder": "12",
+    "interestPaidOut": "Interest paid out",
+    "paidOutCumulative": "Not paid out: added to the deposit (cumulative)",
+    "paidOutMonthly": "Every month",
+    "paidOutQuarterly": "Every quarter",
+    "paidOutHalfYearly": "Every half-year",
+    "paidOutYearly": "Every year",
+    "paidOutAtMaturity": "At maturity",
+    "compounding": "Compounding",
+    "compoundingHint": "Used when interest is added to the deposit",
+    "monthly": "Monthly",
+    "quarterly": "Quarterly",
+    "halfYearly": "Half-yearly",
+    "yearly": "Yearly",
+    "atMaturity": "At maturity",
+    "simple": "Simple interest",
+    "maturityAmount": "Maturity amount (the bank's figure)",
+    "maturityAmountHint": "From the deposit advice or summary. The way interest is worked out is checked against it.",
+    "convention": "How the bank works out interest",
+    "conventionUsual": "Estimated: the usual way at {issuer}.",
+    "conventionUsualFitted": "Estimated: the usual way at {issuer}, chosen to agree with the maturity amount.",
+    "conventionNoFigure": "Estimated: no bank figure gave it.",
+    "conventionNoFigureFitted": "Estimated: no bank figure gave it, so it is chosen to agree with the maturity amount.",
+    "defaultChoice": "Default: {choice}",
+    "rounding": "Maturity amount rounding",
+    "units": "Units",
+    "unitsHint": "Number of bonds",
+    "faceValue": "Face value of one unit",
+    "faceValueHint": "Left empty, it is the amount invested divided by the units",
+    "faceValuePlaceholder": "1000",
+    "isin": "ISIN",
+    "isinPlaceholder": "INE000000000",
+    "coupon": "Coupon % p.a.",
+    "couponHint": "On the face value. Left empty, it is the yield.",
+    "couponFrequency": "Coupon frequency",
+    "paidFor": "How you paid for it",
+    "paidForHint": "From another account: the deposit is recorded at what you paid, and nothing is taken from this account's cash (that account's statement already shows the money leaving). From this account's cash: for a platform that holds a wallet, the cost is taken from it.",
+    "paidFromOther": "From another account",
+    "paidFromThis": "From this account's cash",
+    "previewToday": "By these terms, value today",
+    "previewMaturity": "At maturity",
+    "previewBond": "(face value; coupons are paid out)",
+    "previewOver": "The bank's figure is {bank}: these terms give {difference} more than it. Check the interest rate, the dates and how the bank works out interest.",
+    "previewUnder": "The bank's figure is {bank}: these terms give {difference} less than it. Check the interest rate, the dates and how the bank works out interest.",
+    "previewAgrees": "Agrees with the bank's maturity amount to the rupee.",
+    "previewEmptyFd": "Enter the principal, the interest rate, the start date and the maturity date to see its value.",
+    "previewEmptyRd": "Enter the instalment, the number of months, the interest rate, the start date and the maturity date to see its value.",
+    "previewEmptyBond": "Enter the amount invested, the yield, the purchase date and the maturity date to see its value.",
+    "notes": "Notes",
+    "errorName": "Name must not be empty.",
+    "errorAccount": "Choose the account it is held in.",
+    "errorRateNegative": "Interest rate must not be negative.",
+    "errorYieldNegative": "Yield must not be negative.",
+    "errorUnits": "Units must be a whole number above zero.",
+    "errorRenewalTerm": "The renewal term must be a whole number of months.",
+    "errorTermsFd": "Check the principal, the interest rate and the dates. The maturity date must be after the start date.",
+    "errorTermsRd": "Check the instalment, the number of months, the interest rate and the dates. The maturity date must be after the start date.",
+    "errorTermsBond": "Check the amount invested, the yield and the dates. The maturity date must be after the purchase date."
+  },
+  "found": {
+    "title": "Deposits found in bank statements",
+    "summary": {
+      "one": "{count} deposit found from the transactions that opened it, paid its instalments and closed it. Adding it makes those transactions the holding's own; the bank balance stays the same.",
+      "other": "{count} deposits found from the transactions that opened them, paid their instalments and closed them. Adding one makes those transactions the holding's own; the bank balance stays the same."
+    },
+    "addAllQuestion": {
+      "one": "Add {count} deposit with the values the app filled in? You can edit it afterwards in Fixed income.",
+      "other": "Add {count} deposits with the values the app filled in? You can edit any of them afterwards in Fixed income."
+    },
+    "addAllConfirm": "Add all",
+    "addAll": "Add all {count} with the app's values",
+    "addAllHint": "Adds each deposit not added or ignored, in this order, as its Add dialog would with every field left as it opens",
+    "adding": "Adding…",
+    "showAdded": "Show added",
+    "showIgnored": "Show ignored",
+    "addedHoldings": {
+      "one": "Added {count} holding.",
+      "other": "Added {count} holdings."
+    },
+    "stopped": "Stopped at {name}: {reason}. It and the deposits after it are left for you to add one by one.",
+    "nothingLeft": "Nothing left to review.",
+    "kind": "Kind",
+    "deposit": "Deposit",
+    "start": "Start",
+    "closed": "Closed",
+    "principal": "Principal",
+    "paidToYou": "Paid to you",
+    "interest": "Interest",
+    "impliedRate": "Implied interest rate",
+    "fd": "FD",
+    "rd": "RD",
+    "open": "Open",
+    "renewedInto": "Renewed into …{reference}; date estimated",
+    "renewedFrom": "Renewed from …{reference}; start date estimated",
+    "termEnded": "Term ended {date}: {interest} interest paid out, principal renewed",
+    "printedRate": "{rate} (printed by the bank)",
+    "added": "Added",
+    "linkInstalments": {
+      "one": "Link {count} instalment",
+      "other": "Link {count} instalments"
+    },
+    "ignore": "Ignore",
+    "orphansTitle": "Credits that close a deposit, with no opening transaction under the same number:",
+    "orphan": "…{reference} on {date}, {principal}.",
+    "orphanInterest": "…{reference} on {date}, {principal} and {interest} interest.",
+    "orphanRest": "It is the rest of {name}, which was closed on {date} by a credit less than its principal: that credit was a part withdrawn.",
+    "orphanOpen": "It carries the number of {name}, which is still open.",
+    "orphanUnknown": "The deposit was opened before the statements start, or it is a renewal the app could not link.",
+    "countAsRest": "Count it as the rest",
+    "closeWith": "Close it with this",
+    "unassigned": {
+      "one": "{count} quarterly \"INTEREST PAID TILL\" credit of {total} is paid by the bank as one amount for every deposit whose interest is paid out, so the statement cannot say which deposit it belongs to. It stays as bank interest.",
+      "other": "{count} quarterly \"INTEREST PAID TILL\" credits totalling {total} are paid by the bank as one amount for every deposit whose interest is paid out, so the statement cannot say which deposit each belongs to. They stay as bank interest."
+    }
+  },
+  "adopt": {
+    "titleBoth": "Add {kind} …{reference} and the FD it became",
+    "titleOne": "Add {kind} …{reference} as a holding",
+    "paidIn": {
+      "one": "{count} transaction paid {principal} into it on {date}.",
+      "other": "{count} transactions paid {principal} into it from {date}."
+    },
+    "rolled": "No credit closes this number: the bank moved its {amount} maturity value into FD …{reference}, closed {closed} with {interest} interest. The statement does not print the handover date; it is estimated from the amounts below and you can change it.",
+    "termEnded": "On {date} a {months}-month term ended: its {interest} interest was paid out and the {principal} renewed under the same number.",
+    "termsClosed": "It is added as {count} holdings, one for each term, each at the interest rate that pays what the bank paid; the last closed {closed}.",
+    "termsOpen": "It is added as {count} holdings, one for each term, each at the interest rate that pays what the bank paid; the last is still open, so give its interest rate and maturity date below.",
+    "closed": "It closed {closed} with {interest} interest. The holding is added at the interest rate that pays exactly that on its closing date (shown to 2 decimals); type an interest rate only to replace it.",
+    "openKnown": "It is still open. The interest rate and maturity date below are the ones printed in the bank's deposit summary ({name}); the holding is added on that instrument.",
+    "openUnknown": "It is still open. The statement cannot tell the interest rate or maturity date of an open deposit; take them from the bank's deposit advice. Left as they are, they are marked estimated.",
+    "handoverDate": "Handover date (estimated)",
+    "handoverHint": "The {kind} matures and the FD starts",
+    "impliedRates": "Implied interest rates at this date",
+    "rateImplied": "Implied from what the bank paid",
+    "printed": "Printed by the bank",
+    "fromAdvice": "From the deposit advice",
+    "rateEstimated": "Estimated until you enter the interest rate from the deposit advice",
+    "maturityFromStatement": "Closing date from the statement",
+    "maturityEstimated": "Estimated until you enter the date from the deposit advice",
+    "autoRenew": "Renews automatically at maturity (the maturity date moves to the next term as it passes; clear this if the bank pays it out)",
+    "termFromDates": "{term}, from the start date to the maturity date above",
+    "termFromDatesEstimated": "{term}, from the start date to the maturity date above (estimated)",
+    "maturityPast": "The maturity date is in the past and no credit closes the deposit: the bank has probably renewed it. Choose \"Renews automatically at maturity\", or set the maturity date from the deposit advice.",
+    "cannotAdd": "Cannot add it yet: {problem}.",
+    "addBoth": "Add both holdings",
+    "addHoldings": "Add {count} holdings",
+    "addHolding": "Add holding"
+  },
+  "adoptProblem": {
+    "noName": "it has no name",
+    "rate": "its rate {rate}% is not between 0 and 30%",
+    "handover": "its handover date {date} is not between its start {start} and the FD's closure {closed}",
+    "maturity": "its maturity {date} is not after its start {start}",
+    "term": "its renewal term \"{months}\" is not 1 to 120 months",
+    "stillOffered": "it is still offered after it was added",
+    "holdingHas": "the holding has {blockers}",
+    "handTransaction": "a transaction entered by hand is part of the holding"
+  },
+  "check": {
+    "maturityDiffers": "The bank prints {printed} at maturity; these terms give {given} ({difference}). Check the interest rate, the dates and how the bank works out interest against the deposit advice.",
+    "instalmentsMissing": {
+      "one": "The ledger holds {ledger} of the {expected} that {count} instalment of {instalment} makes ({missing} missing): link the missing instalment from the bank statement (Deposits found in bank statements) or import the month it was paid in.",
+      "other": "The ledger holds {ledger} of the {expected} that {count} instalments of {instalment} make ({missing} missing): link the missing instalment from the bank statement (Deposits found in bank statements) or import the month it was paid in."
+    },
+    "instalmentsOver": {
+      "one": "The ledger holds {ledger} of the {expected} that {count} instalment of {instalment} makes: more was paid in than the schedule says; check the instalment and the number of months.",
+      "other": "The ledger holds {ledger} of the {expected} that {count} instalments of {instalment} make: more was paid in than the schedule says; check the instalment and the number of months."
+    }
+  },
+  "after": {
+    "aHolding": "A holding",
+    "aBankAccount": "a bank account",
+    "interestFound": {
+      "one": "{name}: {count} interest payment found in the bank ({total})",
+      "other": "{name}: {count} interest payments found in the bank ({total})"
+    },
+    "looksLikeInterest": {
+      "one": "{name}: {count} credit in {account} looks like its interest ({total}); say whether it is on To settle",
+      "other": "{name}: {count} credits in {account} look like its interest ({total}); say whether they are on To settle"
+    },
+    "looksLikeCoupons": {
+      "one": "{name}: {count} credit in {account} looks like its coupon ({total}); say whether it is on To settle",
+      "other": "{name}: {count} credits in {account} look like its coupons ({total}); say whether they are on To settle"
+    },
+    "instalmentsLinked": {
+      "one": "{name}: {count} instalment linked",
+      "other": "{name}: {count} instalments linked"
+    },
+    "restClosed": "{name}: the {date} credit was a part withdrawn; closed with the rest ({amount}) on {closed}"
+  },
+  "suggestion": {
+    "titleInterest": {
+      "one": "This credit looks like the interest of {name}",
+      "other": "These {count} credits look like the interest of {name}"
+    },
+    "titleCoupons": {
+      "one": "This credit looks like a coupon of {name}",
+      "other": "These {count} credits look like the coupons of {name}"
+    },
+    "credits": {
+      "one": "{count} credit in {account}, {from} to {to}, {total} in all, from \"{narration}\".",
+      "other": "{count} credits in {account}, {from} to {to}, {total} in all, from \"{narration}\"."
+    },
+    "fitsPeriod": "Each is what its terms pay for a period.",
+    "fitsCoupon": "Each is what its terms pay on a coupon date.",
+    "namesNobody": "The narration names no issuer or platform.",
+    "namesNotOne": "The narration does not name {payer}.",
+    "namesNeither": "The narration names neither {first} nor {second}.",
+    "choiceInterest": "If you say they are, they count as its interest, as they arrived, with whatever this payer pays it later. If you say they are not, they stay plain credits and are not suggested for it again.",
+    "choiceCoupons": "If you say they are, they count as its coupons, as they arrived, with whatever this payer pays it later. If you say they are not, they stay plain credits and are not suggested for it again."
+  },
+  "error": {
+    "instrumentGone": "Could not save: the instrument has been deleted. Nothing was changed.",
+    "alreadyAdded": "Could not add deposit {reference}: it has already been added as a holding. Nothing was changed.",
+    "handBlocked": "Could not replace deposit …{reference}, which the app added after an import, with the one added by hand: {reason}",
+    "termRenewed": "Could not close {name} with this credit: it ended a term that was renewed, so a later credit does not close it.",
+    "paidInFull": "Could not count this credit as the rest of {name}: its principal was paid in full.",
+    "notAddedYet": "Could not link the instalments: deposit {reference} has not been added yet.",
+    "oneUnit": "Could not link the instalments: {name} is held as one unit, so a further payment into it cannot be added.",
+    "alreadyMatured": "Could not link the instalments: {name} has already matured, so a payment after that is not its instalment."
+  }
+}

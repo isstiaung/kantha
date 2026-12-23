@@ -1,0 +1,93 @@
+{
+  "page": {
+    "title": "Cash flow",
+    "loadWhat": "the cash flow",
+    "subtitle": "What you earned, what you saved of it and what you invested, {from} to {to}",
+    "emptyTitle": "No ledger yet",
+    "emptyHint": "Import a bank statement to see what you earned, spent and saved."
+  },
+  "steps": {
+    "fy": "Financial years",
+    "year": "Calendar years",
+    "month": "Months"
+  },
+  "period": {
+    "soFar": "so far",
+    "labelSoFar": "{period} so far",
+    "changeHeader": "On a year before",
+    "onSameDaysBefore": "{change} on the same days a year before",
+    "onYearBefore": "{change} on the year before",
+    "points": "{points} pts"
+  },
+  "tiles": {
+    "saved": "Saved of all your income",
+    "savedNote": "{saved} of {income}",
+    "invested": "Net invested of all your income",
+    "investedNote": "{amount} put in, less what was taken out",
+    "netWorth": "Net worth to all your income",
+    "netWorthNote": "{amount} today: what you saved and what it gained",
+    "rate": "Savings rate, {period}",
+    "rateSoFar": "Savings rate, {period} so far",
+    "rateNote": "{amount} saved"
+  },
+  "table": {
+    "month": "Month",
+    "year": "Year",
+    "open": "What the figures are made of",
+    "savedMoreThanEarned": "More was saved than was earned: money that is not income came in. Open the period to see it.",
+    "showAllMonths": {
+      "one": "Show all {count} month",
+      "other": "Show all {count} months"
+    },
+    "note": "Saved = income − spending. Income is what reached you, less tax you paid yourself. Spending is money out less money back (refunds, and money paid back to you). Net invested is what you put into investments less what you took out (sold, matured or taken out as cash). Saved money is either invested or left in the bank. Gains are the rest of the change in net worth: prices, exchange rates and units received without paying. A year not over yet is compared with the same days a year before.",
+    "noteSavedMore": "* More was saved than was earned: money that is not counted as income came in.",
+    "noteLeftOut": {
+      "one": "{count} transaction is left out for want of an exchange rate.",
+      "other": "{count} transactions are left out for want of an exchange rate."
+    }
+  },
+  "breakdown": {
+    "title": "{period}, {from} to {to}",
+    "openLabel": "{what} · {period}",
+    "interest": "Interest",
+    "dividends": "Dividends",
+    "tax": "Tax you paid",
+    "taxNote": "income tax and GST paid to the government from your bank, less refunds",
+    "moneyBackNote": "refunds and money paid back to you; also payments into investments whose bank transaction is not linked, which cancel against money out",
+    "takenOutNote": "sold, matured or taken out as cash",
+    "leftInBank": "Left in the bank",
+    "notCounted": "Not counted",
+    "notCountedNote": "opening balances, and transfers with your own accounts that are not in the app"
+  },
+  "payers": {
+    "title": "Who pays you",
+    "intro": "Someone who sends a bank payment three months in a row, or whose narration says it is pay, counts as pay. A credit that names nobody is listed by its narration. Change any that is wrong; it stays that way. A payer who also pays back what you spent for them (expenses, invoices you passed on): choose \"{payAndBack}\", and its regular amount (one it paid in two or more months) stays pay while its one-off amounts come off your spending instead. A bonus or a first payment at a new rate of pay is a one-off amount too: \"{eachCredit}\" lists a payer's credits, to say of any one whether it was pay or money paid back to you.",
+    "firstPayment": "First payment",
+    "lastPayment": "Last payment",
+    "countsAs": "Counts as",
+    "why": {
+      "chosen": "you chose this",
+      "saysPay": "the narration says it is pay",
+      "everyMonth": "pays every month"
+    },
+    "paidBack": {
+      "one": "{amount} of it paid back to you, in {count} credit",
+      "other": "{amount} of it paid back to you, in {count} credits"
+    },
+    "openLabel": "From {payer}",
+    "openCreditLabel": "From {payer}, {date}",
+    "countsAsLabel": "What {payer} counts as",
+    "creditCountsAsLabel": "What {amount} on {date} from {payer} counts as",
+    "counts": {
+      "payAndBack": "Pay, and pays you back",
+      "notPay": "Not pay",
+      "own": "Your own account"
+    },
+    "credit": {
+      "back": "Paid back to you",
+      "fromOwn": "From your own account"
+    },
+    "eachCredit": "Each credit",
+    "hideCredits": "Hide credits"
+  }
+}

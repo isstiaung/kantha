@@ -69,6 +69,7 @@ import { afterStatements, changedLedger, closingOf, commitStatement, coversRecor
 
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
+import { t, type StringKey } from "@/strings";
 
 /** Below this, a parser's claim is ignored, as on the Import page. */
 const MIN_CONFIDENCE = 0.5;
@@ -231,16 +232,19 @@ async function rowsKeyOf(rows: readonly CanonicalRow[]): Promise<string | null> 
 
 /** At most this many of one kind of note are listed on a plan line; the rest are counted. */
 const NOTES_SHOWN = 5;
-const listed = (items: readonly string[]) => items.slice(0, NOTES_SHOWN).join("; ") + (items.length > NOTES_SHOWN ? `; and ${items.length - NOTES_SHOWN} more` : "");
+const listed = (items: readonly string[]) => (items.length > NOTES_SHOWN ? t("imports.problem.listMore", { items: items.slice(0, NOTES_SHOWN).join("; "), count: items.length - NOTES_SHOWN }) : items.join("; "));
 
 /**
  * The lines a column mapping could not read, and where the file's running balance breaks (a line missing or misread), one
  * entry each.
  */
 function mappingUnread(mapped: ReturnType<typeof applyMapping>, type: AccountType | null): string[] {
-  const out = mapped.errors.map((e) => (e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ${e.message}` : e.message));
+  const out = mapped.errors.map((e) => (e.rowIndex >= 0 ? t("imports.note.row", { row: e.rowIndex + 1, text: e.message }) : e.message));
   const c = balanceContinuity(mapped.rows, type ? { liability: LIABILITY_ACCOUNT_TYPES.has(type) } : {});
-  for (const b of c.breaks) out.push(`${b.tradeDate}${b.narration ? ` (${b.narration})` : ""}: the running balance does not add up (the statement says ${b.statement.toFixed(2)}, its rows give ${b.computed.toFixed(2)}), so a line is missing or misread`);
+  for (const b of c.breaks) {
+    const figures = { date: b.tradeDate, statement: b.statement.toFixed(2), rows: b.computed.toFixed(2) };
+    out.push(b.narration ? t("imports.problem.balanceBreakAt", { ...figures, narration: b.narration }) : t("imports.problem.balanceBreak", { ...figures }));
+  }
   return out;
 }
 
@@ -258,7 +262,7 @@ export function isUnreadNote(note: string): boolean {
 
 /** The plan's note for a file a parser read: what it says beside the lines it could not read. */
 function parserNotes(warnings: readonly string[]): string[] {
-  return warnings.length > 0 ? [`the reader's note${warnings.length === 1 ? "" : "s"}: ${listed(warnings)}`] : [];
+  return warnings.length > 0 ? [t("imports.problem.readerNotes", { count: warnings.length, notes: listed(warnings) })] : [];
 }
 
 /** The ways a table can be read by its columns: the built-in layouts its headers fit (any account type), and the saved mappings that fit it. */
@@ -323,7 +327,7 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
     bytes = await io.read(entry.path);
     base.sha256 = await sha256HexBytes(bytes);
   } catch (e) {
-    return { scanned: { ...base, problem: `Could not read the file: ${e instanceof Error ? e.message : String(e)}` }, input: { filename, bytes: new Uint8Array(), sha256: "" } };
+    return { scanned: { ...base, problem: t("imports.problem.cannotOpen", { reason: e instanceof Error ? e.message : String(e) }) }, input: { filename, bytes: new Uint8Array(), sha256: "" } };
   }
   const input: StatementFileInput = { filename, bytes, sha256: base.sha256 };
   // the file's own day: its date on disk, never after today
@@ -342,7 +346,7 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       const dets = await detectAll({ filename, bytes, ...(grid ? { grid } : {}), ...(pw !== undefined ? { password: pw } : {}) });
       return { grid, dets };
     });
-    if (!opened) return { scanned: { ...base, problem: "Skipped: no password given" }, input };
+    if (!opened) return { scanned: { ...base, problem: t("imports.problem.noPassword") }, input };
     const { grid, dets } = opened.value;
     if (opened.password !== undefined) {
       base.password = opened.password;
@@ -387,7 +391,7 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       const read = await readAsSaved(base, input, saved, accounts);
       if (read) return withOptions(read);
     }
-    return { scanned: { ...base, problem: "No reader recognises this file: import it by hand, with the column mapper" }, input };
+    return { scanned: { ...base, problem: t("imports.problem.noReader") }, input };
   } catch (e) {
     return { scanned: { ...base, problem: e instanceof Error ? e.message : String(e) }, input };
   }
@@ -457,10 +461,10 @@ function typesFor(hint: AccountHint, reader: Reader): AccountType[] {
   return hint.demat ? types.filter((t) => DEMAT_TYPES.has(t)) : types;
 }
 
-const SAME_NUMBER: readonly { key: "demat" | "client_id" | "last4"; hint: "demat" | "clientId" | "last4"; label: string }[] = [
-  { key: "demat", hint: "demat", label: "its demat number" },
-  { key: "client_id", hint: "clientId", label: "its client id" },
-  { key: "last4", hint: "last4", label: "its account number" },
+const SAME_NUMBER: readonly { key: "demat" | "client_id" | "last4"; hint: "demat" | "clientId" | "last4"; label: StringKey }[] = [
+  { key: "demat", hint: "demat", label: "imports.placedBy.demat" },
+  { key: "client_id", hint: "clientId", label: "imports.placedBy.clientId" },
+  { key: "last4", hint: "last4", label: "imports.placedBy.accountNumber" },
 ];
 
 /** Where one hint of a file goes (see the head of this file). */
@@ -468,12 +472,12 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
   if (ctx.reader.kind === "saved") {
     const owner = ctx.reader.preset.accountId;
     const a = ctx.accounts.find((x) => x.id === owner);
-    return a ? { kind: "existing", account: a, by: "its saved mapping" } : { kind: "none", reason: "The saved mapping's account no longer exists" };
+    return a ? { kind: "existing", account: a, by: t("imports.placedBy.savedLayout") } : { kind: "none", reason: t("imports.reason.layoutAccountGone") };
   }
   // files naming their accounts row by row (the owner's record, Ghostfolio's export)
   if (ctx.reader.kind === "parser" && NAMED_ACCOUNT_SOURCES.has(ctx.reader.id) && hintIn) return placeTemplateHint(hintIn, ctx);
   const hint = hintWithInstitution(hintIn, ctx);
-  if (!hint) return { kind: "none", reason: "The file does not say whose it is: choose the account" };
+  if (!hint) return { kind: "none", reason: t("imports.reason.notSaid") };
   const types = typesFor(hint, ctx.reader);
   const fits = (a: Pick<Account, "institution" | "name" | "type" | "currency">) => types.includes(a.type) && (hint.currency === undefined || a.currency === hint.currency) && sameInstitution(hint.institution, a);
   // a card given a new number is the account under any number it has had
@@ -482,22 +486,22 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
   const differs = (a: Account) => SAME_NUMBER.some((n) => hint[n.hint] !== undefined && a.identifiers[n.key] !== undefined && !sameNumber(a, n));
   const candidates = ctx.accounts.filter((a) => fits(a) && !differs(a));
   const imported = candidates.find((a) => ctx.batches.some((b) => b.sha256 === ctx.sha256 && b.accountId === a.id));
-  if (imported) return { kind: "existing", account: imported, by: "imported there before" };
+  if (imported) return { kind: "existing", account: imported, by: t("imports.placedBy.importedBefore") };
   for (const n of SAME_NUMBER) {
     const v = hint[n.hint];
     const hit = v !== undefined ? candidates.find((a) => sameNumber(a, n)) : undefined;
-    if (hit) return { kind: "existing", account: hit, by: n.label };
+    if (hit) return { kind: "existing", account: hit, by: t(n.label) };
   }
   if (hint.ifsc) {
     const same = candidates.filter((a) => a.identifiers.ifsc === hint.ifsc);
-    if (same.length === 1) return { kind: "existing", account: same[0]!, by: "its IFSC" };
+    if (same.length === 1) return { kind: "existing", account: same[0]!, by: t("imports.placedBy.ifsc") };
   }
-  if (candidates.length === 1) return { kind: "existing", account: candidates[0]!, by: "institution and type" };
+  if (candidates.length === 1) return { kind: "existing", account: candidates[0]!, by: t("imports.placedBy.institutionAndType") };
   // two accounts of the institution fit and nothing in the file says which: the user chooses, once (`import.assign`);
   // the numbers the file prints are then written onto the account chosen, so its next file finds it by them
   if (candidates.length > 1) {
     const names = candidates.map((a) => a.name).join(", ");
-    return { kind: "none", reason: `${candidates.length} accounts of ${hint.institution} fit (${names}) and the file does not say which: choose the account it belongs to`, choices: candidates };
+    return { kind: "none", reason: t("imports.reason.severalFit", { count: candidates.length, institution: hint.institution, names }), choices: candidates };
   }
   // none yet: the catalogue's account for it, the reader's own guide's first
   const guideId = READER_GUIDES[ctx.reader.id];
@@ -506,8 +510,8 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
     .sort((x, y) => Number(!!guideId && y.guideIds.includes(guideId)) - Number(!!guideId && x.guideIds.includes(guideId)));
   const ca = fromCatalogue[0];
   // a statement that names what it is a statement of (a card's own name) names the new account: two cards of one issuer are told apart
-  if (ca) return { kind: "new", account: { institution: ca.institution, name: hint.name?.trim() || ca.name, type: ca.type, currency: ca.currency, country: ca.country }, by: `the "${guideById(guideId ?? ca.guideId).title}" guide` };
-  return { kind: "none", reason: `No account of ${hint.institution}${hint.part ? ` (${hint.part})` : ""}, and the guides name none: choose the account` };
+  if (ca) return { kind: "new", account: { institution: ca.institution, name: hint.name?.trim() || ca.name, type: ca.type, currency: ca.currency, country: ca.country }, by: t("imports.placedBy.guide", { title: guideById(guideId ?? ca.guideId).title }) };
+  return { kind: "none", reason: hint.part ? t("imports.reason.noAccountPart", { institution: hint.institution, part: hint.part }) : t("imports.reason.noAccount", { institution: hint.institution }) };
 }
 
 /** A word for an account's name, when the owner's record names only its institution and no account or guide names one. */
@@ -522,24 +526,24 @@ const TEMPLATE_ACCOUNT_NAME: Partial<Record<AccountType, string>> = { broker: "B
 function placeTemplateHint(hint: AccountHint, ctx: PlaceContext): Target {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
   const imported = ctx.accounts.find((a) => ctx.batches.some((b) => b.sha256 === ctx.sha256 && b.accountId === a.id) && same(a.institution, hint.institution) && (hint.name === undefined || same(a.name, hint.name)));
-  if (imported) return { kind: "existing", account: imported, by: "imported there before" };
+  if (imported) return { kind: "existing", account: imported, by: t("imports.placedBy.importedBefore") };
   if (hint.name !== undefined) {
     const named = ctx.accounts.find((a) => same(a.institution, hint.institution) && same(a.name, hint.name!));
-    if (named) return { kind: "existing", account: named, by: "its name in the file" };
+    if (named) return { kind: "existing", account: named, by: t("imports.placedBy.nameInStatement") };
   }
   let ofInstitution = ctx.accounts.filter((a) => same(a.institution, hint.institution));
   // a loose match on the institution's words only when the file names no account: a file that names one is that account's, never
   // another's because a word of one name appears in the other
   if (ofInstitution.length === 0 && hint.name === undefined) ofInstitution = ctx.accounts.filter((a) => sameInstitution(hint.institution, a));
-  if (ofInstitution.length === 1) return { kind: "existing", account: ofInstitution[0]!, by: `the one account of ${hint.institution}` };
+  if (ofInstitution.length === 1) return { kind: "existing", account: ofInstitution[0]!, by: t("imports.placedBy.onlyAccount", { institution: hint.institution }) };
   if (ofInstitution.length > 1) {
-    return { kind: "none", reason: `${ofInstitution.length} accounts of ${hint.institution} fit (${ofInstitution.map((a) => a.name).join(", ")}) and the file says "${hint.part ?? hint.institution}": choose the account it belongs to`, choices: ofInstitution };
+    return { kind: "none", reason: t("imports.reason.severalFitNamed", { count: ofInstitution.length, institution: hint.institution, names: ofInstitution.map((a) => a.name).join(", "), said: hint.part ?? hint.institution }), choices: ofInstitution };
   }
   // a known institution's own type (INDmoney is a broker), else the hint's
   const type = PLAN_SOURCES.find((s) => s.institutionMatch.test(hint.institution))?.accountType ?? hint.accountType ?? "broker";
   const fromCatalogue = hint.name === undefined ? catalogueAccounts().find((c) => sameInstitution(hint.institution, c) && c.type === type) : undefined;
-  if (fromCatalogue) return { kind: "new", account: { institution: fromCatalogue.institution, name: fromCatalogue.name, type: fromCatalogue.type, currency: fromCatalogue.currency, country: fromCatalogue.country }, by: `the "${guideById(fromCatalogue.guideId).title}" guide` };
-  return { kind: "new", account: { institution: hint.institution.trim(), name: hint.name?.trim() ?? TEMPLATE_ACCOUNT_NAME[type] ?? "Account", type, currency: hint.currency ?? "INR", country: "IN" }, by: "its name in the file" };
+  if (fromCatalogue) return { kind: "new", account: { institution: fromCatalogue.institution, name: fromCatalogue.name, type: fromCatalogue.type, currency: fromCatalogue.currency, country: fromCatalogue.country }, by: t("imports.placedBy.guide", { title: guideById(fromCatalogue.guideId).title }) };
+  return { kind: "new", account: { institution: hint.institution.trim(), name: hint.name?.trim() ?? TEMPLATE_ACCOUNT_NAME[type] ?? "Account", type, currency: hint.currency ?? "INR", country: "IN" }, by: t("imports.placedBy.nameInStatement") };
 }
 
 /** A hint's key within its file, for the user's choice of account (`import.assign`). */
@@ -571,17 +575,20 @@ async function assignedTarget(db: Db, ref: AccountRef | null): Promise<Target> {
 
 export type LineStatus = "new" | "imported" | "overlap" | "nothing_new" | "unreadable" | "no_account" | "skipped" | "by_hand" | "choose";
 
-export const LINE_STATUS_LABELS: Record<LineStatus, string> = {
-  new: "New",
-  imported: "Already imported",
-  overlap: "Overlaps an import",
-  nothing_new: "Nothing new",
-  unreadable: "Can't read",
-  no_account: "No account",
-  skipped: "Not imported",
-  by_hand: "Import by hand",
-  choose: "Choose one",
+const LINE_STATUS_LABEL_KEYS: Record<LineStatus, StringKey> = {
+  new: "imports.status.new",
+  imported: "imports.status.alreadyImported",
+  overlap: "imports.status.overlap",
+  nothing_new: "imports.status.alreadyImported",
+  unreadable: "imports.status.couldNotRead",
+  no_account: "imports.status.noAccount",
+  skipped: "imports.status.skipped",
+  by_hand: "imports.status.byHand",
+  choose: "imports.status.chooseOne",
 };
+
+/** A line's status as the plan shows it. */
+export const lineStatusLabel = (status: LineStatus): string => t(LINE_STATUS_LABEL_KEYS[status]);
 
 export interface PlanLine {
   /** `<sha256>:<hint key>`, or the path for a file that could not be read. */
@@ -628,18 +635,18 @@ export function compareLines(x: PlanLine, y: PlanLine): number {
  * (recorded.ts). Otherwise there is nothing to do.
  */
 async function statusOfImported(db: Db, read: ReadFile, account: Account, same: ImportBatch, part?: string): Promise<{ status: LineStatus; detail: string; upgrade?: boolean }> {
-  const already = { status: "imported" as const, detail: `already imported as ${same.filename}` };
+  const already = { status: "imported" as const, detail: t("imports.detail.alreadyImportedAs", { file: same.filename }) };
   const reader = read.scanned.reader;
   if (!reader) return already;
   const day = fileDayOf(same);
   const r = await readStatement({ ...read.input, ...(day ? { day } : {}) }, reader, account, part);
   const conflict = await periodConflict(db, r, account.id);
   // the same bytes are no duplicate only when the app now keeps more of them: the import of them is replaced
-  if (conflict?.replaces) return { status: "new", detail: `brings what the import of it before did not keep; replaces ${conflict.replaces!.join(", ")}`, upgrade: true };
+  if (conflict?.replaces) return { status: "new", detail: t("imports.detail.bringsMore", { files: conflict.replaces!.join(", ") }), upgrade: true };
   const patch = recordedPatch(same, r);
   if (patch) {
     await applyRecordedPatch(db, same.id, patch);
-    return { ...already, detail: `${already.detail}; what it covers is now recorded` };
+    return { ...already, detail: t("imports.detail.alreadyNowRecorded", { file: same.filename }) };
   }
   return already;
 }
@@ -648,18 +655,18 @@ async function statusOfImported(db: Db, read: ReadFile, account: Account, same: 
 type LineState = { status: LineStatus; detail: string; upgrade?: boolean; choice?: PlanLine["choice"] };
 
 async function statusFor(db: Db, read: ReadFile, target: Target, batches: readonly ImportBatch[], part?: string): Promise<LineState> {
-  if (target.kind === "skip") return { status: "skipped", detail: "you chose not to import it" };
+  if (target.kind === "skip") return { status: "skipped", detail: t("imports.detail.youChoseNot") };
   if (target.kind === "none") return { status: "no_account", detail: target.reason };
   if (!read.scanned.reader) return { status: "unreadable", detail: read.scanned.problem ?? "" };
-  if (target.kind === "new") return { status: "new", detail: `into a new account ${target.account.institution} · ${target.account.name}` };
+  if (target.kind === "new") return { status: "new", detail: t("imports.detail.newAccount", { account: `${target.account.institution} · ${target.account.name}` }) };
   const account = target.account;
   const same = batches.find((b) => b.sha256 === read.scanned.sha256 && b.accountId === account.id);
   if (same) return statusOfImported(db, read, account, same, part);
   const r = await readStatement(read.input, read.scanned.reader, account, part);
   // the owner's record, version by version: a later version in stands; an earlier one this changes is replaced whole
   const version = await templateVersion(db, r, account.id);
-  if (version?.later) return { status: "nothing_new", detail: `a later version of ${r.file.filename} (of ${version.later.day}) is already in` };
-  if (version && version.replaces.length > 0) return { status: "new", detail: `replaces the import of ${version.replaces.map((b) => `${b.filename} of ${b.params.fileDay ?? b.importedAt.slice(0, 10)}`).join(", ")}` };
+  if (version?.later) return { status: "nothing_new", detail: t("imports.skip.laterVersion", { file: r.file.filename, day: version.later.day }) };
+  if (version && version.replaces.length > 0) return { status: "new", detail: t("imports.detail.replacesImportOf", { files: version.replaces.map((b) => t("imports.detail.fileOfDay", { file: b.filename, day: String(b.params.fileDay ?? b.importedAt.slice(0, 10)) })).join(", ") }) };
   const conflict = await periodConflict(db, r, account.id);
   if (conflict?.choose && r.parsed?.period) return { status: "choose", detail: conflict.skip ?? "", choice: { period: r.parsed.period, downloads: conflict.choose } };
   if (conflict?.skip) return { status: conflict.nothingNew ? "nothing_new" : conflict.skip.startsWith("already imported") ? "imported" : "overlap", detail: conflict.skip };
@@ -694,12 +701,18 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
   const fillNew = r.parsed?.toFill?.length ? !(await toFillRecorded(db, account.id, r.source, r.file.filename, r.parsed.toFill)) : false;
   if (fresh.length === 0 && !extras && !newBalance && !recordsPeriod && !fillNew) {
     const dated = r.rows.filter((row) => !isPeriodSum(row)).length;
-    const detail = dated < r.rows.length && recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to} and every row of it this file dates` : r.rows.length > 0 ? `every one of its ${r.rows.length} rows is already on the ledger` : recorded && period ? `${recorded.filename} already records ${period.from} to ${period.to}, and nothing in this file is new` : "nothing in it for this account";
+    const detail =
+      dated < r.rows.length && recorded && period
+        ? t("imports.detail.recordsDated", { file: recorded.filename, from: period.from, to: period.to })
+        : r.rows.length > 0
+          ? t("imports.detail.everyRowImported", { count: r.rows.length })
+          : recorded && period
+            ? t("imports.skip.alreadyRecords", { file: recorded.filename, from: period.from, to: period.to })
+            : t("imports.detail.nothingForAccount");
     return { status: "nothing_new", detail };
   }
-  const parts = [fresh.length > 0 ? `${fresh.length} new row${fresh.length === 1 ? "" : "s"}` : holdings ? "holdings" : extras || newBalance ? "what it reports" : `nothing new; records ${r.parsed!.period!.from} to ${r.parsed!.period!.to} as looked at`];
-  if (conflict?.replaces) parts.push(`replaces ${conflict.replaces.join(", ")}`);
-  return { status: "new", detail: parts.join("; ") };
+  const what = fresh.length > 0 ? t("imports.detail.newRows", { count: fresh.length }) : holdings ? t("imports.detail.holdings") : extras || newBalance ? t("imports.detail.whatItReports") : t("imports.detail.recordsPeriod", { from: r.parsed!.period!.from, to: r.parsed!.period!.to });
+  return { status: "new", detail: conflict?.replaces ? t("imports.detail.withReplaces", { what, files: conflict.replaces.join(", ") }) : what };
 }
 
 export interface FolderPlan {
@@ -709,7 +722,7 @@ export interface FolderPlan {
 
 /** What a line says of a file with lines its reader could not read. */
 function byHand(unread: readonly string[]): string {
-  return `import it by hand: ${unread.length} line${unread.length === 1 ? "" : "s"} of it could not be read: ${listed(unread)}. Open it on the Import page, where its lines are shown and its columns can be mapped again.`;
+  return t("imports.detail.byHand", { count: unread.length, rows: listed(unread) });
 }
 
 /** The lines of one read file, placed and with their status. */
@@ -736,8 +749,8 @@ export async function linesFor(db: Db, read: ReadFile): Promise<PlanLine[]> {
       const before = batches.find((b) => b.sha256 === f.sha256 && b.accountId !== null);
       const account = before ? accounts.find((a) => a.id === before.accountId) : undefined;
       target = account
-        ? { kind: "existing", account, by: "imported there before" }
-        : { kind: "none", reason: `read as ${guess}, a layout guessed from its column names alone: choose the account it belongs to, or read it another way (another layout, or its columns mapped on the Import page)` };
+        ? { kind: "existing", account, by: t("imports.placedBy.importedBefore") }
+        : { kind: "none", reason: t("imports.reason.guessed", { reader: guess }) };
     } else target = placeHint(hint, { accounts, reader: f.reader, filename: f.filename, sha256: f.sha256, batches });
     let status: LineState;
     try {
@@ -793,7 +806,7 @@ async function downloadsToChoose(db: Db, lines: PlanLine[]): Promise<void> {
     for (const l of group) kept ??= await pickedDownload(db, l.file.sha256, shas.filter((x) => x !== l.file.sha256));
     const keptLine = group.find((l) => l.file.sha256 === kept);
     if (keptLine) {
-      for (const l of group) if (l !== keptLine) Object.assign(l, { status: "skipped", detail: `you kept ${keptLine.file.relPath} for ${period.from} to ${period.to}` });
+      for (const l of group) if (l !== keptLine) Object.assign(l, { status: "skipped", detail: t("imports.skip.youKept", { file: keptLine.file.relPath, from: period.from, to: period.to }) });
       continue;
     }
     const downloads = group.map((l) => {
@@ -801,7 +814,7 @@ async function downloadsToChoose(db: Db, lines: PlanLine[]): Promise<void> {
       const only = others.length === 1 ? linesBeyond(l.file.dated!, others[0]!.file.dated!) : l.file.dated!.filter((x) => !others.some((o) => o.file.dated!.some((y) => y.key === x.key)));
       return summaryOf(l.file.sha256, l.file.relPath, l.file.dated!, only);
     });
-    for (const l of group) Object.assign(l, { status: "choose", detail: `${group.length} downloads of ${period.from} to ${period.to} are in the folder, and each has rows another lacks: choose the one to keep; none is imported until you do`, choice: { period, downloads } });
+    for (const l of group) Object.assign(l, { status: "choose", detail: t("imports.detail.chooseDownload", { count: group.length, from: period.from, to: period.to }), choice: { period, downloads } });
   }
 }
 
@@ -879,13 +892,13 @@ export function folderChecks(files: readonly ScannedFile[], lines: readonly Plan
   for (const f of readable) if (f.rowsKey) byKey.set(f.rowsKey, [...(byKey.get(f.rowsKey) ?? []), f]);
   for (const same of byKey.values()) {
     if (same.length < 2) continue;
-    for (const f of same) add(f.sha256, `same rows as ${same.filter((x) => x !== f).map((x) => x.relPath).join(", ")}: one report downloaded twice, so the one meant for this name may be missing`);
+    for (const f of same) add(f.sha256, t("imports.check.sameRows", { files: same.filter((x) => x !== f).map((x) => x.relPath).join(", ") }));
   }
   for (const f of readable) {
     const year = yearInName(f.filename);
     const what = f.printed ?? f.period;
     if (!year || !what) continue;
-    if (what.to < year.from || what.from > year.to) add(f.sha256, `its name says FY${year.from.slice(0, 4)}-${year.to.slice(2, 4)}, but it ${f.printed ? "prints the period" : "has rows from"} ${what.from} to ${what.to}`);
+    if (what.to < year.from || what.from > year.to) add(f.sha256, t(f.printed ? "imports.check.wrongYearPrinted" : "imports.check.wrongYearRows", { year: `FY${year.from.slice(0, 4)}-${year.to.slice(2, 4)}`, from: what.from, to: what.to }));
   }
   // gaps between printed periods of one report and account
   const groups = new Map<string, ScannedFile[]>();
@@ -918,7 +931,7 @@ export function folderChecks(files: readonly ScannedFile[], lines: readonly Plan
       if (reach !== null && p.from > dayAfter) {
         const before = new Date(`${p.from}T00:00:00Z`);
         before.setUTCDate(before.getUTCDate() - 1);
-        add(f.sha256, `no file of this report covers ${dayAfter} to ${before.toISOString().slice(0, 10)}, just before it: a file missing?`);
+        add(f.sha256, t("imports.check.gapBefore", { from: dayAfter, to: before.toISOString().slice(0, 10) }));
       }
       if (reach === null || p.to > reach) reach = p.to;
     }
@@ -1002,7 +1015,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
     const unlock = await acquireLedgerLock(db);
     if (dataGeneration(db) !== generation) {
       unlock();
-      result.stopped = "The data was replaced while the folder was importing (Start over or Restore): the rest was not imported. Read the folder again.";
+      result.stopped = t("imports.run.stopped");
       changedAny = null;
       break;
     }
@@ -1013,10 +1026,10 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
     if (target.kind === "existing" && !line.upgrade && (await repo.listImportBatches(db)).some((b) => b.sha256 === line.file.sha256 && b.accountId === target.account.id)) {
       unlock();
       result.skipped += 1;
-      io.onLine?.(line.id, "skipped", "Skipped: already imported.");
+      io.onLine?.(line.id, "skipped", t("imports.run.alreadyImported"));
       continue;
     }
-    io.onLine?.(line.id, "running", "Importing…");
+    io.onLine?.(line.id, "running", t("imports.run.importing"));
     let madeHere: Account | null = null;
     let state: LineRunState = "failed";
     let committedTo: { account: Account; pick: { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean } | null } | null = null;
@@ -1024,7 +1037,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       const reader = line.file.reader!;
       const bytes = await io.read(line.file.path);
       const sha = await sha256HexBytes(bytes);
-      if (sha !== line.file.sha256) throw new Error("The file changed since the folder was read: read the folder again");
+      if (sha !== line.file.sha256) throw new Error(t("imports.errors.fileChanged"));
       const input: StatementFileInput = { filename: line.file.filename, bytes, sha256: sha, ...(line.file.password !== undefined ? { password: line.file.password } : {}), ...(line.file.fileDay ? { day: line.file.fileDay } : {}) };
       const needsGrid = reader.kind !== "parser" || !isPdf(bytes, input.filename);
       if (needsGrid) {
@@ -1034,7 +1047,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       }
       const before = result.accountsCreated.length;
       const account = await accountFor(db, line, result.accountsCreated);
-      if (!account) throw new Error("No account to import into");
+      if (!account) throw new Error(t("imports.errors.noAccount"));
       if (result.accountsCreated.length > before) madeHere = account;
       const read = await readStatement(input, reader, account, line.hint?.part);
       const key = pickKey(line);
@@ -1056,14 +1069,14 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       if (outcome.commit) {
         result.done += 1;
         const c = outcome.commit;
-        const bits = [`${c.inserted} row${c.inserted === 1 ? "" : "s"}`];
-        if (c.holdingCheckpoints) bits.push(`${c.holdingCheckpoints} holding${c.holdingCheckpoints === 1 ? "" : "s"}`);
-        if (outcome.instrumentsCreated) bits.push(`${outcome.instrumentsCreated} new instrument${outcome.instrumentsCreated === 1 ? "" : "s"}`);
-        if (outcome.superseded.length) bits.push(`replaced ${outcome.superseded.join(", ")}`);
-        io.onLine?.(line.id, "done", [`Imported into ${account.institution} · ${account.name}: ${bits.join(", ")}.`, ...follow.lines].join(" "));
+        const did = [t("imports.run.imported", { count: c.inserted, account: `${account.institution} · ${account.name}` })];
+        if (c.holdingCheckpoints) did.push(t("imports.run.holdings", { count: c.holdingCheckpoints }));
+        if (outcome.instrumentsCreated) did.push(t("imports.run.instruments", { count: outcome.instrumentsCreated }));
+        if (outcome.superseded.length) did.push(t("imports.run.replaced", { files: outcome.superseded.join(", ") }));
+        io.onLine?.(line.id, "done", [...did, ...follow.lines].join(" "));
       } else {
         result.skipped += 1;
-        io.onLine?.(line.id, "skipped", [`Skipped: ${outcome.skipped ?? "nothing to import"}.`, ...follow.lines].join(" "));
+        io.onLine?.(line.id, "skipped", [t("imports.run.skipped", { reason: outcome.skipped ?? t("imports.skip.everyRowImported") }), ...follow.lines].join(" "));
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -1083,7 +1096,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
         // the file is in: counted as imported; it is a failure only if the steps fail again at the end
         state = "done";
         result.done += 1;
-        io.onLine?.(line.id, "done", `Imported, but the steps after it failed: ${message}. They run again once every file is in.`);
+        io.onLine?.(line.id, "done", t("imports.run.stepsFailed", { reason: message }));
       } else {
         result.failed.push({ lineId: line.id, filename: line.file.filename, message });
         io.onLine?.(line.id, "failed", message);
@@ -1108,15 +1121,15 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
   if (!result.stopped) {
     const unlock = await acquireLedgerLock(db);
     try {
-      if (dataGeneration(db) !== generation) throw new Error("the data was replaced while the folder was importing");
+      if (dataGeneration(db) !== generation) throw new Error(t("imports.run.dataReplaced"));
       for (const [accountId, due] of followUpsDue) {
         const account = await repo.getAccount(db, accountId);
         if (!account) continue;
         try {
           await afterStatements(db, account, { committed: true, auto: false, pick: due.pick });
-          result.after.push(`The steps after ${due.filename} ran.`);
+          result.after.push(t("imports.run.stepsRan", { file: due.filename }));
         } catch (e) {
-          const message = `The steps after ${due.filename} failed again: ${e instanceof Error ? e.message : String(e)}. Delete that import and import the file again.`;
+          const message = t("imports.run.stepsFailedAgain", { file: due.filename, reason: e instanceof Error ? e.message : String(e) });
           result.after.push(message);
           result.failed.push({ lineId: due.lineId, filename: due.filename, message });
         }
@@ -1125,10 +1138,10 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       // replays go again from here, under this lock: a price fetch waiting on it replays only after these steps
       releaseReplays();
       const replay = await afterImportCommitted(db);
-      if (replay.applied > 0) result.after.push(`${replay.applied} saved decision${replay.applied === 1 ? "" : "s"} applied.`);
-      for (const o of replay.outcomes) if (o.status === "failed") result.after.push(`Could not apply: ${o.what}. ${o.message ?? ""}`.trim());
+      if (replay.applied > 0) result.after.push(t("imports.decisions.applied", { count: replay.applied }));
+      for (const o of replay.outcomes) if (o.status === "failed") result.after.push(o.message ? t("imports.decisions.couldNotApplyWhy", { what: o.what, reason: o.message }) : t("imports.decisions.couldNotApply", { what: o.what }));
     } catch (e) {
-      result.after.push(`The steps after the imports stopped: ${e instanceof Error ? e.message : String(e)}`);
+      result.after.push(t("imports.run.stepsStopped", { reason: e instanceof Error ? e.message : String(e) }));
     } finally {
       releaseReplays();
       unlock();

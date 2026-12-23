@@ -90,11 +90,14 @@ export interface RebalanceMove {
   amountInr: Dec;
 }
 
+/** The smallest move worth suggesting, in INR: the page says so with this figure. */
+export const REBALANCE_MIN_INR: Dec = D(1000);
+
 /**
  * "Move X from A to B" suggestions: over-weight keys fund under-weight ones, largest first. Keys without
  * a target are left alone. Moves below `minInr` (default 1,000) are noise and dropped.
  */
-export function rebalanceMoves(alloc: Allocation, minInr: Dec = D(1000)): RebalanceMove[] {
+export function rebalanceMoves(alloc: Allocation, minInr: Dec = REBALANCE_MIN_INR): RebalanceMove[] {
   if (alloc.totalInr.lte(0)) return []; // nothing to move around until the holdings are right
   const surplus = alloc.rows.filter((r) => r.gapInr !== null && r.gapInr.lt(0)).map((r) => ({ key: r.key, left: r.gapInr!.neg() }));
   const deficit = alloc.rows.filter((r) => r.gapInr !== null && r.gapInr.gt(0)).map((r) => ({ key: r.key, left: r.gapInr! }));

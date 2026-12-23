@@ -1,38 +1,51 @@
-// How a deposit's interest convention and its assumptions read on the page.
+// How a deposit's interest convention and its estimates read on the page.
 
 import { conventionOf, depositTerm, institutionConvention, isAssumed, maturityGap, roundingOf, type Convention, type FixedIncomeTerms, type MaturityRounding } from "@/core/fixedincome";
+import { t, type StringKey } from "@/strings";
 
-export const CONVENTION_LABELS: Record<Convention, string> = {
-  periodic: "Compounded every quarter; a part-quarter earns simple interest",
-  act_act: "By the day: each quarter earns on its actual days, a 365-day year (366 in a leap year)",
+const CONVENTION_KEY: Record<Convention, StringKey> = {
+  periodic: "fixedincome.convention.periodic",
+  act_act: "fixedincome.convention.actAct",
 };
 
-export const ROUNDING_LABELS: Record<MaturityRounding, string> = {
-  none: "Not rounded",
-  nearest: "To the nearest rupee",
-  down: "Down to the rupee",
+const ROUNDING_KEY: Record<MaturityRounding, StringKey> = {
+  none: "fixedincome.convention.roundingNone",
+  nearest: "fixedincome.convention.roundingNearest",
+  down: "fixedincome.convention.roundingDown",
+};
+
+export const conventionLabel = (c: Convention): string => t(CONVENTION_KEY[c]);
+export const roundingLabel = (r: MaturityRounding): string => t(ROUNDING_KEY[r]);
+
+const SUMMARY_KEY: Record<Convention, Record<MaturityRounding, StringKey>> = {
+  act_act: { none: "fixedincome.convention.summaryDays", nearest: "fixedincome.convention.summaryDaysNearest", down: "fixedincome.convention.summaryDaysDown" },
+  periodic: { none: "fixedincome.convention.summaryQuarter", nearest: "fixedincome.convention.summaryQuarterNearest", down: "fixedincome.convention.summaryQuarterDown" },
 };
 
 /** One line for the holdings table: the convention in use and where it comes from. */
-export function conventionSummary(t: FixedIncomeTerms): { text: string; basis: string; assumed: boolean } {
-  const c = conventionOf(t);
-  const r = roundingOf(t);
-  const text = `${c === "act_act" ? "actual days" : "per quarter"}${r === "nearest" ? ", nearest ₹" : r === "down" ? ", rounded down" : ""}`;
-  const gap = maturityGap(t);
-  if (t.convention && gap !== null && gap.isZero()) return { text, basis: "matches the bank's maturity amount", assumed: false };
-  if (t.convention) return { text, basis: "set on the deposit", assumed: false };
-  const known = institutionConvention(t.issuer).known;
-  return { text, basis: known ? `${t.issuer}'s usual` : "no bank figure to check", assumed: true };
+export function conventionSummary(terms: FixedIncomeTerms): { text: string; basis: string; assumed: boolean } {
+  const text = t(SUMMARY_KEY[conventionOf(terms)][roundingOf(terms)]);
+  const gap = maturityGap(terms);
+  if (terms.convention && gap !== null && gap.isZero()) return { text, basis: t("fixedincome.convention.basisAgrees"), assumed: false };
+  if (terms.convention) return { text, basis: t("fixedincome.convention.basisChosen"), assumed: false };
+  const known = institutionConvention(terms.issuer).known;
+  return { text, basis: known && terms.issuer ? t("fixedincome.convention.basisUsual", { issuer: terms.issuer }) : t("fixedincome.convention.basisNone"), assumed: true };
 }
 
-/** "renews every 12 months (assumed)" for an auto-renewing deposit, else null. */
-export function renewalSummary(t: FixedIncomeTerms): { text: string; assumed: boolean } | null {
-  if (!t.autoRenew) return null;
-  const term = depositTerm(t);
-  const parts = [term.months > 0 ? `${term.months} month${term.months === 1 ? "" : "s"}` : "", term.days > 0 ? `${term.days} day${term.days === 1 ? "" : "s"}` : ""].filter(Boolean);
-  return { text: `renews every ${parts.join(" ")}`, assumed: term.assumed };
+/** A term in words: "12 months", "45 days", "12 months and 15 days". */
+export function termText(term: { months: number; days: number }): string {
+  const months = term.months > 0 ? t("fixedincome.term.months", { count: term.months }) : "";
+  const days = term.days > 0 ? t("fixedincome.term.days", { count: term.days }) : "";
+  return months && days ? t("fixedincome.term.monthsAndDays", { months, days }) : months || days;
 }
 
-export function rateAssumed(t: FixedIncomeTerms): boolean {
-  return isAssumed(t, "rate");
+/** "Renews every 12 months", with whether the term is an estimate, for an auto-renewing deposit, else null. */
+export function renewalSummary(terms: FixedIncomeTerms): { text: string; assumed: boolean } | null {
+  if (!terms.autoRenew) return null;
+  const term = depositTerm(terms);
+  return { text: t("fixedincome.term.renewsEvery", { term: termText(term) }), assumed: term.assumed };
+}
+
+export function rateAssumed(terms: FixedIncomeTerms): boolean {
+  return isAssumed(terms, "rate");
 }

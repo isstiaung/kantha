@@ -15,9 +15,10 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
 import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
+import { currentLocale, t, type StringKey } from "@/strings";
 import { SavingsChart } from "./SavingsChart";
 
-const STEPS: Record<CashFlowStep, string> = { fy: "Financial years", year: "Calendar years", month: "Months" };
+const STEP_KEY: Record<CashFlowStep, StringKey> = { fy: "cashflow.steps.fy", year: "cashflow.steps.year", month: "cashflow.steps.month" };
 const PAYERS_SHOWN = 15;
 const MONTHS_SHOWN = 24;
 
@@ -25,7 +26,10 @@ const MONTHS_SHOWN = 24;
 function share(rate: Dec | null): string {
   return rate === null || rate.gt(1) ? "—" : fmtPct(rate.times(100).toNumber());
 }
-const keptMoreThanEarned = (t: CashFlowTotals) => t.saved.gt(0) && t.saved.gt(t.income);
+const savedMoreThanEarned = (totals: CashFlowTotals) => totals.saved.gt(0) && totals.saved.gt(totals.income);
+
+/** A calendar month ("2025-04") as the reader's language names it. */
+const monthLabel = (month: string): string => new Intl.DateTimeFormat(currentLocale(), { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
 
 /** Points between two savings rates, when both are shown. */
 function pointsBetween(now: CashFlowTotals, before: CashFlowTotals | null): number | null {
@@ -33,7 +37,7 @@ function pointsBetween(now: CashFlowTotals, before: CashFlowTotals | null): numb
   const b = before?.savingsRate ?? null;
   return a === null || b === null || a.gt(1) || b.gt(1) ? null : a.minus(b).times(100).toNumber();
 }
-const fmtPoints = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(1)} pts`;
+const fmtPoints = (n: number) => t("cashflow.period.points", { points: `${n > 0 ? "+" : ""}${n.toFixed(1)}` });
 
 interface Row {
   period: CashFlowPeriod;
@@ -75,7 +79,9 @@ export function CashFlowPage() {
   }, [analytics, periods]);
   const rows = useMemo<Row[]>(() => {
     if (!flow || !first) return [];
-    return periods.map((period) => {
+    return periods.map((p) => {
+      // a month is named, not shown as the ledger keeps it
+      const period = step === "month" ? { ...p, label: monthLabel(p.label) } : p;
       const totals = cashFlowTotals(flow.entries, period.from, period.to);
       const prior = yearBefore(period);
       const after = netWorth.get(period.to) ?? ZERO;
@@ -87,18 +93,18 @@ export function CashFlowPage() {
         netWorth: after,
       };
     });
-  }, [flow, first, periods, netWorth]);
+  }, [flow, first, periods, netWorth, step]);
   const all = useMemo(() => (flow && first ? cashFlowTotals(flow.entries, first, asOf) : null), [flow, first, asOf]);
 
-  if (error) return loadGate([{ isPending: false, error }], "the cash flow");
-  const waiting = loadGate([links, marks, credits], "the cash flow");
+  if (error) return loadGate([{ isPending: false, error }], t("cashflow.page.loadWhat"));
+  const waiting = loadGate([links, marks, credits], t("cashflow.page.loadWhat"));
   if (waiting) return waiting;
-  if (isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
+  if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   if (!flow || !all || rows.length === 0) {
     return (
       <>
-        <PageHeader title="Cash flow" />
-        <EmptyState title="No ledger yet" hint="Import a bank statement to see what you earned, spent and saved." />
+        <PageHeader title={t("cashflow.page.title")} />
+        <EmptyState title={t("cashflow.page.emptyTitle")} hint={t("cashflow.page.emptyHint")} />
       </>
     );
   }
@@ -113,11 +119,11 @@ export function CashFlowPage() {
   return (
     <>
       <PageHeader
-        title="Cash flow"
-        subtitle={`What you earned, what you saved of it and what you invested, ${fmtDate(first)} to ${fmtDate(asOf)}`}
+        title={t("cashflow.page.title")}
+        subtitle={t("cashflow.page.subtitle", { from: fmtDate(first), to: fmtDate(asOf) })}
         actions={
           <div className="flex gap-1">
-            {(Object.keys(STEPS) as CashFlowStep[]).map((s) => (
+            {(Object.keys(STEP_KEY) as CashFlowStep[]).map((s) => (
               <Button
                 key={s}
                 size="sm"
@@ -128,16 +134,16 @@ export function CashFlowPage() {
                   setPicked(null);
                 }}
               >
-                {STEPS[s]}
+                {t(STEP_KEY[s])}
               </Button>
             ))}
           </div>
         }
       />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Tile label="Saved of all your income" value={share(all.savingsRate)} note={`${fmtInrCompact(all.saved)} of ${fmtInrCompact(all.income)}`} />
-        <Tile label="Net invested of all your income" value={share(all.investedRate)} note={`${fmtInrCompact(all.invested)} put in, less what was taken out`} />
-        <Tile label="Net worth to all your income" value={kept === null ? "—" : fmtPct(kept.times(100).toNumber())} note={`${fmtInrCompact(current.netWorth)} today: what you saved and what it gained`} />
+        <Tile label={t("cashflow.tiles.saved")} value={share(all.savingsRate)} note={t("cashflow.tiles.savedNote", { saved: fmtInrCompact(all.saved), income: fmtInrCompact(all.income) })} />
+        <Tile label={t("cashflow.tiles.invested")} value={share(all.investedRate)} note={t("cashflow.tiles.investedNote", { amount: fmtInrCompact(all.invested) })} />
+        <Tile label={t("cashflow.tiles.netWorth")} value={kept === null ? "—" : fmtPct(kept.times(100).toNumber())} note={t("cashflow.tiles.netWorthNote", { amount: fmtInrCompact(current.netWorth) })} />
         <RateTile row={current} />
         {last && <RateTile row={last} />}
       </div>
@@ -147,18 +153,18 @@ export function CashFlowPage() {
       <Table>
         <thead>
           <tr>
-            <Th>{step === "month" ? "Month" : "Year"}</Th>
-            <Th right>Income</Th>
-            <Th right>Spending</Th>
-            <Th right>Saved</Th>
-            <Th right>Savings rate</Th>
-            <Th right>On a year before</Th>
-            <Th right>Put in</Th>
-            <Th right>Taken out</Th>
-            <Th right>Net invested</Th>
-            <Th right>Of income</Th>
-            <Th right>Gains</Th>
-            <Th right>Net worth</Th>
+            <Th>{step === "month" ? t("cashflow.table.month") : t("cashflow.table.year")}</Th>
+            <Th right>{t("terms.income")}</Th>
+            <Th right>{t("terms.spending")}</Th>
+            <Th right>{t("terms.saved")}</Th>
+            <Th right>{t("terms.savingsRate")}</Th>
+            <Th right>{t("cashflow.period.changeHeader")}</Th>
+            <Th right>{t("terms.putIn")}</Th>
+            <Th right>{t("terms.takenOut")}</Th>
+            <Th right>{t("terms.netInvested")}</Th>
+            <Th right>{t("terms.investedRate")}</Th>
+            <Th right>{t("terms.gains")}</Th>
+            <Th right>{t("terms.netWorth")}</Th>
           </tr>
         </thead>
         <tbody>
@@ -172,18 +178,18 @@ export function CashFlowPage() {
                     type="button"
                     className="font-medium underline decoration-neutral-300 underline-offset-2 hover:decoration-current"
                     aria-expanded={picked === r.period.key}
-                    title="What the figures are made of"
+                    title={t("cashflow.table.open")}
                     onClick={() => setPicked(picked === r.period.key ? null : r.period.key)}
                   >
                     {r.period.label}
                   </button>
-                  {r.period.soFar && <span className="ml-1 text-xs text-neutral-500">so far</span>}
+                  {r.period.soFar && <span className="ml-1 text-xs text-neutral-500">{t("cashflow.period.soFar")}</span>}
                 </Td>
                 <Td right>{fmtInrCompact(r.totals.income)}</Td>
                 <Td right>{fmtInrCompact(r.totals.spending)}</Td>
                 <Td right>{fmtInrCompact(r.totals.saved)}</Td>
                 <Td right className="font-medium">
-                  {keptMoreThanEarned(r.totals) ? <span title="More was kept than was earned: money that is not income came in. Open the row to see it.">—*</span> : share(r.totals.savingsRate)}
+                  {savedMoreThanEarned(r.totals) ? <span title={t("cashflow.table.savedMoreThanEarned")}>—*</span> : share(r.totals.savingsRate)}
                 </Td>
                 <Td right className={points === null ? "text-neutral-400" : points < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}>
                   {points === null ? "—" : fmtPoints(points)}
@@ -209,14 +215,13 @@ export function CashFlowPage() {
       </Table>
       {shown.length < rows.length && (
         <Button size="sm" className="mt-2" onClick={() => setAllMonths(true)}>
-          Show all {rows.length} months
+          {t("cashflow.table.showAllMonths", { count: rows.length })}
         </Button>
       )}
       <p className="mt-2 text-xs text-neutral-500">
-        Saved = income − spending. Income is what reached you, less tax you paid yourself. Spending is money out less money that came back (refunds, people paying you back). Net invested is what you put into investments less what you took out (sold, matured or withdrawn). Saved money is either invested or left in the bank. Gains are the rest of the change in net worth: prices,
-        exchange rates and units received without paying. A year not over yet is compared with the same days a year before.
-        {rows.some((r) => keptMoreThanEarned(r.totals)) && " * More was kept than was earned: money that is not counted as income came in."}
-        {flow.unconverted.length > 0 && ` ${flow.unconverted.length} row${flow.unconverted.length === 1 ? " is" : "s are"} left out for want of an exchange rate.`}
+        {t("cashflow.table.note")}
+        {rows.some((r) => savedMoreThanEarned(r.totals)) && ` ${t("cashflow.table.noteSavedMore")}`}
+        {flow.unconverted.length > 0 && ` ${t("cashflow.table.noteLeftOut", { count: flow.unconverted.length })}`}
       </p>
       <Payers
         payers={flow.payers}
@@ -225,7 +230,7 @@ export function CashFlowPage() {
         busy={mark.isPending || markCredit.isPending}
         onMark={(p, m) => mark.mutate({ payer: p.name, keys: p.keys, mark: m })}
         credits={credits.data ?? {}}
-        onCredit={(p, t, m) => markCredit.mutate({ payer: p.name, key: creditKey(t), date: t.tradeDate, amount: t.amount.toFixed(2), mark: m })}
+        onCredit={(p, txn, m) => markCredit.mutate({ payer: p.name, key: creditKey(txn), date: txn.tradeDate, amount: txn.amount.toFixed(2), mark: m })}
         open={open}
       />
       <ErrorText error={mark.error} />
@@ -248,16 +253,22 @@ function RateTile({ row }: { row: Row }) {
   const points = pointsBetween(row.totals, row.before);
   return (
     <Tile
-      label={`Savings rate, ${row.period.label}${row.period.soFar ? " so far" : ""}`}
+      label={row.period.soFar ? t("cashflow.tiles.rateSoFar", { period: row.period.label }) : t("cashflow.tiles.rate", { period: row.period.label })}
       value={share(row.totals.savingsRate)}
-      note={points === null ? `${fmtInrCompact(row.totals.saved)} saved` : `${fmtPoints(points)} on ${row.period.soFar ? "the same days a year" : "the year"} before`}
+      note={
+        points === null
+          ? t("cashflow.tiles.rateNote", { amount: fmtInrCompact(row.totals.saved) })
+          : row.period.soFar
+            ? t("cashflow.period.onSameDaysBefore", { change: fmtPoints(points) })
+            : t("cashflow.period.onYearBefore", { change: fmtPoints(points) })
+      }
     />
   );
 }
 
 /** What one period's figures are made of; each opens its rows. */
 function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: string) => void }) {
-  const t = row.totals;
+  const totals = row.totals;
   const line = (label: string, kind: FlowKind | "putIn" | "takenOut", value: Dec, note?: string) => (
     <tr>
       <Td>
@@ -265,10 +276,10 @@ function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: strin
         {note && <span className="ml-2 text-xs text-neutral-500">{note}</span>}
       </Td>
       <Td right>
-        {t.txnIds[kind].length === 0 ? (
+        {totals.txnIds[kind].length === 0 ? (
           <span className="text-neutral-400">—</span>
         ) : (
-          <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(t.txnIds[kind], `${label} · ${row.period.label}`)}>
+          <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(totals.txnIds[kind], t("cashflow.breakdown.openLabel", { what: label, period: row.period.label }))}>
             {fmtMoney(value, "INR", 0)}
           </button>
         )}
@@ -284,31 +295,31 @@ function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: strin
   return (
     <section className="my-2 max-w-3xl">
       <h2 className="mb-2 text-sm font-semibold">
-        {row.period.label}, {fmtDate(row.period.from)} to {fmtDate(row.period.to)}
+        {t("cashflow.breakdown.title", { period: row.period.label, from: fmtDate(row.period.from), to: fmtDate(row.period.to) })}
       </h2>
       <Table>
         <tbody>
-          {line("Pay", "pay", t.pay)}
-          {line("Interest", "interest", t.interest)}
-          {line("Dividends", "dividends", t.dividends)}
-          {line("Tax you paid", "tax", t.tax.neg(), "income tax and GST paid to the government from your bank, less refunds")}
-          {sum("Income", t.income)}
-          {line("Money out", "out", t.out)}
-          {line("Other money in", "otherIn", t.otherIn.neg(), "refunds and people paying you back; also payments into investments whose bank row is not linked, which cancel against money out")}
-          {sum("Spending", t.spending)}
-          {sum("Saved", t.saved)}
-          {line("Put into investments", "putIn", t.putIn)}
-          {line("Taken out of investments", "takenOut", t.takenOut.neg(), "sold, matured or withdrawn")}
-          {sum("Invested, net", t.invested)}
-          {sum("Left in the bank", t.leftInBank)}
-          {line("Not counted", "notCounted", t.notCounted, "opening balances, and moves with your own accounts that are not in the app")}
+          {line(t("terms.pay"), "pay", totals.pay)}
+          {line(t("cashflow.breakdown.interest"), "interest", totals.interest)}
+          {line(t("cashflow.breakdown.dividends"), "dividends", totals.dividends)}
+          {line(t("cashflow.breakdown.tax"), "tax", totals.tax.neg(), t("cashflow.breakdown.taxNote"))}
+          {sum(t("terms.income"), totals.income)}
+          {line(t("terms.moneyOut"), "out", totals.out)}
+          {line(t("terms.moneyBack"), "otherIn", totals.otherIn.neg(), t("cashflow.breakdown.moneyBackNote"))}
+          {sum(t("terms.spending"), totals.spending)}
+          {sum(t("terms.saved"), totals.saved)}
+          {line(t("terms.putIn"), "putIn", totals.putIn)}
+          {line(t("terms.takenOut"), "takenOut", totals.takenOut.neg(), t("cashflow.breakdown.takenOutNote"))}
+          {sum(t("terms.netInvested"), totals.invested)}
+          {sum(t("cashflow.breakdown.leftInBank"), totals.leftInBank)}
+          {line(t("cashflow.breakdown.notCounted"), "notCounted", totals.notCounted, t("cashflow.breakdown.notCountedNote"))}
         </tbody>
       </Table>
     </section>
   );
 }
 
-const WHY: Record<NonNullable<Payer["why"]>, string> = { marked: "you marked it", "says pay": "the bank's text says it is pay", "every month": "pays every month" };
+const WHY_KEY: Record<NonNullable<Payer["why"]>, StringKey> = { marked: "cashflow.payers.why.chosen", "says pay": "cashflow.payers.why.saysPay", "every month": "cashflow.payers.why.everyMonth" };
 
 interface PayersProps {
   payers: Payer[];
@@ -316,7 +327,7 @@ interface PayersProps {
   onAll: () => void;
   onMark: (p: Payer, m: PayerMark | null) => void;
   credits: CreditMarks;
-  onCredit: (p: Payer, t: Transaction, m: CreditMark | null) => void;
+  onCredit: (p: Payer, txn: Transaction, m: CreditMark | null) => void;
   busy: boolean;
   open: (ids: string[], label: string) => void;
 }
@@ -332,92 +343,93 @@ function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: P
   if (sorted.length === 0) return null;
   return (
     <section className="mt-8">
-      <h2 className="text-sm font-semibold">Who pays you</h2>
-      <p className="mb-2 text-xs text-neutral-500">Someone who pays by bank transfer three months in a row, or whose payment says it is pay, counts as income. A credit that names nobody is listed by its text. Change any that is wrong; it stays that way. A payer who also pays back what you spent for them (expenses, invoices you passed on): choose "Income, and pays me back", and its regular amount (one it paid in two or more months) stays pay while its one-off amounts come off your spending instead. A bonus or a first payment at a new rate is a one-off amount too: "Each credit" lists a payer's credits, to say of any one whether it was pay or money paid back.</p>
+      <h2 className="text-sm font-semibold">{t("cashflow.payers.title")}</h2>
+      <p className="mb-2 text-xs text-neutral-500">{t("cashflow.payers.intro", { payAndBack: t("cashflow.payers.counts.payAndBack"), eachCredit: t("cashflow.payers.eachCredit") })}</p>
       <Table>
         <thead>
           <tr>
-            <Th>Payer</Th>
-            <Th>From</Th>
-            <Th>To</Th>
-            <Th right>Total</Th>
-            <Th>Counts as</Th>
+            <Th>{t("terms.payer")}</Th>
+            <Th>{t("cashflow.payers.firstPayment")}</Th>
+            <Th>{t("cashflow.payers.lastPayment")}</Th>
+            <Th right>{t("terms.total")}</Th>
+            <Th>{t("cashflow.payers.countsAs")}</Th>
           </tr>
         </thead>
         <tbody>
           {shown.map((p) => {
-            const dates = p.txns.map((t) => t.tradeDate).sort();
+            const dates = p.txns.map((x) => x.tradeDate).sort();
             const pay = new Set(p.pay);
             const back = new Set(p.back);
             return (
               <Fragment key={p.key}>
               <tr className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                 <Td>
-                  <span className="font-medium">{p.name}</span> {countsAsIncome(p.counts) && <Badge tone="green">income</Badge>}
-                  {p.why && <span className="ml-1 text-xs text-neutral-500">{WHY[p.why]}</span>}
+                  <span className="font-medium">{p.name}</span> {countsAsIncome(p.counts) && <Badge tone="green">{t("terms.pay")}</Badge>}
+                  {p.why && <span className="ml-1 text-xs text-neutral-500">{t(WHY_KEY[p.why])}</span>}
                   {p.back.length > 0 && (
                     <span className="ml-1 text-xs text-neutral-500">
-                      {fmtMoney(p.backInr, "INR", 0)} of it paid back to you, in {p.back.length} credit{p.back.length === 1 ? "" : "s"}
+                      {t("cashflow.payers.paidBack", { amount: fmtMoney(p.backInr, "INR", 0), count: p.back.length })}
                     </span>
                   )}
                 </Td>
                 <Td>{fmtDate(dates[0])}</Td>
                 <Td>{fmtDate(dates[dates.length - 1])}</Td>
                 <Td right>
-                  <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(p.txns.map((t) => t.id), `From ${p.name}`)}>
+                  <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(p.txns.map((x) => x.id), t("cashflow.payers.openLabel", { payer: p.name }))}>
                     {fmtMoney(p.inr, "INR", 0)}
                   </button>
                 </Td>
                 <Td>
                   <Select
-                    aria-label={`What ${p.name} counts as`}
+                    aria-label={t("cashflow.payers.countsAsLabel", { payer: p.name })}
                     className="w-44"
                     disabled={busy}
                     value={p.counts}
                     onChange={(e) => onMark(p, e.target.value as PayerMark)}
                   >
-                    <option value="income">Income</option>
-                    <option value="incomeBack">Income, and pays me back</option>
-                    <option value="other">Not income</option>
-                    <option value="own">My own account</option>
+                    <option value="income">{t("terms.pay")}</option>
+                    <option value="incomeBack">{t("cashflow.payers.counts.payAndBack")}</option>
+                    <option value="other">{t("cashflow.payers.counts.notPay")}</option>
+                    <option value="own">{t("cashflow.payers.counts.own")}</option>
                   </Select>
                   {p.why === "marked" && (
                     <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" disabled={busy} onClick={() => onMark(p, null)}>
-                      Undo
+                      {t("terms.actions.undo")}
                     </button>
                   )}
                   <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" aria-expanded={listed === p.key} onClick={() => setListed(listed === p.key ? null : p.key)}>
-                    {listed === p.key ? "Hide credits" : "Each credit"}
+                    {listed === p.key ? t("cashflow.payers.hideCredits") : t("cashflow.payers.eachCredit")}
                   </button>
                 </Td>
               </tr>
               {listed === p.key &&
                 [...p.txns]
                   .sort((x, y) => y.tradeDate.localeCompare(x.tradeDate) || y.amount.cmp(x.amount) || x.id.localeCompare(y.id))
-                  .map((t) => {
-                    const said = credits[creditKey(t)];
-                    const now = back.has(t.id) ? "back" : pay.has(t.id) ? "pay" : "";
+                  .map((txn) => {
+                    const said = credits[creditKey(txn)];
+                    const now = back.has(txn.id) ? "back" : pay.has(txn.id) ? "pay" : "";
+                    const amount = fmtMoney(txn.amount, txn.currency, 2);
                     return (
-                      <tr key={t.id} className="bg-neutral-50/60 text-sm dark:bg-neutral-900/40">
+                      <tr key={txn.id} className="bg-neutral-50/60 text-sm dark:bg-neutral-900/40">
                         <Td>
-                          <span className="pl-4 text-neutral-500">{now === "back" ? "Paid back to you" : now === "pay" ? "Pay" : p.counts === "own" ? "From your own account" : "Not income"}</span>
+                          <span className="pl-4 text-neutral-500">{now === "back" ? t("cashflow.payers.credit.back") : now === "pay" ? t("terms.pay") : p.counts === "own" ? t("cashflow.payers.credit.fromOwn") : t("cashflow.payers.counts.notPay")}</span>
                         </Td>
-                        <Td>{fmtDate(t.tradeDate)}</Td>
+                        <Td>{fmtDate(txn.tradeDate)}</Td>
                         <Td />
                         <Td right>
-                          <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open([t.id], `From ${p.name}, ${fmtDate(t.tradeDate)}`)}>
-                            {fmtMoney(t.amount, t.currency, 2)}
+                          <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open([txn.id], t("cashflow.payers.openCreditLabel", { payer: p.name, date: fmtDate(txn.tradeDate) }))}>
+                            {amount}
                           </button>
                         </Td>
                         <Td>
-                          <Select aria-label={`What ${fmtMoney(t.amount, t.currency, 2)} of ${fmtDate(t.tradeDate)} from ${p.name} counts as`} className="w-44" disabled={busy} value={now} onChange={(e) => onCredit(p, t, e.target.value as CreditMark)}>
-                            {now === "" && <option value="">{p.counts === "own" ? "My own account" : "Not income"}</option>}
-                            <option value="pay">Pay</option>
-                            <option value="back">Paid back to me</option>
+                          <Select aria-label={t("cashflow.payers.creditCountsAsLabel", { amount, date: fmtDate(txn.tradeDate), payer: p.name })} className="w-44" disabled={busy} value={now} onChange={(e) => onCredit(p, txn, e.target.value as CreditMark)}>
+                            {now === "" && <option value="">{p.counts === "own" ? t("cashflow.payers.counts.own") : t("cashflow.payers.counts.notPay")}</option>}
+                            <option value="pay">{t("terms.pay")}</option>
+                            <option value="back">{t("cashflow.payers.credit.back")}</option>
                           </Select>
                           {said !== undefined && (
-                            <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" disabled={busy} onClick={() => onCredit(p, t, null)}>
-                              Undo
+                            <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" disabled={busy} onClick={() => onCredit(p, txn, null)}>
+                              {t("terms.actions.undo")}
                             </button>
                           )}
                         </Td>
@@ -431,7 +443,7 @@ function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: P
       </Table>
       {shown.length < sorted.length && (
         <Button size="sm" className="mt-2" onClick={onAll}>
-          Show all {sorted.length}
+          {t("terms.actions.showAll", { count: sorted.length })}
         </Button>
       )}
     </section>

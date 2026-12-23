@@ -8,13 +8,15 @@ import { useAccounts } from "@/app/queries";
 import { useGuardWhileRunning } from "@/app/runGuard";
 import type { Account } from "@/core/db/schema";
 import { accountRefOf, perform, presetRefOf, type AccountRef } from "@/core/decisions";
-import { compareLines, LINE_STATUS_LABELS, planFolder, runFolderPlan, RunPasswords, type FolderEntry, type FolderPlan, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
+import { compareLines, lineStatusLabel, planFolder, runFolderPlan, RunPasswords, type FolderEntry, type FolderPlan, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { catalogueAccounts } from "@/core/settle/catalogue";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { useAutoPrices } from "@/features/market/hooks";
 import { pickFolder, statementsDir } from "@/platform";
 import { Badge, Button, Card, ErrorText, Select, Table, Td, Th } from "@/ui/primitives";
+import { fmtDate } from "@/ui/format";
+import { t } from "@/strings";
 import { archiveStatement, fileDay, folderEntries, readBytes } from "./folderRun";
 import { usePasswordPrompt } from "./usePasswordPrompt";
 import { savedPasswords } from "./savedPasswords";
@@ -33,12 +35,18 @@ const TONE: Record<LineStatus, "green" | "neutral" | "amber" | "red" | "blue"> =
 
 const RUN_TONE: Record<LineRunState, "green" | "neutral" | "amber" | "red" | "blue"> = { running: "blue", done: "green", skipped: "neutral", failed: "red" };
 
+/** An account as a line names it: its institution and name, and its currency when that is not rupees. */
+const accountLabel = (a: { institution: string; name: string; currency: string }, withCurrency = true): string => {
+  const account = `${a.institution} · ${a.name}`;
+  return withCurrency && a.currency !== "INR" ? t("imports.folder.accountInCurrency", { account, currency: a.currency }) : account;
+};
+
 const targetLabel = (l: PlanLine): string => {
-  const t = l.target;
-  if (t.kind === "existing") return `${t.account.institution} · ${t.account.name}`;
-  if (t.kind === "new") return `New: ${t.account.institution} · ${t.account.name}${t.account.currency === "INR" ? "" : ` (${t.account.currency})`}`;
-  if (t.kind === "skip") return "Not imported";
-  return "No account";
+  const target = l.target;
+  if (target.kind === "existing") return accountLabel(target.account, false);
+  if (target.kind === "new") return t("imports.folder.newAccount", { account: accountLabel(target.account) });
+  if (target.kind === "skip") return t("imports.folder.skipped");
+  return t("imports.folder.noAccount");
 };
 
 /**
@@ -62,7 +70,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
   const [progress, setProgress] = useState<Record<string, { state: LineRunState; text: string }>>({});
   const [summary, setSummary] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  useGuardWhileRunning("The folder import", running);
+  useGuardWhileRunning(t("imports.guard.folderImport"), running);
 
   // the folder (or dropped paths) on screen: what "Read again" reads, whichever folder was chosen last
   const [source, setSource] = useState<string[] | null>(paths);
@@ -89,7 +97,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
         onFile: (i, n, name) => {
           // another folder was chosen meanwhile: this reading stops at its next file
           if (!current()) throw new Error("another folder was chosen");
-          setScanning(name ? `Reading ${i + 1} of ${n}: ${name}` : null);
+          setScanning(name ? t("imports.folder.reading", { done: i + 1, total: n, file: name }) : null);
         },
       });
       if (current()) setPlan(p);
@@ -111,7 +119,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
 
   async function chooseFolder() {
     try {
-      const dir = await pickFolder({ title: "Choose the folder of statements", defaultPath: await statementsDir() });
+      const dir = await pickFolder({ title: t("imports.choose.folderChooserTitle"), defaultPath: await statementsDir() });
       if (dir) await scan([dir]);
     } catch (e) {
       setError(e);
@@ -207,18 +215,18 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
               files: p.files,
               lines: p.lines.map((l) => {
                 const state = ended.get(l.id);
-                if (state === "done") return { ...l, status: "imported" as const, detail: "imported just now" };
-                if (state === "skipped") return { ...l, status: "nothing_new" as const, detail: "nothing to import" };
+                if (state === "done") return { ...l, status: "imported" as const, detail: t("imports.folder.importedJustNow") };
+                if (state === "skipped") return { ...l, status: "nothing_new" as const, detail: t("imports.skip.everyRowImported") };
                 return l;
               }),
             }
           : p,
       );
-      const parts = [`Imported ${r.done} line${r.done === 1 ? "" : "s"}`];
-      if (r.skipped) parts.push(`${r.skipped} had nothing to import`);
-      if (r.failed.length) parts.push(`${r.failed.length} failed`);
-      if (r.accountsCreated.length) parts.push(`created ${r.accountsCreated.join(", ")}`);
-      setSummary([`${parts.join("; ")}.`, ...r.after, ...(r.stopped ? [r.stopped] : [])].join(" "));
+      const parts = [t("imports.folder.summaryDone", { count: r.done })];
+      if (r.skipped) parts.push(t("imports.folder.summarySkipped", { count: r.skipped }));
+      if (r.failed.length) parts.push(t("imports.folder.summaryFailed", { count: r.failed.length }));
+      if (r.accountsCreated.length) parts.push(t("imports.folder.summaryAccounts", { count: r.accountsCreated.length, accounts: r.accountsCreated.join(", ") }));
+      setSummary([...parts, ...r.after, ...(r.stopped ? [r.stopped] : [])].join(" "));
     } catch (e) {
       setError(e);
     } finally {
@@ -231,8 +239,8 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
     const catalogue = catalogueAccounts()
       .map((c, i) => ({ c, i }))
       .filter(({ c }) => !existing.has(`${c.institution}|${c.name}|${c.currency}`));
-    const t = line.target;
-    const value = t.kind === "existing" ? `a:${t.account.id}` : t.kind === "skip" ? "skip" : t.kind === "new" ? `n:${catalogue.find(({ c }) => c.institution === t.account.institution && c.name === t.account.name && c.currency === t.account.currency)?.i ?? ""}` : "";
+    const target = line.target;
+    const value = target.kind === "existing" ? `a:${target.account.id}` : target.kind === "skip" ? "skip" : target.kind === "new" ? `n:${catalogue.find(({ c }) => c.institution === target.account.institution && c.name === target.account.name && c.currency === target.account.currency)?.i ?? ""}` : "";
     const known = value === "skip" || all.some((a) => value === `a:${a.id}`) || catalogue.some(({ i }) => value === `n:${i}`);
     return { value: known ? value : "", existing: [...all].sort((a, b) => `${a.institution} ${a.name}`.localeCompare(`${b.institution} ${b.name}`)), catalogue };
   };
@@ -241,16 +249,16 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
     <div className="flex flex-col gap-4">
       {passwordDialog}
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <span className="font-medium break-all">{root ?? "Statements folder"}</span>
+        <span className="font-medium break-all">{root ?? t("imports.folder.statementsFolder")}</span>
         {/* never held back by a reading in progress: choosing a folder leaves that reading behind */}
         <Button size="sm" disabled={running} onClick={() => void chooseFolder()}>
-          Choose another folder…
+          {t("imports.folder.chooseAnother")}
         </Button>
         <Button size="sm" disabled={running || scanning !== null} onClick={() => void scan(source)}>
-          Read again
+          {t("imports.folder.readAgain")}
         </Button>
         <Button size="sm" variant="ghost" disabled={running} onClick={onClose}>
-          Back
+          {t("terms.actions.back")}
         </Button>
       </div>
       <ErrorText error={error} />
@@ -260,10 +268,10 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
           <Table>
             <thead>
               <tr>
-                <Th>File</Th>
-                <Th>Read as</Th>
-                <Th>Account</Th>
-                <Th>Status</Th>
+                <Th>{t("terms.statement")}</Th>
+                <Th>{t("imports.th.reader")}</Th>
+                <Th>{t("terms.account")}</Th>
+                <Th>{t("imports.th.status")}</Th>
               </tr>
             </thead>
             <tbody>
@@ -278,26 +286,25 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                     </Td>
                     <Td className="max-w-[14rem] text-xs text-neutral-600 dark:text-neutral-400">
                       {l.file.readerOptions && l.file.readerOptions.length > 0 && l.file.reader ? (
-                        <Select aria-label={`How ${l.file.filename} is read`} value={`${l.file.reader.kind === "preset" ? "preset" : "saved"}:${l.file.reader.id}`} disabled={running} onChange={(e) => void chooseReader(l, e.target.value)} className="max-w-[14rem]">
+                        <Select aria-label={t("imports.folder.readerFor", { file: l.file.filename })} value={`${l.file.reader.kind === "preset" ? "preset" : "saved"}:${l.file.reader.id}`} disabled={running} onChange={(e) => void chooseReader(l, e.target.value)} className="max-w-[14rem]">
                           {l.file.readerOptions.map((o) => (
                             <option key={`${o.kind}:${o.id}`} value={`${o.kind}:${o.id}`}>
-                              {o.label}
-                              {o.kind === "preset" && o.guess ? " (a guess)" : ""}
+                              {o.kind === "preset" && o.guess ? t("imports.reader.guess", { reader: o.label }) : o.label}
                             </option>
                           ))}
-                          {onOpenFile && <option value="by_hand">Map its columns on the Import page…</option>}
+                          {onOpenFile && <option value="by_hand">{t("imports.folder.mapOnImportPage")}</option>}
                         </Select>
                       ) : (
                         (l.file.reader?.label ?? "—")
                       )}
-                      {l.guess && !l.file.readerChosen && <div className="mt-0.5 text-amber-700 dark:text-amber-300">A layout guessed from its column names alone: check it, or read it another way.</div>}
+                      {l.guess && !l.file.readerChosen && <div className="mt-0.5 text-amber-700 dark:text-amber-300">{t("imports.folder.guessWarning")}</div>}
                     </Td>
                     <Td className="text-xs">
                       {l.file.reader ? (
-                        <Select aria-label={`Account for ${l.file.filename}`} value={o.value} disabled={running} onChange={(e) => void assign(l, e.target.value)} className="max-w-[16rem]">
-                          {o.value === "" && <option value="">{l.target.kind === "none" ? "Choose the account…" : targetLabel(l)}</option>}
+                        <Select aria-label={t("imports.folder.accountFor", { file: l.file.filename })} value={o.value} disabled={running} onChange={(e) => void assign(l, e.target.value)} className="max-w-[16rem]">
+                          {o.value === "" && <option value="">{l.target.kind === "none" ? t("imports.folder.chooseAccount") : targetLabel(l)}</option>}
                           {l.target.kind === "none" && l.target.choices && (
-                            <optgroup label="The accounts that fit">
+                            <optgroup label={t("imports.folder.accountsThatFit")}>
                               {l.target.choices.map((a) => (
                                 <option key={a.id} value={`a:${a.id}`}>
                                   {a.institution} · {a.name}
@@ -305,31 +312,29 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                               ))}
                             </optgroup>
                           )}
-                          <optgroup label="Accounts">
+                          <optgroup label={t("imports.folder.accounts")}>
                             {o.existing.map((a) => (
                               <option key={a.id} value={`a:${a.id}`}>
-                                {a.institution} · {a.name}
-                                {a.currency === "INR" ? "" : ` (${a.currency})`}
+                                {accountLabel(a)}
                               </option>
                             ))}
                           </optgroup>
-                          <optgroup label="New account">
+                          <optgroup label={t("imports.folder.newAccountGroup")}>
                             {o.catalogue.map(({ c, i }) => (
                               <option key={i} value={`n:${i}`}>
-                                New: {c.institution} · {c.name}
-                                {c.currency === "INR" ? "" : ` (${c.currency})`}
+                                {t("imports.folder.newAccount", { account: accountLabel(c) })}
                               </option>
                             ))}
                           </optgroup>
-                          <option value="skip">Don't import</option>
+                          <option value="skip">{t("imports.folder.doNotImport")}</option>
                         </Select>
                       ) : (
                         <span className="text-neutral-500">—</span>
                       )}
-                      {"by" in l.target && l.target.by && <div className="mt-0.5 text-neutral-500">by {l.target.by}</div>}
+                      {"by" in l.target && l.target.by && <div className="mt-0.5 text-neutral-500">{t("imports.folder.placedBy", { reason: l.target.by })}</div>}
                     </Td>
                     <Td className="max-w-md text-xs">
-                      <Badge tone={p ? RUN_TONE[p.state] : TONE[l.status]}>{p ? (p.state === "running" ? "Importing…" : p.state === "done" ? "Imported" : p.state === "skipped" ? "Skipped" : "Failed") : LINE_STATUS_LABELS[l.status]}</Badge>
+                      <Badge tone={p ? RUN_TONE[p.state] : TONE[l.status]}>{p ? (p.state === "running" ? t("imports.folder.importing") : p.state === "done" ? t("imports.folder.imported") : p.state === "skipped" ? t("imports.folder.skipped") : t("imports.folder.failed")) : lineStatusLabel(l.status)}</Badge>
                       <div className="mt-0.5 line-clamp-3 text-neutral-600 dark:text-neutral-400" title={p?.text ?? l.detail}>
                         {p?.text ?? l.detail}
                       </div>
@@ -339,18 +344,14 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                           {l.choice.downloads.map((d) => (
                             <div key={d.sha256} className="rounded border border-neutral-200 p-1.5 dark:border-neutral-700">
                               <div className="font-medium break-all">{d.filename}</div>
-                              <div>
-                                {d.rows} row{d.rows === 1 ? "" : "s"}
-                                {d.first && d.last ? `, ${d.first} to ${d.last}` : ""}
-                              </div>
+                              <div>{d.first && d.last ? t("imports.folder.rowsSpan", { count: d.rows, from: fmtDate(d.first), to: fmtDate(d.last) }) : t("imports.count.rows", { count: d.rows })}</div>
                               {d.onlyHere.length > 0 && (
                                 <div className="text-neutral-500">
-                                  Only in this one: {d.onlyHere.slice(0, 5).join("; ")}
-                                  {d.onlyHere.length > 5 ? `; and ${d.onlyHere.length - 5} more` : ""}
+                                  {d.onlyHere.length > 5 ? t("imports.folder.onlyHereMore", { rows: d.onlyHere.slice(0, 5).join("; "), count: d.onlyHere.length - 5 }) : t("imports.folder.onlyHere", { rows: d.onlyHere.join("; ") })}
                                 </div>
                               )}
                               <Button size="sm" className="mt-1" disabled={running} onClick={() => void keep(l, d.sha256)}>
-                                Keep this one
+                                {t("imports.folder.keepThis")}
                               </Button>
                             </div>
                           ))}
@@ -359,7 +360,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                       {/* a line its reader could not read, or a guessed layout: imported by hand, one file at a time */}
                       {!p && onOpenFile && (l.status === "by_hand" || (l.guess && l.status === "no_account")) && (
                         <Button size="sm" className="mt-1" disabled={running} onClick={() => onOpenFile(l.file.path, l.target.kind === "existing" ? l.target.account.id : null)}>
-                          Open on the Import page
+                          {t("imports.folder.openOnImportPage")}
                         </Button>
                       )}
                       {/* what looks wrong about the file against the others: a second download, the wrong year, a gap */}
@@ -375,7 +376,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
               {plan.lines.length === 0 && (
                 <tr>
                   <Td colSpan={4} className="text-center text-xs text-neutral-500">
-                    No statement files here (CSV, XLS, XLSX or PDF; notes, JSON and the dumps folder are left out).
+                    {t("imports.folder.empty")}
                   </Td>
                 </tr>
               )}
@@ -386,11 +387,11 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
       {plan && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-neutral-500">
-            {summary ?? "Each line is imported as a single import would be: its holdings rebuilt, redemptions booked, saved decisions applied, prices fetched. A file that fails stops only itself."}
+            {summary ?? t("imports.folder.explained")}
             <AutoPricesLine status={autoPrices.status} className="mt-1" />
           </div>
           <Button variant="primary" disabled={running || todo.length === 0} onClick={() => void run()}>
-            {running ? "Importing…" : `Import ${todoFiles} file${todoFiles === 1 ? "" : "s"}${todo.length > todoFiles ? ` (${todo.length} accounts)` : ""}`}
+            {running ? t("imports.folder.importing") : todo.length > todoFiles ? t("imports.folder.importButtonAccounts", { count: todoFiles, accounts: todo.length }) : t("imports.folder.importButton", { count: todoFiles })}
           </Button>
         </div>
       )}

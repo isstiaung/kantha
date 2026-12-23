@@ -8,6 +8,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { extractPdfPages } from "@/core/importers/pdf/extract";
 import { pdfPageLines } from "@/core/importers/pdf/table";
 import type { HttpGet } from "../http";
+import { t } from "@/strings";
 
 export const IBJA_HOME = "https://ibjarates.com/";
 /** The purities IBJA quotes, in the order its tables print them. */
@@ -60,11 +61,11 @@ export function parseIbjaPdfLines(lines: readonly string[], skipped: string[] = 
       day.session = "am";
     }
     else {
-      skipped.push(`${date}: ${nums.length} figures, a layout not known`);
+      skipped.push(t("market.gold.unknownLayout", { date, count: nums.length }));
       continue;
     }
     if (nums.length >= 10 && !amAndPmAgree(nums)) {
-      skipped.push(`${date}: opening and closing rates more than ${IBJA_MAX_DAY_MOVE.times(100).toFixed()}% apart`);
+      skipped.push(t("market.gold.openCloseApart", { date, percent: IBJA_MAX_DAY_MOVE.times(100).toFixed() }));
       continue;
     }
     const why = saneIbjaDay(day);
@@ -96,12 +97,12 @@ function amAndPmAgree(nums: readonly Dec[]): boolean {
 /** Why a day's rates cannot be IBJA's (999 missing, or a purity not at its fineness share of 999), or null when they can. */
 export function saneIbjaDay(day: IbjaDay): string | null {
   const fine = day["999"];
-  if (!fine || fine.lte(0)) return "no 999 rate";
+  if (!fine || fine.lte(0)) return t("market.gold.no999");
   for (const p of IBJA_PURITIES) {
     const v = day[p];
     if (!v || p === "999") continue;
     const expected = fine.times(FINENESS[p]).div(FINENESS["999"]);
-    if (v.minus(expected).abs().gt(expected.times(IBJA_RATIO_TOLERANCE))) return `${p} at ${v.toFixed(2)} is not ${p}/999 of 999's ${fine.toFixed(2)}`;
+    if (v.minus(expected).abs().gt(expected.times(IBJA_RATIO_TOLERANCE))) return t("market.gold.purityOff", { purity: p, price: v.toFixed(2), fine: fine.toFixed(2) });
   }
   return null;
 }
@@ -151,17 +152,17 @@ export async function fetchIbjaRates(http: HttpGet, today: IsoDate): Promise<Ibj
   // the page's own table still holds the last few days when the PDF cannot be read; that is said, not passed over
   let pdfProblem: string | undefined;
   const pdf = ibjaPdfUrl(html);
-  if (!pdf) pdfProblem = "its home page no longer links the 30-day PDF";
+  if (!pdf) pdfProblem = t("market.gold.pdfNotLinked");
   else {
     try {
       const res = await http(pdf);
       if (res.status < 200 || res.status >= 300) pdfProblem = `HTTP ${res.status}`;
-      else if (!res.bytes) pdfProblem = "this HTTP client does not return a file's bytes";
+      else if (!res.bytes) pdfProblem = t("market.gold.pdfNoBytes");
       else {
         const lines = pdfPageLines(await extractPdfPages(await res.bytes())).flat();
         const before = rates.size;
         for (const [date, day] of parseIbjaPdfLines(lines, skipped)) rates.set(date, day);
-        if (rates.size === before && lines.length > 0 && !lines.some((l) => ibjaDate(l.trim().split(/\s+/)[0] ?? ""))) pdfProblem = "no dated rows in it";
+        if (rates.size === before && lines.length > 0 && !lines.some((l) => ibjaDate(l.trim().split(/\s+/)[0] ?? ""))) pdfProblem = t("market.gold.pdfNoRows");
       }
     } catch (e) {
       pdfProblem = e instanceof Error ? e.message : String(e);

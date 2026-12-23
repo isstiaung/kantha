@@ -11,9 +11,12 @@ import { today } from "@/core/model/dates";
 import { parseMoneyInput } from "@/core/model/moneyInput";
 import * as repo from "@/core/repo";
 import { useDbMutation } from "@/app/queries";
+import { t } from "@/strings";
+import { fmtDate } from "@/ui/format";
 import { Button, ErrorText, Field, Input, Select } from "@/ui/primitives";
 import { ManualPriceList } from "@/features/market/ManualPriceDialog";
 
+// written to the database as the account's institution: a value, not a text of the catalog
 export const PROPERTY_INSTITUTION = "Property";
 
 export interface NewProperty {
@@ -35,7 +38,7 @@ export interface NewProperty {
 export function figure(label: string, typed: string): Dec | null {
   if (!typed.trim()) return null;
   const d = parseMoneyInput(typed);
-  if (d === null || d.isNegative()) throw new Error(`${label}: write it as a number, with digits, commas and a decimal point (a ₹ or Rs. in front is fine), not in words`);
+  if (d === null || d.isNegative()) throw new Error(t("accounts.property.errors.figure", { field: label }));
   return d;
 }
 
@@ -43,31 +46,31 @@ export function figure(label: string, typed: string): Dec | null {
 function percent(label: string, typed: string): Dec | null {
   const s = typed.trim().replace(/[\s%]/g, "");
   if (!s) return null;
-  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`${label}: write it as a plain number, such as 12.5`);
+  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(t("accounts.property.errors.percent", { field: label }));
   return D(s);
 }
 
 /** The share as units of the holding: a half is 0.5. */
 const shareUnits = (pct: string) => {
-  const p = percent("Your share (%)", pct);
-  if (p === null) throw new Error("Your share is a percentage above 0 and at most 100");
+  const p = percent(t("accounts.property.share"), pct);
+  if (p === null) throw new Error(t("accounts.property.errors.share"));
   return p.div(100).toDecimalPlaces(8);
 };
 
 export async function addProperty(db: Db, f: NewProperty): Promise<void> {
   const share = shareUnits(f.sharePct);
-  if (!share.gt(0) || share.gt(1)) throw new Error("Your share is a percentage above 0 and at most 100");
+  if (!share.gt(0) || share.gt(1)) throw new Error(t("accounts.property.errors.share"));
   const name = f.name.trim();
-  if (!name) throw new Error("Give the property a name");
+  if (!name) throw new Error(t("accounts.property.errors.name"));
   // every figure is read before the first write, so a figure the form cannot read leaves nothing half-created
-  const value = figure("Whole property's value", f.value);
-  const valueThen = figure("Worth then", f.valueThen);
-  const originalPrice = figure("Bought for", f.originalPrice);
-  if (value !== null && !value.gt(0)) throw new Error("Whole property's value: give a figure above zero, or leave it empty");
-  if (valueThen !== null && !valueThen.gt(0)) throw new Error("Worth then: give a figure above zero, or leave it empty");
-  if (value !== null && f.valueDate && f.valueDate > today()) throw new Error("The value's date is in the future");
+  const value = figure(t("accounts.property.value"), f.value);
+  const valueThen = figure(t("accounts.property.valueThen"), f.valueThen);
+  const originalPrice = figure(t("accounts.property.boughtFor"), f.originalPrice);
+  if (value !== null && !value.gt(0)) throw new Error(t("accounts.property.errors.aboveZero", { field: t("accounts.property.value") }));
+  if (valueThen !== null && !valueThen.gt(0)) throw new Error(t("accounts.property.errors.aboveZero", { field: t("accounts.property.valueThen") }));
+  if (value !== null && f.valueDate && f.valueDate > today()) throw new Error(t("accounts.property.errors.valueDateFuture"));
   // the share is held from this date: a date to come would leave it out of net worth until then
-  if (f.cameOn && f.cameOn > today()) throw new Error("The date it came to you is in the future");
+  if (f.cameOn && f.cameOn > today()) throw new Error(t("accounts.property.errors.cameOnFuture"));
   const account = await perform(db, "account.create", { institution: PROPERTY_INSTITUTION, name, type: "property", currency: "INR", country: "IN" });
   const instrument = await perform(db, "instrument.create", { kind: "real_estate", name, symbol: null, isin: null, exchange: null, currency: "INR", assetClass: "real_estate", subClass: null, geography: "india", liquidity: "illiquid", identifiers: {}, priceSource: "manual", manualValued: false, notes: null });
   // the share received: in kind, at the share of the original price when it is known (the previous owner's cost, as tax treats
@@ -84,6 +87,7 @@ export async function addProperty(db: Db, f: NewProperty): Promise<void> {
     fees: ZERO,
     taxes: ZERO,
     currency: "INR",
+    // written to the database: stays as it is, in English
     narration: `${f.how === "inherited" ? "Inherited" : "Bought"}: ${share.times(100).toDecimalPlaces(4).toFixed()}% of ${name}`,
     notes: null,
     raw: { property: f.how, ...(f.originalDate ? { acquiredDate: f.originalDate } : {}) },
@@ -125,23 +129,23 @@ export type SharePlan =
 /** Every check of a share change, before anything is written: null when the share stays as it is. */
 export async function planShareChange(db: Db, accountId: string, c: ShareChange): Promise<SharePlan | null> {
   const share = shareUnits(c.sharePct);
-  if (!share.gt(0) || share.gt(1)) throw new Error("Your share is a percentage above 0 and at most 100");
+  if (!share.gt(0) || share.gt(1)) throw new Error(t("accounts.property.errors.share"));
   const held = propertyHolding(await repo.allTransactions(db), accountId);
   const first = await propertyShareRow(db, accountId);
-  if (!held || !first) throw new Error("This account holds no property");
+  if (!held || !first) throw new Error(t("accounts.property.errors.noProperty"));
   const diff = share.minus(held.share);
   if (diff.isZero()) return null;
   if (c.how === "correct") {
     const q = first.quantity!.plus(diff);
-    if (!q.gt(0)) throw new Error("A correction cannot take the first share to nothing: record the change with its date instead");
+    if (!q.gt(0)) throw new Error(t("accounts.property.errors.correctionToNothing"));
     // the cost moves with the share it is for
     const cost = first.quantity!.isZero() ? first.amount : first.amount.times(q).div(first.quantity!).toDecimalPlaces(2);
     return { how: "correct", id: first.id, quantity: q, amount: cost };
   }
-  if (!c.date) throw new Error("Give the date the share changed");
-  if (c.date > today()) throw new Error("The date the share changed is in the future");
-  if (c.date < first.tradeDate) throw new Error(`The share came to you on ${first.tradeDate}: a change is after that`);
-  const amount = figure("Paid or received", c.amount) ?? ZERO;
+  if (!c.date) throw new Error(t("accounts.property.errors.changeDateMissing"));
+  if (c.date > today()) throw new Error(t("accounts.property.errors.changeDateFuture"));
+  if (c.date < first.tradeDate) throw new Error(t("accounts.property.errors.changeBeforeFirst", { date: fmtDate(first.tradeDate) }));
+  const amount = figure(t("accounts.property.paidOrReceived"), c.amount) ?? ZERO;
   return { how: "changed", instrumentId: held.instrumentId, diff, date: c.date, amount, pct: share.times(100).toDecimalPlaces(4).toFixed() };
 }
 
@@ -161,6 +165,7 @@ async function applyShareChange(db: Db, accountId: string, p: SharePlan): Promis
     fees: ZERO,
     taxes: ZERO,
     currency: "INR",
+    // written to the database: stays as it is, in English
     narration: `Share changed to ${p.pct}%`,
     notes: null,
     raw: { property: "share_change" },
@@ -185,52 +190,52 @@ export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCa
         save.mutate(f, { onSuccess: onDone });
       }}
     >
-      <p className="text-neutral-600 dark:text-neutral-400">Net worth counts your share of the property's value. The history below is optional: it matters for capital gains and returns, not for net worth.</p>
-      <Field label="Name">
-        <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="My flat" />
+      <p className="text-neutral-600 dark:text-neutral-400">{t("accounts.property.intro")}</p>
+      <Field label={t("accounts.property.name")}>
+        <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("accounts.property.namePlaceholder")} />
       </Field>
-      <Field label="Your share (%)" hint="100 if it is all yours; change it any time">
-        <Input required inputMode="decimal" value={f.sharePct} onChange={(e) => set("sharePct", e.target.value)} placeholder="50" />
+      <Field label={t("accounts.property.share")} hint={t("accounts.property.shareHint")}>
+        <Input required inputMode="decimal" value={f.sharePct} onChange={(e) => set("sharePct", e.target.value)} placeholder={t("accounts.property.sharePlaceholder")} />
       </Field>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Whole property's value (₹)" hint="An estimate: local rate per sq ft × area, or a valuation">
-          <Input inputMode="decimal" value={f.value} onChange={(e) => set("value", e.target.value)} placeholder="0" />
+        <Field label={t("accounts.property.valueLabel")} hint={t("accounts.property.valueHint")}>
+          <Input inputMode="decimal" value={f.value} onChange={(e) => set("value", e.target.value)} placeholder={t("accounts.property.zeroPlaceholder")} />
         </Field>
-        <Field label="As of">
+        <Field label={t("accounts.property.valuedOn")}>
           <Input type="date" value={f.valueDate} onChange={(e) => set("valueDate", e.target.value)} />
         </Field>
       </div>
       <details className="rounded border border-neutral-200 p-2 dark:border-neutral-800">
-        <summary className="cursor-pointer text-neutral-600 dark:text-neutral-400">History (optional)</summary>
+        <summary className="cursor-pointer text-neutral-600 dark:text-neutral-400">{t("accounts.property.history")}</summary>
         <div className="mt-2 grid grid-cols-2 gap-3">
-          <Field label="How it came to you">
+          <Field label={t("accounts.property.how")}>
             <Select value={f.how} onChange={(e) => set("how", e.target.value as NewProperty["how"])}>
-              <option value="inherited">Inherited</option>
-              <option value="bought">Bought</option>
+              <option value="inherited">{t("accounts.property.inherited")}</option>
+              <option value="bought">{t("accounts.property.bought")}</option>
             </Select>
           </Field>
-          <Field label="When">
+          <Field label={t("accounts.property.cameOn")}>
             <Input type="date" value={f.cameOn} onChange={(e) => set("cameOn", e.target.value)} />
           </Field>
-          <Field label="Worth then (₹, whole property)" hint="A rough figure is fine. Without it, past years count it at today's value">
-            <Input inputMode="decimal" value={f.valueThen} onChange={(e) => set("valueThen", e.target.value)} placeholder="0" disabled={!f.cameOn} />
+          <Field label={t("accounts.property.valueThenLabel")} hint={t("accounts.property.valueThenHint")}>
+            <Input inputMode="decimal" value={f.valueThen} onChange={(e) => set("valueThen", e.target.value)} placeholder={t("accounts.property.zeroPlaceholder")} disabled={!f.cameOn} />
           </Field>
           <div />
-          <Field label={f.how === "inherited" ? "Originally bought on" : "Bought on"} hint={f.how === "inherited" ? "By the previous owner" : undefined}>
+          <Field label={f.how === "inherited" ? t("accounts.property.originallyBoughtOn") : t("accounts.property.boughtOn")} hint={f.how === "inherited" ? t("accounts.property.byPreviousOwner") : undefined}>
             <Input type="date" value={f.originalDate} onChange={(e) => set("originalDate", e.target.value)} />
           </Field>
-          <Field label="For (₹, whole property)">
-            <Input inputMode="decimal" value={f.originalPrice} onChange={(e) => set("originalPrice", e.target.value)} placeholder="0" />
+          <Field label={t("accounts.property.boughtForLabel")}>
+            <Input inputMode="decimal" value={f.originalPrice} onChange={(e) => set("originalPrice", e.target.value)} placeholder={t("accounts.property.zeroPlaceholder")} />
           </Field>
         </div>
       </details>
       {save.error ? <ErrorText error={save.error} /> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" onClick={onCancel} disabled={save.isPending}>
-          Cancel
+          {t("terms.actions.cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={save.isPending || !f.name || !f.sharePct}>
-          Add property
+          {t("terms.actions.add")}
         </Button>
       </div>
     </form>
@@ -240,9 +245,9 @@ export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCa
 /** "Update property": a new estimate and a new share, each checked in full before either is written, so a refused share saves no
  * estimate. `was` is the share as the form showed it (a percentage); a share left as shown or empty is no change. */
 export async function updateProperty(db: Db, accountId: string, instrumentId: string, was: string, input: { value: string; valueDate: string; change: ShareChange }): Promise<void> {
-  const v = figure("New estimate", input.value);
-  if (v !== null && !v.gt(0)) throw new Error("New estimate: give a figure above zero, or leave it empty");
-  if (v !== null && input.valueDate > today()) throw new Error("The estimate's date is in the future");
+  const v = figure(t("accounts.property.newValue"), input.value);
+  if (v !== null && !v.gt(0)) throw new Error(t("accounts.property.errors.aboveZero", { field: t("accounts.property.newValue") }));
+  if (v !== null && input.valueDate > today()) throw new Error(t("accounts.property.errors.valueDateFuture"));
   const moves = input.change.sharePct.trim() !== "" && input.change.sharePct.trim() !== was;
   const plan = moves ? await planShareChange(db, accountId, input.change) : null;
   if (v !== null) await perform(db, "price.manual.add", { instrumentId, date: input.valueDate, price: v.toFixed(), currency: "INR" });
@@ -267,32 +272,32 @@ export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone
       }}
     >
       <div className="grid grid-cols-2 gap-3">
-        <Field label="New estimate of the whole property (₹)">
-          <Input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder="leave empty to keep the last" />
+        <Field label={t("accounts.property.newValueLabel")}>
+          <Input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder={t("accounts.property.newValuePlaceholder")} />
         </Field>
-        <Field label="As of">
+        <Field label={t("accounts.property.valuedOn")}>
           <Input type="date" value={valueDate} onChange={(e) => setValueDate(e.target.value)} />
         </Field>
       </div>
-      <ManualPriceList instrumentId={instrumentId} what="estimate" />
-      <Field label="Your share (%)">
+      <ManualPriceList instrumentId={instrumentId} what={t("accounts.property.valueWord")} />
+      <Field label={t("accounts.property.share")}>
         <Input inputMode="decimal" value={change.sharePct} onChange={(e) => setC("sharePct", e.target.value)} />
       </Field>
       {shareMoved && (
         <div className="flex flex-col gap-3 rounded border border-neutral-200 p-2 dark:border-neutral-800">
-          <Field label="What happened">
+          <Field label={t("accounts.property.whatHappened")}>
             <Select value={change.how} onChange={(e) => setC("how", e.target.value as ShareChange["how"])}>
-              <option value="changed">My share changed on a date (a part bought, sold or given)</option>
-              <option value="correct">I entered it wrong: it was always this</option>
+              <option value="changed">{t("accounts.property.shareChanged")}</option>
+              <option value="correct">{t("accounts.property.shareCorrected")}</option>
             </Select>
           </Field>
           {change.how === "changed" && (
             <div className="grid grid-cols-2 gap-3">
-              <Field label="On">
+              <Field label={t("accounts.property.changedOn")}>
                 <Input type="date" value={change.date} onChange={(e) => setC("date", e.target.value)} />
               </Field>
-              <Field label="Paid or received (₹)" hint="Empty for a gift or an inheritance">
-                <Input inputMode="decimal" value={change.amount} onChange={(e) => setC("amount", e.target.value)} placeholder="0" />
+              <Field label={t("accounts.property.paidOrReceivedLabel")} hint={t("accounts.property.paidOrReceivedHint")}>
+                <Input inputMode="decimal" value={change.amount} onChange={(e) => setC("amount", e.target.value)} placeholder={t("accounts.property.zeroPlaceholder")} />
               </Field>
             </div>
           )}
@@ -301,10 +306,10 @@ export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone
       {save.error ? <ErrorText error={save.error} /> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" onClick={onCancel} disabled={save.isPending}>
-          Cancel
+          {t("terms.actions.cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={save.isPending}>
-          Save
+          {t("terms.actions.save")}
         </Button>
       </div>
     </form>

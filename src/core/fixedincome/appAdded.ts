@@ -12,6 +12,7 @@ import type { TransactionType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { releaseDepositPayouts } from "./payouts";
 import type { AdoptResult, DepositCandidate } from "./scan";
+import { t } from "@/strings";
 
 /** Settings key holding the deposits the app added by itself. */
 export const APP_ADDED_DEPOSITS_KEY = "deposits.appAdded";
@@ -91,10 +92,10 @@ export async function undoAppAddedDeposit(db: Db, entry: AppAddedDeposit): Promi
     // the bank credits typed as its interest are the bank's own rows: plain deposits again
     await releaseDepositPayouts(db, id);
     const blockers = await repo.instrumentDeleteBlockers(db, id, { exceptTransactions: true });
-    if (blockers.length > 0) return `the holding has ${blockers.join(", ")}`;
+    if (blockers.length > 0) return t("fixedincome.adoptProblem.holdingHas", { blockers: blockers.join(", ") });
     held.push(...(await repo.listTransactions(db, { instrumentId: id }, { limit: 1_000_000, offset: 0 })).rows);
   }
-  if (held.some((t) => !created.has(t.id) && t.importBatchId === null)) return "a row entered by hand is part of the holding";
+  if (held.some((row) => !created.has(row.id) && row.importBatchId === null)) return t("fixedincome.adoptProblem.handTransaction");
   for (const t of held) {
     if (created.has(t.id)) {
       await db.delete(transferLinks).where(or(eq(transferLinks.outTxnId, t.id), eq(transferLinks.inTxnId, t.id)));

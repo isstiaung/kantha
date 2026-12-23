@@ -11,6 +11,7 @@ import { addMonths } from "./accrual";
 import { adoptDeposit, ignoredDeposits, scanDepositsDetailed, type AdoptOptions, type AdoptResult, type DepositCandidate } from "./scan";
 import { listAppAddedDeposits, recordAppAddedDeposit, undoAppAddedDeposit, type AppAddedDeposit } from "./appAdded";
 import { referenceMatches, type AssumableKey, type FixedIncomeTerms } from "./terms";
+import { t } from "@/strings";
 
 /** The dialog's editable fields as the inputs hold them (numbers as typed), and whether the user changed the two that can be assumed. */
 export interface AdoptFields {
@@ -84,15 +85,15 @@ export function checkAdoptFields(form: Pick<AdoptForm, "first" | "second" | "las
   const termOk = f.termMonths.trim() === "" || (/^\d+$/.test(f.termMonths.trim()) && Number(f.termMonths) > 0 && Number(f.termMonths) <= 120);
   const problem =
     f.name.trim() === ""
-      ? "it has no name"
+      ? t("fixedincome.adoptProblem.noName")
       : !(Number.isFinite(rateNum) && rateNum >= 0 && rateNum <= 30)
-        ? `its rate ${f.rate}% is not between 0 and 30%`
+        ? t("fixedincome.adoptProblem.rate", { rate: f.rate })
         : !dateOk
           ? second
-            ? `its handover date ${f.maturityDate} is not between its start ${first.startDate} and the FD's closure ${second.closedDate}`
-            : `its maturity ${f.maturityDate} is not after its start ${lastStart ?? first.startDate}`
+            ? t("fixedincome.adoptProblem.handover", { date: f.maturityDate, start: first.startDate, closed: String(second.closedDate) })
+            : t("fixedincome.adoptProblem.maturity", { date: f.maturityDate, start: lastStart ?? first.startDate })
           : !termOk
-            ? `its renewal term "${f.termMonths}" is not 1 to 120 months`
+            ? t("fixedincome.adoptProblem.term", { months: f.termMonths })
             : null;
   return { dateOk, termOk, problem };
 }
@@ -189,7 +190,7 @@ export async function adoptAllWithDefaults(db: Db, asOf: IsoDate = todayIso(), o
     };
     // added and still offered: adding it again would loop for ever
     if (tried.has(key)) {
-      const r = stop("it is still offered after it was added");
+      const r = stop(t("fixedincome.adoptProblem.stillOffered"));
       if (r) return r;
       continue;
     }
@@ -227,7 +228,7 @@ export async function undoAppAddedForHandDeposit(db: Db, accountId: string, term
   const entries = (await listAppAddedDeposits(db)).filter((e) => e.accountId === accountId && e.references.some((r) => referenceMatches(r, reference)));
   for (const e of entries) {
     const why = await undoAppAddedDeposit(db, e);
-    if (why) throw new Error(`Deposit …${reference.slice(-6)} was added by the app after an import and cannot be taken back for the one added by hand: ${why}`);
+    if (why) throw new Error(t("fixedincome.error.handBlocked", { reference: reference.slice(-6), reason: why }));
   }
   return entries;
 }

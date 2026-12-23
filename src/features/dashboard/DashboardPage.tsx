@@ -7,6 +7,9 @@ import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/a
 import { Badge, Button, Card, EmptyState, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty, titleCase } from "@/ui/format";
 import { OUTSIDE_PART_LABELS, outsidePortfolio } from "@/core/analytics/networthSplit";
+import { describeLedgerWarning } from "@/core/reconcile";
+import { ASSET_CLASS_LABELS, GEO_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
+import { t, type StringKey } from "@/strings";
 import { NetWorthChart } from "./NetWorthChart";
 import { SettleTile } from "./SettleTile";
 import { ASSET_CLASS_COLORS } from "./palette";
@@ -14,14 +17,40 @@ import { ASSET_CLASS_COLORS } from "./palette";
 type Range = "1Y" | "3Y" | "5Y" | "ALL";
 type Dim = "byAssetClass" | "bySubClass" | "byAccount" | "byCurrency" | "byGeography" | "byLiquidity";
 
-const DIMS: { key: Dim; label: string }[] = [
-  { key: "byAssetClass", label: "Asset class" },
-  { key: "bySubClass", label: "Sub-class" },
-  { key: "byAccount", label: "Account" },
-  { key: "byCurrency", label: "Currency" },
-  { key: "byGeography", label: "Geography" },
-  { key: "byLiquidity", label: "Liquidity" },
+const RANGES: { key: Range; label: StringKey }[] = [
+  { key: "1Y", label: "dashboard.range.oneYear" },
+  { key: "3Y", label: "dashboard.range.threeYears" },
+  { key: "5Y", label: "dashboard.range.fiveYears" },
+  { key: "ALL", label: "dashboard.range.all" },
 ];
+
+const DIMS: { key: Dim; label: StringKey }[] = [
+  { key: "byAssetClass", label: "terms.assetClass" },
+  { key: "bySubClass", label: "dashboard.breakdown.subClass" },
+  { key: "byAccount", label: "terms.account" },
+  { key: "byCurrency", label: "terms.currency" },
+  { key: "byGeography", label: "dashboard.breakdown.geography" },
+  { key: "byLiquidity", label: "dashboard.breakdown.liquidity" },
+];
+
+/** A stored value's label where the app has one; a sub-class is the owner's own word, shown as written. */
+const known = (labels: Readonly<Record<string, string>>, key: string): string => (Object.hasOwn(labels, key) ? labels[key]! : titleCase(key));
+
+/** What a row of the breakdown is called: the account, or the label of the value it groups by. */
+function breakdownLabel(dim: Dim, key: string, accountName: ReadonlyMap<string, string>): string {
+  switch (dim) {
+    case "byAccount":
+      return accountName.get(key) ?? key;
+    case "byAssetClass":
+      return key === "liability" ? t("dashboard.tiles.cardsOwe") : known(ASSET_CLASS_LABELS, key);
+    case "byGeography":
+      return known(GEO_LABELS, key);
+    case "byLiquidity":
+      return known(LIQUIDITY_LABELS, key);
+    default:
+      return titleCase(key);
+  }
+}
 
 export function DashboardPage() {
   const input = useEngineInput();
@@ -57,14 +86,15 @@ export function DashboardPage() {
     return m;
   }, [accounts.data]);
   const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
+  const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
-  const gate = loadGate([input, settings], "the dashboard");
+  const gate = loadGate([input, settings], t("dashboard.loadName"));
   if (gate) return gate;
   if (!now || series.length === 0) {
     return (
       <>
-        <PageHeader title="Dashboard" />
-        <EmptyState title="No data yet" hint="Add accounts and import a statement (or enter transactions by hand) and the net-worth history appears here." />
+        <PageHeader title={t("dashboard.title")} />
+        <EmptyState title={t("dashboard.empty.title")} hint={t("dashboard.empty.hint")} />
       </>
     );
   }
@@ -78,13 +108,13 @@ export function DashboardPage() {
   return (
     <>
       <PageHeader
-        title="Dashboard"
-        subtitle={`As of ${fmtDate(asOf)} · ${series.length} points`}
+        title={t("dashboard.title")}
+        subtitle={t("dashboard.asOf", { date: fmtDate(asOf) })}
         actions={
           <div className="flex gap-1">
-            {(["1Y", "3Y", "5Y", "ALL"] as Range[]).map((r) => (
-              <Button key={r} size="sm" variant={range === r ? "primary" : "secondary"} onClick={() => setRange(r)}>
-                {r}
+            {RANGES.map((r) => (
+              <Button key={r.key} size="sm" variant={range === r.key ? "primary" : "secondary"} onClick={() => setRange(r.key)}>
+                {t(r.label)}
               </Button>
             ))}
           </div>
@@ -92,17 +122,17 @@ export function DashboardPage() {
       />
 
       <div className="mb-4 grid grid-cols-4 gap-3">
-        <Tile label="Net worth" value={point.totalInr}>
+        <Tile label={t("terms.netWorth")} value={point.totalInr}>
           <OutsideLine valued={now.valued} />
         </Tile>
-        <Tile label="Portfolio (investments)" value={point.portfolioInr} />
-        <Tile label="Liabilities" value={point.liabilitiesInr} tone={point.liabilitiesInr.isZero() ? undefined : "red"} />
+        <Tile label={t("dashboard.tiles.portfolio")} value={point.portfolioInr} />
+        <Tile label={t("dashboard.tiles.cardsOwe")} value={point.liabilitiesInr} tone={point.liabilitiesInr.isZero() ? undefined : "red"} />
         <Card className="p-4">
-          <div className="text-xs text-neutral-500">Data health</div>
+          <div className="text-xs text-neutral-500">{t("terms.needsAttention")}</div>
           <div className="mt-1 flex flex-wrap gap-1">
-            {point.unpricedCount > 0 ? <Badge tone="amber">{point.unpricedCount} unpriced</Badge> : <Badge tone="green">all priced</Badge>}
-            {now.valued.some((v) => v.stale) && <Badge tone="amber">{now.valued.filter((v) => v.stale).length} stale</Badge>}
-            {now.warnings.length > 0 && <Badge tone="red">{now.warnings.length} ledger warnings</Badge>}
+            {point.unpricedCount > 0 ? <Badge tone="amber">{t("dashboard.summary.noPrice", { count: point.unpricedCount })}</Badge> : <Badge tone="green">{t("dashboard.summary.allPriced")}</Badge>}
+            {now.valued.some((v) => v.stale) && <Badge tone="amber">{t("dashboard.summary.oldPrice", { count: now.valued.filter((v) => v.stale).length })}</Badge>}
+            {now.warnings.length > 0 && <Badge tone="red">{t("dashboard.summary.ledgerWarnings", { count: now.warnings.length })}</Badge>}
           </div>
           <SettleTile />
         </Card>
@@ -117,14 +147,14 @@ export function DashboardPage() {
           <div className="mb-2 flex flex-wrap gap-1">
             {DIMS.map((d) => (
               <Button key={d.key} size="sm" variant={dim === d.key ? "primary" : "ghost"} onClick={() => setDim(d.key)}>
-                {d.label}
+                {t(d.label)}
               </Button>
             ))}
           </div>
           <table className="w-full text-sm">
             <tbody>
               {breakdown.map((r) => {
-                const label = dim === "byAccount" ? (accountName.get(r.key) ?? r.key) : dim === "byAssetClass" ? (ASSET_CLASS_COLORS[r.key as keyof typeof ASSET_CLASS_COLORS]?.label ?? titleCase(r.key)) : titleCase(r.key);
+                const label = breakdownLabel(dim, r.key, accountName);
                 const pct = r.value.gt(0) && positiveTotal.gt(0) ? r.value.div(positiveTotal).times(100).toNumber() : null;
                 return (
                   <tr key={r.key} className="border-b border-neutral-100 last:border-0 dark:border-neutral-800/60">
@@ -144,13 +174,13 @@ export function DashboardPage() {
         </Card>
 
         <Card className="p-4">
-          <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">Needs attention</div>
-          <Attention valued={now.valued} warnings={now.warnings} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? id} />
+          <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("terms.needsAttention")}</div>
+          <Attention valued={now.valued} warnings={now.warnings.map((w) => describeLedgerWarning(w, instrumentById, accountById))} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? id} />
         </Card>
       </div>
 
       <Card className="mb-4 p-4">
-        <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">Holdings</div>
+        <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("dashboard.holdings.title")}</div>
         <HoldingsTable valued={now.valued} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? id} />
       </Card>
     </>
@@ -164,22 +194,29 @@ function Attention({
   instrumentName,
 }: {
   valued: ValuedPosition[];
-  warnings: string[];
+  /** The ledger's warnings, in names (`describeLedgerWarning`). */
+  warnings: { title: string; detail: string }[];
   accountName: Map<string, string>;
   instrumentName: (id: string) => string;
 }) {
   const [showAll, setShowAll] = useState(false);
   const items: { label: string; detail: string; tone: "red" | "amber"; badge: string }[] = [];
   for (const v of valued) {
-    const name = v.position.instrumentId ? instrumentName(v.position.instrumentId) : `Cash ${v.position.currency}`;
-    const where = accountName.get(v.position.accountId) ?? v.position.accountId;
-    if (v.atCost) items.push({ label: name, detail: `${where} — no price yet; counted at cost`, tone: "amber", badge: "at cost" });
-    else if (v.unpriced) items.push({ label: name, detail: `${where} — no price, valuation or FX rate`, tone: "red", badge: "unpriced" });
-    else if (v.fxStale) items.push({ label: name, detail: `${where} — exchange rate from ${fmtDate(v.fxDate)}${v.priceDate ? `; price from ${fmtDate(v.priceDate)}` : ""}`, tone: "amber", badge: "stale" });
-    else if (v.stale) items.push({ label: name, detail: `${where} — last price ${fmtDate(v.priceDate)}`, tone: "amber", badge: "stale" });
+    const name = v.position.instrumentId ? instrumentName(v.position.instrumentId) : t("dashboard.attention.cash", { currency: v.position.currency });
+    const account = accountName.get(v.position.accountId) ?? v.position.accountId;
+    if (v.atCost) items.push({ label: name, detail: t("dashboard.attention.atCost", { account }), tone: "amber", badge: t("dashboard.attention.atCostBadge") });
+    else if (v.unpriced) items.push({ label: name, detail: t("dashboard.attention.noPrice", { account }), tone: "red", badge: t("dashboard.attention.noPriceBadge") });
+    else if (v.fxStale)
+      items.push({
+        label: name,
+        detail: v.priceDate ? t("dashboard.attention.oldRateAndPrice", { account, date: fmtDate(v.fxDate), priceDate: fmtDate(v.priceDate) }) : t("dashboard.attention.oldRate", { account, date: fmtDate(v.fxDate) }),
+        tone: "amber",
+        badge: t("dashboard.attention.oldRateBadge"),
+      });
+    else if (v.stale) items.push({ label: name, detail: t("dashboard.attention.oldPrice", { account, date: fmtDate(v.priceDate) }), tone: "amber", badge: t("dashboard.attention.oldPriceBadge") });
   }
-  for (const w of warnings) items.push({ label: "Ledger", detail: w, tone: "amber", badge: "ledger" });
-  if (items.length === 0) return <div className="text-sm text-neutral-500">Everything is priced and the ledger has no warnings.</div>;
+  for (const w of warnings) items.push({ label: w.title, detail: w.detail, tone: "amber", badge: t("dashboard.attention.ledgerBadge") });
+  if (items.length === 0) return <div className="text-sm text-neutral-500">{t("dashboard.attention.nothing")}</div>;
   return (
     <ul className={`${showAll ? "max-h-96" : "max-h-56"} overflow-auto text-sm`}>
       {(showAll ? items : items.slice(0, 20)).map((it, i) => (
@@ -194,7 +231,7 @@ function Attention({
       {items.length > 20 && (
         <li className="py-1">
           <Button size="sm" variant="ghost" onClick={() => setShowAll((x) => !x)}>
-            {showAll ? "Show the first 20" : `Show all ${items.length}`}
+            {showAll ? t("dashboard.attention.showFirst", { count: 20 }) : t("terms.actions.showAll", { count: items.length })}
           </Button>
         </li>
       )}
@@ -218,11 +255,12 @@ function Tile({ label, value, tone, children }: { label: string; value: Dec; ton
 function OutsideLine({ valued }: { valued: ValuedPosition[] }) {
   const out = outsidePortfolio(valued);
   if (out.parts.length === 0) return null;
-  const text = out.parts.map((p) => `${OUTSIDE_PART_LABELS[p.part]} ${fmtInrCompact(p.valueInr)}`).join(" · ");
-  const full = out.parts.map((p) => `${OUTSIDE_PART_LABELS[p.part]} ${fmtMoney(p.valueInr, "INR")}`).join(", ");
+  // a list of parts, each a text of its own; the list is joined, never a sentence built from words
+  const text = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: OUTSIDE_PART_LABELS[p.part], amount: fmtInrCompact(p.valueInr) })).join(" · ");
+  const full = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: OUTSIDE_PART_LABELS[p.part], amount: fmtMoney(p.valueInr, "INR") })).join(", ");
   return (
-    <div className="num mt-0.5 text-[11px] text-neutral-500" title={`Net worth less Portfolio: ${fmtMoney(out.totalInr, "INR")} = ${full}`}>
-      Beyond the portfolio: {text}
+    <div className="num mt-0.5 text-[11px] text-neutral-500" title={t("dashboard.tiles.outsideHint", { total: fmtMoney(out.totalInr, "INR"), parts: full })}>
+      {t("dashboard.tiles.outside", { parts: text })}
     </div>
   );
 }
@@ -243,7 +281,7 @@ function HoldingsTable({
       case "account":
         return accountName.get(v.position.accountId) ?? v.position.accountId;
       case "holding":
-        return v.position.instrumentId ? instrumentName(v.position.instrumentId) : `Cash ${v.position.currency}`;
+        return v.position.instrumentId ? instrumentName(v.position.instrumentId) : t("dashboard.attention.cash", { currency: v.position.currency });
       case "qty":
         return v.position.quantity;
       case "price":
@@ -258,19 +296,19 @@ function HoldingsTable({
     <Table>
       <thead>
         <tr>
-          <SortTh col="account" sort={sort} onSort={setSort}>Account</SortTh>
-          <SortTh col="holding" sort={sort} onSort={setSort} className="w-full">Holding</SortTh>
-          <SortTh col="qty" sort={sort} onSort={setSort} right defaultDir="desc">Qty</SortTh>
-          <SortTh col="price" sort={sort} onSort={setSort} right defaultDir="desc">Price</SortTh>
-          <SortTh col="value" sort={sort} onSort={setSort} right defaultDir="desc">Value</SortTh>
-          <SortTh col="valueInr" sort={sort} onSort={setSort} right defaultDir="desc">Value (INR)</SortTh>
+          <SortTh col="account" sort={sort} onSort={setSort}>{t("terms.account")}</SortTh>
+          <SortTh col="holding" sort={sort} onSort={setSort} className="w-full">{t("terms.holding")}</SortTh>
+          <SortTh col="qty" sort={sort} onSort={setSort} right defaultDir="desc">{t("terms.quantity")}</SortTh>
+          <SortTh col="price" sort={sort} onSort={setSort} right defaultDir="desc">{t("terms.price")}</SortTh>
+          <SortTh col="value" sort={sort} onSort={setSort} right defaultDir="desc">{t("terms.value")}</SortTh>
+          <SortTh col="valueInr" sort={sort} onSort={setSort} right defaultDir="desc">{t("dashboard.holdings.valueInr")}</SortTh>
           <Th />
         </tr>
       </thead>
       <tbody>
         {rows.map((v) => {
           const p = v.position;
-          const name = v.accountLevel ? "Account balance" : p.instrumentId ? instrumentName(p.instrumentId) : `Cash ${p.currency}`;
+          const name = v.accountLevel ? t("dashboard.holdings.wholeAccount") : p.instrumentId ? instrumentName(p.instrumentId) : t("dashboard.attention.cash", { currency: p.currency });
           return (
             <tr key={p.key}>
               <Td className="whitespace-nowrap text-xs text-neutral-600 dark:text-neutral-400">{accountName.get(p.accountId) ?? p.accountId}</Td>
@@ -282,9 +320,9 @@ function HoldingsTable({
               <Td right className="whitespace-nowrap">{fmtMoney(v.valueNative, v.currency)}</Td>
               <Td right className="whitespace-nowrap font-medium">{fmtMoney(v.valueInr, "INR", 0)}</Td>
               <Td className="whitespace-nowrap">
-                {v.unpriced && <Badge tone="red">unpriced</Badge>}
-                {!v.unpriced && v.fxStale && <Badge tone="amber">rate from {fmtDate(v.fxDate)}</Badge>}
-                {!v.unpriced && v.stale && !v.fxStale && <Badge tone="amber">stale {fmtDate(v.priceDate)}</Badge>}
+                {v.unpriced && <Badge tone="red">{t("dashboard.holdings.noPrice")}</Badge>}
+                {!v.unpriced && v.fxStale && <Badge tone="amber">{t("dashboard.holdings.oldRate", { date: fmtDate(v.fxDate) })}</Badge>}
+                {!v.unpriced && v.stale && !v.fxStale && <Badge tone="amber">{t("dashboard.holdings.oldPrice", { date: fmtDate(v.priceDate) })}</Badge>}
               </Td>
             </tr>
           );

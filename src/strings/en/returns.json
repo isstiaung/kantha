@@ -1,0 +1,214 @@
+{
+  "title": "Returns",
+  "loadWhat": "the returns",
+  "notAvailable": "n/a",
+  "annualised": "Annualised",
+  "cumulative": "Cumulative",
+  "cumulativeMark": "cumulative",
+  "empty": {
+    "title": "No transactions yet",
+    "hint": "Returns need transactions in investment accounts (brokers, mutual funds, retirement). Import a statement or add transactions first."
+  },
+  "subtitle": {
+    "choose": "Choose the first and last day",
+    "portfolio": "{from} to {to} · portfolio only",
+    "portfolioFromFirst": "{from} to {to} (from your first transaction) · portfolio only",
+    "bought": "Bought {from} to {to}, each purchase measured to {today}",
+    "boughtFromFirst": "Bought {from} to {to} (from your first transaction), each purchase measured to {today}"
+  },
+  "view": {
+    "portfolio": "Whole portfolio over the period",
+    "portfolioHint": "The whole portfolio over the period: its value at the start, what was put in and taken out, and its value at the end.",
+    "bought": "Bought in the period",
+    "boughtHint": "What was bought in the period, each purchase from its day to today."
+  },
+  "period": {
+    "oneYear": "1 year",
+    "threeYears": "3 years",
+    "fiveYears": "5 years",
+    "thisYear": "This year",
+    "thisFinancialYear": "This financial year",
+    "all": "All",
+    "custom": "Custom",
+    "firstDay": "First day",
+    "lastDay": "Last day",
+    "to": "to",
+    "chooseTitle": "Choose a period",
+    "chooseHint": "Choose the first and last day of the period, the first on or before the last."
+  },
+  "portfolio": {
+    "nothingTitle": "Nothing in the portfolio for this period",
+    "nothingHint": "Choose a longer period, or check that your investment accounts have transactions.",
+    "xirr": "Portfolio XIRR",
+    "xirrHint": "Money-weighted, annualised",
+    "twrAnnualised": "Portfolio TWR (annualised)",
+    "twrCumulative": "Portfolio TWR (cumulative)",
+    "twrStretches": {
+      "one": "Time-weighted, over {count} stretch between days money was put in or taken out",
+      "other": "Time-weighted, over {count} stretches between days money was put in or taken out"
+    },
+    "twrSkipped": {
+      "one": "{count} could not be measured",
+      "other": "{count} could not be measured"
+    },
+    "valueRange": "{start} to {end}",
+    "transactions": {
+      "one": "Across {count} transaction",
+      "other": "Across {count} transactions"
+    },
+    "noPriceAtStart": {
+      "one": "{count} holding with no price at the start",
+      "other": "{count} holdings with no price at the start"
+    },
+    "noPriceAtEnd": {
+      "one": "{count} holding with no price at the end",
+      "other": "{count} holdings with no price at the end"
+    },
+    "growthTitle": "Growth of 100 compared with benchmarks",
+    "byAccount": "By account",
+    "byHolding": "By holding"
+  },
+  "table": {
+    "name": "Name",
+    "valueAtStart": "Value at the start",
+    "valueAtEnd": "Value at the end",
+    "xirr": "XIRR",
+    "twr": "TWR",
+    "received": "Received",
+    "gainPct": "Gain %",
+    "nothingInPeriod": "Nothing active in this period.",
+    "nothingBought": "Nothing bought in this period."
+  },
+  "badges": {
+    "noRate": {
+      "one": "{count} transaction left out: no exchange rate",
+      "other": "{count} transactions left out: no exchange rate"
+    },
+    "notes": {
+      "one": "{count} note",
+      "other": "{count} notes"
+    },
+    "noPrice": "No price",
+    "atCost": "At cost",
+    "atCostInPeriodHint": "A holding had no price yet on the first or last day and is counted at what was paid for it, so this return is not reliable.",
+    "atCostTodayHint": "A holding has no price yet and is counted at what was paid for it.",
+    "oldPrice": "Old price or exchange rate",
+    "oldPriceInPeriodHint": "A holding was valued at an old price or an old exchange rate on the first or last day, so this return is not reliable.",
+    "oldPriceTodayHint": "A holding is valued at an old price or an old exchange rate today."
+  },
+  "notPriced": {
+    "startAtCost": {
+      "one": "The value at the start, on {date}, includes {amount} for {count} holding counted at what was paid, with no price yet on that day.",
+      "other": "The value at the start, on {date}, includes {amount} for {count} holdings counted at what was paid, with no price yet on that day."
+    },
+    "startOldPrice": {
+      "one": "The value at the start, on {date}, includes {amount} for {count} holding at an old price or exchange rate.",
+      "other": "The value at the start, on {date}, includes {amount} for {count} holdings at an old price or exchange rate."
+    },
+    "endAtCost": {
+      "one": "The value at the end, on {date}, includes {amount} for {count} holding counted at what was paid, with no price yet on that day.",
+      "other": "The value at the end, on {date}, includes {amount} for {count} holdings counted at what was paid, with no price yet on that day."
+    },
+    "endOldPrice": {
+      "one": "The value at the end, on {date}, includes {amount} for {count} holding at an old price or exchange rate.",
+      "other": "The value at the end, on {date}, includes {amount} for {count} holdings at an old price or exchange rate."
+    },
+    "notReliable": "Whatever those holdings gained before their first real price, or since their last price or exchange rate, is not measured on its own day, so the gain and return here are not reliable for them."
+  },
+  "compare": {
+    "label": "Compare with",
+    "isYourHolding": "{name} is a holding of yours and stands for {benchmark}.",
+    "stop": "Stop comparing with {benchmark}",
+    "start": "Compare with {benchmark}. Its prices are fetched now.",
+    "cannotStop": "Could not stop comparing with {name}: it is not an index made only to compare with, so it stays. Nothing was changed."
+  },
+  "benchmark": {
+    "return": "{benchmark} {rate}",
+    "noPrices": "{benchmark}: no price from {from} to {to}",
+    "noRates": "{benchmark}: no exchange rate from {from} to {to}",
+    "sameMoney": "· {rate} for the same money on the same days",
+    "sameMoneyNoPrice": "· no price from {date}"
+  },
+  "chart": {
+    "noPrice": "No price"
+  },
+  "realised": {
+    "title": "Realised gain by financial year",
+    "note": "The oldest units are counted as sold first. This is for tracking, not a tax computation. Equity is long-term after 12 months, most other holdings after 36.",
+    "year": "Year",
+    "sales": "Sales",
+    "shortTerm": "Short-term",
+    "longTerm": "Long-term",
+    "unitFees": "Fees paid in units",
+    "byAssetClass": "By asset class",
+    "noRate": {
+      "one": "{count} with no exchange rate",
+      "other": "{count} with no exchange rate"
+    },
+    "empty": "No sales yet",
+    "soldMoreThanHeld": "{date}: more {instrument} was sold than was held, so the units not covered are counted as costing nothing."
+  },
+  "bought": {
+    "nothingTitle": "Nothing bought in this period",
+    "nothingHint": "Choose a longer period, or check that your investment accounts have purchases in it.",
+    "xirr": "XIRR of what was bought",
+    "xirrHint": "Money-weighted, annualised, each purchase to today",
+    "purchases": {
+      "one": "{count} purchase, charges included",
+      "other": "{count} purchases, charges included"
+    },
+    "valueAndReceived": "Value today and received",
+    "valueAndReceivedHint": "{held} held · {received} from sales and income",
+    "gainHint": "{share} of what was put in, not annualised",
+    "explain": "Purchases in the period, each from its own day to today: sales of those units (oldest first), their share of dividends and interest, and their value today. Units moved between your own accounts keep their purchase; bonus and split units follow theirs. A holding bought weeks ago shows a large annualised XIRR for a small change in price: read the gain beside it.",
+    "noPriceToday": {
+      "one": "{count} holding with no price today",
+      "other": "{count} holdings with no price today"
+    },
+    "wholeAccount": {
+      "one": "{count} purchase in an account valued as a whole is not measured",
+      "other": "{count} purchases in accounts valued as a whole are not measured"
+    },
+    "wholeAccountHint": "An account valued as a whole (a passbook balance) cannot be split by purchase.",
+    "byAccount": "By account bought in",
+    "byHolding": "By holding"
+  },
+  "reasons": {
+    "noMoney": "Nothing to measure: no money was put in or taken out.",
+    "oneDay": "Not enough to measure: all the money is on one day.",
+    "oneWay": "No return can be worked out: money only went in, or only came out.",
+    "noRateFits": "No yearly return fits these amounts and dates.",
+    "notWorkedOut": "The return could not be worked out from these amounts and dates.",
+    "oneValue": "A return needs the value on two days at least.",
+    "nothingInvested": "Nothing was invested at the start of any stretch of the period, so no return can be measured."
+  },
+  "notes": {
+    "movedNoWorth": "{date}: units of {name} moved with no amount and no price, so they are counted as nothing.",
+    "wholeAccount": "{account} is valued as a whole, so this holding's own value there cannot be told apart.",
+    "noRate": {
+      "one": "{count} transaction is left out: no exchange rate.",
+      "other": "{count} transactions are left out: no exchange rate."
+    },
+    "atCost": {
+      "one": "{count} holding had no price yet on {date} and is counted at what was paid ({amount}).",
+      "other": "{count} holdings had no price yet on {date} and are counted at what was paid ({amount})."
+    },
+    "oldPrice": {
+      "one": "{count} holding had only an old price on {date} ({amount}).",
+      "other": "{count} holdings had only an old price on {date} ({amount})."
+    },
+    "oldRate": {
+      "one": "{count} holding was converted to INR at an old exchange rate on {date} ({amount}).",
+      "other": "{count} holdings were converted to INR at an old exchange rate on {date} ({amount})."
+    },
+    "purchaseNoRate": "{date}: a purchase of {name} has no exchange rate, so its cost is left out.",
+    "receivedNoRate": "{date}: money received for {name} has no exchange rate, so it is left out.",
+    "movedNotFollowed": "{date}: units of {name} moved to another of your accounts could not be followed there, so they are counted as leaving what was bought.",
+    "leftNoWorth": "{date}: units of {name} left with no amount and no price, so they are counted as nothing.",
+    "heldInWholeAccount": "{name} is held in an account valued as a whole ({account}), so its share of the value cannot be told apart and is left out.",
+    "purchasesInWholeAccounts": {
+      "one": "{count} purchase in an account valued as a whole is not measured: its value cannot be told apart by purchase.",
+      "other": "{count} purchases in accounts valued as a whole are not measured: their value cannot be told apart by purchase."
+    }
+  }
+}

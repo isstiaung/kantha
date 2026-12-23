@@ -6,6 +6,7 @@ import type { DecisionRow } from "@/core/db/schema";
 import { withLedgerLock, dataReplaced } from "@/core/ledgerLock";
 import { localDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { t } from "@/strings";
 import { ACTIONS, isActionKind, type ActionKind, type Actions } from "./actions";
 import type { AnyAction, ApplyContext, InputOf, Payload, ResultOf } from "./registry";
 import { NoLongerNeeded, resolveAccount, type AccountRef } from "./refs";
@@ -208,7 +209,7 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
     const again = d.kind === "import.delete" && d.status === "waiting" ? superseded.get(d.seq) : undefined;
     if (again !== undefined && !opts.accountsOnly) {
       const what = describeDecision(d.kind, d.payload);
-      const message = `Not deleted: the file was imported again after it (decision ${again})`;
+      const message = t("core.journal.notDeletedImportedAgain", { number: again });
       await repo.markDecision(db, d.id, { status: "applied", message, appliedAt: nowIso() });
       outcomes.push({ seq: d.seq, kind: d.kind, what, status: "applied", message });
       done += 1;
@@ -247,7 +248,7 @@ async function applyOne(db: Db, d: DecisionRow): Promise<DecisionOutcome> {
   const what = describeDecision(d.kind, d.payload);
   let message: string | null = null;
   let done = false;
-  if (!def) message = `This app does not know the decision "${d.kind}"`;
+  if (!def) message = t("core.journal.unknownDecision", { kind: d.kind });
   else {
     try {
       await def.apply(db, d.payload, contextAt(d.recordedAt, true));
@@ -306,7 +307,7 @@ export function loadDecisions(
 ): Promise<ReplayResult> {
   return exclusive(db, async () => {
     const n = await repo.countDecisions(db);
-    if (n > 0) throw new Error(`This database already has ${n} decision${n === 1 ? "" : "s"}. A setup loads only into a database with none, right after Start over.`);
+    if (n > 0) throw new Error(t("core.journal.alreadyHasDecisions", { count: n }));
     await rememberFileInfo(db, Object.fromEntries(files.map(({ sha256, ...f }) => [sha256, f])));
     await repo.insertDecisions(db, decisions.map((d) => ({ ...d, status: "waiting" as const })));
     return replay(db);

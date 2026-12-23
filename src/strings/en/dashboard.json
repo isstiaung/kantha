@@ -1,0 +1,70 @@
+{
+  "title": "Dashboard",
+  "loadName": "the dashboard",
+  "asOf": "As of {date}",
+  "empty": {
+    "title": "Nothing to show yet",
+    "hint": "Add accounts and import a statement, or enter transactions by hand, and your net worth over time appears here."
+  },
+  "range": {
+    "oneYear": "1 year",
+    "threeYears": "3 years",
+    "fiveYears": "5 years",
+    "all": "All"
+  },
+  "tiles": {
+    "portfolio": "Portfolio (investments)",
+    "cardsOwe": "Your cards owe",
+    "outside": "Beyond the portfolio: {parts}",
+    "outsidePart": "{part} {amount}",
+    "outsideHint": "Net worth less portfolio: {total} = {parts}"
+  },
+  "summary": {
+    "allPriced": "Every holding has a price",
+    "noPrice": "{count} with no price",
+    "oldPrice": "{count} with an old price",
+    "ledgerWarnings": {
+      "one": "{count} ledger warning",
+      "other": "{count} ledger warnings"
+    }
+  },
+  "breakdown": {
+    "subClass": "Sub-class",
+    "geography": "Geography",
+    "liquidity": "Liquidity"
+  },
+  "attention": {
+    "nothing": "Every holding has a price and the ledger has no warnings.",
+    "cash": "Cash {currency}",
+    "atCost": "{account}: no price, so it is counted at what it cost",
+    "atCostBadge": "At cost",
+    "noPrice": "{account}: no price, value or exchange rate",
+    "noPriceBadge": "No price",
+    "oldRate": "{account}: exchange rate from {date}",
+    "oldRateAndPrice": "{account}: exchange rate from {date}, price from {priceDate}",
+    "oldRateBadge": "Old exchange rate",
+    "oldPrice": "{account}: last price from {date}",
+    "oldPriceBadge": "Old price",
+    "ledgerBadge": "Ledger",
+    "showFirst": "Show the first {count}"
+  },
+  "holdings": {
+    "title": "Holdings",
+    "valueInr": "Value (INR)",
+    "wholeAccount": "Whole account",
+    "noPrice": "No price",
+    "oldRate": "Exchange rate from {date}",
+    "oldPrice": "Old price from {date}"
+  },
+  "settle": {
+    "failed": "Could not work out what is to settle.",
+    "summary": "{count} to settle · {measured} differing or with no record · {unverified} of value unconfirmed",
+    "nextImport": "Next to import: {source}",
+    "statementsDue": {
+      "one": "{count} statement due",
+      "other": "{count} statements due"
+    },
+    "allSources": "All sources →",
+    "nothing": "Nothing to settle"
+  }
+}

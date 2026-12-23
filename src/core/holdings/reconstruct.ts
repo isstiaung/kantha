@@ -50,7 +50,9 @@ import type { CanonicalRow } from "@/core/importers/types";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { unitsText } from "@/core/model/labels";
 import { parseSplitRatio, unitsAfterSplit } from "@/core/model/splits";
+import { t } from "@/strings";
 
 export { parseSplitRatio, unitsAfterSplit, wholeUnitsOnly } from "@/core/model/splits";
 
@@ -221,9 +223,10 @@ function paymentsPerYear(dates: readonly IsoDate[], fallback: number): number {
 /**
  * What one unit cost, read from the evidence: for a bond or SGB the face value (issue price) that
  * the interest per unit implies at the symbol's coupon and the payments' spacing; for anything
- * listed, its price on the date; else zero (and the row says so).
+ * listed, its price on the date; else zero (and the row says so). `basis` is kept with the row (its narration and `raw`), so it
+ * stays as written; `shown` says the same in the catalog's words, for the line the import's report shows.
  */
-export async function unitCostFromEvidence(inst: Instrument, incomeForInstrument: readonly ReportedIncomeRow[], date: IsoDate, priceOn: (instrumentId: string, date: IsoDate) => Dec | null | Promise<Dec | null>): Promise<{ cost: Dec; basis: string }> {
+export async function unitCostFromEvidence(inst: Instrument, incomeForInstrument: readonly ReportedIncomeRow[], date: IsoDate, priceOn: (instrumentId: string, date: IsoDate) => Dec | null | Promise<Dec | null>): Promise<{ cost: Dec; basis: string; shown: string }> {
   const isin = (inst.isin ?? "").toUpperCase();
   const bondLike = inst.kind === "bond" || inst.kind === "sgb" || isin.startsWith("IN00") || /^INE.{4}0[78]/.test(isin);
   const coupon = couponFromSymbol(inst.symbol);
@@ -232,13 +235,17 @@ export async function unitCostFromEvidence(inst: Instrument, incomeForInstrument
     const ppy = paymentsPerYear(interest.map((r) => r.date), isin.startsWith("IN00") ? 2 : 12);
     const perUnit = interest.reduce((a, r) => a.plus(r.perUnit!), ZERO).div(interest.length);
     const raw = perUnit.times(ppy).div(coupon.div(100));
-    if (inst.kind === "sgb" || /^SGB/i.test(inst.symbol ?? "")) return { cost: raw.toDecimalPlaces(0), basis: `issue price implied by ${perUnit.toFixed(3)} interest per unit at 2.5%` };
+    if (inst.kind === "sgb" || /^SGB/i.test(inst.symbol ?? "")) return { cost: raw.toDecimalPlaces(0), basis: `issue price implied by ${perUnit.toFixed(3)} interest per unit at 2.5%`, shown: t("core.reconstruct.basis.issuePrice", { perUnit: perUnit.toFixed(3) }) };
     const nice = NICE_FACES.find((n) => raw.minus(n).abs().div(n).lte("0.15"));
-    return { cost: nice ?? raw.toDecimalPlaces(2), basis: `face value implied by ${perUnit.toFixed(2)} interest per unit at ${coupon.toFixed(2)}% (${ppy} payments a year)` };
+    return {
+      cost: nice ?? raw.toDecimalPlaces(2),
+      basis: `face value implied by ${perUnit.toFixed(2)} interest per unit at ${coupon.toFixed(2)}% (${ppy} payments a year)`,
+      shown: t("core.reconstruct.basis.faceValue", { perUnit: perUnit.toFixed(2), coupon: coupon.toFixed(2), payments: ppy }),
+    };
   }
   const price = await priceOn(inst.id, date);
-  if (price) return { cost: price, basis: `market price on ${date}` };
-  return { cost: ZERO, basis: "no cost evidence; booked at zero, edit if known" };
+  if (price) return { cost: price, basis: `market price on ${date}`, shown: t("core.reconstruct.basis.marketPrice", { date }) };
+  return { cost: ZERO, basis: "no cost evidence; booked at zero, edit if known", shown: t("core.reconstruct.basis.none") };
 }
 
 /** Accounts whose ledger holds an instrument the feed reported a split for (or, `alsoInstruments`, one whose split it withdrew): the ones a split can change. */
@@ -322,7 +329,7 @@ export async function reconstructHoldings(db: Db, accountId: string, asOf: IsoDa
 
 async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<ReconstructionResult> {
   const account = await repo.getAccount(db, accountId);
-  if (!account) throw new Error("Unknown account");
+  if (!account) throw new Error(t("core.errors.notFound.account"));
   // what the user did to the previous run's rows is kept: same evidence gives the same hash, and an edited amount, type, quantity or note wins
   const previous = new Map<string, Transaction>();
   for (const b of await repo.listImportBatches(db)) {
@@ -516,6 +523,10 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     const name = s.inst.symbol ?? s.inst.name;
     const fraction = exact.eq(after) ? "" : `; the fractional ${exact.minus(after).toFixed()} unit is paid in cash, not held`;
     const became = `${before.toFixed()} units held became ${after.toFixed()}${fraction}`;
+    // the same, for the line the import's report shows (the narration above is kept with the row, as written)
+    const becameShown = exact.eq(after)
+      ? t("core.reconstruct.became", { before: unitsText(before), after: after.toFixed() })
+      : t("core.reconstruct.becameWithFraction", { before: unitsText(before), after: after.toFixed(), fraction: exact.minus(after).toFixed() });
     // a bonus (the report lists the new units as their own zero-cost lot) is a new lot dated by its allotment, as the Tax P&L
     // dates it; a split (a sub-division) is the same shares cut finer and keeps each lot's cost and date (the engine rescales)
     const bonusLot = bonusLotOf(s);
@@ -529,13 +540,22 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
       const already = booked.isZero() ? "" : `; ${booked.toFixed()} of the new units were already booked`;
       s.rowIndex = push(s.inst, { tradeDate: rowDate, type, amount: ZERO, quantity: delta, narration: `${narration}${already}`, raw: { reconstructed: "split", ratio: s.shown, evidenceDate: s.date, action: bonusLot ? "bonus" : "split" } });
       acquisitions.get(s.inst.id)?.add(rowDate, delta, true);
-      lines.push(`${name}: ${bonusLot ? `bonus ${s.shown} (ex-date ${s.date})` : `split ${s.shown} on ${s.date}`} ${s.source === INFERRED_SPLIT_SOURCE ? "shown by the broker's sold lots (no feed lists it)" : "reported by the price feed"}; ${became}${already}`);
+      const values = { name, ratio: s.shown, date: s.date };
+      const fromLots = s.source === INFERRED_SPLIT_SOURCE;
+      const head = bonusLot
+        ? fromLots
+          ? t("core.reconstruct.bonusFromSoldLots", { ...values })
+          : t("core.reconstruct.bonusFromPriceSource", { ...values })
+        : fromLots
+          ? t("core.reconstruct.splitFromSoldLots", { ...values })
+          : t("core.reconstruct.splitFromPriceSource", { ...values });
+      lines.push([head, becameShown, ...(booked.isZero() ? [] : [t("core.reconstruct.alreadyBooked", { units: booked.toFixed() })])].join(" "));
       fromSplits++;
     } else if (!rows[s.rowIndex]!.quantity!.eq(delta)) {
       // units dated before the split arrived after it was first applied (a purchase placed at a year-end): the row follows
       rows[s.rowIndex]!.quantity = delta;
       rows[s.rowIndex]!.narration = narration;
-      lines.push(`${name}: ${s.shown} on ${s.date} re-read once every earlier acquisition was placed; ${became}`);
+      lines.push(`${t("core.reconstruct.splitReadAgain", { name, ratio: s.shown, date: s.date })} ${becameShown}`);
     }
   };
   let nextSplit = 0;
@@ -594,7 +614,9 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
   }
   events.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || (a.kind === "income" && b.kind === "income" ? a.r.date.localeCompare(b.r.date) : 0));
 
-  type Purchase = { inst: Instrument; line: ReportedIncomeRow; eve: IsoDate; shortfall: Dec; cost: Dec; basis: string; amount: Dec; listed: boolean };
+  type Purchase = { inst: Instrument; line: ReportedIncomeRow; eve: IsoDate; shortfall: Dec; cost: Dec; basis: string; shown: string; amount: Dec; listed: boolean };
+  /** A reported payment's kind as a report line's sentence names it. */
+  const incomeWord = (r: ReportedIncomeRow): string => (r.kind === "INTEREST" ? t("core.reconstruct.income.interest") : t("core.reconstruct.income.dividend"));
   // demerged companies met on the way: when their units arrived, and from which parent purchase
   const demergers: { child: Instrument; entryDate: IsoDate; arrival: IsoDate; cost: Dec }[] = [];
   const firstExitOf = (inst: Instrument): IsoDate => lots.filter((l) => l.instrumentId === inst.id).reduce((m, l) => (l.exitDate < m ? l.exitDate : m), "9999-12-31");
@@ -633,9 +655,11 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
       // booked in the units of its entry date: the splits after it multiply the row like any other acquisition
       const units = g.factor.eq(1) ? shortfall : shortfall.div(g.factor);
       const adjusted = g.factor.eq(1) ? "" : ` (${shortfall.toFixed()} in the post-split units the report uses)`;
+      // the same as a sentence of its own, for the line the import's report shows
+      const adjustedShown = g.factor.eq(1) ? "" : ` ${t("core.reconstruct.inUnitsAfterSplit", { units: shortfall.toFixed() })}`;
       if (g.buyValue.isZero()) {
         push(g.inst, { tradeDate: g.entryDate, type: "BONUS", amount: ZERO, quantity: units, narration: `Reconstructed: ${units.toFixed()} ${name} received at no cost on ${g.entryDate}${adjusted} (sold ${exits}; Zerodha Tax P&L, ${g.section})`, raw: { reconstructed: "tradewise_exit", section: g.section, exits } });
-        lines.push(`${name}: ${units.toFixed()} units received at no cost on ${g.entryDate}${adjusted} (a bonus, demerger or unit dividend), sold ${exits}`);
+        lines.push(`${t("core.reconstruct.receivedFree", { name, units: unitsText(units), date: g.entryDate, sold: exits })}${adjustedShown}`);
       } else {
         const cost = g.buyValue.times(shortfall).div(g.quantity).toDecimalPlaces(2);
         const price = cost.div(units).toDecimalPlaces(4);
@@ -646,7 +670,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
           const arrival = await arrivalOf(g.inst, firstExitOf(g.inst));
           demergers.push({ child: g.inst, entryDate: g.entryDate, arrival, cost });
           push(g.inst, { tradeDate: arrival, type: "DEPOSIT", amount: cost, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} allotted in a demerger, arriving ${arrival}, held from the parent's purchase on ${g.entryDate}${adjusted}, at apportioned cost ${cost.toFixed(2)} per Zerodha Tax P&L exits (sold ${exits}; ${g.section})`, raw: { reconstructed: "tradewise_exit", section: g.section, exits, inKind: "demerger", acquiredDate: g.entryDate } });
-          lines.push(`${name}: ${units.toFixed()} units allotted in a demerger, arriving ${arrival} (held from the parent's purchase ${g.entryDate})${adjusted}, at apportioned cost ${cost.toFixed(2)}, sold ${exits}`);
+          lines.push(`${t("core.reconstruct.demergerAllotted", { name, units: unitsText(units), arrival, date: g.entryDate, cost: cost.toFixed(2), sold: exits })}${adjustedShown}`);
         } else {
           // a security bought outside the exchange whose order the funds statement shows: the lot is part of that order. Its
           // money left on the order's day and comes out of the order, whose rest is for the units still held (the income pass)
@@ -658,10 +682,10 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
             order.amount = order.amount.minus(cost);
             if (order.amount.lte(D(1))) order.used = true;
             push(g.inst, { tradeDate: order.date, type: "BUY", amount: cost, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} bought on ${order.date} for ${cost.toFixed(2)} (order ${order.code} in Zerodha's funds statement; allotted ${g.entryDate}${adjusted}; sold ${exits}; ${g.section})`, raw: { reconstructed: "tradewise_exit", section: g.section, exits, order: order.code, acquiredDate: g.entryDate } });
-            lines.push(`${name}: ${units.toFixed()} units bought on ${order.date} for ${cost.toFixed(2)} (order ${order.code}), sold ${exits}`);
+            lines.push(t("core.reconstruct.boughtByOrder", { name, units: unitsText(units), date: order.date, cost: cost.toFixed(2), order: order.code, sold: exits }));
           } else {
             push(g.inst, { tradeDate: g.entryDate, type: "BUY", amount: cost, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} bought ${g.entryDate}${adjusted} for ${cost.toFixed(2)} per Zerodha Tax P&L exits (the tradebook has no such buy; sold ${exits}; ${g.section})`, raw: { reconstructed: "tradewise_exit", section: g.section, exits } });
-            lines.push(`${name}: ${units.toFixed()} units bought ${g.entryDate}${adjusted} for ${cost.toFixed(2)} (the tradebook has no buy that day), sold ${exits}`);
+            lines.push(`${t("core.reconstruct.boughtNoTrade", { name, units: unitsText(units), date: g.entryDate, cost: cost.toFixed(2), sold: exits })}${adjustedShown}`);
           }
         }
       }
@@ -680,8 +704,8 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     const bondLike = inst.kind === "bond" || inst.kind === "sgb" || (inst.isin ?? "").toUpperCase().startsWith("IN00") || /^INE.{4}0[78]/.test((inst.isin ?? "").toUpperCase());
     // a share or ETF is priced day by day: if a year-end balance shows the money leaving, it was bought at that day's price
     const listed = !bondLike && inst.kind !== "mf";
-    const { cost, basis } = await unitCostFromEvidence(inst, items, eve, priceOn);
-    purchases.push({ inst, line: r, eve, shortfall, cost, basis, amount: cost.times(shortfall).toDecimalPlaces(2), listed });
+    const { cost, basis, shown } = await unitCostFromEvidence(inst, items, eve, priceOn);
+    purchases.push({ inst, line: r, eve, shortfall, cost, basis, shown, amount: cost.times(shortfall).toDecimalPlaces(2), listed });
     pending.set(inst.id, [...(pending.get(inst.id) ?? []), { day: dayNumber(eve), quantity: shortfall }]);
   }
   applySplitsUpTo(asOf);
@@ -715,7 +739,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     }
     const name = child.symbol ?? child.name;
     if (!found) {
-      lines.push(`${name}: the demerged company's cost could not be traced to its parent's reported lots; the parent keeps its whole cost (edit if known)`);
+      lines.push(t("core.reconstruct.demergerCostNotTraced", { name }));
       continue;
     }
     const pname = found.parent.symbol ?? found.parent.name;
@@ -739,11 +763,11 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
         if (rest.lte(QTY_TOLERANCE)) continue;
         const cost = e.cost.times(found.fraction).times(rest.div(expected)).toDecimalPlaces(2);
         push(child, { tradeDate: arrival, type: "DEPOSIT", amount: cost, quantity: rest, price: cost.div(rest).toDecimalPlaces(4), narration: `Reconstructed: ${rest.toFixed()} ${name} allotted in the demerger for ${pname} held from ${d}, still held (no sold lot lists them), at apportioned cost ${cost.toFixed(2)}`, raw: { reconstructed: "demerger_held", inKind: "demerger", acquiredDate: d } });
-        lines.push(`${name}: ${rest.toFixed()} units allotted for ${pname} held from ${d} and still held, at apportioned cost ${cost.toFixed(2)}`);
+        lines.push(t("core.reconstruct.demergerStillHeld", { name, units: unitsText(rest), parent: pname, date: d, cost: cost.toFixed(2) }));
       }
     }
     push(found.parent, { tradeDate: arrival, type: "CORP_ACTION", amount: ZERO, quantity: ZERO, narration: `Reconstructed: ${pname} demerged ${name}; ${found.fraction.times(100).toDecimalPlaces(2).toFixed()}% of the cost of every open lot moved to it (Zerodha Tax P&L: ${pname}'s lots sold after the demerger carry the rest)`, raw: { reconstructed: "demerger_cost", costFraction: found.fraction.toFixed(6), child: name } });
-    lines.push(`${pname}: ${found.fraction.times(100).toDecimalPlaces(2).toFixed()}% of its cost moved to ${name} on ${arrival} (the demerger)`);
+    lines.push(t("core.reconstruct.demergerCostMoved", { parent: pname, percent: found.fraction.times(100).toDecimalPlaces(2).toFixed(), name, date: arrival }));
   }
 
   // then the purchases, largest first, each dated at the earliest year-end by which the ledger's cash runs ahead of the broker's by
@@ -769,7 +793,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
         const price = order.amount.div(units).toDecimalPlaces(6);
         const basis = `Zerodha's funds statement: order ${order.code}, ${order.amount.toFixed(2)} paid`;
         push(p.inst, { tradeDate: order.date, type: "BUY", amount: order.amount, quantity: units, price, narration: `Reconstructed: ${units.toFixed()} ${name} bought on ${order.date} for ${order.amount.toFixed(2)} (${r.kind.toLowerCase()} on ${r.date} paid on ${r.quantity!.toFixed()} units; ${basis})`, raw: { reconstructed: "income_quantity", basis, evidenceDate: r.date, dated: "the order in the broker's funds statement", order: order.code } });
-        lines.push(`${name}: ${units.toFixed()} units bought on ${order.date} for ${order.amount.toFixed(2)}, as the ${r.kind.toLowerCase()} on ${r.quantity!.toFixed()} units shows (${basis})`);
+        lines.push(t("core.reconstruct.boughtAsIncomeShows", { name, units: unitsText(units), date: order.date, cost: order.amount.toFixed(2), income: incomeWord(r), paidOn: unitsText(r.quantity!), basis: t("core.reconstruct.basis.order", { order: order.code, amount: order.amount.toFixed(2) }) }));
       }
       fromIncome++;
       continue;
@@ -777,6 +801,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     let when: IsoDate | null = null;
     let cost = p.cost;
     let basis = p.basis;
+    let shown = p.shown;
     let amount = cost.times(shortfall).toDecimalPlaces(2);
     // the money left in the year whose balance the ledger runs ahead of by this much MORE than the year before: a gap that
     // was already there (a payout the bank never showed) belongs to its own cause, not to this purchase
@@ -791,18 +816,21 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
       if (floor && c.date < floor) continue;
       let costHere = cost;
       let basisHere = basis;
+      let shownHere = shown;
       if (p.listed) {
         // a listed share costs what it traded at when the money left, not what it trades at on the payment date
         const px = await priceOn(p.inst.id, c.date);
         if (!px) continue;
         costHere = px;
         basisHere = `market price on ${c.date}`;
+        shownHere = t("core.reconstruct.basis.marketPrice", { date: c.date });
       }
       const amountHere = costHere.times(shortfall).toDecimalPlaces(2);
       if (grewBy.gte(amountHere.minus(D(1)))) {
         when = c.date;
         cost = costHere;
         basis = basisHere;
+        shown = shownHere;
         amount = amountHere;
         break;
       }
@@ -811,15 +839,16 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
       const date = when ?? p.eve;
       const dated = when ? `the year in which Zerodha's ledger balance fell short of the ledger by this much (to ${when})` : "the day before the first payment";
       push(p.inst, { tradeDate: date, type: "BUY", amount, quantity: shortfall, price: cost, narration: `Reconstructed: ${shortfall.toFixed()} ${name} bought by ${date} for ${amount.toFixed(2)} (${r.kind.toLowerCase()} on ${r.date} paid on ${r.quantity!.toFixed()} units; ${basis}; dated ${dated})`, raw: { reconstructed: "income_quantity", basis, evidenceDate: r.date, dated } });
-      lines.push(`${name}: ${shortfall.toFixed()} units bought by ${date}, as the ${r.kind.toLowerCase()} on ${r.quantity!.toFixed()} units shows; ${cost.toFixed(2)} each (${basis}; dated ${dated})`);
+      const values = { name, units: unitsText(shortfall), date, income: incomeWord(r), paidOn: unitsText(r.quantity!), cost: cost.toFixed(2), basis: shown };
+      lines.push(when ? t("core.reconstruct.boughtByYearEnd", { ...values }) : t("core.reconstruct.boughtBeforeFirstPayment", { ...values }));
     } else if (p.listed) {
       // a share or ETF held beyond what was bought, with no year-end balance showing it paid for: a bonus or split neither the
       // tradebook nor the feed lists, or units transferred in; no cost
       push(p.inst, { tradeDate: p.eve, type: "BONUS", amount: ZERO, quantity: shortfall, narration: `Reconstructed: ${shortfall.toFixed()} ${name} received at no cost by ${p.eve} (${r.kind.toLowerCase()} on ${r.date} paid on ${r.quantity!.toFixed()} units: a bonus or split the tradebook does not list, or units transferred in; no year-end balance of this account shows them paid for)`, raw: { reconstructed: "income_quantity", basis: "bonus or split assumed", evidenceDate: r.date } });
-      lines.push(`${name}: ${shortfall.toFixed()} units received at no cost by ${p.eve} (a bonus, split or transfer in), as the ${r.kind.toLowerCase()} on ${r.quantity!.toFixed()} units shows`);
+      lines.push(t("core.reconstruct.receivedFreeAsIncomeShows", { name, units: unitsText(shortfall), date: p.eve, income: incomeWord(r), paidOn: unitsText(r.quantity!) }));
     } else {
       push(p.inst, { tradeDate: p.eve, type: "DEPOSIT", amount, quantity: shortfall, price: cost, narration: `Reconstructed: ${shortfall.toFixed()} ${name} arrived in kind by ${p.eve} at ${amount.toFixed(2)} (${r.kind.toLowerCase()} on ${r.date} paid on ${r.quantity!.toFixed()} units; ${basis}; no year-end balance of this account shows the money leaving it: bought elsewhere and held here)`, raw: { reconstructed: "income_quantity", basis, evidenceDate: r.date, inKind: "unfunded" } });
-      lines.push(`${name}: ${shortfall.toFixed()} units arrived in kind by ${p.eve} at ${cost.toFixed(2)} each (${basis}); no year-end balance shows this account paying for them, so they were bought elsewhere (a bond platform?) and held here`);
+      lines.push(t("core.reconstruct.arrivedPaidElsewhere", { name, units: unitsText(shortfall), date: p.eve, cost: cost.toFixed(2), basis: shown }));
     }
     fromIncome++;
   }
@@ -828,7 +857,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
   for (const o of orders) {
     if (o.used) continue;
     rows.push({ tradeDate: o.date, type: "WITHDRAWAL", amount: o.amount, fees: ZERO, taxes: ZERO, currency: account.currency, narration: `Order ${o.code} in Zerodha's funds statement: ${o.amount.toFixed(2)} paid for a security whose units no statement shows yet`, rowIndex: rows.length, raw: { reconstructed: "order_unplaced", order: o.code } });
-    lines.push(`Order ${o.code}: ${o.amount.toFixed(2)} paid on ${o.date}; no statement shows its units yet, so it stands as money out of the account`);
+    lines.push(t("core.reconstruct.orderUnplaced", { order: o.code, amount: o.amount.toFixed(2), date: o.date }));
   }
     // a purchase placed at a year-end before a split adds units the split had not seen: every split is re-read from the final ledger
   for (const s of splits) applySplit(s);

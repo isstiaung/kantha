@@ -7,6 +7,7 @@ import type { PasswordAnswer } from "@/core/importers/folder";
 import type { PasswordPlace } from "@/core/importers/savedPasswords";
 import { Button, Checkbox, Dialog, Field, Input } from "@/ui/primitives";
 import { savedPasswords } from "./savedPasswords";
+import { t } from "@/strings";
 
 interface Pending {
   filename: string;
@@ -31,12 +32,12 @@ export function PasswordForm({ filename, reason, defaultSave, onAnswer }: { file
   const saving = target !== null && save;
   const hint =
     target === null
-      ? "Used for this import only, then forgotten. Passwords cannot be saved on this computer right now; Settings says why."
+      ? t("imports.password.hintCannotSave")
       : !saving
-        ? "Used for this import only, then forgotten."
+        ? t("imports.password.hintThisImport")
         : target === "memory"
-          ? "Kept until this page is closed and tried on later statements before you are asked."
-          : `Kept in ${target.store} and tried on later statements before you are asked. You can remove it in Settings.`;
+          ? t("imports.password.hintUntilClosed")
+          : t("imports.password.hintKeptIn", { store: target.store });
   return (
     <form
       className="flex flex-col gap-3"
@@ -46,19 +47,19 @@ export function PasswordForm({ filename, reason, defaultSave, onAnswer }: { file
       }}
     >
       <div className="text-sm">
-        <span className="font-medium">{filename}</span> is password-protected.
-        {reason === "incorrect" && <span className="ml-1 text-red-700 dark:text-red-400">That password did not work.</span>}
+        <span className="font-medium">{filename}</span> {t("imports.password.protected.after")}
+        {reason === "incorrect" && <span className="ml-1 text-red-700 dark:text-red-400">{t("imports.password.wrong")}</span>}
       </div>
-      <Field label="Password" hint={hint}>
+      <Field label={t("imports.password.label")} hint={hint}>
         <Input type="password" value={value} onChange={(e) => setValue(e.target.value)} autoFocus autoComplete="off" />
       </Field>
-      {target !== null && <Checkbox label={target === "memory" ? "Remember this password until the page is closed" : `Save this password on ${target.computer}`} checked={save} onChange={(e) => setSave(e.target.checked)} />}
+      {target !== null && <Checkbox label={target === "memory" ? t("imports.password.rememberUntilClosed") : t("imports.password.saveOn", { computer: target.computer })} checked={save} onChange={(e) => setSave(e.target.checked)} />}
       <div className="flex justify-end gap-2">
         <Button type="button" onClick={() => onAnswer(null)}>
-          Skip this file
+          {t("imports.password.skip")}
         </Button>
         <Button type="submit" variant="primary" disabled={value === ""}>
-          Open
+          {t("imports.password.open")}
         </Button>
       </div>
     </form>
@@ -84,7 +85,7 @@ export function usePasswordPrompt(): readonly [(filename: string, reason: "neede
     setPending(null);
   };
   const dialog = (
-    <Dialog open={pending !== null} onClose={() => answer(null)} title="PDF password" width="max-w-md">
+    <Dialog open={pending !== null} onClose={() => answer(null)} title={t("imports.password.title")} width="max-w-md">
       {pending && <PasswordForm key={pending.n} filename={pending.filename} reason={pending.reason} defaultSave={lastSave.current} onAnswer={answer} />}
     </Dialog>
   );

@@ -6,6 +6,7 @@
 // Decimal strings (toFixed, full precision), so nothing is rounded away.
 
 import type { IsoDate, IsoTimestamp } from "@/core/model/dates";
+import { t, type StringKey } from "@/strings";
 
 export const SNAPSHOT_KIND = "kantha.results-snapshot";
 export const SNAPSHOT_VERSION = 1;
@@ -38,24 +39,31 @@ export const SECTION_IDS = [
 ] as const;
 export type SectionId = (typeof SECTION_IDS)[number];
 
-export const SECTION_LABELS: Record<SectionId, string> = {
-  accounts: "Accounts",
-  ledger: "Ledger by account, year and type",
-  handRows: "Rows entered by hand",
-  balances: "Cash at each printed balance",
-  holdings: "Holdings",
-  realised: "Realised gain by FY",
-  income: "Income by FY",
-  netWorth: "Net worth at each month end",
-  netWorthByClass: "Net worth by asset class",
-  reconcile: "Reconcile",
-  transfers: "Transfers",
-  settle: "To settle",
-  instruments: "Instrument settings",
-  manualValues: "Manual prices and valuations",
-  fundEvents: "Fund events",
-  settings: "Preferences, targets and goals",
+const SECTION_LABEL_KEYS: Record<SectionId, StringKey> = {
+  accounts: "settings.check.sections.accounts",
+  ledger: "settings.check.sections.ledger",
+  handRows: "settings.check.sections.handRows",
+  balances: "settings.check.sections.balances",
+  holdings: "settings.check.sections.holdings",
+  realised: "settings.check.sections.realised",
+  income: "settings.check.sections.income",
+  netWorth: "settings.check.sections.netWorth",
+  netWorthByClass: "settings.check.sections.netWorthByClass",
+  reconcile: "settings.check.sections.reconcile",
+  transfers: "settings.check.sections.transfers",
+  settle: "settings.check.sections.settle",
+  instruments: "settings.check.sections.instruments",
+  manualValues: "settings.check.sections.manualValues",
+  fundEvents: "settings.check.sections.fundEvents",
+  settings: "settings.check.sections.settings",
 };
+
+/** A section's name as the pages show it: read from the catalog each time it is asked for (the language is set after modules load). */
+export const SECTION_LABELS: Record<SectionId, string> = (() => {
+  const out = {} as Record<SectionId, string>;
+  for (const id of SECTION_IDS) Object.defineProperty(out, id, { enumerable: true, get: () => t(SECTION_LABEL_KEYS[id]) });
+  return out;
+})();
 
 export interface ResultsSnapshot {
   kind: typeof SNAPSHOT_KIND;
@@ -106,18 +114,18 @@ export function parseSnapshot(text: string): ResultsSnapshot {
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new Error("This file is not a results snapshot. It is not JSON.");
+    throw new Error(t("settings.check.errors.notExport"));
   }
   const o = raw as Partial<ResultsSnapshot> | null;
-  if (!o || typeof o !== "object" || o.kind !== SNAPSHOT_KIND) throw new Error("This file is not a results snapshot.");
-  if (typeof o.version !== "number" || o.version > SNAPSHOT_VERSION) throw new Error(`This snapshot was written by a newer version of the app (format ${String(o.version)}).`);
-  if (typeof o.asOf !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(o.asOf)) throw new Error("This snapshot has no date.");
-  if (!o.sections || typeof o.sections !== "object") throw new Error("This snapshot has no sections.");
+  if (!o || typeof o !== "object" || o.kind !== SNAPSHOT_KIND) throw new Error(t("settings.check.errors.notExport"));
+  if (typeof o.version !== "number" || o.version > SNAPSHOT_VERSION) throw new Error(t("settings.check.errors.newer", { version: String(o.version) }));
+  if (typeof o.asOf !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(o.asOf)) throw new Error(t("settings.check.errors.noDate"));
+  if (!o.sections || typeof o.sections !== "object") throw new Error(t("settings.check.errors.noSections"));
   const sections: ResultsSnapshot["sections"] = {};
   for (const id of SECTION_IDS) {
     const sec = (o.sections as Record<string, unknown>)[id];
     if (sec === undefined) continue;
-    if (!sec || typeof sec !== "object" || Array.isArray(sec)) throw new Error(`The snapshot's section "${id}" is damaged.`);
+    if (!sec || typeof sec !== "object" || Array.isArray(sec)) throw new Error(t("settings.check.errors.damaged", { section: SECTION_LABELS[id] }));
     sections[id] = sec as SnapshotSection;
   }
   return { kind: SNAPSHOT_KIND, version: o.version, asOf: o.asOf, createdAt: typeof o.createdAt === "string" ? o.createdAt : "", sections };

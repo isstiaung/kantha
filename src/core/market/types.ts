@@ -4,11 +4,26 @@ import type { Instrument } from "@/core/db/schema";
 import type { Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { HttpGet } from "./http";
+import { t, type StringKey } from "@/strings";
 
 /** `prices.source` value for user-entered prices. A manual row is never overwritten by a refresh. */
 export const MANUAL_SOURCE = "manual";
 /** `prices.source` (and `instruments.price_source`) of a deposit or bond valued from its own terms, not a feed. */
 export const ACCRUAL_SOURCE = "accrual";
+
+const PRICE_SOURCE_KEY: Record<string, StringKey> = {
+  manual: "market.source.manual",
+  accrual: "market.source.accrual",
+  statement: "market.source.statement",
+  yahoo: "market.source.yahoo",
+  mfapi: "market.source.mfapi",
+  amfi: "market.source.amfi",
+  "gold:india": "market.source.gold",
+  frankfurter: "market.source.frankfurter",
+};
+
+/** A price or exchange-rate source as a page names it (`prices.source`, `fx_rates.source`); one with no name here shows as it is stored. */
+export const priceSourceLabel = (id: string): string => (Object.hasOwn(PRICE_SOURCE_KEY, id) ? t(PRICE_SOURCE_KEY[id]!) : id);
 
 export interface DailyPoint {
   date: IsoDate;

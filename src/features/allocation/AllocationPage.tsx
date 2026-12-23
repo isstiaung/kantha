@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { allocation, rebalanceMoves, type Allocation, type AllocationRow } from "@/core/analytics";
-import { OUTSIDE_PART_LABELS, outsidePortfolio } from "@/core/analytics/networthSplit";
+import { allocation, rebalanceMoves, REBALANCE_MIN_INR, type Allocation, type AllocationRow } from "@/core/analytics";
+import { outsidePartLabel, outsidePortfolio } from "@/core/analytics/networthSplit";
 import { D, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import { ASSET_CLASSES, GEOGRAPHIES, TARGET_DIMENSIONS, type AssetClass, type TargetDimension } from "@/core/model/enums";
@@ -11,9 +11,11 @@ import { fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS, GEO_LABELS } from "@/ui/labels";
 import { ASSET_CLASS_COLORS, INK, usePrefersDark } from "@/features/dashboard/palette";
 import { useAnalytics } from "@/features/returns/useAnalytics";
+import { t, type StringKey } from "@/strings";
 import { useTargets } from "./hooks";
 
-const DIM_LABELS: Record<TargetDimension, string> = { asset_class: "Asset class", geography: "Geography", currency: "Currency" };
+const DIM_KEY: Record<TargetDimension, StringKey> = { asset_class: "terms.assetClass", geography: "allocation.dimension.geography", currency: "terms.currency" };
+const TARGETS_BY_KEY: Record<TargetDimension, StringKey> = { asset_class: "allocation.targets.byAssetClass", geography: "allocation.targets.byGeography", currency: "allocation.targets.byCurrency" };
 
 /** Keys the editor always offers for a dimension, before anything the ledger or targets add. */
 function baseKeys(dimension: TargetDimension): string[] {
@@ -48,9 +50,9 @@ export function AllocationPage() {
   const outside = useMemo(() => (universe === "portfolio" ? outsidePortfolio(valued) : null), [valued, universe]);
   const moves = useMemo(() => (alloc ? rebalanceMoves(alloc) : []), [alloc]);
 
-  if (analyticsError || targets.error) return loadGate([{ isPending: false, error: analyticsError ?? targets.error }], "the allocation");
-  if (isLoading || targets.isLoading) return <div className="text-sm text-neutral-500">Loading…</div>;
-  if (!analytics || !alloc) return <EmptyState title="No data yet" hint="Add accounts and transactions first." />;
+  if (analyticsError || targets.error) return loadGate([{ isPending: false, error: analyticsError ?? targets.error }], t("allocation.loadWhat"));
+  if (isLoading || targets.isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
+  if (!analytics || !alloc) return <EmptyState title={t("allocation.empty.title")} hint={t("allocation.empty.hint")} />;
 
   const rowByKey = new Map(alloc.rows.map((r) => [r.key, r]));
   const keys = [...new Set([...baseKeys(dimension), ...alloc.rows.map((r) => r.key)])];
@@ -61,8 +63,8 @@ export function AllocationPage() {
   const startEdit = () => {
     const d: Record<string, string> = {};
     for (const k of keys) {
-      const t = rowByKey.get(k)?.targetPct;
-      d[k] = t ? t.toFixed() : "";
+      const target = rowByKey.get(k)?.targetPct;
+      d[k] = target ? target.toFixed() : "";
     }
     setDraft(d);
   };
@@ -78,23 +80,27 @@ export function AllocationPage() {
   return (
     <>
       <PageHeader
-        title="Allocation"
-        subtitle={`${alloc.universe === "portfolio" ? "Portfolio (investment accounts)" : "Net worth (everything)"} · ${fmtMoney(alloc.totalInr, "INR", 0)}${alloc.unpricedCount ? ` · ${alloc.unpricedCount} unpriced` : ""}`}
+        title={t("allocation.title")}
+        subtitle={[
+          alloc.universe === "portfolio" ? t("allocation.universe.portfolio") : t("allocation.universe.netWorth"),
+          fmtMoney(alloc.totalInr, "INR", 0),
+          ...(alloc.unpricedCount ? [t("allocation.noPrice", { count: alloc.unpricedCount })] : []),
+        ].join(" · ")}
         actions={
           <div className="flex items-center gap-3">
             <div className="flex gap-1">
               {TARGET_DIMENSIONS.map((d) => (
                 <Button key={d} size="sm" variant={dimension === d ? "primary" : "secondary"} disabled={editing} onClick={() => setDimension(d)}>
-                  {DIM_LABELS[d]}
+                  {t(DIM_KEY[d])}
                 </Button>
               ))}
             </div>
             <div className="flex gap-1">
               <Button size="sm" variant={universe === "portfolio" ? "primary" : "ghost"} onClick={() => setUniverse("portfolio")}>
-                Portfolio
+                {t("terms.portfolio")}
               </Button>
               <Button size="sm" variant={universe === "networth" ? "primary" : "ghost"} onClick={() => setUniverse("networth")}>
-                Net worth
+                {t("terms.netWorth")}
               </Button>
             </div>
           </div>
@@ -103,30 +109,30 @@ export function AllocationPage() {
 
       {outside && outside.parts.length > 0 && (
         <p className="mb-3 text-xs text-neutral-500">
-          Investments only. Not in here: {outside.parts.map((p) => `${OUTSIDE_PART_LABELS[p.part]} ${fmtMoney(p.valueInr, "INR", 0)}`).join(", ")}. Net worth includes everything.
+          {t("allocation.outside.note", { parts: outside.parts.map((p) => t("allocation.outside.part", { name: outsidePartLabel(p.part), value: fmtMoney(p.valueInr, "INR", 0) })).join(", ") })}
         </p>
       )}
       <div className="mb-4 grid grid-cols-3 gap-4">
         <Card className="col-span-2 p-4">
           <div className="mb-3 flex items-center justify-between">
-            <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Targets and drift by {DIM_LABELS[dimension].toLowerCase()}</div>
+            <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t(TARGETS_BY_KEY[dimension])}</div>
             <div className="flex items-center gap-2">
               {hasTargets && !editing && (
-                <Badge tone={Math.abs(alloc.targetTotalPct.toNumber() - 100) < 0.01 ? "green" : "amber"}>targets sum to {fmtPct(alloc.targetTotalPct.toNumber(), 1)}</Badge>
+                <Badge tone={Math.abs(alloc.targetTotalPct.toNumber() - 100) < 0.01 ? "green" : "amber"}>{t("allocation.targets.addUpTo", { total: fmtPct(alloc.targetTotalPct.toNumber(), 1) })}</Badge>
               )}
-              {editing && <Badge tone={Math.abs(draftTotal - 100) < 0.01 ? "green" : "amber"}>draft sums to {fmtPct(draftTotal, 1)}</Badge>}
+              {editing && <Badge tone={Math.abs(draftTotal - 100) < 0.01 ? "green" : "amber"}>{t("allocation.targets.unsavedAddUpTo", { total: fmtPct(draftTotal, 1) })}</Badge>}
               {editing ? (
                 <>
                   <Button size="sm" onClick={() => setDraft(null)}>
-                    Cancel
+                    {t("terms.actions.cancel")}
                   </Button>
                   <Button size="sm" variant="primary" disabled={save.isPending} onClick={commit}>
-                    Save targets
+                    {t("terms.actions.save")}
                   </Button>
                 </>
               ) : (
                 <Button size="sm" onClick={startEdit}>
-                  Edit targets
+                  {t("allocation.targets.edit")}
                 </Button>
               )}
             </div>
@@ -135,12 +141,12 @@ export function AllocationPage() {
           <Table>
             <thead>
               <tr>
-                <Th>{DIM_LABELS[dimension]}</Th>
-                <Th right>Value</Th>
-                <Th right>Actual</Th>
-                <Th right>Target</Th>
-                <Th right>Drift</Th>
-                <Th className="w-1/3">Actual vs target</Th>
+                <Th>{t(DIM_KEY[dimension])}</Th>
+                <Th right>{t("terms.value")}</Th>
+                <Th right>{t("allocation.targets.actualShare")}</Th>
+                <Th right>{t("allocation.targets.targetShare")}</Th>
+                <Th right>{t("allocation.targets.drift")}</Th>
+                <Th className="w-1/3">{t("allocation.targets.actualAndTarget")}</Th>
               </tr>
             </thead>
             <tbody>
@@ -193,25 +199,25 @@ export function AllocationPage() {
         </Card>
 
         <Card className="p-4">
-          <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">To rebalance</div>
+          <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("allocation.rebalance.title")}</div>
           {!hasTargets ? (
-            <div className="text-sm text-neutral-500">Set targets to see what to move.</div>
+            <div className="text-sm text-neutral-500">{t("allocation.rebalance.noTargets")}</div>
           ) : moves.length === 0 ? (
-            <div className="text-sm text-neutral-500">Within tolerance. Nothing worth moving.</div>
+            <div className="text-sm text-neutral-500">{t("allocation.rebalance.nothing")}</div>
           ) : (
             <ul className="flex flex-col gap-2 text-sm">
               {moves.map((m, i) => (
                 <li key={i} className="rounded-md border border-neutral-200 px-3 py-2 dark:border-neutral-800">
-                  Move <span className="num font-semibold">{fmtMoney(m.amountInr, "INR", 0)}</span>
+                  {t("allocation.rebalance.move.verb")} <span className="num font-semibold">{fmtMoney(m.amountInr, "INR", 0)}</span>
                   <div className="mt-0.5 text-xs text-neutral-500">
-                    from <span className="font-medium text-neutral-700 dark:text-neutral-300">{keyLabel(dimension, m.fromKey)}</span> to{" "}
+                    {t("allocation.rebalance.move.from")} <span className="font-medium text-neutral-700 dark:text-neutral-300">{keyLabel(dimension, m.fromKey)}</span> {t("allocation.rebalance.move.to")}{" "}
                     <span className="font-medium text-neutral-700 dark:text-neutral-300">{keyLabel(dimension, m.toKey)}</span>
                   </div>
                 </li>
               ))}
             </ul>
           )}
-          <p className="mt-3 text-[11px] text-neutral-500">Moves under ₹1,000 are hidden. Keys without a target are left as they are.</p>
+          <p className="mt-3 text-[11px] text-neutral-500">{t("allocation.rebalance.note", { amount: fmtMoney(REBALANCE_MIN_INR, "INR", 0) })}</p>
         </Card>
       </div>
     </>
@@ -222,7 +228,7 @@ export function AllocationPage() {
 function DriftBar({ actual, target, color }: { actual: number; target: number | null; color: string }) {
   const clamp = (v: number) => Math.max(0, Math.min(100, v));
   return (
-    <div className="relative h-4 w-full rounded-sm bg-neutral-100 dark:bg-neutral-800" title={target === null ? fmtPct(actual) : `actual ${fmtPct(actual)} · target ${fmtPct(target)}`}>
+    <div className="relative h-4 w-full rounded-sm bg-neutral-100 dark:bg-neutral-800" title={target === null ? t("allocation.targets.barActual", { actual: fmtPct(actual) }) : t("allocation.targets.barActualAndTarget", { actual: fmtPct(actual), target: fmtPct(target) })}>
       <div className="absolute inset-y-1 left-0 rounded-sm" style={{ width: `${clamp(actual)}%`, background: color, opacity: 0.85 }} />
       {target !== null && <div className="absolute inset-y-0 w-0.5 bg-neutral-900 dark:bg-neutral-100" style={{ left: `calc(${clamp(target)}% - 1px)` }} />}
     </div>

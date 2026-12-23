@@ -31,17 +31,30 @@ import { transferLinks, type Account, type Transaction, type TransferLink } from
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
 import { addDays, type IsoDate } from "@/core/model/dates";
+import { t, type StringKey } from "@/strings";
 
 export const CREDIT_BUCKETS = ["interest", "dividends", "investments", "ownAccounts", "other"] as const;
 export type CreditBucket = (typeof CREDIT_BUCKETS)[number];
 
-export const CREDIT_BUCKET_LABELS: Record<CreditBucket, string> = {
-  interest: "Interest",
-  dividends: "Dividends",
-  investments: "From your investments",
-  ownAccounts: "From your own accounts",
-  other: "Other money in",
+const CREDIT_BUCKET_KEY: Record<CreditBucket, StringKey> = {
+  interest: "transactions.credits.bucket.interest",
+  dividends: "transactions.credits.bucket.dividends",
+  investments: "transactions.credits.bucket.investments",
+  ownAccounts: "transactions.credits.bucket.ownAccounts",
+  other: "transactions.credits.bucket.rest",
 };
+/** What a kind of money coming in is called. */
+export const creditBucketLabel = (b: CreditBucket): string => t(CREDIT_BUCKET_KEY[b]);
+
+/** A map of labels read when asked for, never when the module loads: the language is set after that. */
+function labelsBy<K extends string, V>(keys: readonly K[], label: (k: K) => V): Record<K, V> {
+  const out = {} as Record<K, V>;
+  for (const k of keys) Object.defineProperty(out, k, { enumerable: true, get: () => label(k) });
+  return out;
+}
+
+/** The same labels by kind, for the pages that read them as a map (`creditBucketLabel` is the one to call). */
+export const CREDIT_BUCKET_LABELS: Record<CreditBucket, string> = labelsBy(CREDIT_BUCKETS, creditBucketLabel);
 
 export interface CreditGroup {
   total: Dec;
@@ -51,10 +64,14 @@ export interface CreditGroup {
 
 export const NOT_COUNTED_KINDS = ["balances", "reversals"] as const;
 export type NotCountedKind = (typeof NOT_COUNTED_KINDS)[number];
-export const NOT_COUNTED_LABELS: Record<NotCountedKind, [one: string, many: string]> = {
-  balances: ["opening balance or balance adjustment", "opening balances or balance adjustments"],
-  reversals: ["payment that came back", "payments that came back"],
+const NOT_COUNTED_KEY: Record<NotCountedKind, StringKey> = {
+  balances: "transactions.credits.notCounted.balances",
+  reversals: "transactions.credits.notCounted.reversals",
 };
+/** What `count` credits of a kind that is not counted are called: "payment that came back", "payments that came back". */
+export const notCountedLabel = (k: NotCountedKind, count: number): string => t(NOT_COUNTED_KEY[k], { count });
+/** The same as a pair for one and for many, for the pages that read it so (`notCountedLabel` is the one to call). */
+export const NOT_COUNTED_LABELS: Record<NotCountedKind, [one: string, many: string]> = labelsBy(NOT_COUNTED_KINDS, (k): [string, string] => [notCountedLabel(k, 1), notCountedLabel(k, 2)]);
 /** The window for a payment that came back: a reversal is dated up to this many days after the payment it returns. */
 export const REVERSAL_DAYS = 3;
 
@@ -228,12 +245,16 @@ export function creditsByAccount(input: CreditsInput): AccountCredits[] {
 export const CREDIT_PERIODS = ["month", "fy", "lastFy", "custom"] as const;
 export type CreditPeriod = (typeof CREDIT_PERIODS)[number];
 
-export const CREDIT_PERIOD_LABELS: Record<CreditPeriod, string> = {
-  month: "This month",
-  fy: "This financial year",
-  lastFy: "Last financial year",
-  custom: "Custom dates",
+const CREDIT_PERIOD_KEY: Record<CreditPeriod, StringKey> = {
+  month: "transactions.credits.period.month",
+  fy: "transactions.credits.period.fy",
+  lastFy: "transactions.credits.period.lastFy",
+  custom: "transactions.credits.period.custom",
 };
+/** What a period of the money-in view is called. */
+export const creditPeriodLabel = (p: CreditPeriod): string => t(CREDIT_PERIOD_KEY[p]);
+/** The same labels by period, for the pages that read them as a map (`creditPeriodLabel` is the one to call). */
+export const CREDIT_PERIOD_LABELS: Record<CreditPeriod, string> = labelsBy(CREDIT_PERIODS, creditPeriodLabel);
 
 /** The dates of a named period around `today` (a local date): a calendar month, or an Indian financial year (April to March). */
 export function creditPeriodDates(period: Exclude<CreditPeriod, "custom">, today: IsoDate): { from: IsoDate; to: IsoDate } {

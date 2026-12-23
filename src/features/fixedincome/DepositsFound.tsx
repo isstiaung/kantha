@@ -31,6 +31,11 @@ import {
 import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, Table, Td, Th } from "@/ui/primitives";
 import { useConfirm } from "@/ui/confirm";
 import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
+import { t } from "@/strings";
+import { termText } from "./labels";
+
+/** "FD" or "RD", as a bank calls a fixed or a recurring deposit. */
+const kindShort = (kind: DepositCandidate["kind"]): string => (kind === "rd" ? t("fixedincome.found.rd") : t("fixedincome.found.fd"));
 
 const KEY = ["deposits", "candidates"];
 
@@ -106,7 +111,7 @@ export function DepositsFound() {
   if (data.error) {
     return (
       <Card className="mb-4 p-4">
-        <div className="mb-1 text-sm font-medium">Deposits found in bank statements</div>
+        <div className="mb-1 text-sm font-medium">{t("fixedincome.found.title")}</div>
         <ErrorText error={data.error} />
       </Card>
     );
@@ -116,9 +121,9 @@ export function DepositsFound() {
   return (
     <Card className="mb-4 p-4">
       <div className="mb-2 flex flex-wrap items-center gap-3">
-        <span className="text-sm font-medium">Deposits found in bank statements</span>
+        <span className="text-sm font-medium">{t("fixedincome.found.title")}</span>
         <span className="text-xs text-neutral-500">
-          {total} deposit{total === 1 ? "" : "s"} recognised from booking, instalment and maturity rows. Adding one turns those rows into the holding's ledger; bank cash stays the same.
+          {t("fixedincome.found.summary", { count: total })}
         </span>
         <span className="ml-auto flex items-center gap-3 text-xs">
           {toAdd > 0 && (
@@ -127,45 +132,45 @@ export function DepositsFound() {
               variant="primary"
               disabled={busy}
               onClick={async () => {
-                if (await ask(`Add ${toAdd} deposit${toAdd === 1 ? "" : "s"} with the values the app filled in? You can edit any of them afterwards in Fixed income.`, "Add all")) addAll.mutate();
+                if (await ask(t("fixedincome.found.addAllQuestion", { count: toAdd }), t("fixedincome.found.addAllConfirm"))) addAll.mutate();
               }}
-              title="Adds each deposit not added or ignored, in this order, as its Add dialog would with every field left as it opens"
+              title={t("fixedincome.found.addAllHint")}
             >
-              {addAll.isPending ? "Adding…" : `Add all (${toAdd}) with the app's values`}
+              {addAll.isPending ? t("fixedincome.found.adding") : t("fixedincome.found.addAll", { count: toAdd })}
             </Button>
           )}
-          <Checkbox label="Show added" checked={showAdopted} onChange={(e) => setShowAdopted(e.target.checked)} />
-          <Checkbox label="Show ignored" checked={showIgnored} onChange={(e) => setShowIgnored(e.target.checked)} />
+          <Checkbox label={t("fixedincome.found.showAdded")} checked={showAdopted} onChange={(e) => setShowAdopted(e.target.checked)} />
+          <Checkbox label={t("fixedincome.found.showIgnored")} checked={showIgnored} onChange={(e) => setShowIgnored(e.target.checked)} />
         </span>
       </div>
       {addedAll && (
         <div className="mb-2 text-xs">
           <span className="text-emerald-700 dark:text-emerald-400">
-            Added {addedAll.holdings} holding{addedAll.holdings === 1 ? "" : "s"}.
+            {t("fixedincome.found.addedHoldings", { count: addedAll.holdings })}
           </span>
           {addedAll.stopped && (
             <span className="ml-1 text-amber-700 dark:text-amber-400">
-              Stopped at {addedAll.stopped.name}: {addedAll.stopped.reason}. It and the deposits after it are left for you to add one by one.
+              {t("fixedincome.found.stopped", { name: addedAll.stopped.name, reason: addedAll.stopped.reason })}
             </span>
           )}
         </div>
       )}
       <ErrorText error={addAll.error ?? ignore.error ?? linkLate.error} />
       {rows.length === 0 ? (
-        <div className="text-xs text-neutral-500">Nothing left to review.</div>
+        <div className="text-xs text-neutral-500">{t("fixedincome.found.nothingLeft")}</div>
       ) : (
         <Table>
           <thead>
             <tr>
-              <Th>Kind</Th>
-              <Th>Deposit</Th>
-              <Th>Account</Th>
-              <Th>Start</Th>
-              <Th>Closed</Th>
-              <Th right>Principal</Th>
-              <Th right>Came back</Th>
-              <Th right>Interest</Th>
-              <Th right>Implied rate</Th>
+              <Th>{t("fixedincome.found.kind")}</Th>
+              <Th>{t("fixedincome.found.deposit")}</Th>
+              <Th>{t("terms.account")}</Th>
+              <Th>{t("fixedincome.found.start")}</Th>
+              <Th>{t("fixedincome.found.closed")}</Th>
+              <Th right>{t("fixedincome.found.principal")}</Th>
+              <Th right>{t("fixedincome.found.paidToYou")}</Th>
+              <Th right>{t("fixedincome.found.interest")}</Th>
+              <Th right>{t("fixedincome.found.impliedRate")}</Th>
               <Th />
             </tr>
           </thead>
@@ -175,42 +180,42 @@ export function DepositsFound() {
               return (
                 <tr key={`${c.accountId}|${c.reference}`} className={c.adopted || ignored ? "opacity-60" : ""}>
                   <Td>
-                    <Badge tone={c.kind === "rd" ? "blue" : "neutral"}>{c.kind.toUpperCase()}</Badge>
+                    <Badge tone={c.kind === "rd" ? "blue" : "neutral"}>{kindShort(c.kind)}</Badge>
                   </Td>
                   <Td className="mono text-xs">…{c.reference.slice(-6)}</Td>
                   <Td className="text-xs">{accountName(c.accountId)}</Td>
                   <Td className="num whitespace-nowrap">{fmtDate(c.startDate)}</Td>
                   <Td className="num whitespace-nowrap">
-                    {c.closedDate ? fmtDate(c.closedDate) : <Badge tone="green">open</Badge>}
-                    {c.renewedInto && <div className="text-[11px] text-neutral-500">renewed into …{c.renewedInto.slice(-4)}; date estimated</div>}
-                    {c.renewedFrom && <div className="text-[11px] text-neutral-500">from …{c.renewedFrom.slice(-4)}; start estimated</div>}
+                    {c.closedDate ? fmtDate(c.closedDate) : <Badge tone="green">{t("fixedincome.found.open")}</Badge>}
+                    {c.renewedInto && <div className="text-[11px] text-neutral-500">{t("fixedincome.found.renewedInto", { reference: c.renewedInto.slice(-4) })}</div>}
+                    {c.renewedFrom && <div className="text-[11px] text-neutral-500">{t("fixedincome.found.renewedFrom", { reference: c.renewedFrom.slice(-4) })}</div>}
                     {c.renewals?.map((r) => (
                       <div key={r.date} className="text-[11px] text-neutral-500">
-                        term ended {fmtDate(r.date)}: {fmtMoney(r.interest)} paid out, principal renewed
+                        {t("fixedincome.found.termEnded", { date: fmtDate(r.date), interest: fmtMoney(r.interest) })}
                       </div>
                     ))}
                   </Td>
                   <Td right>{fmtMoney(c.principal)}</Td>
                   <Td right>{c.maturityAmount ? fmtMoney(c.maturityAmount.plus(c.interestCredits.reduce((s, t) => s.plus(t.amount), D(0)))) : "—"}</Td>
                   <Td right className={c.interestTotal.isNegative() ? "text-red-700 dark:text-red-400" : ""}>{fmtMoney(c.interestTotal)}</Td>
-                  <Td right className="num">{c.impliedRatePct ? fmtPct(c.impliedRatePct.toNumber(), 2) : c.known ? `${fmtPct(c.known.ratePct.toNumber(), 2)} (printed)` : "—"}</Td>
+                  <Td right className="num">{c.impliedRatePct ? fmtPct(c.impliedRatePct.toNumber(), 2) : c.known ? t("fixedincome.found.printedRate", { rate: fmtPct(c.known.ratePct.toNumber(), 2) }) : "—"}</Td>
                   <Td right>
                     {c.adopted ? (
                       <div className="flex items-center justify-end gap-2">
-                        <Badge tone="green">added</Badge>
+                        <Badge tone="green">{t("fixedincome.found.added")}</Badge>
                         {c.lateBookings && c.lateBookings.length > 0 && (
                           <Button size="sm" variant="primary" disabled={linkLate.isPending} onClick={() => linkLate.mutate(c)}>
-                            Link {c.lateBookings.length} instalment{c.lateBookings.length === 1 ? "" : "s"}
+                            {t("fixedincome.found.linkInstalments", { count: c.lateBookings.length })}
                           </Button>
                         )}
                       </div>
                     ) : (
                       <div className="flex justify-end gap-1">
                         <Button size="sm" variant="primary" disabled={addAll.isPending} onClick={() => setAdopting(c)}>
-                          Add
+                          {t("terms.actions.add")}
                         </Button>
                         <Button size="sm" variant="ghost" disabled={addAll.isPending} onClick={() => ignore.mutate({ reference: c.reference, ignored: !ignored })}>
-                          {ignored ? "Unignore" : "Ignore"}
+                          {ignored ? t("terms.actions.undo") : t("fixedincome.found.ignore")}
                         </Button>
                       </div>
                     )}
@@ -232,22 +237,23 @@ export function DepositsFound() {
       )}
       {(data.data?.orphans.length ?? 0) > 0 && (
         <div className="mt-2 text-xs text-neutral-500">
-          <div>Closure credits with no booking under the same number:</div>
+          <div>{t("fixedincome.found.orphansTitle")}</div>
           <ul className="mt-1 space-y-1">
             {data.data!.orphans.map((o) => (
               <li key={`${o.accountId}|${o.reference}`} className="flex items-center gap-2">
                 <span>
-                  …{o.reference.slice(-4)} on {fmtDate(o.date)}, {fmtMoney(o.principal)}
-                  {o.interest.gt(0) ? ` + ${fmtMoney(o.interest)} interest` : ""}
+                  {o.interest.gt(0)
+                    ? t("fixedincome.found.orphanInterest", { reference: o.reference.slice(-4), date: fmtDate(o.date), principal: fmtMoney(o.principal), interest: fmtMoney(o.interest) })
+                    : t("fixedincome.found.orphan", { reference: o.reference.slice(-4), date: fmtDate(o.date), principal: fmtMoney(o.principal) })}{" "}
                   {o.closes?.reopens
-                    ? ` — the rest of ${o.closes.name}, booked closed on ${fmtDate(o.closes.reopens)} by a credit short of its principal: that credit was a part withdrawn`
+                    ? t("fixedincome.found.orphanRest", { name: o.closes.name, date: fmtDate(o.closes.reopens) })
                     : o.closes
-                      ? ` — the number of ${o.closes.name}, which is still open`
-                      : " — opened before the statement starts, or a renewal that could not be paired"}
+                      ? t("fixedincome.found.orphanOpen", { name: o.closes.name })
+                      : t("fixedincome.found.orphanUnknown")}
                 </span>
                 {o.closes && (
                   <Button size="sm" variant="primary" disabled={closeWith.isPending} onClick={() => closeWith.mutate({ o, instrumentId: o.closes!.instrumentId })}>
-                    {o.closes.reopens ? "Book it as the rest" : "Close it with this"}
+                    {o.closes.reopens ? t("fixedincome.found.countAsRest") : t("fixedincome.found.closeWith")}
                   </Button>
                 )}
               </li>
@@ -258,7 +264,7 @@ export function DepositsFound() {
       )}
       {(data.data?.unassigned.count ?? 0) > 0 && (
         <div className="mt-2 text-xs text-neutral-500">
-          {data.data!.unassigned.count} quarterly "INTEREST PAID TILL" credits totalling {fmtMoney(data.data!.unassigned.total)} are paid by the bank as one consolidated amount for all payout-type deposits, so they cannot be attributed to a single deposit from the statement; they stay as bank interest income.
+          {t("fixedincome.found.unassigned", { count: data.data!.unassigned.count, total: fmtMoney(data.data!.unassigned.total) })}
         </div>
       )}
       {adopting && (
@@ -300,7 +306,7 @@ function AdoptDialog({
   // the values it opens with, its checks and its submit are shared with "Add all with the app's values" (core/fixedincome/adoptForm)
   const form = adoptDefaults(c, partner, issuer, today());
   const { first, second, settled, lastStart } = form;
-  const label = (x: DepositCandidate) => (x.kind === "rd" ? "RD" : "FD");
+  const label = (x: DepositCandidate) => kindShort(x.kind);
   const renewals = first.renewals ?? [];
   const [name, setName] = useState(form.name);
   const [rate, setRate] = useState(form.rate);
@@ -327,7 +333,7 @@ function AdoptDialog({
   })();
 
   return (
-    <Dialog open onClose={onCancel} title={second ? `Add ${label(first)} …${first.reference.slice(-6)} and the FD it became` : `Add ${label(first)} …${first.reference.slice(-6)} as a holding`} width="max-w-lg">
+    <Dialog open onClose={onCancel} title={second ? t("fixedincome.adopt.titleBoth", { kind: label(first), reference: first.reference.slice(-6) }) : t("fixedincome.adopt.titleOne", { kind: label(first), reference: first.reference.slice(-6) })} width="max-w-lg">
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -337,38 +343,40 @@ function AdoptDialog({
         }}
       >
         <div className="text-xs text-neutral-500">
-          {first.bookings.length} booking{first.bookings.length === 1 ? "" : "s"} totalling {fmtMoney(first.principal)} from {fmtDate(first.startDate)}
+          {t("fixedincome.adopt.paidIn", { count: first.bookings.length, principal: fmtMoney(first.principal), date: fmtDate(first.startDate) })}{" "}
           {second
-            ? `. No closure credit exists for this number: the bank rolled its ${fmtMoney(first.maturityAmount ?? D(0))} maturity value into FD …${second.reference.slice(-6)}, closed ${fmtDate(second.closedDate)} with ${fmtMoney(second.interestTotal)} interest. The statement does not print the handover date; it is estimated from the amounts below and you can change it.`
+            ? t("fixedincome.adopt.rolled", { amount: fmtMoney(first.maturityAmount ?? D(0)), reference: second.reference.slice(-6), closed: fmtDate(second.closedDate), interest: fmtMoney(second.interestTotal) })
             : renewals.length > 0
-              ? `. ${renewals.map((r) => `On ${fmtDate(r.date)} a ${r.termMonths}-month term ended: its ${fmtMoney(r.interest)} interest was paid out and the ${fmtMoney(first.principal)} renewed under the same number.`).join(" ")} It is added as ${renewals.length + 1} holdings, one per term, each at the rate that pays what the bank paid${first.closedDate ? `; the last closed ${fmtDate(first.closedDate)}` : "; the last is still open, so give its rate and maturity below"}.`
+              ? `${renewals.map((r) => t("fixedincome.adopt.termEnded", { date: fmtDate(r.date), months: r.termMonths, interest: fmtMoney(r.interest), principal: fmtMoney(first.principal) })).join(" ")} ${
+                  first.closedDate ? t("fixedincome.adopt.termsClosed", { count: renewals.length + 1, closed: fmtDate(first.closedDate) }) : t("fixedincome.adopt.termsOpen", { count: renewals.length + 1 })
+                }`
               : first.closedDate
-                ? `, closed ${fmtDate(first.closedDate)} with ${fmtMoney(first.interestTotal)} interest. The holding is booked at the rate that pays exactly that on its closing date (shown to 2 decimals); type a rate only to override it.`
+                ? t("fixedincome.adopt.closed", { closed: fmtDate(first.closedDate), interest: fmtMoney(first.interestTotal) })
                 : first.known
-                  ? `, still open. The rate and maturity below are the ones printed in the bank's deposit summary (${first.known.name}); the holding is booked on that instrument.`
-                  : ", still open. The statement cannot tell the rate or maturity of an open deposit; take them from the bank's deposit advice. Left as they are, they are marked assumed."}
+                  ? t("fixedincome.adopt.openKnown", { name: first.known.name })
+                  : t("fixedincome.adopt.openUnknown")}
         </div>
-        <Field label="Name">
+        <Field label={t("fixedincome.form.name")}>
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         {second ? (
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Handover date (estimated)" hint={`${label(first)} matures and the FD starts`}>
+            <Field label={t("fixedincome.adopt.handoverDate")} hint={t("fixedincome.adopt.handoverHint", { kind: label(first) })}>
               <Input type="date" value={maturity} min={first.startDate} max={second.closedDate ?? undefined} onChange={(e) => setMaturity(e.target.value)} />
             </Field>
             <div className="text-xs text-neutral-600 dark:text-neutral-400">
-              <div className="mb-1">Implied rates at this date</div>
+              <div className="mb-1">{t("fixedincome.adopt.impliedRates")}</div>
               <div className="num">
                 {label(first)} …{first.reference.slice(-4)}: {renewalRates?.firstRate ? fmtPct(renewalRates.firstRate.toNumber(), 2) : "—"}
               </div>
               <div className="num">
-                FD …{second.reference.slice(-4)}: {renewalRates?.secondRate ? fmtPct(renewalRates.secondRate.toNumber(), 2) : "—"}
+                {t("fixedincome.found.fd")} …{second.reference.slice(-4)}: {renewalRates?.secondRate ? fmtPct(renewalRates.secondRate.toNumber(), 2) : "—"}
               </div>
             </div>
           </div>
         ) : settled ? null : (
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Rate % p.a." hint={first.closedDate ? "Implied from what the bank paid" : first.known ? "Printed by the bank" : rateTouched ? "From the deposit advice" : "Assumed until you enter the advice's rate"}>
+            <Field label={t("fixedincome.form.interestRate")} hint={first.closedDate ? t("fixedincome.adopt.rateImplied") : first.known ? t("fixedincome.adopt.printed") : rateTouched ? t("fixedincome.adopt.fromAdvice") : t("fixedincome.adopt.rateEstimated")}>
               <Input
                 type="number"
                 step="0.01"
@@ -382,7 +390,7 @@ function AdoptDialog({
                 }}
               />
             </Field>
-            <Field label="Maturity date" hint={first.closedDate ? "Closing date from the statement" : first.known ? "Printed by the bank" : maturityTouched ? "From the deposit advice" : "Assumed until you enter the advice's date"}>
+            <Field label={t("fixedincome.form.maturityDate")} hint={first.closedDate ? t("fixedincome.adopt.maturityFromStatement") : first.known ? t("fixedincome.adopt.printed") : maturityTouched ? t("fixedincome.adopt.fromAdvice") : t("fixedincome.adopt.maturityEstimated")}>
               <Input
                 type="date"
                 value={maturity}
@@ -398,22 +406,31 @@ function AdoptDialog({
           </div>
         )}
         {!second && !first.closedDate && (
-          <Checkbox label="Renews automatically at maturity (the maturity date rolls to the next term as it passes; untick if the bank pays it out)" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
+          <Checkbox label={t("fixedincome.adopt.autoRenew")} checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
         )}
         {!second && !first.closedDate && autoRenew && (
-          <Field label="Renews every (months)" hint={termMonths.trim() ? "From the deposit advice" : `${term.months > 0 ? `${term.months} months` : `${term.days} days`}, start to the maturity above${term.assumed || !maturityTouched ? " (assumed)" : ""}`}>
+          <Field
+            label={t("fixedincome.form.renewsEvery")}
+            hint={
+              termMonths.trim()
+                ? t("fixedincome.adopt.fromAdvice")
+                : term.assumed || !maturityTouched
+                  ? t("fixedincome.adopt.termFromDatesEstimated", { term: termText(term.months > 0 ? { months: term.months, days: 0 } : { months: 0, days: term.days }) })
+                  : t("fixedincome.adopt.termFromDates", { term: termText(term.months > 0 ? { months: term.months, days: 0 } : { months: 0, days: term.days }) })
+            }
+          >
             <Input inputMode="numeric" className="num" value={termMonths} placeholder={String(term.months || 12)} onChange={(e) => setTermMonths(e.target.value)} />
           </Field>
         )}
-        {!second && !first.closedDate && maturity < today() && !autoRenew && <div className="text-xs text-amber-700 dark:text-amber-400">Maturity is in the past and no closing credit was found: the bank has probably renewed it. Tick "renews automatically", or set the maturity from the deposit advice.</div>}
-        {problem !== null && <div className="text-xs text-amber-700 dark:text-amber-400">Cannot add it yet: {problem}.</div>}
+        {!second && !first.closedDate && maturity < today() && !autoRenew && <div className="text-xs text-amber-700 dark:text-amber-400">{t("fixedincome.adopt.maturityPast")}</div>}
+        {problem !== null && <div className="text-xs text-amber-700 dark:text-amber-400">{t("fixedincome.adopt.cannotAdd", { problem })}</div>}
         <ErrorText error={error} />
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" onClick={onCancel}>
-            Cancel
+            {t("terms.actions.cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={!valid || pending}>
-            {pending ? "Adding…" : second ? "Add both holdings" : renewals.length > 0 ? `Add ${renewals.length + 1} holdings` : "Add holding"}
+            {pending ? t("fixedincome.found.adding") : second ? t("fixedincome.adopt.addBoth") : renewals.length > 0 ? t("fixedincome.adopt.addHoldings", { count: renewals.length + 1 }) : t("fixedincome.adopt.addHolding")}
           </Button>
         </div>
       </form>

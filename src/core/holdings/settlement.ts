@@ -17,10 +17,12 @@ import { transferLinks, type Transaction } from "@/core/db/schema";
 import { buildPositionBook } from "@/core/engine/positions";
 import { OVERNIGHT_FUND, overnightReturns, tbillMaturity } from "@/core/importers/zerodha/ledger";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
+import { unitsText } from "@/core/model/labels";
 import { addDays, today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { confirmTransfer, declinePair, isKeptLink, listDeclined, listRejectedPairs, pairKey, PENSION_LINK_NOTE, rowIdentity, unlinkTransfer } from "@/core/transfers";
 import { resizeAdjustments } from "@/core/importers/opening";
+import { t } from "@/strings";
 import { fundHouseNames, narrationNamesHouse } from "./fundHouse";
 
 export const SETTLEMENT_DAYS = 7;
@@ -98,7 +100,7 @@ export async function settleRedemptionsPaidToBank(db: Db): Promise<SettlementRes
     await resizeAdjustments(db, sale.accountId, best.tradeDate);
     usedPayout.add(wd.id);
     out.linked++;
-    out.lines.push(`${name}: ${best.amount.toFixed(2)} sold ${sale.tradeDate} reached the bank on ${best.tradeDate}`);
+    out.lines.push(t("core.holdings.saleReachedBank", { name: nameOf.get(sale.instrumentId!) ?? t("core.holdings.aFund"), amount: best.amount.toFixed(2), sold: sale.tradeDate, date: best.tradeDate }));
     if (!out.accounts.includes(sale.accountId)) out.accounts.push(sale.accountId);
   }
   return out;
@@ -144,7 +146,8 @@ export async function matureTreasuryBills(db: Db, asOf: IsoDate = today()): Prom
         const name = bill.name;
         await repo.createTransaction(db, { accountId: account.id, instrumentId: bill.id, type: "MATURITY", tradeDate: maturity, quantity: held, price: D(100), amount: face, fees: ZERO, taxes: ZERO, currency: account.currency, narration: `${name}: ${held.toFixed()} units matured at face`, raw: { tbill: code } });
         if (toBank) await repo.createTransaction(db, { accountId: account.id, instrumentId: null, type: "WITHDRAWAL", tradeDate: maturity, quantity: null, price: null, amount: face, fees: ZERO, taxes: ZERO, currency: account.currency, narration: `${name}: the face value paid to the bank account registered with the depository`, raw: { tbill: code, maturity: "true" } });
-        lines.push(`${name}: ${held.toFixed()} units matured on ${maturity} for ${face.toFixed(2)}${toBank ? ", paid to the bank" : ""}`);
+        const values = { name, units: unitsText(held), date: maturity, amount: face.toFixed(2) };
+        lines.push(toBank ? t("core.holdings.billMaturedToBank", { ...values }) : t("core.holdings.billMatured", { ...values }));
       }
       // rows written outside an import: the account's statement adjustments are sized again
       await resizeAdjustments(db, account.id, due ? maturity : (ours[0]?.tradeDate ?? maturity));
@@ -175,7 +178,7 @@ export async function linkMaturitiesPaidToBank(db: Db): Promise<string[]> {
     if (fits.length !== 1) continue;
     await confirmTransfer(db, { fromTxnId: w.id, toTxnId: fits[0]!.id, confidence: "high", note: "matured security's face paid to the bank" });
     linked.add(w.id).add(fits[0]!.id);
-    lines.push(`${w.narration ?? "A maturity"}: reached the bank on ${fits[0]!.tradeDate}`);
+    lines.push(t("core.holdings.maturityReachedBank", { what: w.narration ?? t("core.holdings.aMaturity"), date: fits[0]!.tradeDate }));
   }
   return lines;
 }
@@ -283,12 +286,14 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
   const pair = (w: Want, bank: Transaction) => {
     const buy = w.row.type === "DEPOSIT";
     taken.add(bank.id).add(w.row.id);
-    const name = nameOf.get(w.trade.instrumentId ?? "") ?? "A fund";
+    const name = nameOf.get(w.trade.instrumentId ?? "") ?? t("core.holdings.aFund");
     pairs.push({
       from: buy ? bank.id : w.row.id,
       to: buy ? w.row.id : bank.id,
       note: buy ? FOLIO_PURCHASE_NOTE : FOLIO_REDEMPTION_NOTE,
-      line: buy ? `${name}: the ${w.row.amount.toFixed(2)} bought on ${w.trade.tradeDate} left the bank on ${bank.tradeDate}` : `${name}: ${w.row.amount.toFixed(2)} redeemed on ${w.trade.tradeDate} reached the bank on ${bank.tradeDate}`,
+      line: buy
+        ? t("core.holdings.purchaseLeftBank", { name, amount: w.row.amount.toFixed(2), bought: w.trade.tradeDate, date: bank.tradeDate })
+        : t("core.holdings.redemptionReachedBank", { name, amount: w.row.amount.toFixed(2), redeemed: w.trade.tradeDate, date: bank.tradeDate }),
     });
   };
   const names = (w: Want, t: Transaction) => w.house.length > 0 && narrationNamesHouse(t.narration, w.house);
@@ -454,7 +459,7 @@ export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: st
     for (const id of [r.id, buy.id, sale.id, moneyIn.id, moneyOut.id]) taken.add(id);
     for (const id of [r.id, moneyIn.id, moneyOut.id]) linked.add(id);
     changed.add(r.accountId);
-    lines.push(`Overnight fund: the ${put.toFixed(2)} the broker parked is the folio's purchase of ${buy.tradeDate}, and the ${back.toFixed(2)} back on ${r.tradeDate} its redemption; the return is counted once, in the folio`);
+    lines.push(t("core.holdings.overnightFolio", { put: put.toFixed(2), bought: buy.tradeDate, back: back.toFixed(2), date: r.tradeDate }));
   }
   return { lines, accounts: [...changed] };
 }
@@ -575,7 +580,8 @@ export async function linkPensionContributionsWithBank(db: Db): Promise<string[]
     if (!b.amount.eq(c.amount) || !b.fees.eq(charge)) await repo.updateTransaction(db, b.id, { amount: c.amount, fees: charge, raw: { ...rawOf(b), contributionCharge: charge.toFixed() } });
     if (made.has(pairKey(b.id, c.id))) continue;
     await confirmTransfer(db, { fromTxnId: b.id, toTxnId: c.id, confidence: "high", note: PENSION_LINK_NOTE });
-    lines.push(`Pension contribution of ${c.amount.toFixed(2)} on ${c.tradeDate}: left the bank on ${b.tradeDate}${charge.gt(0) ? `, with ${charge.toFixed(2)} of charges` : ""}`);
+    const values = { amount: c.amount.toFixed(2), date: c.tradeDate, left: b.tradeDate };
+    lines.push(charge.gt(0) ? t("core.holdings.pensionContributionCharges", { ...values, charges: charge.toFixed(2) }) : t("core.holdings.pensionContribution", { ...values }));
   }
   return lines;
 }
@@ -652,7 +658,7 @@ async function settleOvernightInto(db: Db, changed: string[]): Promise<string[]>
         raw: { overnightOf: w.put.id },
       });
     }
-    for (const { put, back } of pairs) lines.push(`Overnight fund: ${put.amount.toFixed(2)} put in on ${put.tradeDate} came back as ${back.amount.toFixed(2)} on ${back.date}`);
+    for (const { put, back } of pairs) lines.push(t("core.holdings.overnightReturn", { put: put.amount.toFixed(2), date: put.tradeDate, back: back.amount.toFixed(2), backDate: back.date }));
     // rows written outside an import: the account's statement adjustments are sized again
     const first = [...ours.map((t) => t.tradeDate), ...want.map((w) => w.date)].sort()[0];
     if (first) await resizeAdjustments(db, account.id, first);

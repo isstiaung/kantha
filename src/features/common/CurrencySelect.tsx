@@ -1,6 +1,7 @@
 // One currency picker for every form: a typed code is a typo waiting to break FX conversion, so codes are chosen.
 import { useMemo } from "react";
 import { useAccounts, useInstruments } from "@/app/queries";
+import { t } from "@/strings";
 import { Input, Select } from "@/ui/primitives";
 
 /** Currencies offered everywhere, before those already in use. */
@@ -17,7 +18,7 @@ export function CurrencySelect({
   onChange: (code: string) => void;
   required?: boolean;
   className?: string;
-  /** Label of an empty choice (e.g. "The account's currency"); without it a currency must be picked. */
+  /** Label of an empty choice (e.g. "The account's currency"); without it a currency must be chosen. */
   allowEmpty?: string;
 }) {
   const accounts = useAccounts();
@@ -37,10 +38,10 @@ export function CurrencySelect({
             {c}
           </option>
         ))}
-        <option value="__other">Other…</option>
+        <option value="__other">{t("app.currency.other")}</option>
       </Select>
       {!known && (
-        <Input className="mt-1" required={required} placeholder="ISO code, e.g. NZD" value={code} onChange={(e) => onChange(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 5))} />
+        <Input className="mt-1" required={required} placeholder={t("app.currency.codePlaceholder")} value={code} onChange={(e) => onChange(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 5))} />
       )}
     </div>
   );

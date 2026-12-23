@@ -10,9 +10,9 @@ import type { FundEventKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import {
   accountRefOf,
-  describeFundEvent,
   describeInstrument,
   fundEventRefOf,
+  fundEventValues,
   instrumentRefOf,
   ledgerRowRefOf,
   need,
@@ -26,6 +26,8 @@ import {
   type LedgerRowRef,
 } from "../refs";
 import { accountsNamedIn, defineAction, type Json } from "../registry";
+import { fundEventWords } from "@/core/model/labels";
+import { t } from "@/strings";
 
 /** Where a payout went: a credit by its row, a credit no longer in the ledger by what it was, or an account the app lacks. */
 type PaidToRef =
@@ -102,7 +104,7 @@ async function toDraft(db: Db, p: EventPayload): Promise<FundEventDraft> {
   } as unknown as FundEventDraft;
 }
 
-const describeDraft = (p: EventPayload) => `${p.kind.replace(/_/g, " ")} of ${describeInstrument(p.instrument)} on ${p.date}`;
+const draftValues = (p: EventPayload) => ({ event: fundEventWords(p.kind), instrument: describeInstrument(p.instrument), date: p.date });
 
 export const fundEventSave = defineAction({
   kind: "fundEvent.save",
@@ -110,7 +112,7 @@ export const fundEventSave = defineAction({
   ledger: true,
   prepare: (db, input: FundEventInput): Promise<EventPayload> => toPayload(db, input),
   apply: async (db, p: EventPayload): Promise<FundEventRow> => saveFundEvent(db, await toDraft(db, p)),
-  describe: (p) => `Fund event: ${p.event ? "edit" : "add"} ${describeDraft(p)}`,
+  describe: (p) => (p.event ? t("core.decisions.fundEventEdit", { ...draftValues(p) }) : t("core.decisions.fundEventAdd", { ...draftValues(p) })),
 });
 
 export const fundEventsSaveAll = defineAction({
@@ -123,7 +125,7 @@ export const fundEventsSaveAll = defineAction({
     for (const e of p.events) drafts.push(await toDraft(db, e));
     return saveFundEvents(db, drafts);
   },
-  describe: (p) => `Fund events: save ${p.events.length} payouts${p.events[0] ? ` of ${describeInstrument(p.events[0].instrument)}` : ""}`,
+  describe: (p) => (p.events[0] ? t("core.decisions.fundEventsSaveAll", { count: p.events.length, instrument: describeInstrument(p.events[0].instrument) }) : t("core.decisions.fundEventsSaveNone")),
 });
 
 export const fundEventRemove = defineAction({
@@ -132,5 +134,5 @@ export const fundEventRemove = defineAction({
   ledger: true,
   prepare: async (db, input: { id: string }): Promise<{ event: FundEventRef }> => ({ event: await fundEventRefOf(db, input.id) }),
   apply: async (db, p: { event: FundEventRef }) => removeFundEvent(db, need(await resolveFundEvent(db, p.event)).id),
-  describe: (p) => `Fund event: remove the ${describeFundEvent(p.event)}`,
+  describe: (p) => t("core.decisions.fundEventRemove", { ...fundEventValues(p.event) }),
 });

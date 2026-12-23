@@ -9,7 +9,9 @@ import { createBackup, restoreBackup } from "@/platform/backup";
 import { isTauri } from "@/platform/env";
 import { clearDir, importsDir } from "@/platform";
 import { useDb } from "@/app/DbProvider";
-import { Button, Card, Dialog, ErrorText, Field, Input, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Button, Card, Dialog, ErrorText, Field, Input, loadGate, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
+import { currentLocale, locales, t } from "@/strings";
+import { localeName, saveLocale } from "@/strings/locale";
 import { fmtDateTime } from "@/ui/format";
 import { ExportPanel } from "@/features/export/ExportPanel";
 import { RebuildCheck } from "./RebuildCheck";
@@ -40,20 +42,21 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    invoke<string>("db_path").then(setDbPath).catch(() => setDbPath("(unavailable)"));
+    invoke<string>("db_path").then(setDbPath).catch(() => setDbPath(t("settings.backup.dataFileUnknown")));
   }, []);
 
   const save = useDbMutation((db, patch: Partial<repo.AppSettings>) => perform(db, "settings.save", patch));
 
-  async function run(label: string, fn: () => Promise<string | null | boolean>) {
+  /** Runs an action of this page; `done` is what to say when it was not cancelled (null or false is a cancel). */
+  async function run<R extends string | boolean | null>(fn: () => Promise<R>, done: (r: Exclude<R, null | false>) => string, refresh = false) {
     setBusy(true);
     setErr(null);
     setMsg(null);
     try {
       const r = await fn();
-      if (r === null || r === false) setMsg(`${label} cancelled`);
-      else setMsg(typeof r === "string" ? `${label}: ${r}` : `${label} done`);
-      if (label === "Restore") await qc.invalidateQueries();
+      if (r === null || r === false) setMsg(t("app.state.cancelled"));
+      else setMsg(done(r as Exclude<R, null | false>));
+      if (refresh) await qc.invalidateQueries();
     } catch (e) {
       setErr(e);
     } finally {
@@ -66,7 +69,7 @@ export function SettingsPage() {
   const [resetBackup, setResetBackup] = useState<string | null>(null);
   const [resetSkipBackup, setResetSkipBackup] = useState(false);
   const [resetTyped, setResetTyped] = useState("");
-  const resetReady = (resetBackup !== null || resetSkipBackup) && resetTyped.trim() === "DELETE";
+  const resetReady = (resetBackup !== null || resetSkipBackup) && resetTyped.trim() === t("settings.deleteAll.confirmWord");
   function openReset() {
     setResetBackup(null);
     setResetSkipBackup(false);
@@ -81,7 +84,7 @@ export function SettingsPage() {
     try {
       const path = await createBackup();
       setResetBackup(path);
-      if (path === null) setMsg("Backup cancelled; nothing deleted");
+      if (path === null) setMsg(t("app.state.cancelled"));
     } catch (e) {
       setErr(e);
     } finally {
@@ -99,7 +102,7 @@ export function SettingsPage() {
       const archived = await clearDir(await importsDir());
       await qc.invalidateQueries();
       setResetOpen(false);
-      setMsg(`Start over: the database is empty and ${archived} archived statement folder${archived === 1 ? "" : "s"} removed${resetBackup ? `; backup at ${resetBackup}` : ""}. Create your accounts and import the statements again.`);
+      setMsg([t("settings.deleteAll.done", { count: archived }), ...(resetBackup ? [t("settings.deleteAll.backupAt", { path: resetBackup })] : []), t("settings.deleteAll.next")].join(" "));
     } catch (e) {
       setErr(e);
     } finally {
@@ -112,43 +115,57 @@ export function SettingsPage() {
   return (
     <>
       {confirmDialog}
-      <PageHeader title="Settings" />
+      <PageHeader title={t("settings.page.title")} />
       <div className="grid grid-cols-2 gap-4">
         <Card className="p-4">
-          <h2 className="mb-3 text-sm font-semibold">Backup & restore</h2>
-          <p className="mb-3 text-xs text-neutral-500">
-            A backup is one .zip holding the SQLite database and every raw statement you imported. Restore replaces the current
-            database entirely.
-          </p>
+          <h2 className="mb-3 text-sm font-semibold">{t("settings.backup.title")}</h2>
+          <p className="mb-3 text-xs text-neutral-500">{t("settings.backup.intro")}</p>
           <div className="flex gap-2">
-            <Button variant="primary" disabled={busy} onClick={() => run("Backup", createBackup)}>
-              Create backup…
+            <Button variant="primary" disabled={busy} onClick={() => run(createBackup, (path) => t("settings.backup.saved", { path }))}>
+              {t("settings.backup.save")}
             </Button>
             <Button
               variant="danger"
               disabled={busy}
               onClick={async () => {
-                if (await ask("Restoring replaces all current data with the backup.", "Restore")) await run("Restore", () => replacingData(db, restoreBackup));
+                if (await ask(t("settings.backup.restoreConfirm"), t("settings.backup.restoreAction"))) await run(() => replacingData(db, restoreBackup), () => t("settings.backup.restored"), true);
               }}
             >
-              Restore from backup…
+              {t("settings.backup.restore")}
             </Button>
           </div>
           {msg && <div className="mt-3 text-xs text-emerald-700">{msg}</div>}
           <ErrorText error={err} />
           <div className="mt-4 text-[11px] text-neutral-500">
-            Database: <span className="num break-all">{dbPath}</span>
+            {t("settings.backup.dataFile")} <span className="num break-all">{dbPath}</span>
           </div>
         </Card>
 
         <Card className="p-4">
-          <h2 className="mb-3 text-sm font-semibold">Preferences</h2>
+          <h2 className="mb-3 text-sm font-semibold">{t("settings.app.title")}</h2>
           {s && (
             <div className="flex flex-col gap-3">
-              <Field label="Base currency">
+              <Field label={t("settings.app.baseCurrency")}>
                 <Input value={s.baseCurrency} readOnly />
               </Field>
-              <Field label="Price staleness threshold (days)" hint="A whole number of days, 1 or more">
+              {locales().length > 1 && (
+                <Field label={t("settings.app.language")} hint={t("settings.app.languageHint")}>
+                  <Select
+                    value={currentLocale()}
+                    onChange={(e) => {
+                      // every text on screen was drawn in the old language: load the window again in the new one
+                      void saveLocale(db, e.target.value).then(() => window.location.reload());
+                    }}
+                  >
+                    {locales().map((code) => (
+                      <option key={code} value={code}>
+                        {localeName(code)}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              <Field label={t("settings.app.oldPriceDays")} hint={t("settings.app.oldPriceDaysHint")}>
                 <Input
                   type="number"
                   min={1}
@@ -169,16 +186,16 @@ export function SettingsPage() {
                   checked={s.esopVestedInNetWorth}
                   onChange={(e) => save.mutate({ esopVestedInNetWorth: e.target.checked })}
                 />
-                Count vested, unexercised ESOP intrinsic value in net worth
+                {t("settings.app.esopInNetWorth")}
               </label>
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={s.autoAfterImport} onChange={(e) => save.mutate({ autoAfterImport: e.target.checked })} />
-                Link transfers and add found deposits automatically after each import
+                {t("settings.app.autoAfterImport")}
               </label>
               {save.error ? <ErrorText error={save.error} /> : null}
             </div>
           )}
-          {loadGate([settings], "the preferences")}
+          {loadGate([settings], t("settings.app.what"))}
         </Card>
       </div>
 
@@ -188,8 +205,8 @@ export function SettingsPage() {
 
       {Object.keys(maintenanceFailed.data ?? {}).length > 0 && (
         <Card className="mt-4 border-amber-300 p-4">
-          <h2 className="mb-1 text-sm font-semibold">Maintenance that could not run</h2>
-          <p className="mb-2 text-xs text-neutral-500">The app opened without these; each is tried again on the next open. If one keeps failing, keep a note of what it says.</p>
+          <h2 className="mb-1 text-sm font-semibold">{t("settings.maintenance.title")}</h2>
+          <p className="mb-2 text-xs text-neutral-500">{t("settings.maintenance.intro")}</p>
           <ul className="list-disc pl-5 text-xs">
             {Object.entries(maintenanceFailed.data ?? {}).map(([k, why]) => (
               <li key={k}>{why}</li>
@@ -207,24 +224,23 @@ export function SettingsPage() {
       <StatementPasswords />
 
       <Card className="mt-4 p-4">
-        <h2 className="mb-1 text-sm font-semibold">Start over</h2>
-        <p className="mb-3 text-xs text-neutral-500">
-          Empties every account, transaction, holding, price, checkpoint and setting so the whole history can be rebuilt from your statement files. You are asked to save a backup first (or to say you do not need one), and nothing is deleted until you type DELETE.
-        </p>
+        <h2 className="mb-1 text-sm font-semibold">{t("settings.deleteAll.title")}</h2>
+        <p className="mb-3 text-xs text-neutral-500">{t("settings.deleteAll.intro", { word: t("settings.deleteAll.confirmWord") })}</p>
         <Button variant="danger" disabled={busy} onClick={openReset}>
-          Delete all data…
+          {t("settings.deleteAll.open")}
         </Button>
       </Card>
 
-      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title="Delete this import" width="max-w-md">
+      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title={t("settings.deleteImport.title")} width="max-w-md">
         {deleting && (
           <div className="flex flex-col gap-3 text-sm">
             <p>
-              <span className="font-medium">{deleting.filename}</span>: its {deleting.rowCount} transaction{deleting.rowCount === 1 ? "" : "s"}, checkpoints and any transfer links on those rows are removed, and opening balances of the remaining statements are recomputed. The file can be imported again afterwards.
+              <span className="font-medium">{deleting.filename}</span>
+              {t("settings.deleteImport.after", { count: deleting.rowCount })}
             </p>
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setDeleting(null)} disabled={deleteBatch.isPending}>
-                Cancel
+                {t("terms.actions.cancel")}
               </Button>
               <Button
                 type="button"
@@ -236,35 +252,36 @@ export function SettingsPage() {
                   deleteBatch.mutate(id);
                 }}
               >
-                Delete import
+                {t("settings.deleteImport.confirm")}
               </Button>
             </div>
           </div>
         )}
       </Dialog>
 
-      <Dialog open={resetOpen} onClose={() => setResetOpen(false)} title="Start over" width="max-w-md">
+      <Dialog open={resetOpen} onClose={() => setResetOpen(false)} title={t("settings.deleteAll.title")} width="max-w-md">
         <div className="flex flex-col gap-3 text-sm">
-          <p>Every account, transaction, holding, price, checkpoint, preset and setting will be deleted. The schema stays, so you can create accounts and import statements again straight away.</p>
-          <p className="font-medium">Save your setup first (Settings → Setup): Start over deletes the decisions too.</p>
+          <p>{t("settings.deleteAll.what")}</p>
+          <p className="font-medium">{t("settings.deleteAll.saveDecisionsFirst")}</p>
           <div className="flex items-center gap-2">
             <Button disabled={busy || resetBackup !== null} onClick={() => void resetBackupNow()}>
-              {resetBackup ? "Backup saved" : "1. Save a backup…"}
+              {resetBackup ? t("settings.deleteAll.backupSaved") : t("settings.deleteAll.saveBackup")}
             </Button>
             {resetBackup && <span className="truncate text-xs text-neutral-500">{resetBackup}</span>}
           </div>
           <label className="flex items-center gap-2 text-xs text-neutral-500">
-            <input type="checkbox" checked={resetSkipBackup} onChange={(e) => setResetSkipBackup(e.target.checked)} disabled={resetBackup !== null} />I do not need a backup
+            <input type="checkbox" checked={resetSkipBackup} onChange={(e) => setResetSkipBackup(e.target.checked)} disabled={resetBackup !== null} />
+            {t("settings.deleteAll.noBackup")}
           </label>
-          <Field label="2. Type DELETE to confirm">
+          <Field label={t("settings.deleteAll.typeToConfirm", { word: t("settings.deleteAll.confirmWord") })}>
             <Input value={resetTyped} onChange={(e) => setResetTyped(e.target.value)} autoComplete="off" />
           </Field>
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setResetOpen(false)} disabled={busy}>
-              Cancel
+              {t("terms.actions.cancel")}
             </Button>
             <Button type="button" variant="danger" disabled={busy || !resetReady} onClick={() => void resetNow()}>
-              Delete everything
+              {t("settings.deleteAll.title")}
             </Button>
           </div>
         </div>
@@ -272,42 +289,45 @@ export function SettingsPage() {
 
       {showDev && (
         <Card className="mt-4 p-4">
-          <h2 className="mb-1 text-sm font-semibold">Developer</h2>
-          <p className="mb-3 text-xs text-neutral-500">Fills an empty database with two years of synthetic accounts, trades, prices and FX for UI work.</p>
+          <h2 className="mb-1 text-sm font-semibold">{t("settings.developer.title")}</h2>
+          <p className="mb-3 text-xs text-neutral-500">{t("settings.developer.intro")}</p>
           <Button
             disabled={busy}
             onClick={() =>
-              run("Sample data", async () => {
-                const { seedDemo } = await import("@/dev/seed");
-                await seedDemo(db);
-                await qc.invalidateQueries();
-                return "loaded";
-              })
+              run(
+                async () => {
+                  const { seedDemo } = await import("@/dev/seed");
+                  await seedDemo(db);
+                  await qc.invalidateQueries();
+                  return true;
+                },
+                () => t("settings.developer.loaded"),
+              )
             }
           >
-            Load sample data
+            {t("settings.developer.load")}
           </Button>
         </Card>
       )}
 
-      <h2 className="mb-2 mt-6 text-sm font-semibold">Import history</h2>
+      <h2 className="mb-2 mt-6 text-sm font-semibold">{t("settings.history.title")}</h2>
       {deleteBatch.error ? (
         <div className="mb-2">
           <ErrorText error={deleteBatch.error} />
         </div>
       ) : null}
-      {loadGate([batches], "the import history") ?? ((batches.data?.length ?? 0) === 0 ? (
-        <div className="text-xs text-neutral-500">Nothing imported yet.</div>
+      {loadGate([batches], t("settings.history.what")) ?? ((batches.data?.length ?? 0) === 0 ? (
+        <div className="text-xs text-neutral-500">{t("settings.history.none")}</div>
       ) : (
         <Table>
           <thead>
             <tr>
-              <Th>When</Th>
-              <Th>Source</Th>
-              <Th>File</Th>
-              <Th right>Rows</Th>
+              <Th>{t("settings.history.when")}</Th>
+              <Th>{t("settings.history.reader")}</Th>
+              <Th>{t("terms.statement")}</Th>
+              <Th right>{t("terms.transactions")}</Th>
               <Th right>
-                <span className="sr-only">Actions</span>
+                <span className="sr-only">{t("settings.history.actions")}</span>
               </Th>
             </tr>
           </thead>
@@ -322,11 +342,11 @@ export function SettingsPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    aria-label={`Delete import ${b.filename}`}
+                    aria-label={t("settings.deleteImport.aria", { file: b.filename })}
                     disabled={deleteBatch.isPending}
                     onClick={() => setDeleting({ id: b.id, filename: b.filename, rowCount: b.rowCount })}
                   >
-                    Delete
+                    {t("terms.actions.delete")}
                   </Button>
                 </Td>
               </tr>

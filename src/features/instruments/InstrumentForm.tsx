@@ -7,6 +7,7 @@ import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS, LIQUIDITY_LABELS } from "@
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { parseMoneyInput } from "@/core/model/moneyInput";
 import { isIsoDate, today } from "@/core/model/dates";
+import { t } from "@/strings";
 
 /** An ESOP grant's fair value per share as typed on its form: saved as the grant's price for that day. */
 export interface GrantFairValue {
@@ -72,7 +73,7 @@ export function InstrumentForm({
   // an option grant's fair value per share: what its vested options are worth over the strike
   const [fair, setFair] = useState<{ price: string; date: string }>({ price: "", date: today() });
   const fairPrice = fair.price.trim() ? parseMoneyInput(fair.price) : null;
-  const fairError = f.kind === "option_grant" && fair.price.trim() !== "" && (fairPrice === null || fairPrice.lt(0) || !isIsoDate(fair.date)) ? "Fair value: a figure of 0 or more and a date" : null;
+  const fairError = f.kind === "option_grant" && fair.price.trim() !== "" && (fairPrice === null || fairPrice.lt(0) || !isIsoDate(fair.date)) ? t("instruments.form.fairValueInvalid") : null;
 
   return (
     <form
@@ -92,7 +93,7 @@ export function InstrumentForm({
       }}
     >
       <div className="grid grid-cols-3 gap-3">
-        <Field label="Kind">
+        <Field label={t("instruments.fields.kind")}>
           <Select
             value={f.kind}
             onChange={(e) => {
@@ -112,22 +113,22 @@ export function InstrumentForm({
             ))}
           </Select>
         </Field>
-        <Field label="Name" className="col-span-2">
-          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Infosys Ltd" />
+        <Field label={t("instruments.fields.name")} className="col-span-2">
+          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("instruments.form.namePlaceholder")} />
         </Field>
-        <Field label="Symbol">
-          <Input value={f.symbol ?? ""} onChange={(e) => set("symbol", e.target.value.toUpperCase())} placeholder="INFY" />
+        <Field label={t("instruments.fields.symbol")}>
+          <Input value={f.symbol ?? ""} onChange={(e) => set("symbol", e.target.value.toUpperCase())} placeholder={t("instruments.form.symbolPlaceholder")} />
         </Field>
-        <Field label="ISIN">
-          <Input value={f.isin ?? ""} onChange={(e) => set("isin", e.target.value.toUpperCase())} placeholder="INE009A01021" />
+        <Field label={t("instruments.fields.isin")}>
+          <Input value={f.isin ?? ""} onChange={(e) => set("isin", e.target.value.toUpperCase())} placeholder={t("instruments.form.isinPlaceholder")} />
         </Field>
-        <Field label="Exchange">
-          <Input value={f.exchange ?? ""} onChange={(e) => set("exchange", e.target.value.toUpperCase())} placeholder="NSE" />
+        <Field label={t("instruments.fields.exchange")}>
+          <Input value={f.exchange ?? ""} onChange={(e) => set("exchange", e.target.value.toUpperCase())} placeholder={t("instruments.form.exchangePlaceholder")} />
         </Field>
-        <Field label="Priced in">
+        <Field label={t("terms.currency")}>
           <CurrencySelect required value={f.currency} onChange={(c) => set("currency", c)} />
         </Field>
-        <Field label="Asset class">
+        <Field label={t("terms.assetClass")}>
           <Select value={f.assetClass} onChange={(e) => set("assetClass", e.target.value as InstrumentInput["assetClass"])}>
             {ASSET_CLASSES.map((c) => (
               <option key={c} value={c}>
@@ -136,10 +137,10 @@ export function InstrumentForm({
             ))}
           </Select>
         </Field>
-        <Field label="Sub-class" hint="e.g. India direct, US direct, Debt MF, FD">
+        <Field label={t("instruments.fields.subClass")} hint={t("instruments.form.subClassHint")}>
           <Input value={f.subClass ?? ""} onChange={(e) => set("subClass", e.target.value)} />
         </Field>
-        <Field label="Geography">
+        <Field label={t("instruments.fields.geography")}>
           <Select value={f.geography} onChange={(e) => set("geography", e.target.value as InstrumentInput["geography"])}>
             {GEOGRAPHIES.map((g) => (
               <option key={g} value={g}>
@@ -148,7 +149,7 @@ export function InstrumentForm({
             ))}
           </Select>
         </Field>
-        <Field label="Liquidity">
+        <Field label={t("instruments.fields.liquidity")}>
           <Select value={f.liquidity ?? "liquid"} onChange={(e) => set("liquidity", e.target.value as InstrumentInput["liquidity"])}>
             {LIQUIDITIES.map((l) => (
               <option key={l} value={l}>
@@ -158,46 +159,46 @@ export function InstrumentForm({
           </Select>
         </Field>
         {f.kind === "gold_physical" && (
-          <Field label="Purity" hint="Held in grams; priced daily from the gold rate at this purity">
+          <Field label={t("instruments.form.purity")} hint={t("instruments.form.purityHint")}>
             {/* an unset purity shows as unset: showing 24k would make picking 24k no change, and nothing would be saved */}
             <Select value={ids.gold ?? ""} onChange={(e) => setId("gold", e.target.value)}>
-              <option value="">Not set (valued as 24 carat, assumed)</option>
-              <option value="24k">24 carat (999)</option>
-              <option value="22k">22 carat (916, most jewellery)</option>
-              <option value="18k">18 carat (750)</option>
+              <option value="">{t("instruments.form.purityNotSet")}</option>
+              <option value="24k">{t("instruments.form.purity24")}</option>
+              <option value="22k">{t("instruments.form.purity22")}</option>
+              <option value="18k">{t("instruments.form.purity18")}</option>
             </Select>
           </Field>
         )}
         {f.kind === "option_grant" && (
           <>
-            <Field label="Fair value per share" hint={`In ${f.currency ?? "the grant's currency"}; vested options count at this less the strike`}>
+            <Field label={t("instruments.form.fairValue")} hint={f.currency ? t("instruments.form.fairValueHint", { currency: f.currency }) : t("instruments.form.fairValueHintNoCurrency")}>
               <Input inputMode="decimal" value={fair.price} onChange={(e) => setFair((p) => ({ ...p, price: e.target.value }))} />
             </Field>
-            <Field label="Fair value as of">
+            <Field label={t("instruments.form.fairValueDate")}>
               <Input type="date" value={fair.date} onChange={(e) => setFair((p) => ({ ...p, date: e.target.value }))} />
             </Field>
           </>
         )}
-        <Field label="Yahoo symbol" hint="INFY.NS, AAPL">
+        <Field label={t("instruments.form.yahooSymbol")} hint={t("instruments.form.yahooSymbolHint")}>
           <Input value={ids.yahoo ?? ""} onChange={(e) => setId("yahoo", e.target.value)} />
         </Field>
-        <Field label="AMFI scheme code" hint="mfapi.in scheme code">
+        <Field label={t("instruments.form.amfiCode")} hint={t("instruments.form.amfiCodeHint")}>
           <Input value={ids.amfi ?? ""} onChange={(e) => setId("amfi", e.target.value)} />
         </Field>
       </div>
       <Checkbox
-        label="No price feed: valued at the prices you add on Market data (Add manual price)"
+        label={t("instruments.form.noPriceSource")}
         checked={!!f.manualValued}
         onChange={(e) => set("manualValued", e.target.checked)}
       />
-      <Field label="Notes">
+      <Field label={t("instruments.fields.notes")}>
         <Textarea value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
       </Field>
       <ErrorText error={fairError ?? error} />
       <div className="flex justify-end gap-2 pt-1">
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
         <Button variant="primary" type="submit" disabled={pending}>
-          {initial ? "Save" : "Create"}
+          {initial ? t("terms.actions.save") : t("terms.actions.add")}
         </Button>
       </div>
     </form>

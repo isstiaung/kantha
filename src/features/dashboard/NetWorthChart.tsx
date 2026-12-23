@@ -4,7 +4,9 @@ import type { EChartsOption } from "echarts";
 import type { NetWorthPoint } from "@/core/engine/networth";
 import type { AssetClass } from "@/core/model/enums";
 import { D } from "@/core/model/decimal";
-import { fmtInrCompact, fmtMoney } from "@/ui/format";
+import { fmtDate, fmtInrCompact, fmtMoney } from "@/ui/format";
+import { ASSET_CLASS_LABELS } from "@/ui/labels";
+import { t } from "@/strings";
 import { ASSET_CLASS_COLORS, INK, STACK_ORDER, SURFACE, usePrefersDark } from "./palette";
 
 export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
@@ -17,9 +19,10 @@ export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
     const present = STACK_ORDER.filter((c) => points.some((p) => !(p.byAssetClass[c] ?? D(0)).isZero()));
     const hasLiabilities = points.some((p) => !p.liabilitiesInr.isZero());
     const toTs = (iso: string) => new Date(iso + "T00:00:00Z").getTime();
+    const netWorth = t("terms.netWorth");
 
     const series: NonNullable<EChartsOption["series"]> = present.map((c) => ({
-      name: ASSET_CLASS_COLORS[c].label,
+      name: ASSET_CLASS_LABELS[c],
       type: "line",
       stack: "assets",
       symbol: "none",
@@ -33,7 +36,7 @@ export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
     }));
     if (hasLiabilities) {
       series.push({
-        name: ASSET_CLASS_COLORS.liability.label,
+        name: t("dashboard.tiles.cardsOwe"),
         type: "line",
         stack: "liabilities",
         symbol: "none",
@@ -43,7 +46,7 @@ export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
         data: points.map((p) => [toTs(p.date), p.liabilitiesInr.toNumber()]),
       });
       series.push({
-        name: "Net worth",
+        name: netWorth,
         type: "line",
         symbol: "none",
         lineStyle: { width: 2, color: ink.primary },
@@ -69,12 +72,12 @@ export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
           const arr = params as { axisValue: number; seriesName: string; value: [number, number]; marker: string }[];
           const first = arr[0];
           if (!first) return "";
-          const date = new Date(first.axisValue).toISOString().slice(0, 10);
+          const date = fmtDate(new Date(first.axisValue).toISOString().slice(0, 10));
           const total = points.find((p) => toTs(p.date) === first.axisValue)?.totalInr;
           const lines = arr
-            .filter((s) => s.seriesName !== "Net worth")
+            .filter((s) => s.seriesName !== netWorth)
             .map((s) => `${s.marker} ${s.seriesName}<span style="float:right;margin-left:16px;font-variant-numeric:tabular-nums">${fmtMoney(D(s.value[1]), "INR", 0)}</span>`);
-          return `<div style="font-weight:600;margin-bottom:4px">${date}</div>${lines.join("<br/>")}<div style="border-top:1px solid ${ink.grid};margin-top:4px;padding-top:4px;font-weight:600">Net worth<span style="float:right;margin-left:16px;font-variant-numeric:tabular-nums">${fmtMoney(total ?? D(0), "INR", 0)}</span></div>`;
+          return `<div style="font-weight:600;margin-bottom:4px">${date}</div>${lines.join("<br/>")}<div style="border-top:1px solid ${ink.grid};margin-top:4px;padding-top:4px;font-weight:600">${netWorth}<span style="float:right;margin-left:16px;font-variant-numeric:tabular-nums">${fmtMoney(total ?? D(0), "INR", 0)}</span></div>`;
         },
       },
       xAxis: {

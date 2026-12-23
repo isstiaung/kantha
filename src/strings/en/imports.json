@@ -1,0 +1,514 @@
+{
+  "guard": {
+    "import": "The import",
+    "folderImport": "The folder import"
+  },
+  "page": {
+    "title": "Import",
+    "subtitle": "Drop a statement, check how its columns are read, preview it, then import it. Importing a statement again adds nothing twice.",
+    "chooseAnother": "Choose another statement"
+  },
+  "steps": {
+    "choose": "Choose statement",
+    "map": "Map columns",
+    "preview": "Preview",
+    "done": "Done"
+  },
+  "count": {
+    "statements": {
+      "one": "{count} statement",
+      "other": "{count} statements"
+    },
+    "rows": {
+      "one": "{count} row",
+      "other": "{count} rows"
+    },
+    "rowsRead": {
+      "one": "{count} row read",
+      "other": "{count} rows read"
+    },
+    "notRead": {
+      "one": "{count} row could not be read",
+      "other": "{count} rows could not be read"
+    },
+    "items": {
+      "one": "{count} item",
+      "other": "{count} items"
+    },
+    "more": "… {count} more",
+    "moreRows": {
+      "one": "… {count} more row",
+      "other": "… {count} more rows"
+    }
+  },
+  "note": {
+    "file": "{file}: {text}",
+    "row": "Row {row}: {text}",
+    "range": "{from} to {to}"
+  },
+  "reader": {
+    "ownLayout": "Your own column layout",
+    "guess": "{reader} (a guess)",
+    "fitsWell": "{reader} (fits well)",
+    "mayFit": "{reader} (may fit)",
+    "fileWithReader": "{file} ({reader})"
+  },
+  "th": {
+    "type": "Type",
+    "row": "Row",
+    "rows": "Rows",
+    "status": "Status",
+    "reader": "Reader",
+    "symbol": "Symbol",
+    "isin": "ISIN"
+  },
+  "choose": {
+    "intoAccount": "Into account",
+    "layout": "Your own column layout",
+    "layoutHint": "Leave empty for the app to find the reader",
+    "layoutAuto": "Find the reader",
+    "fromFolder": "From the folder: {file}. Choose the account it goes into; it opens as soon as you do.",
+    "chooseStatements": "Choose statements…",
+    "chooserTitle": "Choose one or more statements",
+    "formats": "CSV, XLS, XLSX or PDF. A PDF statement is read as a table. A password-protected PDF asks for its password once, and you choose whether it is saved on this computer.",
+    "importFolder": "Import a folder…",
+    "importStatementsFolder": "Import Documents/statements",
+    "folderHint": "Choose a folder, or read every statement in Documents/statements, or drop files and folders here. Each statement is placed in its account, in one plan.",
+    "folderChooserTitle": "Choose the folder of statements",
+    "downloadTemplate": "Download template",
+    "templateSaveTitle": "Save the template",
+    "templateHint": "No statement to be had? Fill in this CSV yourself (one row per trade, deposit or fee; the example rows show how), save it in Documents/statements, and import the folder. Rows missing a price are listed on To settle. A file exported from Ghostfolio, saved there, is read as it is.",
+    "templateSaved": "Saved {path}.",
+    "addAccountFirst": "Add the account first, on Accounts."
+  },
+  "map": {
+    "sheets": "Sheets: {names}",
+    "columnsFrom": "Columns found from {file}; every statement is read the same way.",
+    "readerForAll": "{reader} reads every statement.",
+    "readerFound": "Reader: {reader}",
+    "readerGuessed": "Reader: {reader} (a guess)",
+    "readerLabel": "Reader",
+    "readerHint": "Choose another reader, or map the columns yourself",
+    "ownLayoutInstead": "Your own column layout instead",
+    "statementBalance": "The statement balance of {amount} on {date} will be recorded.",
+    "runningBreaks": {
+      "one": "Running balance does not add up at {count} row",
+      "other": "Running balance does not add up at {count} rows"
+    },
+    "runningAgrees": {
+      "one": "Running balance agrees across {count} row",
+      "other": "Running balance agrees across {count} rows"
+    },
+    "statementsBreak": {
+      "one": "{count} statement does not start where the one before ended",
+      "other": "{count} statements do not start where the one before ended"
+    },
+    "statementsFollow": {
+      "one": "{count} statement, {from} to {to}",
+      "other": "{count} statements follow one another, {from} to {to}"
+    },
+    "otherLayouts": "Statements in another layout, each read by its own reader: {list}",
+    "breakExplained": "A statement opens with a different balance from the one before it closed with: a month is missing, a statement belongs to another account, or rows were lost in one of them.",
+    "breakLine": {
+      "closes": "closes at {amount} on {date};",
+      "opens": "opens at {amount} before {date} (difference {difference})",
+      "opensOverlap": "opens at {amount} before {date} (difference {difference}, dates overlap)"
+    },
+    "overlapExplained": "Some of these statements overlap in dates. Rows that overlap in different formats can be imported twice (the app tells them apart only by their printed text). That is one row counted twice, not a missing one, so nothing is adjusted for it. Import one format for each period instead.",
+    "openingExplained": "Each statement's opening balance is recorded with it: where the ledger the day before does not reach it, the difference is recorded on that day as an opening balance, and worked out again as statements come in, so a missing month that arrives later brings it to nothing.",
+    "runningExplained": "The statement's own running balance differs from what the rows read add up to here. The difference is the statement's figure less the rows'. Above zero, credits are missing or debits are counted too high.",
+    "thStatement": "Statement",
+    "thRowsRead": "Rows read",
+    "thDifference": "Difference",
+    "saveLayout": "Save as your own column layout",
+    "updateLayout": "Save changes to this column layout",
+    "layoutName": "Name of the column layout",
+    "layoutNameMissing": "Give the column layout a name, or do not save it.",
+    "readerChosenByYou": "You chose this reader.",
+    "preview": "Preview import →"
+  },
+  "preview": {
+    "newRows": "New rows",
+    "alreadyImported": "Already imported",
+    "couldNotRead": "Could not read",
+    "skipped": "Skipped: {reason}",
+    "replaces": "Replaces {files}",
+    "newAndAlready": "{fresh} new · {already} already imported",
+    "openingShown": "The statement shows a balance of {amount} before {date}.",
+    "openingDifference": "Where the ledger up to then does not reach it, the difference is recorded as an opening balance on the day before, and worked out again as statements come in.",
+    "openingRecorded": "It is recorded as the opening balance on {date}, and worked out again if earlier statements come in.",
+    "adjustmentNote": "A statement whose own rows do not add up to its statement balance gets a balance adjustment, listed on To settle.",
+    "balanceBefore": "{amount} before {date}",
+    "reachBack": {
+      "one": "These rows reach back before an opening balance recorded from a later statement ({list}). After the import it is worked out again: removed when the statements join up, otherwise set to the difference.",
+      "other": "These rows reach back before {count} opening balances recorded from a later statement ({list}). After the import each one is worked out again: removed when the statements join up, otherwise set to the difference."
+    },
+    "allSkipped": "Every statement chosen is skipped: see above.",
+    "onlyExtras": "No new rows in these statements, but they report holdings, deposit terms or dividends. Importing records those.",
+    "allImported": "Every row of this statement is already imported.",
+    "earlierImport": "an earlier import",
+    "showAlready": {
+      "one": "Show {count} row already imported",
+      "other": "Show {count} rows already imported"
+    },
+    "hideAlready": {
+      "one": "Hide {count} row already imported",
+      "other": "Hide {count} rows already imported"
+    },
+    "importing": "Importing…",
+    "recordReported": "Record what the statements report",
+    "importRows": {
+      "one": "Import {count} row",
+      "other": "Import {count} rows"
+    }
+  },
+  "done": {
+    "imported": {
+      "one": "Imported {count} transaction from {statements}.",
+      "other": "Imported {count} transactions from {statements}."
+    },
+    "statementBalance": "Recorded the statement balance.",
+    "holdings": {
+      "one": "Recorded what the statement shows for {count} holding.",
+      "other": "Recorded what the statement shows for {count} holdings."
+    },
+    "instruments": {
+      "one": "Added {count} new instrument.",
+      "other": "Added {count} new instruments."
+    },
+    "terms": {
+      "one": "Replaced the terms of {count} deposit with the ones the bank prints.",
+      "other": "Replaced the terms of {count} deposits with the ones the bank prints."
+    },
+    "otherSidesReplaced": {
+      "one": "Replaced {count} other side the app had created with the statement's own row.",
+      "other": "Replaced {count} other sides the app had created with the statement's own rows."
+    },
+    "otherSidesRemoved": {
+      "one": "Removed {count} other side the app had created that the statement does not show (its transfer is unlinked again).",
+      "other": "Removed {count} other sides the app had created that the statement does not show (their transfers are unlinked again)."
+    },
+    "incomeReported": {
+      "one": "Noted {count} reported dividend or interest payment.",
+      "other": "Noted {count} reported dividend or interest payments."
+    },
+    "openingRecorded": "Recorded the opening balance the statement shows.",
+    "replacedEarlier": {
+      "one": "Replaced the earlier import of the same period: {files}.",
+      "other": "Replaced the earlier imports of the same period: {files}."
+    },
+    "skipped": "Skipped {file}: {reason}.",
+    "decisions": "Your saved decisions",
+    "deposits": "Deposits brought up to date from this statement ({count}):",
+    "redemptions": "Redemptions paid straight to the bank, now linked with their credits ({count}):",
+    "holdingsRebuilt": "Holdings rebuilt from the broker's statements ({count}):",
+    "openingZero": "Opening balance of {before} on {date} set to zero: the earlier rows reach exactly {shown}, so the statements join up.",
+    "openingChanged": "Opening balance on {date} changed from {before} to {after}: the statement shows {shown} but the earlier rows reach {reached}. Something between the two statements is still missing.",
+    "copiesKept": "A copy of each statement is kept with your backups.",
+    "viewTransactions": "View transactions",
+    "importMore": "Import more statements"
+  },
+  "password": {
+    "title": "PDF password",
+    "protected": {
+      "after": "is password-protected."
+    },
+    "wrong": "That password did not work.",
+    "label": "Password",
+    "hintCannotSave": "Used for this import only, then forgotten. Passwords cannot be saved on this computer right now; Settings says why.",
+    "hintThisImport": "Used for this import only, then forgotten.",
+    "hintUntilClosed": "Kept until this page is closed and tried on later statements before you are asked.",
+    "hintKeptIn": "Kept in {store} and tried on later statements before you are asked. You can remove it in Settings.",
+    "rememberUntilClosed": "Remember this password until the page is closed",
+    "saveOn": "Save this password on {computer}",
+    "skip": "Skip this statement",
+    "open": "Open"
+  },
+  "folder": {
+    "statementsFolder": "Statements folder",
+    "reading": "Reading {done} of {total}: {file}",
+    "chooseAnother": "Choose another folder…",
+    "readAgain": "Read again",
+    "readerFor": "Reader for {file}",
+    "mapOnImportPage": "Map its columns on the Import page…",
+    "guessWarning": "The reader was guessed from the column names alone: check it, or choose another.",
+    "accountFor": "Account for {file}",
+    "chooseAccount": "Choose the account…",
+    "accountsThatFit": "The accounts that fit",
+    "accounts": "Accounts",
+    "newAccountGroup": "New account",
+    "newAccount": "New: {account}",
+    "accountInCurrency": "{account} ({currency})",
+    "doNotImport": "Do not import",
+    "noAccount": "No account",
+    "placedBy": "by {reason}",
+    "importing": "Importing…",
+    "imported": "Imported",
+    "skipped": "Skipped",
+    "failed": "Failed",
+    "importedJustNow": "imported just now",
+    "rowsSpan": {
+      "one": "{count} row, {from} to {to}",
+      "other": "{count} rows, {from} to {to}"
+    },
+    "onlyHere": "Only in this one: {rows}",
+    "onlyHereMore": "Only in this one: {rows}; and {count} more",
+    "keepThis": "Keep this one",
+    "openOnImportPage": "Open on the Import page",
+    "empty": "No statements here (CSV, XLS, XLSX or PDF). Notes and JSON files are left out.",
+    "explained": "Each statement is imported as it would be on its own: holdings rebuilt, redemptions recorded, your saved decisions applied, prices fetched. A statement that fails stops only itself.",
+    "importButton": {
+      "one": "Import {count} statement",
+      "other": "Import {count} statements"
+    },
+    "importButtonAccounts": {
+      "one": "Import {count} statement ({accounts} accounts)",
+      "other": "Import {count} statements ({accounts} accounts)"
+    },
+    "summaryDone": {
+      "one": "{count} import done.",
+      "other": "{count} imports done."
+    },
+    "summarySkipped": "{count} skipped.",
+    "summaryFailed": "{count} failed.",
+    "summaryAccounts": {
+      "one": "Added the account {accounts}.",
+      "other": "Added the accounts {accounts}."
+    },
+    "noStatementsFolder": "Could not find a Documents/statements folder. Choose the folder to import."
+  },
+  "review": {
+    "fitsWell": "Fits this statement well",
+    "mayFit": "May fit this statement",
+    "wrongAccountType": "This statement is for an account of type {types}; {account} is of type {type}",
+    "readerNotes": {
+      "one": "{count} note from the reader",
+      "other": "{count} notes from the reader"
+    },
+    "instruments": "Instruments",
+    "instrumentCounts": "{named} named · {added} will be added · {known} already known",
+    "thInStatement": "In the statement",
+    "thBecomes": "Becomes",
+    "existing": "Existing",
+    "new": "New",
+    "incomeTitle": "Reported dividends and interest",
+    "incomeCounts": "{dividends} dividend and {interest} interest payments, {total} in all.",
+    "incomeExplained": "They were paid to your bank, not to this account, so they are not recorded here. After the import each one is linked to the bank credit of the same amount (or 90% of it after TDS) within 60 days of the ex-date, and that credit becomes the instrument's dividend or interest. Any left unlinked show on Reconcile.",
+    "covers": "Covers {periods}. An earlier import of the same period, or of a shorter one inside it, is replaced. The same statement again is skipped.",
+    "shownTitle": "Statement balances and holdings",
+    "units": "{quantity} units"
+  },
+  "columns": {
+    "notInStatement": "“{column}” is not in this statement: choose a column",
+    "chooseColumn": "Choose a column",
+    "headerRow": "Header row",
+    "headerRowPdfHint": "Found from the PDF's layout",
+    "headerRowFound": "Found by the app",
+    "headerRowHint": "The row of the sheet that holds the column names. The first row is 0.",
+    "dateColumn": "Date column",
+    "dateFormat": "Date format",
+    "dateFormatAuto": "Work it out from the dates",
+    "dateFormatExcel": "Excel day number",
+    "modeDebitCredit": "Debit and credit columns",
+    "modeSigned": "One signed column",
+    "modeTyped": "Amount and Dr/Cr column",
+    "debitColumn": "Debit / withdrawal column",
+    "creditColumn": "Credit / deposit column",
+    "amountColumn": "Amount column",
+    "negativeIsDebit": "Negative values are debits",
+    "drCrColumn": "Dr/Cr column",
+    "debitValues": "Values meaning debit",
+    "debitValuesHint": "Separated by commas",
+    "runningBalance": "Running balance",
+    "fees": "Fees",
+    "taxes": "Taxes",
+    "skipRows": "Skip rows that match a pattern",
+    "skipRowsExample": "For example ^Opening Balance (rows that start with those words)",
+    "typeRules": "Type rules: a pattern found in the narration gives the type; the first rule that matches wins",
+    "addRule": "+ Rule",
+    "noRules": "With no rules, credits are deposits and debits are withdrawals (on a card: card payments and spending).",
+    "rulePattern": "Rule {number} pattern",
+    "rulePatternExample": "For example INT\\.PD|INTEREST",
+    "ruleType": "Rule {number} type",
+    "removeRule": "Remove rule {number}"
+  },
+  "decisions": {
+    "applied": {
+      "one": "{count} saved decision applied.",
+      "other": "{count} saved decisions applied."
+    },
+    "couldNotApply": "Could not apply: {what}.",
+    "couldNotApplyWhy": "Could not apply: {what}. {reason}",
+    "waiting": {
+      "one": "{count} saved decision is waiting for {files}.",
+      "other": "{count} saved decisions are waiting for {files}."
+    }
+  },
+  "status": {
+    "new": "New",
+    "alreadyImported": "Already imported",
+    "overlap": "Overlaps an import",
+    "couldNotRead": "Could not read",
+    "noAccount": "No account",
+    "skipped": "Skipped",
+    "byHand": "Import by hand",
+    "chooseOne": "Choose one"
+  },
+  "errors": {
+    "notRead": "Could not read this statement.",
+    "noneRead": "Could not read the statements chosen.",
+    "otherReader": "This is a {reader} statement. Import it on its own.",
+    "otherReaderNot": "This is a {other} statement, not a {reader} statement. Import it on its own.",
+    "notThisReader": "This is not a {reader} statement. Import it on its own, with your own column layout.",
+    "readerNotFound": "Could not find that reader. Nothing was changed.",
+    "notATable": "Could not read {file} as a table.",
+    "fileChanged": "Could not import: the file changed since the folder was read. Read the folder again.",
+    "noAccount": "Could not import: there is no account to import into.",
+    "passwordsUnreachable": "Could not reach the saved passwords."
+  },
+  "problem": {
+    "cannotOpen": "Could not read the file: {reason}",
+    "noPassword": "Needs a password: none was given",
+    "noReader": "No reader recognises this statement: import it by hand, with your own column layout",
+    "listMore": "{items}; and {count} more",
+    "balanceBreak": "{date}: the running balance does not add up (the statement says {statement}, its rows give {rows}), so a row is missing or misread",
+    "balanceBreakAt": "{date} ({narration}): the running balance does not add up (the statement says {statement}, its rows give {rows}), so a row is missing or misread",
+    "readerNotes": {
+      "one": "the reader's note: {notes}",
+      "other": "the reader's notes: {notes}"
+    },
+    "sameRow": "Check this row: {file}: {row} is taken as the same row as one in {other}"
+  },
+  "placedBy": {
+    "savedLayout": "its saved column layout",
+    "demat": "its demat number",
+    "clientId": "its client ID",
+    "accountNumber": "its account number",
+    "importedBefore": "imported there before",
+    "ifsc": "its IFSC",
+    "institutionAndType": "institution and type",
+    "guide": "the \"{title}\" guide",
+    "nameInStatement": "its name in the statement",
+    "onlyAccount": "the one account of {institution}"
+  },
+  "reason": {
+    "layoutAccountGone": "The account of this saved column layout no longer exists",
+    "notSaid": "The statement does not say whose it is: choose the account",
+    "severalFit": "{count} accounts of {institution} fit ({names}) and the statement does not say which: choose the account it belongs to",
+    "severalFitNamed": "{count} accounts of {institution} fit ({names}) and the statement says \"{said}\": choose the account it belongs to",
+    "noAccount": "No account of {institution}, and the guides name none: choose the account",
+    "noAccountPart": "No account of {institution} ({part}), and the guides name none: choose the account",
+    "guessed": "read by {reader}, a reader guessed from its column names alone: choose the account it belongs to, or choose another reader (or map its columns on the Import page)"
+  },
+  "detail": {
+    "alreadyImportedAs": "already imported as {file}",
+    "alreadyNowRecorded": "already imported as {file}; what it covers is now recorded",
+    "bringsMore": "brings what its earlier import did not keep; replaces {files}",
+    "youChoseNot": "you chose not to import it",
+    "newAccount": "into a new account {account}",
+    "replacesImportOf": "replaces the import of {files}",
+    "fileOfDay": "{file} of {day}",
+    "recordsDated": "{file} already records {from} to {to} and every dated row of this statement",
+    "everyRowImported": {
+      "one": "its {count} row is already imported",
+      "other": "every one of its {count} rows is already imported"
+    },
+    "nothingForAccount": "nothing in it for this account",
+    "newRows": {
+      "one": "{count} new row",
+      "other": "{count} new rows"
+    },
+    "holdings": "holdings",
+    "whatItReports": "what it reports",
+    "recordsPeriod": "no new rows; records {from} to {to} as covered",
+    "withReplaces": "{what}; replaces {files}",
+    "byHand": {
+      "one": "import it by hand: {count} row of it could not be read: {rows}. Open it on the Import page, where its rows are shown and its columns can be mapped again.",
+      "other": "import it by hand: {count} rows of it could not be read: {rows}. Open it on the Import page, where its rows are shown and its columns can be mapped again."
+    },
+    "chooseDownload": "{count} downloads of {from} to {to} are in the folder, and each has rows another lacks: choose the one to keep; none is imported until you do"
+  },
+  "skip": {
+    "alreadyCovers": "{file} already covers {from} to {to}",
+    "overlapsPartly": "its period overlaps {files} only partly; delete that import first, or download a statement that covers both",
+    "laterVersion": "a later version of {file} (of {day}) is already imported",
+    "alreadyRecords": "{file} already records {from} to {to}, and nothing in this statement is new",
+    "alreadyRecordsLater": "{file} already records {from} to {to} with the same dated rows and the later figures",
+    "alreadyRecordMore": {
+      "one": "{files} already records {from} to {to} with rows this statement does not have, and nothing in this statement is new",
+      "other": "{files} already record {from} to {to} with rows this statement does not have, and nothing in this statement is new"
+    },
+    "alsoDownload": {
+      "one": "{files} is also a download of {from} to {to}, and each has rows the other lacks: choose the one to keep",
+      "other": "{files} are also downloads of {from} to {to}, and each has rows the others lack: choose the one to keep"
+    },
+    "youKept": "you kept {file} for {from} to {to}",
+    "everyRowImported": "every row is already imported"
+  },
+  "rowLabel": {
+    "dividend": "{date} dividend {name} {amount}",
+    "interest": "{date} interest {name} {amount}",
+    "sold": "{date} sold {quantity} {name}"
+  },
+  "check": {
+    "sameRows": "same rows as {files}: one statement downloaded twice, so the one meant for this name may be missing",
+    "wrongYearPrinted": "its name says {year}, but it prints the period {from} to {to}",
+    "wrongYearRows": "its name says {year}, but it has rows from {from} to {to}",
+    "gapBefore": "no statement of this kind covers {from} to {to}, just before it: is a statement missing?"
+  },
+  "run": {
+    "stopped": "The data was replaced while the folder was importing (Delete all data or Restore): the rest was not imported. Read the folder again.",
+    "dataReplaced": "the data was replaced while the folder was importing",
+    "alreadyImported": "Skipped: already imported.",
+    "importing": "Importing…",
+    "imported": {
+      "one": "Imported {count} transaction into {account}.",
+      "other": "Imported {count} transactions into {account}."
+    },
+    "holdings": {
+      "one": "Recorded {count} holding.",
+      "other": "Recorded {count} holdings."
+    },
+    "instruments": {
+      "one": "Added {count} new instrument.",
+      "other": "Added {count} new instruments."
+    },
+    "replaced": "Replaced {files}.",
+    "skipped": "Skipped: {reason}.",
+    "stepsFailed": "Imported, but the steps after it failed: {reason}. They run again once every statement is imported.",
+    "stepsRan": "The steps after {file} ran.",
+    "stepsFailedAgain": "The steps after {file} failed again: {reason}. Delete that import and import the statement again.",
+    "stepsStopped": "The steps after the imports stopped: {reason}"
+  },
+  "follow": {
+    "incomeLinked": {
+      "one": "Linked {count} dividend or interest payment to its bank credit.",
+      "other": "Linked {count} dividend or interest payments to their bank credits."
+    },
+    "adjustments": {
+      "one": "Recorded {count} balance adjustment where a statement's rows do not add up to its statement balance (listed on To settle).",
+      "other": "Recorded {count} balance adjustments where a statement's rows do not add up to its statement balance (listed on To settle)."
+    },
+    "transfersLinked": {
+      "one": "Linked {count} transfer.",
+      "other": "Linked {count} transfers."
+    },
+    "otherSidesCreated": {
+      "one": "Created the other side of {count} transfer.",
+      "other": "Created the other side of {count} transfers."
+    },
+    "purchasesLinked": {
+      "one": "Linked {count} platform purchase to the holding it bought.",
+      "other": "Linked {count} platform purchases to the holdings they bought."
+    },
+    "depositsAdded": {
+      "one": "Added {count} deposit.",
+      "other": "Added {count} deposits."
+    },
+    "transfersLeft": {
+      "one": "{count} possible transfer left to review on Transfers (listed on To settle).",
+      "other": "{count} possible transfers left to review on Transfers (listed on To settle)."
+    },
+    "depositLeft": "{name} left to add by hand: {reason}."
+  }
+}

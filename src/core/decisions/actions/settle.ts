@@ -15,6 +15,7 @@ import { acceptItem, applySuggestion, openItems, reopenItem, type OpenItem } fro
 import { loadAccepted } from "@/core/settle/state";
 import { accountRefOf, describeAccount, need, NoLongerNeeded, resolveAccount, settleKeys, TargetNotFound, type AccountRef, type SettleItemRef } from "../refs";
 import { accountsNamedIn, defineAction } from "../registry";
+import { t, type StringKey } from "@/strings";
 
 const itemRefOf = async (db: Db, item: Pick<OpenItem, "id" | "title">): Promise<SettleItemRef> => ({ key: (await settleKeys(db))(item.id), title: item.title });
 
@@ -30,7 +31,7 @@ async function itemOf(db: Db, ref: SettleItemRef, asOf: IsoDate, today: IsoDate)
   const day = listDay(asOf, today);
   const item = (await openItems(db, day)).find(matches) ?? (day !== today ? (await openItems(db, today)).find(matches) : undefined);
   // the data no longer raises it, on the decision's day or today: nothing is left to settle
-  if (!item) throw new NoLongerNeeded(`Not needed any more: the data no longer raises "${ref.title}"`);
+  if (!item) throw new NoLongerNeeded(t("core.journal.noLongerNeeded", { title: ref.title }));
   return item;
 }
 
@@ -41,10 +42,10 @@ export const settleApply = defineAction({
   prepare: async (db, input: { item: OpenItem; asOf: IsoDate }): Promise<{ item: SettleItemRef; asOf: IsoDate }> => ({ item: await itemRefOf(db, input.item), asOf: input.asOf }),
   async apply(db, p: { item: SettleItemRef; asOf: IsoDate }, ctx) {
     const item = await itemOf(db, p.item, p.asOf, ctx.today);
-    if (!item.suggestion) throw new TargetNotFound(`"${p.item.title}" has no suggestion to apply any more`);
+    if (!item.suggestion) throw new TargetNotFound(t("core.refs.missing.suggestion", { title: p.item.title }));
     return applySuggestion(db, item.suggestion);
   },
-  describe: (p) => `To settle: apply the suggestion on "${p.item.title}"`,
+  describe: (p) => t("core.decisions.settleApply", { title: p.item.title }),
 });
 
 type Accept = { item: SettleItemRef; reason: string; asOf: IsoDate };
@@ -54,7 +55,7 @@ export const settleAccept = defineAction({
   retry: true,
   prepare: async (db, input: { item: OpenItem; reason: string; asOf: IsoDate }): Promise<Accept> => ({ item: await itemRefOf(db, input.item), reason: input.reason, asOf: input.asOf }),
   apply: async (db, p: Accept, ctx) => acceptItem(db, await itemOf(db, p.item, p.asOf, ctx.today), p.reason, listDay(p.asOf, ctx.today)),
-  describe: (p) => `To settle: accept "${p.item.title}" (${p.reason})`,
+  describe: (p) => t("core.decisions.settleAccept", { title: p.item.title, reason: p.reason }),
 });
 
 export const settleReopen = defineAction({
@@ -66,21 +67,21 @@ export const settleReopen = defineAction({
   async apply(db, p: { item: SettleItemRef }) {
     const key = await settleKeys(db);
     const id = Object.keys(await loadAccepted(db)).find((k) => key(k) === p.item.key || key.legacy(k) === p.item.key);
-    if (!id) throw new TargetNotFound(`"${p.item.title}" is not accepted`);
+    if (!id) throw new TargetNotFound(t("core.refs.missing.accepted", { title: p.item.title }));
     await reopenItem(db, id);
   },
-  describe: (p) => `To settle: reopen "${p.item.title}"`,
+  describe: (p) => t("core.decisions.settleReopen", { title: p.item.title }),
 });
 
-const accountAction = <K extends string, R>(kind: K, what: string, run: (db: Db, accountId: string) => Promise<R>) =>
+const accountAction = <K extends string, R>(kind: K, what: StringKey, run: (db: Db, accountId: string) => Promise<R>) =>
   defineAction({
     kind,
     ledger: true,
     accounts: accountsNamedIn,
     prepare: async (db, input: { accountId: string }): Promise<{ account: AccountRef }> => ({ account: await accountRefOf(db, input.accountId) }),
     apply: async (db, p: { account: AccountRef }) => run(db, need(await resolveAccount(db, p.account)).id),
-    describe: (p) => `Reconcile: ${what} ${describeAccount(p.account)}`,
+    describe: (p) => t(what, { account: describeAccount(p.account) }),
   });
 
-export const reconcileAdjust = accountAction("reconcile.adjustToStatement", "book the statement's balances in", adjustToStatementCheckpoints);
-export const reconcileReconstruct = accountAction("reconcile.reconstruct", "reconstruct the holdings of", (db, id) => reconstructHoldings(db, id));
+export const reconcileAdjust = accountAction("reconcile.adjustToStatement", "core.decisions.reconcileAdjust", adjustToStatementCheckpoints);
+export const reconcileReconstruct = accountAction("reconcile.reconstruct", "core.decisions.reconcileReconstruct", (db, id) => reconstructHoldings(db, id));

@@ -29,6 +29,7 @@ import { D, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { FlowClass, FundEventKind, TransactionType } from "@/core/model/enums";
 import type { FundEvent, PaidTo } from "./types";
+import { t } from "@/strings";
 
 /** The role of the row that carries a payout's money out of the holding's account. */
 export const PAID_ROLE = "paid";
@@ -121,6 +122,8 @@ const num = (d: Dec, dp = 3): string => {
 };
 const money = (d: Dec, currency: string) => (currency === "INR" ? `₹${num(d, 2)}` : `${currency} ${num(d, 2)}`);
 const pct = (f: Dec) => `${f.times(100).toDecimalPlaces(4).toFixed()}%`;
+/** A day as a message shows it: dd/mm/yyyy. Never for a narration, which is stored. */
+const day = (d: IsoDate) => d.split("-").reverse().join("/");
 
 /** Plan every event's rows, each on the ledger as the events before it left it. */
 export function planFundEvents(input: PlanInput): PlannedEvent[] {
@@ -243,6 +246,9 @@ export function shareUnits<L extends { quantity: Dec; cost: Dec }>(lots: readonl
 function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, stored: Map<string, Transaction>, links: Links): PlannedEvent {
   const inst = input.instruments.get(e.instrumentId);
   const name = inst?.name ?? "the holding";
+  // the name in a message; `name` above is written into narrations, which are stored as they are
+  const shown = inst?.name ?? t("instruments.events.theHolding");
+  const date = day(e.date);
   const currency = inst?.currency ?? "INR";
   const problems: string[] = [];
   const tag = (role: string, more: Record<string, unknown> = {}) => ({ fundEvent: e.id, fundEventRole: role, ...more });
@@ -271,10 +277,10 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
     }
     if (credit && free(credit)) {
       links.usedBy.set(credit.id, e.id);
-      if (!credit.amount.eq(amount)) problems.push(`The bank credit is ${money(credit.amount, credit.currency)}; the payout is ${money(amount, currency)}.`);
+      if (!credit.amount.eq(amount)) problems.push(t("instruments.eventForm.creditDiffers", { credit: money(credit.amount, credit.currency), amount: money(amount, currency) }));
       return { row: row(PAID_ROLE, { instrumentId: null, type: "WITHDRAWAL", quantity: null, price: null, amount, narration: `${name}: payout paid into ${input.accountLabel(credit.accountId)} on ${credit.tradeDate}`, raw: { holding: e.instrumentId, paidTo: credit.id }, linkTo: credit.id }), ...(rebound ? { rebound } : {}) };
     }
-    problems.push(credit ? "The bank credit it was paid into is linked to another transfer. Pick the credit again." : "The bank credit it was paid into is no longer in the ledger. Pick the credit again.");
+    problems.push(credit ? t("instruments.eventProblem.creditLinkedElsewhere") : t("instruments.eventProblem.creditGone"));
     return { row: row(PAID_ROLE, { instrumentId: null, type: "WITHDRAWAL", quantity: null, price: null, amount, narration: `${name}: payout paid into a bank credit that is gone`, raw: { holding: e.instrumentId, creditMissing: true }, linkTo: null, flowClass: "internal" }) };
   };
 
@@ -288,9 +294,9 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
       facts.held = held;
       facts.cost = cost;
       let units = p.final ? (held.gt(0) ? held : ZERO) : D(p.units);
-      if (p.final && held.lte(0)) problems.push(`No units of ${name} are held on ${e.date}, so the payout extinguishes none and all of it is a gain. A payout after the units are gone keeps units: record it as that kind.`);
+      if (p.final && held.lte(0)) problems.push(t("instruments.eventProblem.lastNoUnits", { name: shown, date }));
       if (!p.final && units.gt(held)) {
-        problems.push(`Only ${num(held)} units are held on ${e.date}; this payout extinguishes ${num(units)}. ${held.gt(0) ? `It takes the ${num(held)} held.` : "It takes none."}`);
+        problems.push(held.gt(0) ? t("instruments.eventProblem.moreThanHeld", { held: num(held), date, units: num(units) }) : t("instruments.eventProblem.moreThanHeldNone", { held: num(held), date, units: num(units) }));
         units = held.gt(0) ? held : ZERO;
       }
       facts.units = units;
@@ -313,7 +319,7 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
       let income = p.treatment === "income" ? amount : ZERO;
       if (p.treatment !== "income") {
         if (held.lte(0) || !cost.gt(0)) {
-          problems.push(held.lte(0) ? `No units of ${name} are held on ${e.date}, so there is no cost to return. It is booked as income.` : `The holding's cost on ${e.date} is nil, so there is no cost to return. It is booked as income.`);
+          problems.push(held.lte(0) ? t("instruments.eventProblem.noUnitsNoCost", { name: shown, date }) : t("instruments.eventProblem.nilCost", { date }));
           facts.bookedAs = "income";
           income = amount;
         } else {
@@ -324,7 +330,8 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
           facts.capitalReturned = returned;
           income = amount.minus(returned);
           if (income.gt(0)) {
-            problems.push(`The holding's cost on ${e.date} is ${money(cost, currency)}, less than the payout: ${money(returned, currency)} is a return of capital, which takes the cost to nil, and the ${money(income, currency)} beyond it is booked as ${asIncome}.`);
+            const values = { date, cost: money(cost, currency), returned: money(returned, currency), income: money(income, currency) };
+            problems.push(p.incomeType === "DIVIDEND" ? t("instruments.eventProblem.beyondCostDividend", { ...values }) : t("instruments.eventProblem.beyondCostInterest", { ...values }));
             facts.bookedAs = "income";
             facts.incomeBooked = income;
           }
@@ -348,11 +355,11 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
       facts.held = held;
       facts.cost = cost;
       if (!side) {
-        problems.push("The side pocket's instrument is gone. Pick it again.");
+        problems.push(t("instruments.eventProblem.sideGone"));
         break;
       }
       if (held.lte(0) || lots.length === 0) {
-        problems.push(`No units of ${name} are held, settled, on ${e.date}, so nothing is allotted.`);
+        problems.push(t("instruments.eventProblem.nothingAllotted", { name: shown, date }));
         break;
       }
       const f = D(p.navSide).div(D(p.navTotal));
@@ -381,7 +388,7 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
       // units bought on the split day itself are not settled: they get no side-pocket units and keep their whole cost (the cost
       // row comes before the day's purchases)
       const sameDay = rows.filter((t) => t.instrumentId === e.instrumentId && t.type === "BUY" && unsettledOn(t, e.date, input.exchangeSettled?.(e.accountId) ?? false)).reduce((q, t) => q.plus(t.quantity ?? ZERO), ZERO);
-      if (sameDay.gt(0) && f.gt(0)) problems.push(`${num(sameDay)} units not yet settled on ${e.date} get no side-pocket units and keep their whole cost.`);
+      if (sameDay.gt(0) && f.gt(0)) problems.push(t("instruments.eventProblem.unsettledSameDay", { units: num(sameDay), date }));
       if (f.gt(0)) out.push(row("cost", { instrumentId: e.instrumentId, type: "CORP_ACTION", quantity: ZERO, price: null, amount: ZERO, narration: `${name}: ${pct(f)} of the cost moved to its side pocket ${side.name} (NAV ${p.navSide} of ${p.navTotal})`, raw: { costFraction: f.toFixed(), child: side.id } }));
       break;
     }
@@ -392,11 +399,11 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
       facts.held = held;
       facts.cost = cost;
       if (!target) {
-        problems.push("The scheme the units became is gone. Pick it again.");
+        problems.push(t("instruments.eventProblem.targetGone"));
         break;
       }
       if (held.lte(0) || lots.length === 0) {
-        problems.push(`No units of ${name} are held on ${e.date}, so nothing is merged.`);
+        problems.push(t("instruments.eventProblem.nothingMerged", { name: shown, date }));
         break;
       }
       const ratio = D(p.ratio);

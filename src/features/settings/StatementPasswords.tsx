@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { SavedPassword } from "@/core/importers/savedPasswords";
 import { savedPasswords } from "@/features/import/savedPasswords";
+import { t } from "@/strings";
 import { Button, Card, ErrorText, Field, Input } from "@/ui/primitives";
 import { useConfirm } from "@/ui/confirm";
 
@@ -50,28 +51,25 @@ export function StatementPasswords() {
   return (
     <Card className="mt-4 p-4">
       {confirmDialog}
-      <h2 className="mb-1 text-sm font-semibold">Statement passwords</h2>
+      <h2 className="mb-1 text-sm font-semibold">{t("settings.passwords.title")}</h2>
       <p className="mb-3 text-xs text-neutral-500">
-        Passwords for protected statement PDFs. Each one saved here is tried on a protected file before you are asked, so you type it once.{" "}
-        {place
-          ? `They are kept in ${place.store}, not in the app's database or its backups, so on another computer you are asked once again. A password is never shown here.`
-          : "In the browser preview nothing is saved: they are kept until this page is closed."}
+        {t("settings.passwords.intro")} {place ? t("settings.passwords.savedIn", { store: place.store }) : t("settings.passwords.preview")}
       </p>
       {problem !== null ? (
         <div className="flex flex-col items-start gap-2 text-xs">
           <div className="text-amber-700 dark:text-amber-400">
-            Passwords cannot be saved on {place?.computer ?? "this computer"} right now. {problem.replace(/[.\s]+$/, "")}. Imports still work and ask for each password, as before.
+            {t("settings.passwords.cannotSave", { computer: place?.computer ?? t("settings.passwords.thisComputer"), why: problem.replace(/[.\s]+$/, "") })}
           </div>
           <Button size="sm" disabled={busy} onClick={() => void read(true)}>
-            Try again
+            {t("settings.passwords.tryAgain")}
           </Button>
         </div>
       ) : list === null ? (
-        <div className="text-xs text-neutral-500">Reading…</div>
+        <div className="text-xs text-neutral-500">{t("terms.state.loading")}</div>
       ) : (
         <>
           {list.length === 0 ? (
-            <div className="mb-3 text-xs text-neutral-500">None saved yet.</div>
+            <div className="mb-3 text-xs text-neutral-500">{t("settings.passwords.none")}</div>
           ) : (
             <ul className="mb-3 divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
               {list.map((e) => (
@@ -80,13 +78,13 @@ export function StatementPasswords() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    aria-label={`Remove the password ${e.label}`}
+                    aria-label={t("settings.passwords.removeAria", { label: e.label })}
                     disabled={busy}
                     onClick={async () => {
-                      if (await ask(<>Remove the saved password “{e.label}”? The next file that needs it will ask for it.</>, "Remove")) await change(() => savedPasswords.remove(e.id));
+                      if (await ask(t("settings.passwords.removeConfirm", { label: e.label }), t("terms.actions.remove"))) await change(() => savedPasswords.remove(e.id));
                     }}
                   >
-                    Remove
+                    {t("terms.actions.remove")}
                   </Button>
                 </li>
               ))}
@@ -103,17 +101,17 @@ export function StatementPasswords() {
               }
             }}
           >
-            <Field label="What it opens" className="flex-1">
-              <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="HDFC card statements" maxLength={80} autoComplete="off" />
+            <Field label={t("settings.passwords.opens")} className="flex-1">
+              <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("settings.passwords.opensPlaceholder")} maxLength={80} autoComplete="off" />
             </Field>
-            <Field label="Password" className="flex-1">
+            <Field label={t("settings.passwords.password")} className="flex-1">
               <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
             </Field>
             <Button type="submit" variant="primary" disabled={busy || password === "" || label.trim() === ""}>
-              Save
+              {t("terms.actions.save")}
             </Button>
           </form>
-          <div className="mt-1 text-[11px] text-neutral-500">A password already saved is not saved twice: saving it again only changes what it is called.</div>
+          <div className="mt-1 text-[11px] text-neutral-500">{t("settings.passwords.savedOnce")}</div>
         </>
       )}
       <ErrorText error={error} />

@@ -8,6 +8,7 @@ import { D, type Decimal } from "@/core/model/decimal";
 import { isIsoDate, today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { MANUAL_SOURCE } from "./types";
+import { t } from "@/strings";
 
 export interface ManualPriceInput {
   instrumentId: string;
@@ -17,19 +18,19 @@ export interface ManualPriceInput {
 }
 
 export async function addManualPrice(db: Db, input: ManualPriceInput): Promise<Price> {
-  if (!isIsoDate(input.date)) throw new Error(`Invalid date ${input.date}; expected YYYY-MM-DD`);
-  if (input.date > today()) throw new Error(`Manual price date ${input.date} is in the future`);
+  if (!isIsoDate(input.date)) throw new Error(t("market.error.date", { date: input.date }));
+  if (input.date > today()) throw new Error(t("market.error.dateInFuture", { date: input.date }));
   const currency = input.currency.trim().toUpperCase();
-  if (!/^[A-Z0-9]{3,6}$/.test(currency)) throw new Error(`Invalid currency "${input.currency}"`);
+  if (!/^[A-Z0-9]{3,6}$/.test(currency)) throw new Error(t("market.error.currency", { currency: input.currency }));
   let price;
   try {
     price = D(input.price);
   } catch {
-    throw new Error(`Invalid price "${String(input.price)}"`);
+    throw new Error(t("market.error.price", { price: String(input.price) }));
   }
-  if (!price.isFinite() || price.lte(0)) throw new Error("Price must be greater than zero");
+  if (!price.isFinite() || price.lte(0)) throw new Error(t("market.error.priceNotPositive"));
   const instrument = await repo.getInstrument(db, input.instrumentId);
-  if (!instrument) throw new Error("Instrument not found");
+  if (!instrument) throw new Error(t("market.error.instrumentGone"));
   const row: Price = { instrumentId: input.instrumentId, date: input.date, price, currency, source: MANUAL_SOURCE };
   await repo.upsertPrices(db, [row]);
   return row;

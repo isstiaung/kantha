@@ -66,6 +66,30 @@ import { InKindMoves, grantKeys } from "@/core/engine/positions";
 import { scopeValue, type AnalyticsContext } from "./context";
 import type { Scope } from "./scope";
 import type { CashFlow } from "./xirr";
+import { t } from "@/strings";
+
+/** A day, a sum in rupees, an instrument and an account as a note names them: 31/12/2024, ₹4,000, and names, never ids. */
+export const noteDay = (iso: IsoDate): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+export const noteInr = (v: Dec): string => `${v.lt(0) ? "-" : ""}₹${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Number(v.abs().toFixed(0)))}`;
+/** (the id only when the record is not there) */
+export const noteInstrument = (ctx: ValuationContext, id: string): string => ctx.instruments.get(id)?.name ?? id;
+export function noteAccount(ctx: ValuationContext, id: string): string {
+  const account = ctx.accounts.get(id);
+  return account ? `${account.institution} · ${account.name}` : id;
+}
+/** What a transaction's note is about: its instrument, else its account. */
+export const noteSubject = (ctx: ValuationContext, txn: Pick<Transaction, "accountId" | "instrumentId">): string =>
+  txn.instrumentId !== null ? noteInstrument(ctx, txn.instrumentId) : noteAccount(ctx, txn.accountId);
+
+/** The notes a period's figures carry, as a page says them. */
+const NOTE = {
+  movedNoWorth: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.movedNoWorth", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
+  wholeAccount: (ctx: ValuationContext, accountId: string): string => t("returns.notes.wholeAccount", { account: noteAccount(ctx, accountId) }),
+  noRate: (count: number): string => t("returns.notes.noRate", { count }),
+  atCost: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.atCost", { count, date: noteDay(day), amount: noteInr(sum) }),
+  oldPrice: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.oldPrice", { count, date: noteDay(day), amount: noteInr(sum) }),
+  oldRate: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.oldRate", { count, date: noteDay(day), amount: noteInr(sum) }),
+};
 
 export interface ExternalFlow {
   date: IsoDate;
@@ -472,7 +496,7 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     if (partner !== undefined) {
       const fig = t.type === "WITHDRAWAL" ? pairFigure(a.ctx, t, partner) : pairFigure(a.ctx, partner, t);
       if (fig === null) {
-        warnings.push(`${t.tradeDate} ${t.type} ${t.id}: in-kind transfer without amount or price; counted as zero`);
+        warnings.push(NOTE.movedNoWorth(a.ctx, t));
         continue;
       }
       const signed = toIn ? fig.amountNative.neg() : fig.amountNative;
@@ -506,7 +530,7 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
       } else if (mv.atCost) {
         amountNative = mv.atCost;
       } else {
-        warnings.push(`${t.tradeDate} ${t.type} ${t.id}: in-kind transfer without amount or price; counted as zero`);
+        warnings.push(NOTE.movedNoWorth(a.ctx, t));
         continue;
       }
     } else if (mv.atMarket && worth) twrWorth = worth;
@@ -537,7 +561,7 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     const accounts = new Set(a.txns.filter((t) => t.instrumentId === scope.instrumentId).map((t) => t.accountId));
     for (const id of accounts) {
       if (a.ctx.valuations.hasAccountLevel(id)) {
-        warnings.push(`account ${id} is valued as a whole; the instrument's own value is not separable there`);
+        warnings.push(NOTE.wholeAccount(a.ctx, id));
       }
     }
   }
@@ -546,15 +570,14 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
   const end = scopeValue(a.valuedAt(to), scope);
   let net = ZERO;
   for (const f of flows) net = net.minus(f.amountInr);
-  if (unconverted.length > 0) warnings.push(`${unconverted.length} flow(s) skipped for missing FX`);
+  if (unconverted.length > 0) warnings.push(NOTE.noRate(unconverted.length));
   const notPriced = (v: typeof start): NotPriced => ({ atCost: v.atCost, atCostInr: v.atCostInr, oldPrice: v.stale, oldPriceInr: v.staleInr });
-  const holdings = (n: number): string => `${n} holding${n === 1 ? "" : "s"}`;
   for (const [day, v] of [[from, start], [to, end]] as const) {
-    if (v.atCost > 0) warnings.push(`${holdings(v.atCost)} had no price yet on ${day} and ${v.atCost === 1 ? "is" : "are"} counted at what was paid (${v.atCostInr.toFixed(0)} INR)`);
+    if (v.atCost > 0) warnings.push(NOTE.atCost(v.atCost, day, v.atCostInr));
     // an old exchange rate is said as such: the price may be the day's
     const oldPriceOnly = v.stale - v.oldRate;
-    if (oldPriceOnly > 0) warnings.push(`${holdings(oldPriceOnly)} had only an old price on ${day} (${v.staleInr.minus(v.oldRateInr).toFixed(0)} INR)`);
-    if (v.oldRate > 0) warnings.push(`${holdings(v.oldRate)} ${v.oldRate === 1 ? "was" : "were"} converted to INR at an old exchange rate on ${day} (${v.oldRateInr.toFixed(0)} INR)`);
+    if (oldPriceOnly > 0) warnings.push(NOTE.oldPrice(oldPriceOnly, day, v.staleInr.minus(v.oldRateInr)));
+    if (v.oldRate > 0) warnings.push(NOTE.oldRate(v.oldRate, day, v.oldRateInr));
   }
 
   return {

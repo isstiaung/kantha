@@ -28,9 +28,22 @@ import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
 import { InKindMoves, PositionBook, acquiredOn, inKindReferenceKey, instrumentKey, lotCostIn, returnsCapital, type Lot, type Position } from "@/core/engine/positions";
 import { holdingClass, unitsWorthOn, valuePositions, type ValuationContext, type ValuedPosition } from "@/core/engine/valuation";
-import { carvedInKind, type NotPriced } from "./flows";
+import { carvedInKind, noteAccount, noteDay, noteInstrument, noteSubject, type NotPriced } from "./flows";
 import type { AnalyticsContext } from "./context";
 import { xirr, type CashFlow, type XirrResult } from "./xirr";
+import { t } from "@/strings";
+
+/** The notes the figures of what was bought carry, as a page says them. */
+const NOTE = {
+  purchaseNoRate: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.purchaseNoRate", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
+  receivedNoRate: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.receivedNoRate", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
+  movedNotFollowed: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.movedNotFollowed", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
+  leftNoWorth: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.leftNoWorth", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
+  heldInWholeAccount: (ctx: ValuationContext, instrumentId: string, accountId: string): string =>
+    t("returns.notes.heldInWholeAccount", { name: noteInstrument(ctx, instrumentId), account: noteAccount(ctx, accountId) }),
+  noRate: (count: number): string => t("returns.notes.noRate", { count }),
+  purchasesInWholeAccounts: (count: number): string => t("returns.notes.purchasesInWholeAccounts", { count }),
+};
 
 export interface CohortRow {
   /** "total", `account:<id>` or `instrument:<id>`. */
@@ -330,7 +343,7 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
         const rate = rowRate(ctx, t);
         if (rate === null) {
           unconverted++;
-          warnings.push(`${t.tradeDate} BUY ${t.id}: no exchange rate; its cost is left out`);
+          warnings.push(NOTE.purchaseNoRate(ctx, t));
           break;
         }
         // a purchase that first covered units sold short earlier (missing history) is in the cohort for the units it added
@@ -374,7 +387,7 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
         if (![...removed.keys()].some((id) => fracOf(id).gt(0))) break;
         if (rate === null) {
           unconverted++;
-          warnings.push(`${t.tradeDate} ${t.type} ${t.id}: no exchange rate; its proceeds are left out`);
+          warnings.push(NOTE.receivedNoRate(ctx, t));
           break;
         }
         leaving(t, removed, qty, net.times(rate));
@@ -389,7 +402,7 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
           const into = book.get(instrumentKey(arrival.accountId, instrumentId));
           const stillOwn = into?.lots.some((l) => l.txnId === arrival!.txnId) ?? false;
           if (!stillOwn) break;
-          warnings.push(`${t.tradeDate} WITHDRAWAL ${t.id}: units moved to another account whose lots could not be carried; counted as leaving the cohort`);
+          warnings.push(NOTE.movedNotFollowed(ctx, t));
         }
         const leave = (): void => {
           const qty = t.quantity!.abs();
@@ -403,7 +416,7 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
             amountInr = w && r ? w.amount.times(r) : null;
           }
           if (amountInr === null) {
-            warnings.push(`${t.tradeDate} WITHDRAWAL ${t.id}: units left in kind with no amount or price; counted as nothing`);
+            warnings.push(NOTE.leftNoWorth(ctx, t));
             return;
           }
           leaving(t, removed, qty, amountInr);
@@ -449,7 +462,7 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
         const i = info.get(l.txnId);
         if (i && i.frac.gt(0)) for (const r of targets(i)) r.unpriced++;
       }
-      if (!v) warnings.push(`${pos.key}: held in an account valued as a whole; its share of the value is not separable and is left out`);
+      if (!v) warnings.push(NOTE.heldInWholeAccount(ctx, pos.instrumentId, pos.accountId));
       continue;
     }
     // each lot's share of the value: at cost (no price yet) what it paid; a deposit's by one same rate over each lot's time;
@@ -481,8 +494,8 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
       notPriced.oldPriceInr = notPriced.oldPriceInr.plus(posShare);
     }
   }
-  if (unconverted > 0) warnings.push(`${unconverted} flow(s) left out for want of an exchange rate`);
-  if (notSeparable > 0) warnings.push(`${notSeparable} purchase(s) in accounts valued as a whole are not measured: their value is not separable by purchase`);
+  if (unconverted > 0) warnings.push(NOTE.noRate(unconverted));
+  if (notSeparable > 0) warnings.push(NOTE.purchasesInWholeAccounts(notSeparable));
 
   const all = [...rows.values()].filter((r) => r.purchases > 0 || !r.value.isZero() || r.flows.length > 0);
   return {

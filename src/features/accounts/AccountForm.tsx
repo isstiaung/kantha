@@ -3,8 +3,8 @@ import type { Account } from "@/core/db/schema";
 import { ACCOUNT_STATUSES, ACCOUNT_TYPES } from "@/core/model/enums";
 import type { AccountInput } from "@/core/repo";
 import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
-import { titleCase } from "@/ui/format";
-import { ACCOUNT_TYPE_LABELS } from "@/ui/labels";
+import { t } from "@/strings";
+import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS, countryLabel } from "@/ui/labels";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 
 const COUNTRIES = ["IN", "US", "SG"];
@@ -52,68 +52,68 @@ export function AccountForm({
       }}
     >
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Institution">
-          <Input required value={f.institution} onChange={(e) => set("institution", e.target.value)} placeholder="HDFC Bank" />
+        <Field label={t("terms.institution")}>
+          <Input required value={f.institution} onChange={(e) => set("institution", e.target.value)} placeholder={t("accounts.form.institutionPlaceholder")} />
         </Field>
-        <Field label="Account name">
-          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Savings ••1234" />
+        <Field label={t("accounts.form.name")}>
+          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("accounts.form.namePlaceholder")} />
         </Field>
-        <Field label="Type" hint={initial?.type === "property" ? undefined : "A property is added with + Property, which records its value and your share"}>
+        <Field label={t("accounts.columns.type")} hint={initial?.type === "property" ? undefined : t("accounts.form.typeHint")}>
           <Select value={f.type} onChange={(e) => set("type", e.target.value as AccountInput["type"])}>
             {/* a property account made here would have no holding to value: only + Property makes one */}
-            {ACCOUNT_TYPES.filter((t) => t !== "property" || initial?.type === "property").map((t) => (
-              <option key={t} value={t}>
-                {ACCOUNT_TYPE_LABELS[t]}
+            {ACCOUNT_TYPES.filter((type) => type !== "property" || initial?.type === "property").map((type) => (
+              <option key={type} value={type}>
+                {ACCOUNT_TYPE_LABELS[type]}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Status">
+        <Field label={t("accounts.columns.status")}>
           <Select value={f.status ?? "active"} onChange={(e) => set("status", e.target.value as AccountInput["status"])}>
             {ACCOUNT_STATUSES.map((s) => (
               <option key={s} value={s}>
-                {titleCase(s)}
+                {ACCOUNT_STATUS_LABELS[s]}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Cash currency" hint="The currency the account's balance is kept in; a forex card in SGD is an SGD account.">
+        <Field label={t("terms.currency")} hint={t("accounts.form.currencyHint")}>
           <CurrencySelect required value={f.currency} onChange={(c) => set("currency", c)} />
         </Field>
-        <Field label="Country">
+        <Field label={t("accounts.columns.country")} hint={t("accounts.form.countryHint")}>
           <Input list="countries" required value={f.country} onChange={(e) => set("country", e.target.value.toUpperCase())} />
           <datalist id="countries">
             {COUNTRIES.map((c) => (
-              <option key={c} value={c} />
+              <option key={c} value={c} label={countryLabel(c)} />
             ))}
           </datalist>
         </Field>
-        <Field label="Opened">
+        <Field label={t("accounts.columns.openedOn")}>
           <Input type="date" value={f.openedAt ?? ""} onChange={(e) => set("openedAt", e.target.value || null)} />
         </Field>
-        <Field label="Closed">
+        <Field label={t("accounts.form.closedOn")}>
           <Input type="date" value={f.closedAt ?? ""} onChange={(e) => set("closedAt", e.target.value || null)} />
         </Field>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Last 4 digits" hint="Card or account number tail; helps match transfers and card payments">
-          <Input value={ids.last4 ?? ""} onChange={(e) => setId("last4", e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="4821" maxLength={4} inputMode="numeric" />
+        <Field label={t("accounts.form.last4")} hint={t("accounts.form.last4Hint")}>
+          <Input value={ids.last4 ?? ""} onChange={(e) => setId("last4", e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder={t("accounts.form.last4Placeholder")} maxLength={4} inputMode="numeric" />
         </Field>
-        <Field label="Also named in narrations as" hint="Other names bank statements use for money going to or from this account, comma-separated. A Zerodha account already knows Indian Clearing Corp / BSE StAR MF / ICCL (Coin pays for funds that way).">
-          <Input value={ids.narrationNames ?? ""} onChange={(e) => setId("narrationNames", e.target.value)} placeholder="Indian Clearing Corp, BSE StAR MF" />
+        <Field label={t("accounts.form.narrationNames")} hint={t("accounts.form.narrationNamesHint")}>
+          <Input value={ids.narrationNames ?? ""} onChange={(e) => setId("narrationNames", e.target.value)} placeholder={t("accounts.form.narrationNamesPlaceholder")} />
         </Field>
-        <Field label="UPI / client ID" hint="Optional; appears in narrations">
-          <Input value={ids.upi ?? ""} onChange={(e) => setId("upi", e.target.value)} placeholder="name@okhdfcbank" />
+        <Field label={t("accounts.form.upi")} hint={t("accounts.form.upiHint")}>
+          <Input value={ids.upi ?? ""} onChange={(e) => setId("upi", e.target.value)} placeholder={t("accounts.form.upiPlaceholder")} />
         </Field>
       </div>
-      <Field label="Notes">
+      <Field label={t("accounts.form.notes")}>
         <Textarea value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
       </Field>
       <ErrorText error={error} />
       <div className="flex justify-end gap-2 pt-1">
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
         <Button variant="primary" type="submit" disabled={pending}>
-          {initial ? "Save" : "Create"}
+          {initial ? t("terms.actions.save") : t("terms.actions.add")}
         </Button>
       </div>
     </form>

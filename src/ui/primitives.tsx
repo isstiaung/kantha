@@ -1,3 +1,4 @@
+import { t } from "@/strings";
 import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
@@ -110,18 +111,18 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
 
 /** What a page shows in place of its content while its figures load or when they failed to load: never an empty state, which would
  * read as "you have nothing". Null when every query has its data. */
-export function loadGate(queries: readonly { isPending: boolean; error: unknown }[], what = "this page"): ReactNode {
+export function loadGate(queries: readonly { isPending: boolean; error: unknown }[], what = t("app.load.thisPage")): ReactNode {
   const failed = queries.find((q) => q.error);
   if (failed) {
     return (
       <div className="flex flex-col gap-2">
-        <div className="text-sm font-medium">Could not load {what}</div>
+        <div className="text-sm font-medium">{t("app.load.failed", { what })}</div>
         <ErrorText error={failed.error} />
-        <div className="text-xs text-neutral-500">Nothing was changed. Open the page again, or restart the app if it keeps failing.</div>
+        <div className="text-xs text-neutral-500">{t("app.load.hint")}</div>
       </div>
     );
   }
-  if (queries.some((q) => q.isPending)) return <div className="text-sm text-neutral-500">Loading…</div>;
+  if (queries.some((q) => q.isPending)) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   return null;
 }
 
@@ -254,7 +255,7 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl" }: {
     >
       <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3 dark:border-neutral-800">
         <h2 className="text-sm font-semibold">{title}</h2>
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
+        <Button variant="ghost" size="sm" onClick={onClose} aria-label={t("app.dialog.close")}>
           ✕
         </Button>
       </div>

@@ -8,6 +8,7 @@ import type { HttpGet } from "@/core/market/http";
 import { refreshMarketData, type RefreshOptions, type RefreshReport } from "@/core/market/refresh";
 import { earliestFeedPriceDate, earliestTransactionDate } from "@/core/market/store";
 import * as repo from "@/core/repo";
+import { t } from "@/strings";
 import { accountsReconstructedFromPrices, reconstructAfterSplits, reconstructHoldings } from "./reconstruct";
 
 export async function refreshWithFollowUps(db: Db, http: HttpGet, opts: RefreshOptions): Promise<RefreshReport> {
@@ -25,7 +26,7 @@ export async function refreshWithFollowUps(db: Db, http: HttpGet, opts: RefreshO
     }
     if (earlier.length > 0) {
       const again = await refreshMarketData(db, http, { ...opts, instrumentIds: earlier, fx: false });
-      report.notes.push(...again.notes, `Fetched the earlier price history of ${earlier.length} holding${earlier.length === 1 ? "" : "s"} the rebuild dated earlier`);
+      report.notes.push(...again.notes, t("core.holdings.earlierPricesFetched", { count: earlier.length }));
       report.instruments.push(...again.instruments.filter((r) => r.fetched > 0));
       // the later run's list is the whole list as it now stands
       report.incompleteHistory = again.incompleteHistory;

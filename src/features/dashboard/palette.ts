@@ -5,14 +5,14 @@ import type { AssetClass } from "@/core/model/enums";
  * Asset class → fixed categorical slot (reference dataviz palette; validated light + dark).
  * Color follows the entity: a class keeps its hue whether or not others are present.
  */
-export const ASSET_CLASS_COLORS: Record<AssetClass, { light: string; dark: string; label: string }> = {
-  equity: { light: "#2a78d6", dark: "#3987e5", label: "Equity" },
-  debt: { light: "#eb6834", dark: "#d95926", label: "Debt" },
-  gold: { light: "#eda100", dark: "#c98500", label: "Gold & silver" },
-  real_estate: { light: "#8a6a4a", dark: "#b08d68", label: "Real estate" },
-  cash: { light: "#008300", dark: "#008300", label: "Cash" },
-  liability: { light: "#e34948", dark: "#e66767", label: "Liabilities" },
-  projected: { light: "#6250d6", dark: "#9085e9", label: "Projected" },
+export const ASSET_CLASS_COLORS: Record<AssetClass, { light: string; dark: string }> = {
+  equity: { light: "#2a78d6", dark: "#3987e5" },
+  debt: { light: "#eb6834", dark: "#d95926" },
+  gold: { light: "#eda100", dark: "#c98500" },
+  real_estate: { light: "#8a6a4a", dark: "#b08d68" },
+  cash: { light: "#008300", dark: "#008300" },
+  liability: { light: "#e34948", dark: "#e66767" },
+  projected: { light: "#6250d6", dark: "#9085e9" },
 };
 
 /** Stack order bottom→top. Liabilities stack below zero; projected is not stacked. */

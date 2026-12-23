@@ -1,0 +1,491 @@
+{
+  "page": {
+    "title": "Settings"
+  },
+  "list": {
+    "andMore": "{list}; and {count} more"
+  },
+  "backup": {
+    "title": "Backup and restore",
+    "intro": "A backup is one .zip file that holds all your data and every statement you imported. Restoring a backup replaces all the data in the app with it.",
+    "save": "Save a backup…",
+    "restore": "Restore from a backup…",
+    "restoreConfirm": "Restoring replaces all your data with the backup.",
+    "restoreAction": "Restore",
+    "saved": "Backup saved to {path}.",
+    "restored": "Restored from the backup.",
+    "dataFile": "Your data is kept in:",
+    "dataFileUnknown": "not available"
+  },
+  "app": {
+    "language": "Language",
+    "languageHint": "The app loads again in the language you choose.",
+    "title": "App settings",
+    "what": "the settings",
+    "baseCurrency": "Base currency",
+    "oldPriceDays": "Days until a price is old",
+    "oldPriceDaysHint": "A whole number of days, 1 or more",
+    "esopInNetWorth": "Count the value of vested ESOP options you have not exercised in net worth",
+    "autoAfterImport": "After each import, link transfers and add the deposits found in it"
+  },
+  "maintenance": {
+    "title": "Maintenance that could not run",
+    "intro": "The app opened without these. Each is tried again the next time the app opens. If one keeps failing, keep a note of what it says.",
+    "failed": "{what}: {why}",
+    "tasks": {
+      "depositValues": "Working out each deposit's value day by day, so that it passes through the month-end values its bank prints",
+      "renewDeposits": "Moving each deposit that renews by itself into its next term once its term has ended",
+      "statementPrices": "Pricing each instrument that no price source covers (an NPS scheme) from the NAVs and values its own statements print",
+      "disprovedOtherSides": "Removing the other side the app created for a transfer where a statement of that account covers the day and does not show it",
+      "redemptions": "Linking each fund redemption with the bank credit that paid it, closing bonds whose principal reached the bank, and working out the broker's holdings again where its cash changed",
+      "fundEvents": "Writing the transactions of each fund event (payouts, side pockets, mergers) and removing those of events that are gone",
+      "accountsWithoutCash": "Keeping no cash in an account that holds things, not money (gold in a locker): each purchase gets the money arriving from outside, and each sale the proceeds leaving",
+      "remittances": "Counting the charge on a bank's outward remittance as a fee, and tidying a deposit an earlier version of the app made from a remittance: it becomes the other side you chose if you linked it, and is removed otherwise",
+      "closeAccounts": "Closing each account whose closing date has passed and writing off the balance still in it the next day",
+      "taxPayments": "Changing a GST or income-tax payment from a bank account that was imported as a fee into a withdrawal: money leaving, not a charge of the account",
+      "reportedIncome": "Linking reported dividends and interest to the bank credits that paid them, by the rules the app follows now",
+      "savedTerms": "Taking the “assumed” marks off the terms of each deposit or bond you have saved through its form",
+      "depositsBeforeTerm": "Valuing each deposit known only by its current term for the days before that term began",
+      "bondsAtPurchaseYield": "Valuing each bond bought above or below its face value at the yield it was bought at, and each renewed deposit through every value its bank printed",
+      "depositPayouts": "Marking the bank credits that are the interest a deposit pays out, and undoing those that no longer follow from the deposits and their terms",
+      "balanceAdjustments": "Working out each bank account's balance adjustments again from its first credit marked as a deposit's interest",
+      "depositConventions": "Bringing every deposit in line with the way its bank counts interest: late bookings linked, renewals split, closing interest rates settled, bond terms worked out",
+      "kindFromIsin": "Reading again the kind of each instrument created from an ISIN: a government security that is not an SGB, or a debenture, becomes a bond",
+      "fundsInDemat": "Changing a fund held in demat that the app took for an ETF into a mutual fund where its transactions say it is one, unless you set its kind yourself",
+      "tradeTimes": "Giving each trade imported from a tradebook the time it was made, so that a day's trades are counted in the order they happened",
+      "recogniseByDirection": "Recording again how the app recognises each imported transaction, so that a statement already imported is still recognised after a rule changes",
+      "recogniseZerodhaCharges": "Recording again how the app recognises Zerodha's charges, so that a funds statement imported after the Tax P&L adds each charge once",
+      "recogniseByBalance": "Recording again how the app recognises each imported transaction that prints a running balance, so that a second download of a statement worded differently adds nothing twice",
+      "pensionStatementYear": "Recording the year each pension statement covers, so that the months between contributions are not shown as gaps",
+      "platformPurchases": "Linking bank payments to the deposits and bonds they paid for, unless linking after an import is turned off",
+      "assetClassFromName": "Giving gold, silver, liquid and debt funds, and each pension scheme, the asset class their names say, where the app had taken them for shares; an asset class you set stays",
+      "statementCoverage": "Reading the copy the app kept of each imported statement and recording the days it covers, so that a statement is not shown as a gap"
+    }
+  },
+  "decisions": {
+    "title": "Decisions",
+    "intro": "Everything you change by hand (accounts, transactions you enter or edit, imports you delete) is kept as a decision. Save your decisions before you delete all data. Afterwards, load them and import your statements again. Each decision is applied once the statements it was made after are imported again, in the order you made them.",
+    "save": "Save decisions…",
+    "saving": "Saving…",
+    "load": "Load decisions…",
+    "loading": "Loading…",
+    "loadDisabled": "Decisions can be loaded only when there are none, right after you delete all data",
+    "saveDialog": "Save your decisions",
+    "chooseDialog": "Choose a decisions file",
+    "saved": {
+      "one": "Saved {count} decision to {path}.",
+      "other": "Saved {count} decisions to {path}."
+    },
+    "loadConfirm": {
+      "one": "Load {count} decision from {file}?",
+      "other": "Load {count} decisions from {file}?"
+    },
+    "loadConfirmHint": "Each is applied once the statements it was made after are imported again, in the order the decisions were made. Those whose statements are already imported are applied now.",
+    "loadAction": "Load decisions",
+    "loaded": "Loaded.",
+    "outcome": {
+      "applied": {
+        "one": "{count} decision applied.",
+        "other": "{count} decisions applied."
+      },
+      "failed": "{count} could not be applied.",
+      "waiting": "{count} waiting for statements to be imported."
+    },
+    "skipConfirm": "Stop waiting for {file}?",
+    "skipConfirmHint": "The decisions waiting for it are applied now, in their order, as if it had been imported. Do this only for a statement you no longer have or will not import again. A decision whose transactions are missing without it is listed under “could not be applied”.",
+    "skipAction": "Stop waiting",
+    "skipped": "No longer waiting for {file}.",
+    "none": "No decisions recorded yet.",
+    "allApplied": {
+      "one": "{count} decision recorded, and applied.",
+      "other": "{count} decisions recorded, all applied."
+    },
+    "someApplied": {
+      "one": "{count} decision recorded: {applied} applied.",
+      "other": "{count} decisions recorded: {applied} applied."
+    },
+    "waitingFor": {
+      "one": "{waiting} waiting for this statement to be imported:",
+      "other": "{waiting} waiting for these statements to be imported:"
+    },
+    "skipFile": "Stop waiting for this statement",
+    "failedList": "{count} could not be applied:",
+    "failedItem": "{what}: {why}",
+    "notNeededList": "{count} no longer needed (applied with nothing left to do):"
+  },
+  "check": {
+    "title": "Rebuild check",
+    "intro": "Export the results before you delete all data. The export is a file outside the app's data, so deleting all data keeps it. After you rebuild, compare with it. Each difference is a decision you have not made again yet, or a figure the app does not work out the same way a second time.",
+    "asOf": "Results are exported as of {date}, the last day every price source has closed (US shares close after midnight in India, so until 6:00 this is the day before yesterday). Prices dated after it can still change, so they are left out.",
+    "export": "Export the results…",
+    "exporting": "Exporting…",
+    "compare": "Compare with a results export…",
+    "comparing": "Comparing…",
+    "exportDialog": "Export the results",
+    "chooseDialog": "Choose a results export",
+    "refreshingFirst": "Refreshing prices first, so that those of {date} are final…",
+    "refreshFailed": "Could not refresh prices first ({why}), so those of {date} may not be final.",
+    "working": "Working out the results…",
+    "workingAsOf": "Working out the results as of {date}…",
+    "exported": {
+      "one": "Exported {count} line as of {date} to {path}.",
+      "other": "Exported {count} lines as of {date} to {path}."
+    },
+    "notRefreshed": "Not refreshed, so their prices of {date} may not be final: {list}.",
+    "historyIncomplete": "Price history incomplete, so earlier dates are valued at cost: {list}.",
+    "about": "Results export {name}, as of {date}. The current data was worked out as of the same day. Transactions dated later are left out.",
+    "aboutSaved": "Results export {name}, as of {date}, exported on {saved}. The current data was worked out as of the same day. Transactions dated later are left out.",
+    "noDifferences": "No differences. The current data gives every figure in the export.",
+    "differences": {
+      "one": "{count} difference {sections}.",
+      "other": "{count} differences {sections}."
+    },
+    "inSections": {
+      "one": "in {count} section",
+      "other": "in {count} sections"
+    },
+    "differencesHint": "Each is a decision you have not made again yet, or a figure the app does not work out the same way a second time.",
+    "notCompared": "Not compared, because only one side has them: {list}.",
+    "columns": {
+      "line": "Line",
+      "figure": "Figure",
+      "inExport": "In the export",
+      "now": "Now",
+      "difference": "Difference"
+    },
+    "newLine": "New line",
+    "lineGone": "Line gone",
+    "notThere": "Not there",
+    "noValue": "None",
+    "valueOf": "{field}: {value}",
+    "showingFirst": "Showing the first {shown} of {total}.",
+    "errors": {
+      "notExport": "Could not read this file: it is not a results export.",
+      "newer": "Could not read this results export: it was written by a newer version of the app (format {version}).",
+      "noDate": "Could not read this results export: it has no date.",
+      "noSections": "Could not read this results export: it has no sections.",
+      "damaged": "Could not read this results export: its section “{section}” is damaged.",
+      "notADate": "Could not work out the results: {date} is not a date."
+    },
+    "sections": {
+      "accounts": "Accounts",
+      "ledger": "Transactions by account, year and type",
+      "handRows": "Transactions entered by hand",
+      "balances": "Cash at each statement balance",
+      "holdings": "Holdings",
+      "realised": "Realised gain by financial year",
+      "income": "Interest and dividends by financial year",
+      "netWorth": "Net worth at each month end",
+      "netWorthByClass": "Net worth by asset class",
+      "reconcile": "Reconcile",
+      "transfers": "Transfers",
+      "settle": "To settle",
+      "instruments": "Instrument settings",
+      "manualValues": "Prices entered by hand and values",
+      "fundEvents": "Fund events",
+      "settings": "Settings, targets and goals"
+    },
+    "fields": {
+      "type": "Type",
+      "currency": "Currency",
+      "country": "Country",
+      "status": "Status",
+      "closedAt": "Closed on",
+      "rows": "Transactions",
+      "hand": "Entered by hand",
+      "amount": "Amount",
+      "fees": "Fees",
+      "taxes": "Taxes",
+      "quantity": "Quantity",
+      "printed": "Statement balance",
+      "ledger": "In the app",
+      "difference": "Difference",
+      "costInr": "Cost (INR)",
+      "valueInr": "Value (INR)",
+      "sales": "Sales",
+      "proceedsInr": "Proceeds (INR)",
+      "gainInr": "Realised gain (INR)",
+      "shortTermInr": "Short-term gain (INR)",
+      "longTermInr": "Long-term gain (INR)",
+      "totalInr": "Total (INR)",
+      "unpriced": "Holdings with no price",
+      "checkpointDate": "Date of the statement balance",
+      "source": "Reader",
+      "date": "Date",
+      "measure": "What is compared",
+      "statement": "On the statement",
+      "links": "Linked transfers",
+      "confirmed": "Linked or kept by you",
+      "kind": "Kind",
+      "state": "State",
+      "assetClass": "Asset class",
+      "priceSource": "Price source",
+      "manualValued": "Valued by hand",
+      "gold": "Gold purity",
+      "price": "Price",
+      "value": "Value",
+      "baseCurrency": "Base currency",
+      "staleDays": "Days until a price is old",
+      "esopVestedInNetWorth": "Vested ESOP options in net worth",
+      "benchmarks": "Benchmarks",
+      "percent": "Target (%)",
+      "targetAmount": "Target amount",
+      "targetDate": "Target date",
+      "expectedReturnPct": "Expected return (%)",
+      "goalLinks": "Linked to",
+      "terms": "Terms: {name}",
+      "params": "Details: {name}"
+    }
+  },
+  "rebuild": {
+    "title": "Rebuild from statements",
+    "runName": "The rebuild from statements",
+    "intro": "Delete all data and rebuild everything from the statements in Documents/statements, in one go: the results are exported and your decisions saved first, a backup is saved, all data is deleted, the decisions are loaded, every statement is imported, the prices are refreshed, and the result is compared with the results export.",
+    "start": "Rebuild from statements…",
+    "running": "Rebuilding…",
+    "confirm": "Rebuild everything from your statements?",
+    "confirmHint": "The app exports the results and saves your decisions, saves a backup, deletes all data, loads the decisions, imports every statement in Documents/statements (and, for a statement imported before that is no longer there, the copy the app kept of it), refreshes all prices and compares the result with the results export. Each file is saved to Documents/statements under today's date. A step that fails stops the run there.",
+    "confirmAction": "Rebuild from statements",
+    "noFolder": "Could not rebuild: there is no Documents/statements folder. Nothing was changed.",
+    "steps": {
+      "snapshot": "Export the results",
+      "setup": "Save your decisions",
+      "startOver": "Delete all data, after a backup",
+      "load": "Load your decisions",
+      "import": "Import the statements folder",
+      "prices": "Refresh all prices",
+      "compare": "Compare with the results export"
+    },
+    "stepNumber": "{number}.",
+    "state": {
+      "waiting": "Waiting",
+      "running": "Running",
+      "done": "Done",
+      "failed": "Failed",
+      "importing": "Importing",
+      "imported": "Imported",
+      "skipped": "Skipped"
+    },
+    "stopped": "Stopped at step {number} ({step}): {why}",
+    "stoppedUnchanged": "Nothing was changed.",
+    "stoppedWhileDeleting": "Deleting the data had started, so some or all of it may be gone. The backup from step {backupStep} has everything as it was before.",
+    "stoppedAfterDeleting": "The data is as that step left it. The backup from step {backupStep} has everything as it was before.",
+    "exported": {
+      "one": "{count} line as of {date} exported to {path}.",
+      "other": "{count} lines as of {date} exported to {path}."
+    },
+    "refreshing": "Refreshing…",
+    "refreshingAgain": "Some price histories are incomplete: try {number} of {tries}…",
+    "historiesComplete": "Every price history is complete.",
+    "historiesIncomplete": "Still incomplete after {tries} tries: {list}.",
+    "notRefreshed": "Not refreshed: {list}.",
+    "noDifferences": "No differences.",
+    "differences": {
+      "one": "{count} difference.",
+      "other": "{count} differences."
+    },
+    "importedOf": "{done} of {total} imported",
+    "linePart": "{file} ({part})",
+    "warning": "⚠ {warning}",
+    "noDifferencesLong": "No differences: the rebuild gives every figure in the results export.",
+    "showDifferences": {
+      "one": "Show the {count} difference",
+      "other": "Show the {count} differences"
+    },
+    "copy": {
+      "none": "the app kept no copy of it",
+      "cannotReadHere": "the copy the app kept cannot be read here",
+      "notTheSame": "the copy the app kept ({path}) is not the statement that was imported",
+      "unreadable": "the copy the app kept ({path}) could not be read: {why}"
+    },
+    "waiting": {
+      "notApplied": {
+        "one": "{count} saved decision is not applied: it waits for statements that are not imported.",
+        "other": "{count} saved decisions are not applied: they wait for statements that are not imported."
+      },
+      "neededNotImported": {
+        "one": "{file} (not imported) is needed by {count} decision: {list}.",
+        "other": "{file} (not imported) is needed by {count} decisions: {list}."
+      },
+      "neededNotInFolder": {
+        "one": "{file} (not in the folder, and {why}) is needed by {count} decision: {list}.",
+        "other": "{file} (not in the folder, and {why}) is needed by {count} decisions: {list}."
+      },
+      "heldBehind": {
+        "one": "{count} more decision has its statements but waits behind those, as decisions are applied in the order they were made: {list}.",
+        "other": "{count} more decisions have their statements but wait behind those, as decisions are applied in the order they were made: {list}."
+      },
+      "whatToDo": "Put each statement in Documents/statements and import it, or stop waiting for it in Settings, under Decisions.",
+      "notImportedAgain": "Not imported again, and not in the folder: {list}.",
+      "fileWhy": "{file} ({why})"
+    },
+    "run": {
+      "decisionsSaved": {
+        "one": "{count} decision saved to {path}.",
+        "other": "{count} decisions saved to {path}."
+      },
+      "readingFolder": "Reading the folder, and the copies the app kept of statements no longer in it…",
+      "backingUp": "Saving a backup…",
+      "deleting": "Deleting all data…",
+      "deleted": "Backup saved to {path}. All data was deleted.",
+      "fromCopies": {
+        "one": "{count} statement imported before but no longer in the folder will be imported from the copy the app kept: {list}.",
+        "other": "{count} statements imported before but no longer in the folder will be imported from the copies the app kept: {list}."
+      },
+      "noCopies": {
+        "one": "{count} statement imported before is not in the folder and has no copy to import: {list}.",
+        "other": "{count} statements imported before are not in the folder and have no copy to import: {list}."
+      },
+      "loaded": "{applied} applied now, {waiting} waiting for their statements.",
+      "reading": "Reading {number} of {total}: {file}",
+      "importing": "Importing…",
+      "failed": {
+        "one": "Could not import {count} statement: {list}.",
+        "other": "Could not import {count} statements: {list}."
+      },
+      "imported": "{count} imported.",
+      "skipped": "{count} skipped, with nothing to import.",
+      "importedFromCopies": "{count} imported from copies the app kept.",
+      "leftOut": "Not imported (could not read, no account, to import by hand, or a download to choose): {list}.",
+      "check": {
+        "one": "Check {count} statement: {list}",
+        "other": "Check {count} statements: {list}"
+      },
+      "fileWarnings": "{file}: {warnings}"
+    }
+  },
+  "passwords": {
+    "title": "Statement passwords",
+    "intro": "Passwords for protected statement PDFs. Each statement password saved here is tried on a protected statement before you are asked, so you type it once.",
+    "savedIn": "They are saved in {store}, not in the app's data or its backups, so on another computer you are asked once again. A statement password is never shown here.",
+    "preview": "In the browser preview nothing is saved: they are kept until this page is closed.",
+    "cannotSave": "Could not save statement passwords on {computer} right now. {why}. Imports still work and ask for each statement password, as before.",
+    "thisComputer": "this computer",
+    "tryAgain": "Try again",
+    "none": "None saved yet.",
+    "removeAria": "Remove the statement password {label}",
+    "removeConfirm": "Remove the saved statement password “{label}”? The next statement that needs it will ask for it.",
+    "opens": "What it opens",
+    "opensPlaceholder": "HDFC card statements",
+    "password": "Statement password",
+    "savedOnce": "A statement password already saved is not saved twice: saving it again only changes what it is called."
+  },
+  "deleteAll": {
+    "title": "Delete all data",
+    "intro": "Deletes every account, transaction, holding, price, statement balance and setting, so that the whole history can be rebuilt from your statements. You are asked to save a backup first (or to say you do not need one), and nothing is deleted until you type {word}.",
+    "open": "Delete all data…",
+    "what": "Every account, transaction, holding, price, statement balance, column layout of your own and setting will be deleted. You can add accounts and import statements again straight away.",
+    "saveDecisionsFirst": "Save your decisions first (Settings, under Decisions): deleting all data deletes the decisions too.",
+    "saveBackup": "1. Save a backup…",
+    "backupSaved": "Backup saved",
+    "noBackup": "Go on without a backup",
+    "typeToConfirm": "2. Type {word} to confirm",
+    "confirmWord": "DELETE",
+    "done": {
+      "one": "All data was deleted, and {count} folder of statements the app kept was removed.",
+      "other": "All data was deleted, and {count} folders of statements the app kept were removed."
+    },
+    "backupAt": "The backup is at {path}.",
+    "next": "Add your accounts and import the statements again."
+  },
+  "deleteImport": {
+    "title": "Delete this import",
+    "after": {
+      "one": ": its {count} transaction and its statement balances will be deleted, any transfer of that transaction unlinked, and the opening balances of the remaining statements worked out again. The statement can be imported again afterwards.",
+      "other": ": its {count} transactions and its statement balances will be deleted, any transfers of those transactions unlinked, and the opening balances of the remaining statements worked out again. The statement can be imported again afterwards."
+    },
+    "confirm": "Delete import",
+    "aria": "Delete the import of {file}"
+  },
+  "developer": {
+    "title": "Developer",
+    "intro": "Fills an app with no data with two years of made-up accounts, trades, prices and exchange rates, for work on the pages.",
+    "load": "Load sample data",
+    "loaded": "Sample data loaded."
+  },
+  "history": {
+    "title": "Import history",
+    "what": "the import history",
+    "none": "Nothing imported yet.",
+    "when": "Imported on",
+    "reader": "Reader",
+    "actions": "Actions"
+  },
+  "export": {
+    "title": "Export",
+    "intro": "All your data as CSV files, one for each kind of record, or your holdings or net worth as of a date. The figures are for keeping track, not for tax: each value uses the latest price or value on or before the date.",
+    "asOf": "As of",
+    "csv": "CSV export",
+    "csvButton": "CSV export (.zip)",
+    "holdings": "Holdings export",
+    "holdingsButton": "Holdings export (.xlsx)",
+    "netWorth": "Net worth export",
+    "netWorthButton": "Net worth export (.pdf)",
+    "exporting": "Exporting…",
+    "building": "{what}: working it out…",
+    "writing": "{what}: writing {size} KB…",
+    "saved": "{what} saved to {path}",
+    "sheets": {
+      "holdings": "Holdings",
+      "byAssetClass": "By asset class",
+      "accounts": "Accounts"
+    },
+    "workbookTitle": "Holdings as of {date}",
+    "holdingColumns": {
+      "kind": "Kind",
+      "subClass": "Sub-class",
+      "geography": "Geography",
+      "averageCost": "Average cost INR",
+      "cost": "Cost INR",
+      "value": "Value INR",
+      "gain": "Gain INR",
+      "weight": "Weight %",
+      "priceDate": "Price date",
+      "priceNote": "Price note"
+    },
+    "atCost": "At cost",
+    "oldPrice": "Old price",
+    "totalHoldings": "Total holdings INR",
+    "shareOfNetWorth": "Share of net worth %",
+    "netWorthInr": "Net worth INR",
+    "portfolioInr": "Portfolio INR",
+    "liabilitiesInr": "Liabilities INR",
+    "noPriceNote": {
+      "one": "{count} holding has no price: it is counted at cost where a cost is known, and left out otherwise",
+      "other": "{count} holdings have no price: they are counted at cost where a cost is known, and left out otherwise"
+    },
+    "accountColumns": {
+      "type": "Type",
+      "status": "Status",
+      "cashOrValue": "Cash or value (account's currency)",
+      "cashOrValueInr": "Cash or value INR",
+      "total": "Account total INR, with holdings"
+    },
+    "pdf": {
+      "documentTitle": "Net worth as of {date}",
+      "title": "Net worth",
+      "asOf": "As of {date}",
+      "total": "Total net worth  {amount}",
+      "portfolioAndLiabilities": "Portfolio (investments only)  {portfolio}      Liabilities  {liabilities}",
+      "noPriceNote": {
+        "one": "{count} holding has no price: it is counted at cost where a cost is known, and left out of every figure above otherwise.",
+        "other": "{count} holdings have no price: they are counted at cost where a cost is known, and left out of every figure above otherwise."
+      },
+      "byAssetClass": "By asset class",
+      "byGeography": "By geography",
+      "share": "Share",
+      "liabilities": "Liabilities",
+      "noLiabilities": "No liabilities",
+      "topHoldings": "Top {count} holdings",
+      "weight": "Weight",
+      "noPricedHoldings": "No holdings with a price",
+      "none": "None",
+      "notAvailable": "n/a",
+      "warnings": "Needs attention",
+      "more": "{count} more",
+      "projected": "Projected (not in the total)",
+      "footer": "Made on {when} UTC  ·  {app}  ·  for keeping track, not for tax",
+      "page": "{label}  ·  Page {page} of {pages}"
+    }
+  }
+}

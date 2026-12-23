@@ -6,16 +6,44 @@
 
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { ValuedPosition } from "@/core/engine/valuation";
+import { t } from "@/strings";
 
 /** Where money outside the portfolio sits. */
 export type OutsidePart = "banks" | "cards" | "property" | "bankDeposits" | "other";
 
+/** What a page calls each part, in the middle of a sentence. */
+export function outsidePartLabel(part: OutsidePart): string {
+  switch (part) {
+    case "banks":
+      return t("allocation.outside.banks");
+    case "cards":
+      return t("allocation.outside.cards");
+    case "property":
+      return t("allocation.outside.property");
+    case "bankDeposits":
+      return t("allocation.outside.bankDeposits");
+    case "other":
+      return t("allocation.outside.elsewhere");
+  }
+}
+
+/** The same labels by part, read when asked for (the language is set after this file loads): `outsidePartLabel` is the way in. */
 export const OUTSIDE_PART_LABELS: Record<OutsidePart, string> = {
-  banks: "bank balances",
-  cards: "cards",
-  property: "property",
-  bankDeposits: "deposits held in banks",
-  other: "other",
+  get banks() {
+    return outsidePartLabel("banks");
+  },
+  get cards() {
+    return outsidePartLabel("cards");
+  },
+  get property() {
+    return outsidePartLabel("property");
+  },
+  get bankDeposits() {
+    return outsidePartLabel("bankDeposits");
+  },
+  get other() {
+    return outsidePartLabel("other");
+  },
 };
 
 const ORDER: readonly OutsidePart[] = ["banks", "bankDeposits", "cards", "property", "other"];

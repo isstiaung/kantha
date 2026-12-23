@@ -4,6 +4,7 @@ import type { EChartsOption } from "echarts";
 import { ASSET_CLASS_COLORS, INK, SURFACE, usePrefersDark } from "@/features/dashboard/palette";
 import { D, type Dec } from "@/core/model/decimal";
 import { fmtInrCompact, fmtMoney } from "@/ui/format";
+import { t } from "@/strings";
 
 export interface MonthBar {
   /** YYYY-MM. */
@@ -33,14 +34,14 @@ export function SpendingChart({ bars }: { bars: MonthBar[] }) {
           const i = (params as { dataIndex: number }[])[0]?.dataIndex;
           const b = i === undefined ? undefined : bars[i];
           if (!b) return "";
-          return `<div style="font-weight:600;margin-bottom:4px">${b.label}</div>Spent<span style="float:right;margin-left:16px;font-variant-numeric:tabular-nums">${fmtMoney(b.inr, "INR", 0)}</span>${b === top && bars.length > 1 ? "<br/>The most in these months" : ""}`;
+          return `<div style="font-weight:600;margin-bottom:4px">${b.label}</div>${t("spending.spent")}<span style="float:right;margin-left:16px;font-variant-numeric:tabular-nums">${fmtMoney(b.inr, "INR", 0)}</span>${b === top && bars.length > 1 ? `<br/>${t("spending.when.mostInMonths")}` : ""}`;
         },
       },
       xAxis: { type: "category", data: bars.map((b) => b.label), axisLine: { lineStyle: { color: ink.grid } }, axisTick: { show: false }, axisLabel: { color: ink.secondary, hideOverlap: true } },
       yAxis: { type: "value", axisLabel: { color: ink.secondary, formatter: (v: number) => fmtInrCompact(D(v)) }, splitLine: { lineStyle: { color: ink.grid } }, axisLine: { show: false } },
       series: [
         {
-          name: "Spent",
+          name: t("spending.spent"),
           type: "bar",
           barMaxWidth: 36,
           label: { show: bars.length <= 12, position: "top", color: ink.primary, fontSize: 11, formatter: (p) => (bars[p.dataIndex] ? fmtInrCompact(bars[p.dataIndex]!.inr) : "") },

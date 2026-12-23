@@ -8,56 +8,79 @@ import type { Db } from "@/core/db/drizzle";
 import type { Instrument } from "@/core/db/schema";
 import { D } from "@/core/model/decimal";
 import { FUND_EVENT_KINDS, type FundEventKind } from "@/core/model/enums";
-import { FUND_EVENT_LABELS, fundEventViews, instrumentsReachedByEvents, type FundEventView } from "@/core/fundevents";
+import { fundEventLabel, fundEventViews, instrumentsReachedByEvents, type FundEventView } from "@/core/fundevents";
 import { perform } from "@/core/decisions";
 import { Badge, Button, Dialog, ErrorText, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { EventForm, WindUpForm } from "./FundEventForms";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
+import { t, type StringKey } from "@/strings";
 
 type Mode = { type: "list" } | { type: "pick" } | { type: "add"; kind: FundEventKind } | { type: "edit"; view: FundEventView } | { type: "windup" };
 
-const KIND_HINTS: Record<FundEventKind, string> = {
-  payout_extinguish: "A wind-up tranche, a side pocket's payment, a redemption the fund forced. Units go for an amount, and the gain or loss is realised.",
-  payout_keep: "A side pocket's interest, or money recovered after the units are gone. Income by default, or a return of capital that lowers the cost.",
-  side_pocket: "Units of a segregated portfolio, allotted against the units held. The cost splits by NAV, and the purchase dates carry over.",
-  merger: "The units become units of another scheme at a ratio. Cost and purchase dates carry over, and no gain is realised.",
+const KIND_HINT_KEY: Record<FundEventKind, StringKey> = {
+  payout_extinguish: "instruments.events.kindHint.payoutExtinguish",
+  payout_keep: "instruments.events.kindHint.payoutKeep",
+  side_pocket: "instruments.events.kindHint.sidePocket",
+  merger: "instruments.events.kindHint.merger",
 };
 
 /** What an event did, in figures. */
 function figures(v: FundEventView, nameOf: (id: string) => string, currency: string): string {
   const e = v.event;
-  if (!e) return "Its figures cannot be read.";
+  if (!e) return t("instruments.events.figures.unreadable");
   const units = v.facts?.units ?? null;
   switch (e.kind) {
     case "payout_extinguish": {
-      const u = units ?? D(e.params.units);
-      return `${fmtQty(u, 3)} units extinguished for ${fmtMoney(D(e.params.amount), currency)}${e.params.final ? ", final" : ""}`;
+      const u = fmtQty(units ?? D(e.params.units), 3);
+      const amount = fmtMoney(D(e.params.amount), currency);
+      return e.params.final ? t("instruments.events.figures.cancelledLast", { units: u, amount }) : t("instruments.events.figures.cancelled", { units: u, amount });
     }
     case "payout_keep": {
       const amount = fmtMoney(D(e.params.amount), currency);
-      const asIncome = e.params.incomeType === "INTEREST" ? "interest" : "a dividend";
+      const interest = e.params.incomeType === "INTEREST";
       // more than the cost: the cost went to nil and the part beyond it is income
       const returned = v.facts?.capitalReturned;
       const beyond = v.facts?.incomeBooked;
-      if (returned && beyond) return `${amount}, units kept: ${fmtMoney(returned, currency)} a return of capital (cost down to nil), ${fmtMoney(beyond, currency)} beyond the cost booked as ${asIncome}`;
-      if (v.facts?.bookedAs === "income" || e.params.treatment === "income") return `${amount}, units kept, booked as ${asIncome}`;
+      if (returned && beyond) {
+        const values = { amount, returned: fmtMoney(returned, currency), beyond: fmtMoney(beyond, currency) };
+        return interest ? t("instruments.events.figures.keptBeyondInterest", { ...values }) : t("instruments.events.figures.keptBeyondDividend", { ...values });
+      }
+      if (v.facts?.bookedAs === "income" || e.params.treatment === "income") return interest ? t("instruments.events.figures.keptInterest", { amount }) : t("instruments.events.figures.keptDividend", { amount });
       const f = v.facts?.costFraction;
-      return `${amount}, units kept, a return of capital${f ? ` (cost down ${f.times(100).toDecimalPlaces(2).toFixed()}%)` : ""}`;
+      return f ? t("instruments.events.figures.keptCapitalShare", { amount, percent: f.times(100).toDecimalPlaces(2).toFixed() }) : t("instruments.events.figures.keptCapital", { amount });
     }
     case "side_pocket": {
       const f = v.facts?.costFraction;
-      const cost = f && f.gt(0) ? `${f.times(100).toDecimalPlaces(4).toFixed()}% of the cost moved` : "no cost moved";
-      return v.incoming
-        ? `${units ? fmtQty(units, 3) : "Units"} allotted from ${nameOf(e.instrumentId)}; ${cost}`
-        : `${units ? fmtQty(units, 3) : "Units"} of ${nameOf(e.params.sideInstrumentId)} allotted; ${cost}`;
+      const cost = f && f.gt(0) ? t("instruments.events.figures.costMoved", { percent: f.times(100).toDecimalPlaces(4).toFixed() }) : t("instruments.events.figures.noCostMoved");
+      const allotted = v.incoming
+        ? units
+          ? t("instruments.events.figures.allottedFrom", { units: fmtQty(units, 3), name: nameOf(e.instrumentId) })
+          : t("instruments.events.figures.allottedFromUnknown", { name: nameOf(e.instrumentId) })
+        : units
+          ? t("instruments.events.figures.allottedOf", { units: fmtQty(units, 3), name: nameOf(e.params.sideInstrumentId) })
+          : t("instruments.events.figures.allottedOfUnknown", { name: nameOf(e.params.sideInstrumentId) });
+      return `${allotted} ${cost}`;
     }
-    case "merger":
-      return v.incoming
-        ? `${units ? fmtQty(units, 3) : "Units"} from ${nameOf(e.instrumentId)} at ${e.params.ratio} per unit`
-        : `${v.facts ? fmtQty(v.facts.held, 3) : "The"} units became ${units ? fmtQty(units, 3) : ""} of ${nameOf(e.params.toInstrumentId)} at ${e.params.ratio} per unit`;
+    case "merger": {
+      const ratio = e.params.ratio;
+      if (v.incoming) return units ? t("instruments.events.figures.mergedFrom", { units: fmtQty(units, 3), name: nameOf(e.instrumentId), ratio }) : t("instruments.events.figures.mergedFromUnknown", { name: nameOf(e.instrumentId), ratio });
+      return v.facts && units
+        ? t("instruments.events.figures.mergedInto", { held: fmtQty(v.facts.held, 3), units: fmtQty(units, 3), name: nameOf(e.params.toInstrumentId), ratio })
+        : t("instruments.events.figures.mergedIntoUnknown", { name: nameOf(e.params.toInstrumentId), ratio });
+    }
   }
+}
+
+/** Where a payment's money went, in words. */
+function paidToText(v: FundEventView): string {
+  const p = v.paidTo;
+  if (!p) return "—";
+  if (p.kind === "untracked") return t("instruments.events.notInApp");
+  if (p.kind === "creditGone") return t("instruments.events.paidTo.creditGone");
+  if (p.kind === "credit") return t("instruments.events.paidTo.credit");
+  return p.narration ? t("instruments.events.paidTo.creditInNarration", { account: p.account, date: fmtDate(p.date), narration: p.narration }) : t("instruments.events.paidTo.creditIn", { account: p.account, date: fmtDate(p.date) });
 }
 
 export function FundEventsDialog({ instrument, instruments, onClose }: { instrument: Instrument | null; instruments: readonly Instrument[]; onClose: () => void }) {
@@ -67,7 +90,7 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
   const id = instrument?.id ?? "";
   const views = useQuery({ queryKey: ["fundEvents", id], queryFn: () => fundEventViews(db, id), enabled: id !== "" });
   const remove = useDbMutation((dbx: Db, eventId: string) => perform(dbx, "fundEvent.remove", { id: eventId }));
-  const nameOf = (iid: string) => instruments.find((i) => i.id === iid)?.name ?? "an instrument that is gone";
+  const nameOf = (iid: string) => instruments.find((i) => i.id === iid)?.name ?? t("instruments.events.goneInstrument");
   const holdingOf = (v: FundEventView) => instruments.find((i) => i.id === v.row.instrumentId) ?? instrument;
 
   const close = () => {
@@ -84,32 +107,34 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
   };
 
   const title = !instrument
-    ? "Events"
+    ? t("instruments.events.title")
     : mode.type === "add"
-      ? `${FUND_EVENT_LABELS[mode.kind]}: ${instrument.name}`
+      ? t("instruments.events.titleAdd", { event: fundEventLabel(mode.kind), name: instrument.name })
       : mode.type === "edit"
-        ? `Edit event: ${mode.view.event ? FUND_EVENT_LABELS[mode.view.event.kind] : "event"}`
+        ? mode.view.event
+          ? t("instruments.events.titleEdit", { event: fundEventLabel(mode.view.event.kind) })
+          : t("instruments.events.titleEditUnknown")
         : mode.type === "windup"
-          ? `Wind-up payouts: ${instrument.name}`
-          : `Events: ${instrument.name}`;
+          ? t("instruments.events.titleWindUp", { name: instrument.name })
+          : t("instruments.events.titleFor", { name: instrument.name });
 
   return (
     <Dialog open={instrument !== null} onClose={close} title={title} width="max-w-4xl">
       {instrument && mode.type === "list" && (
         <div className="space-y-3 text-sm">
-          <p className="text-xs text-neutral-500">What the fund did to this holding that no trade shows. The app writes the ledger rows from each event and rewrites them when you edit it.</p>
+          <p className="text-xs text-neutral-500">{t("instruments.events.intro")}</p>
           <ErrorText error={views.error ?? remove.error} />
           <AutoPricesLine status={autoPrices.status} />
-          {views.isLoading && <div className="text-neutral-500">Loading…</div>}
-          {views.data && views.data.length === 0 && <div className="text-neutral-500">No events yet.</div>}
+          {views.isLoading && <div className="text-neutral-500">{t("terms.state.loading")}</div>}
+          {views.data && views.data.length === 0 && <div className="text-neutral-500">{t("instruments.events.none")}</div>}
           {views.data && views.data.length > 0 && (
             <Table>
               <thead>
                 <tr>
-                  <Th>Date</Th>
-                  <Th>Event</Th>
-                  <Th>What it did</Th>
-                  <Th>Paid into</Th>
+                  <Th>{t("terms.date")}</Th>
+                  <Th>{t("instruments.events.event")}</Th>
+                  <Th>{t("instruments.events.whatItDid")}</Th>
+                  <Th>{t("instruments.events.paidInto")}</Th>
                   <Th />
                 </tr>
               </thead>
@@ -119,8 +144,8 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
                     <Td className="whitespace-nowrap">{fmtDate(v.row.date)}</Td>
                     <Td>
                       <div className="flex flex-wrap items-center gap-1">
-                        {FUND_EVENT_LABELS[v.row.kind] ?? v.row.kind}
-                        {v.incoming && <Badge tone="blue">incoming</Badge>}
+                        {fundEventLabel(v.row.kind)}
+                        {v.incoming && <Badge tone="blue">{t("instruments.events.incoming")}</Badge>}
                       </div>
                     </Td>
                     <Td>
@@ -132,27 +157,27 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
                         </div>
                       ))}
                     </Td>
-                    <Td className="text-xs">{v.paidTo ?? "—"}</Td>
+                    <Td className="text-xs">{paidToText(v)}</Td>
                     <Td right>
                       {deleting === v.row.id ? (
                         <div className="flex items-center justify-end gap-1 text-xs">
-                          <span>Delete this event?</span>
+                          <span>{t("instruments.events.deleteQuestion")}</span>
                           <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(v.row.id, { onSuccess: () => setDeleting(null) })}>
-                            Yes
+                            {t("terms.actions.yes")}
                           </Button>
                           <Button size="sm" variant="ghost" onClick={() => setDeleting(null)}>
-                            No
+                            {t("terms.actions.no")}
                           </Button>
                         </div>
                       ) : (
                         <div className="flex justify-end gap-1">
                           {v.event && (
                             <Button size="sm" variant="ghost" onClick={() => setMode({ type: "edit", view: v })}>
-                              Edit
+                              {t("instruments.events.edit")}
                             </Button>
                           )}
                           <Button size="sm" variant="ghost" onClick={() => setDeleting(v.row.id)}>
-                            Delete
+                            {t("terms.actions.delete")}
                           </Button>
                         </div>
                       )}
@@ -162,11 +187,11 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
               </tbody>
             </Table>
           )}
-          <div className="text-[11px] text-neutral-500">Deleting an event removes the rows the app wrote for it, and their links to bank credits.</div>
+          <div className="text-[11px] text-neutral-500">{t("instruments.events.deleteNote")}</div>
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setMode({ type: "windup" })}>Wind-up payouts…</Button>
+            <Button onClick={() => setMode({ type: "windup" })}>{t("instruments.events.windUp")}</Button>
             <Button variant="primary" onClick={() => setMode({ type: "pick" })}>
-              + Event
+              {t("instruments.events.add")}
             </Button>
           </div>
         </div>
@@ -174,15 +199,15 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
 
       {instrument && mode.type === "pick" && (
         <div className="space-y-2 text-sm">
-          <p className="text-xs text-neutral-500">What did the fund do?</p>
+          <p className="text-xs text-neutral-500">{t("instruments.events.whatDidTheFundDo")}</p>
           {FUND_EVENT_KINDS.map((k) => (
             <button key={k} type="button" className="block w-full rounded-md border border-neutral-200 p-2.5 text-left hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-800" onClick={() => setMode({ type: "add", kind: k })}>
-              <div className="font-medium">{FUND_EVENT_LABELS[k]}</div>
-              <div className="text-xs text-neutral-500">{KIND_HINTS[k]}</div>
+              <div className="font-medium">{fundEventLabel(k)}</div>
+              <div className="text-xs text-neutral-500">{t(KIND_HINT_KEY[k])}</div>
             </button>
           ))}
           <div className="flex justify-end">
-            <Button onClick={back}>Back</Button>
+            <Button onClick={back}>{t("terms.actions.back")}</Button>
           </div>
         </div>
       )}

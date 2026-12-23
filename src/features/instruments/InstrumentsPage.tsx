@@ -14,6 +14,18 @@ import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { FundEventsDialog } from "./FundEventsDialog";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
+import { t, type StringKey } from "@/strings";
+
+const PURITY_KEY: Record<string, StringKey> = { "24k": "instruments.source.carat24", "22k": "instruments.source.carat22", "18k": "instruments.source.carat18" };
+
+/** Where an instrument's prices come from, in words: never the stored identifier alone. */
+function priceSourceText(i: Instrument): string {
+  const gold = i.identifiers.gold;
+  if (gold) return t("instruments.source.gold", { purity: PURITY_KEY[gold] ? t(PURITY_KEY[gold]) : gold });
+  if (i.identifiers.yahoo) return t("instruments.source.yahoo", { symbol: i.identifiers.yahoo });
+  if (i.identifiers.amfi) return t("instruments.source.amfi", { code: i.identifiers.amfi });
+  return t("instruments.source.lookedUp");
+}
 
 export function InstrumentsPage() {
   const instruments = useInstruments();
@@ -62,33 +74,33 @@ export function InstrumentsPage() {
   return (
     <>
       <PageHeader
-        title="Instruments"
-        subtitle="What is held — stocks, funds, FDs, bonds, gold, grants."
+        title={t("instruments.page.title")}
+        subtitle={t("instruments.page.subtitle")}
         actions={
           <>
-            <Input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
+            <Input placeholder={t("instruments.page.search")} value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
             <Button variant="primary" onClick={() => setEditing("new")}>
-              + Instrument
+              {t("instruments.page.add")}
             </Button>
           </>
         }
       />
       {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
       <AutoPricesLine status={autoPrices.status} className="mb-3" />
-      {loadGate([instruments], "the instruments") ?? (rows.length === 0 ? (
-        <EmptyState title={q ? "No matches" : "No instruments yet"} hint="Imports create instruments as they meet new ISINs and symbols; you can also add them by hand." />
+      {loadGate([instruments], t("instruments.page.loadingWhat")) ?? (rows.length === 0 ? (
+        <EmptyState title={q ? t("instruments.page.noMatches") : t("instruments.page.empty")} hint={t("instruments.page.emptyHint")} />
       ) : (
         <Table>
           <thead>
             <tr>
-              <SortTh col="name" sort={sort} onSort={setSort}>Name</SortTh>
-              <SortTh col="kind" sort={sort} onSort={setSort}>Kind</SortTh>
-              <SortTh col="symbol" sort={sort} onSort={setSort}>Symbol</SortTh>
-              <SortTh col="isin" sort={sort} onSort={setSort}>ISIN</SortTh>
-              <SortTh col="assetClass" sort={sort} onSort={setSort}>Class</SortTh>
-              <SortTh col="geography" sort={sort} onSort={setSort}>Geo</SortTh>
-              <SortTh col="currency" sort={sort} onSort={setSort}>Ccy</SortTh>
-              <SortTh col="pricing" sort={sort} onSort={setSort}>Pricing</SortTh>
+              <SortTh col="name" sort={sort} onSort={setSort}>{t("instruments.fields.name")}</SortTh>
+              <SortTh col="kind" sort={sort} onSort={setSort}>{t("instruments.fields.kind")}</SortTh>
+              <SortTh col="symbol" sort={sort} onSort={setSort}>{t("instruments.fields.symbol")}</SortTh>
+              <SortTh col="isin" sort={sort} onSort={setSort}>{t("instruments.fields.isin")}</SortTh>
+              <SortTh col="assetClass" sort={sort} onSort={setSort}>{t("terms.assetClass")}</SortTh>
+              <SortTh col="geography" sort={sort} onSort={setSort}>{t("instruments.fields.geography")}</SortTh>
+              <SortTh col="currency" sort={sort} onSort={setSort}>{t("terms.currency")}</SortTh>
+              <SortTh col="pricing" sort={sort} onSort={setSort}>{t("instruments.fields.priceSource")}</SortTh>
               <Th />
             </tr>
           </thead>
@@ -107,27 +119,27 @@ export function InstrumentsPage() {
                 <Td className="num">{i.currency}</Td>
                 <Td>
                   {i.manualValued ? (
-                    <Badge tone="amber">manual</Badge>
+                    <Badge tone="amber">{t("instruments.source.byHand")}</Badge>
                   ) : goldPurityAssumed(i) ? (
-                    <span title="Its purity is not set, so it is valued as 24 carat. Edit it to set 22k or 18k for jewellery.">
-                      <Badge tone="amber">gold 24k, assumed</Badge>
+                    <span title={t("instruments.source.goldEstimatedHint")}>
+                      <Badge tone="amber">{t("instruments.source.goldEstimated")}</Badge>
                     </span>
                   ) : (
-                    <Badge tone="blue">{i.identifiers.gold ? `gold ${i.identifiers.gold}` : (i.identifiers.yahoo ?? i.identifiers.amfi ?? "market")}</Badge>
+                    <Badge tone="blue">{priceSourceText(i)}</Badge>
                   )}
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
                     {offersEvents(i, withEvents.data ?? new Set()) && (
-                      <Button size="sm" variant="ghost" onClick={() => openEvents(i.id)} title="What the fund did to this holding that no trade shows: payouts, side pockets, mergers">
-                        Events
+                      <Button size="sm" variant="ghost" onClick={() => openEvents(i.id)} title={t("instruments.table.eventsHint")}>
+                        {t("instruments.table.events")}
                       </Button>
                     )}
                     <Button size="sm" variant="ghost" onClick={() => setEditing(i)}>
-                      Edit
+                      {t("instruments.table.edit")}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => setDeleting(i)}>
-                      Delete
+                      {t("terms.actions.delete")}
                     </Button>
                   </div>
                 </Td>
@@ -139,22 +151,22 @@ export function InstrumentsPage() {
 
       <FundEventsDialog instrument={eventsInstrument} instruments={instruments.data ?? []} onClose={() => openEvents(null)} />
 
-      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title="Delete instrument">
+      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title={t("instruments.delete.title")}>
         {deleting && (
           <div className="space-y-3 text-sm">
-            <p>Delete {deleting.name}?</p>
-            <p className="text-xs text-neutral-500">Its prices go with it. An instrument that rows, checkpoints, goals or fund events still use cannot be deleted.</p>
+            <p>{t("instruments.delete.question", { name: deleting.name })}</p>
+            <p className="text-xs text-neutral-500">{t("instruments.delete.note")}</p>
             <div className="flex justify-end gap-2">
-              <Button onClick={() => setDeleting(null)}>Cancel</Button>
+              <Button onClick={() => setDeleting(null)}>{t("terms.actions.cancel")}</Button>
               <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(deleting.id, { onSettled: () => setDeleting(null) })}>
-                Delete
+                {t("terms.actions.delete")}
               </Button>
             </div>
           </div>
         )}
       </Dialog>
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New instrument" : "Edit instrument"} width="max-w-2xl">
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("instruments.form.titleNew") : t("instruments.form.titleEdit")} width="max-w-2xl">
         {editing !== null && (
           <InstrumentForm
             key={editing === "new" ? "new" : editing.id}

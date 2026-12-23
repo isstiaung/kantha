@@ -6,6 +6,7 @@ import { useAccounts, useDbMutation } from "@/app/queries";
 import * as repo from "@/core/repo";
 import {
   AUTO_CONFIRM_SCORE,
+  confidenceFor,
   doubtfulTransferLinks,
   isInflowLeg,
   isOutflowLeg,
@@ -13,6 +14,7 @@ import {
   suggestTransfers,
   suggestMirrors,
   unplacedTransfers,
+  type AmountMatch,
   type SuggestOptions,
   type TransferSuggestion,
 } from "@/core/transfers";
@@ -21,6 +23,7 @@ import { fmtDate, fmtMoney } from "@/ui/format";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
 import { perform } from "@/core/decisions";
+import { t, type StringKey } from "@/strings";
 
 const SUGGESTIONS_KEY = (o: SuggestOptions) => ["transfers", "suggestions", o] as const;
 const LINKS_KEY = ["transfers", "links"] as const;
@@ -29,18 +32,43 @@ function toneFor(c: TransferSuggestion["confidence"]): "green" | "amber" | "neut
   return c === "high" ? "green" : c === "medium" ? "amber" : "neutral";
 }
 
-function Leg({ t, account }: { t: Transaction; account: Account | undefined }) {
+/** How likely a possible transfer is, in words (never its score). */
+const LIKELIHOOD_KEY: Record<TransferSuggestion["confidence"], StringKey> = {
+  high: "transfers.likelihood.high",
+  medium: "transfers.likelihood.medium",
+  low: "transfers.likelihood.low",
+};
+
+/** Who made a link, from what the link keeps: the app's own links carry how sure it was, one made on the page is yours. */
+const LINKED_BY_KEY: Record<string, StringKey> = {
+  manual: "transfers.links.by.you",
+  high: "transfers.links.by.app",
+  medium: "transfers.links.by.appLessSure",
+  low: "transfers.links.by.appUnsure",
+};
+const linkedBy = (confidence: string): string => {
+  const key = LINKED_BY_KEY[confidence];
+  return key ? t(key) : confidence;
+};
+
+const AMOUNT_KEY: Record<Exclude<AmountMatch, "fx">, StringKey> = {
+  exact: "transfers.possible.amount.exact",
+  net_of_fees: "transfers.possible.amount.lessFees",
+  with_cashback: "transfers.possible.amount.lessCashback",
+};
+
+function Leg({ txn, account }: { txn: Transaction; account: Account | undefined }) {
   return (
     <div className="min-w-0">
-      <div className="truncate text-xs text-neutral-600 dark:text-neutral-400" title={account ? `${account.institution} · ${account.name}` : t.accountId}>
-        {account ? `${account.institution} · ${account.name}` : "?"}
+      <div className="truncate text-xs text-neutral-600 dark:text-neutral-400" title={account ? `${account.institution} · ${account.name}` : txn.accountId}>
+        {account ? `${account.institution} · ${account.name}` : t("transfers.page.unknownAccount")}
       </div>
       <div className="num whitespace-nowrap">
-        {fmtDate(t.tradeDate)} <span className="font-medium">{fmtMoney(t.amount, t.currency)}</span>
+        {fmtDate(txn.tradeDate)} <span className="font-medium">{fmtMoney(txn.amount, txn.currency)}</span>
       </div>
-      {t.narration && (
-        <div className="max-w-72 truncate text-xs text-neutral-500" title={t.narration}>
-          {t.narration}
+      {txn.narration && (
+        <div className="max-w-72 truncate text-xs text-neutral-500" title={txn.narration}>
+          {txn.narration}
         </div>
       )}
     </div>
@@ -88,24 +116,24 @@ export function TransfersPage() {
   return (
     <>
       <PageHeader
-        title="Transfers"
-        subtitle="Money moving between your own accounts. Linked pairs are internal flows and drop out of income and outflow."
+        title={t("transfers.page.title")}
+        subtitle={t("transfers.page.subtitle")}
         actions={
           <>
             <Button onClick={() => setManualOpen(true)} disabled={(accounts.data?.length ?? 0) < 2}>
-              Link manually...
+              {t("transfers.page.linkByHand")}
             </Button>
             <Button
               variant="primary"
               disabled={highCount === 0 || auto.isPending}
               onClick={() =>
                 auto.mutate(opts, {
-                  onSuccess: (r) => setLastAuto(`Linked ${r.linked.length} pair${r.linked.length === 1 ? "" : "s"}${r.skippedAmbiguous ? `, skipped ${r.skippedAmbiguous} ambiguous` : ""}`),
+                  onSuccess: (r) => setLastAuto([t("transfers.page.linked", { count: r.linked.length }), ...(r.skippedAmbiguous ? [t("transfers.page.leftToChoose", { count: r.skippedAmbiguous })] : [])].join(" ")),
                 })
               }
-              title={`Links every suggestion scoring ${AUTO_CONFIRM_SCORE} or more; the rest wait for you to confirm or reject them one by one`}
+              title={t("transfers.page.linkAllHint")}
             >
-              Confirm all ≥ {AUTO_CONFIRM_SCORE} ({highCount})
+              {t("transfers.page.linkAll", { count: highCount })}
             </Button>
           </>
         }
@@ -113,7 +141,7 @@ export function TransfersPage() {
       <ErrorText error={error} />
 
       <div className="mb-3 flex flex-wrap items-end gap-3 text-sm">
-        <Field label="Max day gap" className="w-28">
+        <Field label={t("transfers.page.daysApartAtMost")} className="w-28">
           <Input
             type="number"
             min={0}
@@ -128,7 +156,7 @@ export function TransfersPage() {
             onBlur={() => setMaxDaysText(String(maxDays))}
           />
         </Field>
-        <Field label="FX tolerance %" className="w-32">
+        <Field label={t("transfers.page.exchangeRateWithin")} className="w-32">
           <Input
             type="number"
             min={0}
@@ -144,7 +172,7 @@ export function TransfersPage() {
           />
         </Field>
         <div className="pb-2 text-xs text-neutral-500">
-          {suggestions.isFetching ? "Scanning..." : `${rows.length} suggestion${rows.length === 1 ? "" : "s"}`}
+          {suggestions.isFetching ? t("transfers.page.looking") : t("transfers.page.found", { count: rows.length })}
           {lastAuto && <span className="ml-3 text-emerald-700 dark:text-emerald-400">{lastAuto}</span>}
         </div>
       </div>
@@ -152,19 +180,17 @@ export function TransfersPage() {
       {(doubtful.data?.length ?? 0) > 0 && (
         <div className="mb-4">
           <div className="mb-2 flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-semibold">May not be between your accounts ({doubtful.data!.length})</h2>
-            <span className="text-xs text-neutral-500">
-              These links would not be made today: a refund or reversal, a merchant payment, money sent to someone else's account at another bank, two different people, or nothing in either narration that ties them. A linked pair counts as money moved, not spent or earned. Unlink the ones that are not yours; keep one that is and it is not listed again.
-            </span>
+            <h2 className="text-sm font-semibold">{t("transfers.doubtful.title", { count: doubtful.data!.length })}</h2>
+            <span className="text-xs text-neutral-500">{t("transfers.doubtful.about")}</span>
           </div>
           <Table>
             <thead>
               <tr>
-                <Th>From</Th>
+                <Th>{t("terms.from")}</Th>
                 <Th />
-                <Th>To</Th>
-                <Th right>Score</Th>
-                <Th>Why</Th>
+                <Th>{t("terms.to")}</Th>
+                <Th right>{t("transfers.likelihood.header")}</Th>
+                <Th>{t("transfers.doubtful.why")}</Th>
                 <Th />
               </tr>
             </thead>
@@ -172,31 +198,31 @@ export function TransfersPage() {
               {doubtful.data!.map((d) => (
                 <tr key={d.link.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                   <Td>
-                    <Leg t={d.out} account={d.fromAccount} />
+                    <Leg txn={d.out} account={d.fromAccount} />
                   </Td>
                   <Td className="text-neutral-400">→</Td>
                   <Td>
-                    <Leg t={d.in} account={d.toAccount} />
+                    <Leg txn={d.in} account={d.toAccount} />
                   </Td>
                   <Td right>
-                    <Badge tone={d.score === 0 ? "neutral" : "amber"}>{d.score.toFixed(2)}</Badge>
+                    <Badge tone={d.score === 0 ? "neutral" : "amber"}>{d.score === 0 ? t("transfers.likelihood.none") : t(LIKELIHOOD_KEY[confidenceFor(d.score)])}</Badge>
                   </Td>
                   <Td className="max-w-72 text-xs text-neutral-600 dark:text-neutral-400">
                     {d.reasons.join("; ")}
                     {d.better && (
                       <div className="mt-0.5 text-neutral-500">
-                        Fits better: {d.better.account.institution} · {d.better.account.name} {fmtDate(d.better.leg.tradeDate)} {fmtMoney(d.better.leg.amount, d.better.leg.currency)} (score {d.better.score.toFixed(2)}); unlink this and it is suggested.
+                        {t("transfers.doubtful.betterFit", { account: `${d.better.account.institution} · ${d.better.account.name}`, date: fmtDate(d.better.leg.tradeDate), amount: fmtMoney(d.better.leg.amount, d.better.leg.currency) })}
                       </div>
                     )}
                   </Td>
                   <Td right>
                     <div className="flex justify-end gap-1">
                       <Button size="sm" variant="primary" disabled={unlink.isPending} onClick={() => unlink.mutate(d.link.id)}>
-                        Unlink
+                        {t("terms.actions.unlink")}
                       </Button>
                       {d.keepable && (
-                        <Button size="sm" variant="ghost" disabled={keep.isPending} onClick={() => keep.mutate(d.link.id)} title="It is a transfer between your accounts: keep the link and stop listing it">
-                          Keep
+                        <Button size="sm" variant="ghost" disabled={keep.isPending} onClick={() => keep.mutate(d.link.id)} title={t("transfers.doubtful.keepHint")}>
+                          {t("terms.actions.keep")}
                         </Button>
                       )}
                     </div>
@@ -211,22 +237,20 @@ export function TransfersPage() {
       {(mirrors.data?.length ?? 0) > 0 && (
         <div className="mb-4">
           <div className="mb-2 flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-semibold">Missing the other side</h2>
-            <span className="text-xs text-neutral-500">
-              These rows name one of your other accounts but that account has no matching row, usually because its statement is not imported. Creating the other side records the money as moved, not spent or earned.
-            </span>
+            <h2 className="text-sm font-semibold">{t("transfers.otherSide.title")}</h2>
+            <span className="text-xs text-neutral-500">{t("transfers.otherSide.about")}</span>
             <Button size="sm" variant="primary" disabled={mirrorEvery.isPending} onClick={() => mirrorEvery.mutate(opts)}>
-              Create all ({mirrors.data!.length})
+              {t("transfers.otherSide.addAll", { count: mirrors.data!.length })}
             </Button>
           </div>
           <Table>
             <thead>
               <tr>
-                <Th>Date</Th>
-                <Th>From</Th>
-                <Th>Narration</Th>
-                <Th right>Amount</Th>
-                <Th>Other side in</Th>
+                <Th>{t("terms.date")}</Th>
+                <Th>{t("terms.from")}</Th>
+                <Th>{t("terms.narration")}</Th>
+                <Th right>{t("terms.amount")}</Th>
+                <Th>{t("transfers.otherSide.otherSideIn")}</Th>
                 <Th right />
               </tr>
             </thead>
@@ -248,33 +272,31 @@ export function TransfersPage() {
                   </Td>
                   <Td right>
                     <Button size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
-                      Create
+                      {t("terms.actions.add")}
                     </Button>
                   </Td>
                 </tr>
               ))}
             </tbody>
           </Table>
-          {mirrors.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">… {mirrors.data!.length - 50} more</div>}
+          {mirrors.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">{t("transfers.page.more", { count: mirrors.data!.length - 50 })}</div>}
         </div>
       )}
 
       {(unplaced.data?.length ?? 0) > 0 && (
         <div className="mb-4">
           <div className="mb-2 flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-semibold">Which account?</h2>
-            <span className="text-xs text-neutral-500">
-              These rows name more than one of your accounts at the same place, or send money abroad, and no account shows it. Until you choose, it reads as spent or earned. Choose the account it went to; that account's statement replaces the row later. Money sent abroad to someone else: None of these.
-            </span>
+            <h2 className="text-sm font-semibold">{t("transfers.whichAccount.title")}</h2>
+            <span className="text-xs text-neutral-500">{t("transfers.whichAccount.about")}</span>
           </div>
           <Table>
             <thead>
               <tr>
-                <Th>Date</Th>
-                <Th>From</Th>
-                <Th>Narration</Th>
-                <Th right>Amount</Th>
-                <Th right>Other side in</Th>
+                <Th>{t("terms.date")}</Th>
+                <Th>{t("terms.from")}</Th>
+                <Th>{t("terms.narration")}</Th>
+                <Th right>{t("terms.amount")}</Th>
+                <Th right>{t("transfers.otherSide.otherSideIn")}</Th>
               </tr>
             </thead>
             <tbody>
@@ -302,7 +324,7 @@ export function TransfersPage() {
                       ))}
                       {u.remittance && (
                         <Button size="sm" variant="ghost" disabled={declineOtherSide.isPending} onClick={() => declineOtherSide.mutate({ legId: u.leg.id, accountIds: u.candidates.map((c) => c.id) })}>
-                          None of these
+                          {t("transfers.whichAccount.noneOfThese")}
                         </Button>
                       )}
                     </div>
@@ -311,23 +333,23 @@ export function TransfersPage() {
               ))}
             </tbody>
           </Table>
-          {unplaced.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">… {unplaced.data!.length - 50} more</div>}
+          {unplaced.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">{t("transfers.page.more", { count: unplaced.data!.length - 50 })}</div>}
         </div>
       )}
 
-      <h2 className="mb-2 text-sm font-semibold">Suggestions</h2>
+      <h2 className="mb-2 text-sm font-semibold">{t("transfers.possible.title")}</h2>
       {rows.length === 0 ? (
-        <EmptyState title="Nothing to review" hint="Every outflow with a matching inflow within the day window is already linked, rejected or classified." />
+        <EmptyState title={t("transfers.possible.emptyTitle")} hint={t("transfers.possible.emptyHint")} />
       ) : (
         <Table>
           <thead>
             <tr>
-              <Th>From</Th>
+              <Th>{t("terms.from")}</Th>
               <Th />
-              <Th>To</Th>
-              <Th right>Gap</Th>
-              <Th right>Score</Th>
-              <Th>Hints</Th>
+              <Th>{t("terms.to")}</Th>
+              <Th right>{t("transfers.possible.daysApartHeader")}</Th>
+              <Th right>{t("transfers.likelihood.header")}</Th>
+              <Th>{t("transfers.possible.why")}</Th>
               <Th />
             </tr>
           </thead>
@@ -335,29 +357,29 @@ export function TransfersPage() {
             {rows.map((s) => (
               <tr key={`${s.from.id}|${s.to.id}`} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                 <Td>
-                  <Leg t={s.from} account={s.fromAccount} />
+                  <Leg txn={s.from} account={s.fromAccount} />
                 </Td>
                 <Td className="text-neutral-400">→</Td>
                 <Td>
-                  <Leg t={s.to} account={s.toAccount} />
+                  <Leg txn={s.to} account={s.toAccount} />
                 </Td>
                 <Td right className="whitespace-nowrap">
-                  {s.dayGap === 0 ? "same day" : `${s.dayGap > 0 ? "+" : ""}${s.dayGap}d`}
+                  {s.dayGap === 0 ? t("transfers.possible.sameDay") : s.dayGap > 0 ? t("transfers.possible.daysApart", { count: s.dayGap }) : t("transfers.possible.daysApartToFirst", { count: -s.dayGap })}
                 </Td>
                 <Td right>
-                  <Badge tone={toneFor(s.confidence)}>{s.score.toFixed(2)}</Badge>
+                  <Badge tone={toneFor(s.confidence)}>{t(LIKELIHOOD_KEY[s.confidence])}</Badge>
                   <div className="mt-0.5 text-[11px] text-neutral-500">
-                    {s.amountMatch === "fx" ? `fx ${s.fxDeviationPct?.toFixed(2)}% off` : s.amountMatch === "net_of_fees" ? "net of fees" : s.amountMatch === "with_cashback" ? "less a cashback" : "exact"}
+                    {s.amountMatch === "fx" ? t("transfers.possible.amount.exchangeRate", { percent: (s.fxDeviationPct ?? 0).toFixed(2) }) : t(AMOUNT_KEY[s.amountMatch])}
                   </div>
                 </Td>
-                <Td className="max-w-56 text-xs text-neutral-500">{s.hints.length ? s.hints.join("; ") : "none"}</Td>
+                <Td className="max-w-56 text-xs text-neutral-500">{s.hints.length ? s.hints.join("; ") : t("transfers.possible.noHints")}</Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
                     <Button size="sm" variant="primary" disabled={confirm.isPending} onClick={() => confirm.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
-                      Confirm
+                      {t("terms.actions.link")}
                     </Button>
                     <Button size="sm" variant="ghost" disabled={reject.isPending} onClick={() => reject.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
-                      Reject
+                      {t("transfers.possible.notATransfer")}
                     </Button>
                   </div>
                 </Td>
@@ -367,17 +389,17 @@ export function TransfersPage() {
         </Table>
       )}
 
-      <h2 className="mb-2 mt-6 text-sm font-semibold">Linked transfers</h2>
+      <h2 className="mb-2 mt-6 text-sm font-semibold">{t("transfers.links.title")}</h2>
       {(links.data?.length ?? 0) === 0 ? (
-        <div className="text-xs text-neutral-500">No links yet.</div>
+        <div className="text-xs text-neutral-500">{t("transfers.links.empty")}</div>
       ) : (
         <Table>
           <thead>
             <tr>
-              <Th>From</Th>
+              <Th>{t("terms.from")}</Th>
               <Th />
-              <Th>To</Th>
-              <Th>Confidence</Th>
+              <Th>{t("terms.to")}</Th>
+              <Th>{t("transfers.links.linkedBy")}</Th>
               <Th />
             </tr>
           </thead>
@@ -385,14 +407,14 @@ export function TransfersPage() {
             {(links.data ?? []).map(({ link, out, in: inn }) => (
               <tr key={link.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                 <Td>
-                  <Leg t={out} account={accountById.get(out.accountId)} />
+                  <Leg txn={out} account={accountById.get(out.accountId)} />
                 </Td>
                 <Td className="text-neutral-400">→</Td>
                 <Td>
-                  <Leg t={inn} account={accountById.get(inn.accountId)} />
+                  <Leg txn={inn} account={accountById.get(inn.accountId)} />
                 </Td>
                 <Td>
-                  <Badge tone={link.confidence === "high" || link.confidence === "manual" ? "green" : "amber"}>{link.confidence}</Badge>
+                  <Badge tone={link.confidence === "high" || link.confidence === "manual" ? "green" : "amber"}>{linkedBy(link.confidence)}</Badge>
                 </Td>
                 <Td right>
                   <Button
@@ -400,10 +422,10 @@ export function TransfersPage() {
                     variant="ghost"
                     disabled={unlink.isPending}
                     onClick={async () => {
-                      if (await ask("Unlink this transfer? Both legs go back to the review queue.", "Unlink")) unlink.mutate(link.id);
+                      if (await ask(t("transfers.links.unlinkAsk"), t("terms.actions.unlink"))) unlink.mutate(link.id);
                     }}
                   >
-                    Unlink
+                    {t("terms.actions.unlink")}
                   </Button>
                 </Td>
               </tr>
@@ -413,7 +435,7 @@ export function TransfersPage() {
       )}
 
       {confirmDialog}
-      <Dialog open={manualOpen} onClose={() => setManualOpen(false)} title="Link two transactions" width="max-w-4xl">
+      <Dialog open={manualOpen} onClose={() => setManualOpen(false)} title={t("transfers.byHand.title")} width="max-w-4xl">
         {manualOpen && (
           <ManualLink
             accounts={accounts.data ?? []}
@@ -432,20 +454,27 @@ export function TransfersPage() {
 
 const PICK_LIMIT = 300;
 
+type Side = "from" | "to";
+const SIDE_KEYS: Record<Side, { label: StringKey; account: StringKey; earliest: StringKey; latest: StringKey }> = {
+  from: { label: "transfers.byHand.from.label", account: "transfers.byHand.from.account", earliest: "transfers.byHand.from.earliest", latest: "transfers.byHand.from.latest" },
+  to: { label: "transfers.byHand.to.label", account: "transfers.byHand.to.account", earliest: "transfers.byHand.to.earliest", latest: "transfers.byHand.to.latest" },
+};
+
 function TxnPicker({
-  label,
+  side,
   accounts,
   legFilter,
   value,
   onChange,
 }: {
-  label: string;
+  side: Side;
   accounts: Account[];
   legFilter: (t: Transaction) => boolean;
   value: Transaction | null;
   onChange: (t: Transaction | null) => void;
 }) {
   const { db } = useDb();
+  const keys = SIDE_KEYS[side];
   const [accountId, setAccountId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -460,16 +489,16 @@ function TxnPicker({
   const cut = (txns.data?.total ?? 0) > PICK_LIMIT;
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <div className="text-xs font-semibold">{label}</div>
+      <div className="text-xs font-semibold">{t(keys.label)}</div>
       <Select
-        aria-label={`${label} account`}
+        aria-label={t(keys.account)}
         value={accountId}
         onChange={(e) => {
           setAccountId(e.target.value);
           onChange(null);
         }}
       >
-        <option value="">Choose account</option>
+        <option value="">{t("transfers.byHand.chooseAccount")}</option>
         {accounts.map((a) => (
           <option key={a.id} value={a.id}>
             {a.institution} · {a.name}
@@ -477,29 +506,29 @@ function TxnPicker({
         ))}
       </Select>
       <div className="flex gap-2">
-        <Input aria-label={`${label} from date`} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <Input aria-label={`${label} to date`} type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <Input aria-label={t(keys.earliest)} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <Input aria-label={t(keys.latest)} type="date" value={to} onChange={(e) => setTo(e.target.value)} />
       </div>
       <div className="max-h-72 overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800">
-        {cut && <div className="border-b border-neutral-100 p-2 text-[11px] text-amber-700 dark:border-neutral-800 dark:text-amber-400">Only the newest {PICK_LIMIT} of {txns.data!.total.toLocaleString("en-IN")} rows in this range are listed: set the dates to find an older one.</div>}
+        {cut && <div className="border-b border-neutral-100 p-2 text-[11px] text-amber-700 dark:border-neutral-800 dark:text-amber-400">{t("transfers.byHand.newestOnly", { limit: PICK_LIMIT, total: txns.data!.total.toLocaleString("en-IN") })}</div>}
         {txns.error ? (
           <div className="p-2">
             <ErrorText error={txns.error} />
           </div>
         ) : accountId === "" ? (
-          <div className="p-3 text-xs text-neutral-500">Pick an account to list its transactions.</div>
+          <div className="p-3 text-xs text-neutral-500">{t("transfers.byHand.chooseAccountFirst")}</div>
         ) : candidates.length === 0 ? (
-          <div className="p-3 text-xs text-neutral-500">{txns.isFetching ? "Loading..." : "No eligible transactions in this range."}</div>
+          <div className="p-3 text-xs text-neutral-500">{txns.isFetching ? t("terms.state.loading") : t("transfers.byHand.noneToLink")}</div>
         ) : (
-          candidates.map((t) => (
-            <label key={t.id} className={`flex cursor-pointer items-start gap-2 border-b border-neutral-100 px-2 py-1.5 text-xs last:border-b-0 dark:border-neutral-800 ${value?.id === t.id ? "bg-neutral-100 dark:bg-neutral-800" : ""}`}>
-              <input type="radio" className="mt-0.5" checked={value?.id === t.id} onChange={() => onChange(t)} />
-              <span className="num whitespace-nowrap">{fmtDate(t.tradeDate)}</span>
-              <span className="num whitespace-nowrap font-medium">{fmtMoney(t.amount, t.currency)}</span>
-              <span className="truncate text-neutral-500" title={t.narration ?? undefined}>
-                {txnTypeLabel(t.type)}
-                {t.narration ? ` · ${t.narration}` : ""}
-                {t.flowClass === "internal" ? " · already internal" : ""}
+          candidates.map((txn) => (
+            <label key={txn.id} className={`flex cursor-pointer items-start gap-2 border-b border-neutral-100 px-2 py-1.5 text-xs last:border-b-0 dark:border-neutral-800 ${value?.id === txn.id ? "bg-neutral-100 dark:bg-neutral-800" : ""}`}>
+              <input type="radio" className="mt-0.5" checked={value?.id === txn.id} onChange={() => onChange(txn)} />
+              <span className="num whitespace-nowrap">{fmtDate(txn.tradeDate)}</span>
+              <span className="num whitespace-nowrap font-medium">{fmtMoney(txn.amount, txn.currency)}</span>
+              <span className="truncate text-neutral-500" title={txn.narration ?? undefined}>
+                {txnTypeLabel(txn.type)}
+                {txn.narration ? ` · ${txn.narration}` : ""}
+                {txn.flowClass === "internal" ? ` · ${t("transfers.byHand.alreadyTransfer")}` : ""}
               </span>
             </label>
           ))
@@ -530,23 +559,23 @@ function ManualLink({
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-4">
-        <TxnPicker label="Money out (a withdrawal)" accounts={accounts} legFilter={isOutflowLeg} value={out} onChange={setOut} />
-        <TxnPicker label="Money in (a deposit or a card payment)" accounts={accounts} legFilter={isInflowLeg} value={inn} onChange={setInn} />
+        <TxnPicker side="from" accounts={accounts} legFilter={isOutflowLeg} value={out} onChange={setOut} />
+        <TxnPicker side="to" accounts={accounts} legFilter={isInflowLeg} value={inn} onChange={setInn} />
       </div>
-      <Field label="Note (optional)" hint="Stored on the outflow transaction's notes.">
-        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. monthly SIP funding" />
+      <Field label={t("transfers.byHand.note")} hint={t("transfers.byHand.noteHint")}>
+        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("transfers.byHand.notePlaceholder")} />
       </Field>
-      {sameAccount && <div className="text-xs text-red-700">Both legs are in the same account.</div>}
-      {amountsDiffer && <div className="text-xs text-amber-700">Amounts differ; link anyway if fees explain the gap.</div>}
+      {sameAccount && <div className="text-xs text-red-700">{t("transfers.byHand.sameAccount")}</div>}
+      {amountsDiffer && <div className="text-xs text-amber-700">{t("transfers.byHand.amountsDiffer")}</div>}
       <ErrorText error={error} />
       <div className="flex justify-end gap-2">
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
         <Button
           variant="primary"
           disabled={!out || !inn || sameAccount || pending}
           onClick={() => out && inn && onSubmit({ fromTxnId: out.id, toTxnId: inn.id, ...(note.trim() ? { note: note.trim() } : {}) })}
         >
-          {pending ? "Linking..." : "Link"}
+          {pending ? t("transfers.byHand.linking") : t("terms.actions.link")}
         </Button>
       </div>
     </div>

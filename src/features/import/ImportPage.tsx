@@ -52,13 +52,14 @@ import { BespokeReview, type BespokeFile } from "./BespokeReview";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { acquireLedgerLock } from "@/core/ledgerLock";
 import { perform, type ReplayResult } from "@/core/decisions";
+import { t, type StringKey } from "@/strings";
 
 /** What a replay after an import did, for the done card. */
 function replayLines(r: ReplayResult): string[] {
   const out: string[] = [];
-  if (r.applied > 0) out.push(`${r.applied} saved decision${r.applied === 1 ? "" : "s"} applied.`);
-  for (const o of r.outcomes) if (o.status === "failed") out.push(`Could not apply: ${o.what}. ${o.message ?? ""}`.trim());
-  if (r.blocked) out.push(`${r.waiting} waiting for ${r.blocked.files.map((f) => f.filename).join(", ")}.`);
+  if (r.applied > 0) out.push(t("imports.decisions.applied", { count: r.applied }));
+  for (const o of r.outcomes) if (o.status === "failed") out.push(o.message ? t("imports.decisions.couldNotApplyWhy", { what: o.what, reason: o.message }) : t("imports.decisions.couldNotApply", { what: o.what }));
+  if (r.blocked) out.push(t("imports.decisions.waiting", { count: r.waiting, files: r.blocked.files.map((f) => f.filename).join(", ") }));
   return out;
 }
 import { useAutoPrices } from "@/features/market/hooks";
@@ -73,6 +74,7 @@ const BESPOKE_MIN_CONFIDENCE = 0.5;
 const EXTENSIONS = ["csv", "txt", "xls", "xlsx", "pdf", "json"];
 
 type Step = "pick" | "map" | "preview" | "done";
+const STEP_LABEL_KEYS: readonly StringKey[] = ["imports.steps.choose", "imports.steps.map", "imports.steps.preview", "imports.steps.done"];
 
 interface LoadedFile {
   path: string;
@@ -143,7 +145,7 @@ export function ImportPage() {
   /** "Import a folder…": the folder is chosen first (the dialog opens at Documents/statements); nothing is read until it is. */
   async function chooseFolder() {
     try {
-      const dir = await pickFolder({ title: "Choose the folder of statements", defaultPath: await statementsDir() });
+      const dir = await pickFolder({ title: t("imports.choose.folderChooserTitle"), defaultPath: await statementsDir() });
       if (dir) setFolder([dir]);
     } catch (e) {
       setError(e);
@@ -153,7 +155,7 @@ export function ImportPage() {
   const [templateSaved, setTemplateSaved] = useState<string | null>(null);
   async function downloadTemplate() {
     try {
-      const path = await pickSavePath({ defaultName: "my-trades.csv", extensions: ["csv"], title: "Save the template", defaultDir: await statementsDir() });
+      const path = await pickSavePath({ defaultName: "my-trades.csv", extensions: ["csv"], title: t("imports.choose.templateSaveTitle"), defaultDir: await statementsDir() });
       if (!path) return;
       await writeBytes(path, new TextEncoder().encode(templateCsv()));
       setTemplateSaved(path);
@@ -190,7 +192,7 @@ export function ImportPage() {
   const [partitioned, setPartitioned] = useState<Partitioned | null>(null);
   const [showDupes, setShowDupes] = useState(false);
   const [busy, setBusy] = useState(false);
-  useGuardWhileRunning("The import", busy);
+  useGuardWhileRunning(t("imports.guard.import"), busy);
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[]; auto: string[] } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);
@@ -246,7 +248,7 @@ export function ImportPage() {
       let reason: PasswordPrompt["reason"] = "needed";
       for (;;) {
         const answer = await askPassword(filename, reason);
-        if (answer === null) return { path, filename, bytes, grid: empty, warnings: [], parseError: "Skipped: no password given" };
+        if (answer === null) return { path, filename, bytes, grid: empty, warnings: [], parseError: t("imports.problem.noPassword") };
         try {
           const loaded = await attempt(answer.password);
           if (answer.save) await savedPasswords.remember(answer.password, filename);
@@ -286,7 +288,7 @@ export function ImportPage() {
     if (parser) {
       return files.map((file) => {
         const p = parsedFiles.find((x) => x.path === file.path);
-        if (!p || !p.result) return { file, rows: [], errors: [{ rowIndex: -1, message: p?.error ?? file.parseError ?? "Not parsed" }] };
+        if (!p || !p.result) return { file, rows: [], errors: [{ rowIndex: -1, message: p?.error ?? file.parseError ?? t("imports.errors.notRead") }] };
         return { file, rows: p.result.rows, errors: [] };
       });
     }
@@ -298,7 +300,7 @@ export function ImportPage() {
       if (file.parseError) return { file, rows: [], errors: [{ rowIndex: -1, message: file.parseError }] };
       // a file a bespoke parser owns is not a flat table; mapping its columns would make rows of nothing
       const owner = fileDetections[file.path]?.[0];
-      if (owner && owner.confidence >= BESPOKE_MIN_CONFIDENCE) return { file, rows: [], errors: [{ rowIndex: -1, message: `This is a ${owner.parser.label} file. Import it in a pick of its own.` }] };
+      if (owner && owner.confidence >= BESPOKE_MIN_CONFIDENCE) return { file, rows: [], errors: [{ rowIndex: -1, message: t("imports.errors.otherReader", { reader: owner.parser.label }) }] };
       try {
         let m = mapping;
         let ownPreset: string | undefined;
@@ -383,7 +385,7 @@ export function ImportPage() {
     setError(null);
     setBusy(true);
     try {
-      const paths = await pickFiles({ multiple: true, extensions: EXTENSIONS, title: "Choose one or more statement exports" });
+      const paths = await pickFiles({ multiple: true, extensions: EXTENSIONS, title: t("imports.choose.chooserTitle") });
       if (paths.length === 0) return;
       await loadPaths(paths, account);
     } catch (e) {
@@ -426,7 +428,7 @@ export function ImportPage() {
     // The password served this pick; each LoadedFile keeps its own for re-parsing.
     lastPassword.current = undefined;
     let lead = loadedFiles.find((f) => !f.parseError);
-    if (!lead) throw new Error(loadedFiles[0]?.parseError ?? "Could not read the selected files");
+    if (!lead) throw new Error(loadedFiles[0]?.parseError ?? t("imports.errors.noneRead"));
     setFiles(loadedFiles);
     // A saved preset means the user already decided this is a flat table; otherwise ask the bespoke parsers first.
     // One parser serves the whole pick: the one most of the files are recognised as (a stray Tax P&L among
@@ -489,7 +491,7 @@ export function ImportPage() {
           filename: f.filename,
           path: f.path,
           result: null,
-          error: other ? `This is a ${other.parser.label} file, not a ${p.label} file. Import it in a pick of its own.` : `Not a ${p.label} file. Import it with the column mapper in a pick of its own.`,
+          error: other ? t("imports.errors.otherReaderNot", { other: other.parser.label, reader: p.label }) : t("imports.errors.notThisReader", { reader: p.label }),
         });
         continue;
       }
@@ -527,7 +529,7 @@ export function ImportPage() {
         return;
       }
       const p = parserById(id);
-      if (!p) throw new Error(`Unknown parser ${id}`);
+      if (!p) throw new Error(t("imports.errors.readerNotFound"));
       await parseWith(p, files, account);
     } catch (e) {
       setError(e);
@@ -579,9 +581,9 @@ export function ImportPage() {
         const parsed = parser ? parsedFiles.find((p) => p.path === f.file.path)?.result : undefined;
         if (parser && parsed?.period) {
           const c = await importConflicts(db, { source: parser.id, accountId: account.id, period: parsed.period, sha256: await sha256HexBytes(f.file.bytes), features: featuresOf(parsed) });
-          if (c.duplicate) outcome = { skip: `already imported as ${c.duplicate.filename}` };
-          else if (c.containing) outcome = { skip: `${c.containing.filename} already covers ${fmtDate(parsed.period.from)} – ${fmtDate(parsed.period.to)}` };
-          else if (c.partial.length > 0) outcome = { skip: `its period overlaps ${c.partial.map((b) => b.filename).join(", ")} only partly; delete that import first or download a report covering both` };
+          if (c.duplicate) outcome = { skip: t("imports.detail.alreadyImportedAs", { file: c.duplicate.filename }) };
+          else if (c.containing) outcome = { skip: t("imports.skip.alreadyCovers", { file: c.containing.filename, from: fmtDate(parsed.period.from), to: fmtDate(parsed.period.to) }) };
+          else if (c.partial.length > 0) outcome = { skip: t("imports.skip.overlapsPartly", { files: c.partial.map((b) => b.filename).join(", ") }) };
           else if (c.replaces.length > 0) {
             outcome = { replaces: c.replaces.map((b) => b.filename) };
             for (const b of c.replaces) for (const r of (await repo.listTransactions(db, { importBatchId: b.id }, { limit: 1_000_000, offset: 0 })).rows) if (r.sourceRowHash) existing.delete(r.sourceRowHash);
@@ -618,7 +620,7 @@ export function ImportPage() {
       const storedFrom = new Map<string, string>();
       if (loose.size > 0) {
         const names = new Map((await repo.listImportBatches(db)).map((b) => [b.id, b.filename]));
-        for (const t of await repo.allTransactions(db)) if (t.sourceRowHash && loose.has(t.sourceRowHash) && t.importBatchId) storedFrom.set(t.sourceRowHash, names.get(t.importBatchId) ?? "an earlier import");
+        for (const txn of await repo.allTransactions(db)) if (txn.sourceRowHash && loose.has(txn.sourceRowHash) && txn.importBatchId) storedFrom.set(txn.sourceRowHash, names.get(txn.importBatchId) ?? t("imports.preview.earlierImport"));
       }
       const crossFile = possibleCrossFileDuplicates(perFile.filter((p) => !parts.find((x) => x.file === p.f.file)?.outcome?.skip).map((p) => ({ filename: p.f.file.filename, rows: p.f.rows, hashes: p.hashes })), storedFrom);
       setPartitioned({ files: parts, fresh, duplicates: parts.flatMap((p) => p.duplicates), checkpoint: best, opening, priorPlugs, crossFile });
@@ -642,7 +644,7 @@ export function ImportPage() {
       const dir = await ensureImportsDir();
       // the day only names the folder the files are kept in; what the import books never reads the clock
       const day = today();
-      const reader: Reader = parser ? { kind: "parser", id: parser.id, label: parser.label, parser } : { kind: "mapping", id: preset?.id ?? SOURCE, label: preset?.name ?? "Column mapping", mapping: mapping! };
+      const reader: Reader = parser ? { kind: "parser", id: parser.id, label: parser.label, parser } : { kind: "mapping", id: preset?.id ?? SOURCE, label: preset?.name ?? t("imports.reader.ownLayout"), mapping: mapping! };
       const archive = async (f: StatementFileInput) => {
         const storedPath = `${dir}/${day}/${f.sha256.slice(0, 12)}-${f.filename}`;
         await writeBytes(storedPath, f.bytes);
@@ -681,7 +683,7 @@ export function ImportPage() {
         incomeReported: results.reduce((n, x) => n + x.incomeReported, 0),
         incomeMatched: follow.incomeMatched,
         superseded: outcomes.flatMap((o) => o.superseded),
-        skipped: outcomes.flatMap((o) => (o.skipped && !o.nothingNew ? [`${o.filename}: ${o.skipped}`] : [])),
+        skipped: outcomes.flatMap((o) => (o.skipped && !o.nothingNew ? [t("imports.done.skipped", { file: o.filename, reason: o.skipped })] : [])),
         mirrorsDropped: results.reduce((n, x) => n + x.mirrorsDropped, 0),
         reconstructed: follow.reconstructed,
         settled: follow.settled,
@@ -722,14 +724,14 @@ export function ImportPage() {
   return (
     <>
       <PageHeader
-        title="Import"
-        subtitle="Drop a statement export; map its columns once; preview; commit. Re-importing an overlapping statement is a no-op."
-        actions={step !== "pick" ? <Button onClick={reset} disabled={busy}>Pick another file</Button> : undefined}
+        title={t("imports.page.title")}
+        subtitle={t("imports.page.subtitle")}
+        actions={step !== "pick" ? <Button onClick={reset} disabled={busy}>{t("imports.page.chooseAnother")}</Button> : undefined}
       />
       <ol className="mb-5 flex gap-2 text-xs">
-        {["Pick file", "Map columns", "Preview", "Done"].map((label, i) => (
-          <li key={label} className={`rounded-full px-2.5 py-1 ${i === stepIdx ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900" : i < stepIdx ? "bg-neutral-200 dark:bg-neutral-800" : "text-neutral-400"}`}>
-            {i + 1}. {label}
+        {STEP_LABEL_KEYS.map((key, i) => (
+          <li key={key} className={`rounded-full px-2.5 py-1 ${i === stepIdx ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900" : i < stepIdx ? "bg-neutral-200 dark:bg-neutral-800" : "text-neutral-400"}`}>
+            {i + 1}. {t(key)}
           </li>
         ))}
       </ol>
@@ -740,7 +742,7 @@ export function ImportPage() {
       {step === "pick" && folder === false && (
         <Card className="p-5">
           <div className="grid max-w-2xl grid-cols-2 gap-4">
-            <Field label="Into account">
+            <Field label={t("imports.choose.intoAccount")}>
               <Select value={accountId} onChange={(e) => { setAccountId(e.target.value); setPresetId(""); }}>
                 <option value="">—</option>
                 {(accounts.data ?? []).map((a) => (
@@ -750,9 +752,9 @@ export function ImportPage() {
                 ))}
               </Select>
             </Field>
-            <Field label="Column mapping preset" hint="Leave empty to auto-detect">
+            <Field label={t("imports.choose.layout")} hint={t("imports.choose.layoutHint")}>
               <Select value={presetId} onChange={(e) => setPresetId(e.target.value)} disabled={!accountId}>
-                <option value="">Auto-detect</option>
+                <option value="">{t("imports.choose.layoutAuto")}</option>
                 {presetOptions.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -763,34 +765,34 @@ export function ImportPage() {
           </div>
           {fromFolder && (
             <div className="mt-3 text-xs text-amber-700 dark:text-amber-300">
-              From the folder: {fromFolder.split(/[\\/]/).pop()}. Choose the account it goes into; it opens as soon as you do.
+              {t("imports.choose.fromFolder", { file: fromFolder.split(/[\\/]/).pop() ?? fromFolder })}
             </div>
           )}
           <div className="mt-4 flex items-center gap-3">
             <Button variant="primary" disabled={!account || busy} onClick={chooseFile}>
-              Choose file…
+              {t("imports.choose.chooseStatements")}
             </Button>
-            <span className="text-xs text-neutral-500">CSV, XLS, XLSX or PDF. Statement PDFs are read as tables; a protected PDF asks for its password once; you choose whether it is saved on this computer.</span>
+            <span className="text-xs text-neutral-500">{t("imports.choose.formats")}</span>
           </div>
           <div className="mt-4 flex items-center gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
             <Button disabled={busy} onClick={() => void chooseFolder()}>
-              Import a folder…
+              {t("imports.choose.importFolder")}
             </Button>
             <Button disabled={busy} onClick={() => setFolder(null)}>
-              Import Documents/statements
+              {t("imports.choose.importStatementsFolder")}
             </Button>
-            <span className="text-xs text-neutral-500">Choose a folder, or read every statement in Documents/statements (or drop files and folders here): each file matched to its account, in one plan.</span>
+            <span className="text-xs text-neutral-500">{t("imports.choose.folderHint")}</span>
           </div>
           <div className="mt-3 flex items-center gap-3">
             <Button disabled={busy} onClick={() => void downloadTemplate()}>
-              Download template
+              {t("imports.choose.downloadTemplate")}
             </Button>
             <span className="text-xs text-neutral-500">
-              No export to be had? Fill in this CSV yourself (one row per trade, deposit or fee; the example rows show how), save it in Documents/statements, and import the folder. Rows missing a price are listed on To settle. A Ghostfolio export saved there is read as it is.
+              {t("imports.choose.templateHint")}
             </span>
           </div>
-          {templateSaved && <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">Saved {templateSaved}.</div>}
-          {(accounts.data?.length ?? 0) === 0 && <div className="mt-3 text-xs text-amber-700">Create the account first under Accounts.</div>}
+          {templateSaved && <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">{t("imports.choose.templateSaved", { path: templateSaved })}</div>}
+          {(accounts.data?.length ?? 0) === 0 && <div className="mt-3 text-xs text-amber-700">{t("imports.choose.addAccountFirst")}</div>}
         </Card>
       )}
 
@@ -798,19 +800,18 @@ export function ImportPage() {
         <div className="flex flex-col gap-4">
           <div className="text-sm">
             <span className="font-medium">
-              {files.length === 1 ? first.filename : `${files.length} files`}
+              {files.length === 1 ? first.filename : t("imports.count.statements", { count: files.length })}
             </span>
             <span className="text-neutral-500"> → {account.institution} · {account.name}</span>
             {!parser && first.grid.sheetNames && first.grid.sheetNames.length > 1 && (
-              <span className="ml-3 text-xs text-neutral-500">Sheets: {first.grid.sheetNames.join(", ")}</span>
+              <span className="ml-3 text-xs text-neutral-500">{t("imports.map.sheets", { names: first.grid.sheetNames.join(", ") })}</span>
             )}
-            {!parser && files.length > 1 && <span className="ml-3 text-xs text-neutral-500">Layout detected from {first.filename}; the same mapping is applied to every file.</span>}
-            {parser && files.length > 1 && <span className="ml-3 text-xs text-neutral-500">{parser.label} applied to every file.</span>}
+            {!parser && files.length > 1 && <span className="ml-3 text-xs text-neutral-500">{t("imports.map.columnsFrom", { file: first.filename })}</span>}
+            {parser && files.length > 1 && <span className="ml-3 text-xs text-neutral-500">{t("imports.map.readerForAll", { reader: parser.label })}</span>}
             {builtin && (
               <span className="ml-3 inline-flex items-center gap-2 text-xs">
                 <Badge tone={builtin.confidence === "known" ? "green" : "amber"}>
-                  Recognised: {builtin.label}
-                  {builtin.confidence === "guess" ? " (unverified layout)" : ""}
+                  {builtin.confidence === "guess" ? t("imports.map.readerGuessed", { reader: builtin.label }) : t("imports.map.readerFound", { reader: builtin.label })}
                 </Badge>
                 {builtin.notes && <span className="text-neutral-500">{builtin.notes}</span>}
               </span>
@@ -818,20 +819,20 @@ export function ImportPage() {
           </div>
           {files.some((f) => f.warnings.length > 0) && (
             <ul className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-              {files.flatMap((f) => f.warnings.map((w, i) => <li key={`${f.path}-${i}`}>{files.length > 1 ? `${f.filename}: ` : ""}{w}</li>))}
+              {files.flatMap((f) => f.warnings.map((w, i) => <li key={`${f.path}-${i}`}>{files.length > 1 ? t("imports.note.file", { file: f.filename, text: w }) : w}</li>))}
             </ul>
           )}
           {detections.length > 0 && (
             <Card className="p-4">
-              <Field label="Recognised as" hint="Switch to another reader, or map the columns by hand">
+              <Field label={t("imports.map.readerLabel")} hint={t("imports.map.readerHint")}>
                 <Select value={parser?.id ?? "generic"} onChange={(e) => void switchParser(e.target.value)} disabled={busy}>
                   {detections.map((d) => (
                     <option key={d.parser.id} value={d.parser.id}>
-                      {d.parser.label} ({Math.round(d.confidence * 100)}%)
+                      {d.confidence >= 0.8 ? t("imports.reader.fitsWell", { reader: d.parser.label }) : t("imports.reader.mayFit", { reader: d.parser.label })}
                     </option>
                   ))}
                   {parser && !detections.some((d) => d.parser.id === parser.id) && <option value={parser.id}>{parser.label}</option>}
-                  <option value="generic">Generic column mapping instead</option>
+                  <option value="generic">{t("imports.map.ownLayoutInstead")}</option>
                 </Select>
               </Field>
             </Card>
@@ -855,63 +856,68 @@ export function ImportPage() {
                   <li key={f.file.path} className="flex justify-between gap-3">
                     <span className="truncate">{f.file.filename}</span>
                     <span className="num whitespace-nowrap text-neutral-500">
-                      {f.rows.length} rows{f.errors.length ? ` · ${f.errors.length} errors` : ""}
+                      {t("imports.count.rows", { count: f.rows.length })}
+                      {f.errors.length ? ` · ${t("imports.count.notRead", { count: f.errors.length })}` : ""}
                     </span>
                   </li>
                 ))}
               </ul>
             )}
             <div className="flex flex-wrap items-center gap-3 text-sm">
-              <Badge tone={totalRows ? "green" : "red"}>{totalRows} rows parsed</Badge>
-              <Badge tone={allErrors.length ? "amber" : "neutral"}>{allErrors.length} errors</Badge>
+              <Badge tone={totalRows ? "green" : "red"}>{t("imports.count.rowsRead", { count: totalRows })}</Badge>
+              <Badge tone={allErrors.length ? "amber" : "neutral"}>{t("imports.count.notRead", { count: allErrors.length })}</Badge>
               {checkpoint && (
                 <span className="text-xs text-neutral-500">
-                  Closing balance {fmtMoney(checkpoint.balance, currency)} on {fmtDate(checkpoint.date)} will be recorded as a checkpoint
+                  {t("imports.map.statementBalance", { amount: fmtMoney(checkpoint.balance, currency), date: fmtDate(checkpoint.date) })}
                 </span>
               )}
               {continuity && (
                 <Badge tone={continuity.breaks.length ? "red" : "green"}>
-                  Running balance {continuity.breaks.length ? `breaks at ${continuity.breaks.length} row${continuity.breaks.length === 1 ? "" : "s"}` : `consistent across ${continuity.checked} rows`}
+                  {continuity.breaks.length ? t("imports.map.runningBreaks", { count: continuity.breaks.length }) : t("imports.map.runningAgrees", { count: continuity.checked })}
                 </Badge>
               )}
               {chain && (
                 <Badge tone={chain.breaks.length ? "red" : "green"}>
                   {chain.breaks.length
-                    ? `Statements do not chain at ${chain.breaks.length} handover${chain.breaks.length === 1 ? "" : "s"}`
-                    : `${chain.links.length} statements chain ${fmtDate(chain.links[0]!.from)} to ${fmtDate(chain.links[chain.links.length - 1]!.to)}`}
+                    ? t("imports.map.statementsBreak", { count: chain.breaks.length })
+                    : t("imports.map.statementsFollow", { count: chain.links.length, from: fmtDate(chain.links[0]!.from), to: fmtDate(chain.links[chain.links.length - 1]!.to) })}
                 </Badge>
               )}
             </div>
             {applied?.some((f) => f.ownPreset) && (
               <div className="mt-2 text-xs text-neutral-500">
-                Other layouts in this pick, mapped by their own preset:{" "}
-                {applied
-                  .filter((f) => f.ownPreset)
-                  .map((f) => `${f.file.filename} (${f.ownPreset})`)
-                  .join("; ")}
+                {t("imports.map.otherLayouts", {
+                  list: applied
+                    .filter((f) => f.ownPreset)
+                    .map((f) => t("imports.reader.fileWithReader", { file: f.file.filename, reader: f.ownPreset ?? "" }))
+                    .join("; "),
+                })}
               </div>
             )}
             {chain && chain.breaks.length > 0 && (
               <div className="mt-2 rounded-md bg-red-50 p-2 text-xs dark:bg-red-950">
                 <div className="mb-1 text-red-800 dark:text-red-300">
-                  A statement opens with a different balance from the one before it closed with: a month is missing, a file belongs to another account, or rows were lost in one of them.
+                  {t("imports.map.breakExplained")}
                 </div>
                 <ul className="space-y-0.5">
                   {chain.breaks.slice(0, 12).map((b) => (
                     <li key={`${b.before.name}|${b.after.name}`}>
-                      <span className="font-medium">{b.before.name}</span> closes at {fmtMoney(b.before.closing, currency)} on {fmtDate(b.before.to)}; <span className="font-medium">{b.after.name}</span> opens at {fmtMoney(b.after.opening, currency)} before {fmtDate(b.after.from)} (difference {fmtMoney(b.delta, currency)}{b.overlap ? ", dates overlap" : ""})
+                      <span className="font-medium">{b.before.name}</span> {t("imports.map.breakLine.closes", { amount: fmtMoney(b.before.closing, currency), date: fmtDate(b.before.to) })} <span className="font-medium">{b.after.name}</span>{" "}
+                      {b.overlap
+                        ? t("imports.map.breakLine.opensOverlap", { amount: fmtMoney(b.after.opening, currency), date: fmtDate(b.after.from), difference: fmtMoney(b.delta, currency) })
+                        : t("imports.map.breakLine.opens", { amount: fmtMoney(b.after.opening, currency), date: fmtDate(b.after.from), difference: fmtMoney(b.delta, currency) })}
                     </li>
                   ))}
-                  {chain.breaks.length > 12 && <li className="text-neutral-500">… {chain.breaks.length - 12} more</li>}
+                  {chain.breaks.length > 12 && <li className="text-neutral-500">{t("imports.count.more", { count: chain.breaks.length - 12 })}</li>}
                 </ul>
                 <div className="mt-2">
                   {chain.breaks.some((b) => b.overlap) ? (
                     <div className="text-neutral-600">
-                      Some of these statements overlap in dates. Overlapping rows in different formats can land twice (the import tells them apart only by their printed text), which is a duplicate, not a gap: nothing is adjusted for them. Import one format per period instead.
+                      {t("imports.map.overlapExplained")}
                     </div>
                   ) : (
                     <div className="text-neutral-600">
-                      Each statement's opening balance is recorded with it: where the ledger the day before does not reach it, the difference is booked on that day as an opening balance, and worked out again as statements come in, so a missing month that arrives later brings it to nothing.
+                      {t("imports.map.openingExplained")}
                     </div>
                   )}
                 </div>
@@ -920,17 +926,17 @@ export function ImportPage() {
             {continuity && continuity.breaks.length > 0 && (
               <div className="mt-2 rounded-md bg-red-50 p-2 text-xs dark:bg-red-950">
                 <div className="mb-1 text-red-800 dark:text-red-300">
-                  The statement's own running balance disagrees with the parsed rows here. Delta = statement minus parsed; a positive delta means credits are missing or debits are over-counted.
+                  {t("imports.map.runningExplained")}
                 </div>
                 <Table>
                   <thead>
                     <tr>
-                      <Th>Row</Th>
-                      <Th>Date</Th>
-                      <Th>Narration</Th>
-                      <Th right>Statement</Th>
-                      <Th right>Parsed</Th>
-                      <Th right>Delta</Th>
+                      <Th>{t("imports.th.row")}</Th>
+                      <Th>{t("terms.date")}</Th>
+                      <Th>{t("terms.narration")}</Th>
+                      <Th right>{t("imports.map.thStatement")}</Th>
+                      <Th right>{t("imports.map.thRowsRead")}</Th>
+                      <Th right>{t("imports.map.thDifference")}</Th>
                     </tr>
                   </thead>
                   <tbody>
@@ -960,7 +966,7 @@ export function ImportPage() {
                     })}
                     {continuity.breaks.length > 12 && (
                       <tr>
-                        <Td colSpan={6} className="text-center text-neutral-500">… {continuity.breaks.length - 12} more</Td>
+                        <Td colSpan={6} className="text-center text-neutral-500">{t("imports.count.more", { count: continuity.breaks.length - 12 })}</Td>
                       </tr>
                     )}
                   </tbody>
@@ -969,13 +975,10 @@ export function ImportPage() {
             )}
             {allErrors.length > 0 && (
               <ul className="mt-2 max-h-32 overflow-auto text-xs text-amber-800 dark:text-amber-300">
-                {allErrors.slice(0, 20).map((e, i) => (
-                  <li key={i}>
-                    {files.length > 1 ? `${e.file} · ` : ""}
-                    {e.rowIndex >= 0 ? `row ${e.rowIndex + 1}: ` : ""}
-                    {e.message}
-                  </li>
-                ))}
+                {allErrors.slice(0, 20).map((e, i) => {
+                  const text = e.rowIndex >= 0 ? t("imports.note.row", { row: e.rowIndex + 1, text: e.message }) : e.message;
+                  return <li key={i}>{files.length > 1 ? t("imports.note.file", { file: e.file, text }) : text}</li>;
+                })}
               </ul>
             )}
             {totalRows > 0 && <CanonicalTable rows={(applied.find((f) => f.rows.length)?.rows ?? []).slice(0, 8).map((row) => ({ row, hash: "" }))} currency={currency} compact />}
@@ -984,15 +987,15 @@ export function ImportPage() {
             <div className="flex items-center gap-3">
               {!parser && (
                 <>
-                  <Checkbox label={preset ? "Update preset" : "Save mapping as preset"} checked={savePreset} onChange={(e) => setSavePreset(e.target.checked)} />
-                  {savePreset && <Input aria-label="Preset name" value={presetName} onChange={(e) => setPresetName(e.target.value)} className="w-64" placeholder="Preset name" />}
-                  {presetNameMissing && <span className="text-xs text-red-700 dark:text-red-400">Give the preset a name or untick it.</span>}
+                  <Checkbox label={preset ? t("imports.map.updateLayout") : t("imports.map.saveLayout")} checked={savePreset} onChange={(e) => setSavePreset(e.target.checked)} />
+                  {savePreset && <Input aria-label={t("imports.map.layoutName")} value={presetName} onChange={(e) => setPresetName(e.target.value)} className="w-64" placeholder={t("imports.map.layoutName")} />}
+                  {presetNameMissing && <span className="text-xs text-red-700 dark:text-red-400">{t("imports.map.layoutNameMissing")}</span>}
                 </>
               )}
-              {parser && !detections.some((d) => d.parser.id === parser.id) && <span className="text-xs text-neutral-500">Reader chosen by hand.</span>}
+              {parser && !detections.some((d) => d.parser.id === parser.id) && <span className="text-xs text-neutral-500">{t("imports.map.readerChosenByYou")}</span>}
             </div>
             <Button variant="primary" disabled={busy || (totalRows === 0 && !extrasToCommit) || presetNameMissing} onClick={toPreview}>
-              Preview import →
+              {t("imports.map.preview")}
             </Button>
           </div>
         </div>
@@ -1001,9 +1004,9 @@ export function ImportPage() {
       {step === "preview" && partitioned && (mapping || parser) && (
         <div className="flex flex-col gap-4">
           <div className="grid grid-cols-3 gap-3">
-            <Stat label="New rows" value={partitioned.fresh.length} tone="green" />
-            <Stat label="Already imported" value={partitioned.duplicates.length} tone="neutral" />
-            <Stat label="Parse errors" value={allErrors.length} tone={allErrors.length ? "amber" : "neutral"} />
+            <Stat label={t("imports.preview.newRows")} value={partitioned.fresh.length} tone="green" />
+            <Stat label={t("imports.preview.alreadyImported")} value={partitioned.duplicates.length} tone="neutral" />
+            <Stat label={t("imports.preview.couldNotRead")} value={allErrors.length} tone={allErrors.length ? "amber" : "neutral"} />
           </div>
           {(partitioned.files.length > 1 || partitioned.files.some((p) => p.outcome)) && (
             <Card className="p-3">
@@ -1012,11 +1015,11 @@ export function ImportPage() {
                   <li key={p.file.path} className="flex justify-between gap-3">
                     <span className="truncate">
                       {p.file.filename}
-                      {p.outcome?.skip ? <span className="ml-2 text-amber-800 dark:text-amber-300">skipped: {p.outcome.skip}</span> : ""}
-                      {p.outcome?.replaces ? <span className="ml-2 text-neutral-500">replaces {p.outcome.replaces.join(", ")}</span> : ""}
+                      {p.outcome?.skip ? <span className="ml-2 text-amber-800 dark:text-amber-300">{t("imports.preview.skipped", { reason: p.outcome.skip })}</span> : ""}
+                      {p.outcome?.replaces ? <span className="ml-2 text-neutral-500">{t("imports.preview.replaces", { files: p.outcome.replaces.join(", ") })}</span> : ""}
                     </span>
                     <span className="num whitespace-nowrap text-neutral-500">
-                      {p.fresh.length} new · {p.duplicates.length} dup
+                      {t("imports.preview.newAndAlready", { fresh: p.fresh.length, already: p.duplicates.length })}
                     </span>
                   </li>
                 ))}
@@ -1025,34 +1028,33 @@ export function ImportPage() {
           )}
           {partitioned.checkpoint && partitioned.fresh.length > 0 && (
             <div className="text-xs text-neutral-500">
-              Closing balance {fmtMoney(partitioned.checkpoint.balance, currency)} on {fmtDate(partitioned.checkpoint.date)} will be recorded as a checkpoint.
+              {t("imports.map.statementBalance", { amount: fmtMoney(partitioned.checkpoint.balance, currency), date: fmtDate(partitioned.checkpoint.date) })}
             </div>
           )}
           {partitioned.opening && partitioned.fresh.length > 0 && (
             <Card className="p-3 text-xs">
               <span className="text-neutral-500">
-                The statement shows a balance of {fmtMoney(partitioned.opening.balance, currency)} before {fmtDate(partitioned.opening.firstRowDate)}.{" "}
-                {partitioned.opening.alreadyOnLedger
-                  ? "Where the ledger up to then does not reach it, the difference is booked as an opening balance on the day before, and worked out again as statements come in."
-                  : `It is booked as the opening balance on ${fmtDate(partitioned.opening.date)}, and worked out again if earlier statements come in.`}{" "}
-                A statement whose own rows do not add up to the balance it prints gets a balance adjustment, listed on To settle.
+                {t("imports.preview.openingShown", { amount: fmtMoney(partitioned.opening.balance, currency), date: fmtDate(partitioned.opening.firstRowDate) })}{" "}
+                {partitioned.opening.alreadyOnLedger ? t("imports.preview.openingDifference") : t("imports.preview.openingRecorded", { date: fmtDate(partitioned.opening.date) })}{" "}
+                {t("imports.preview.adjustmentNote")}
               </span>
             </Card>
           )}
           {partitioned.priorPlugs.length > 0 && partitioned.fresh.length > 0 && (
             <Card className="p-3 text-xs text-neutral-600">
-              These rows reach back before {partitioned.priorPlugs.length === 1 ? "an opening balance" : `${partitioned.priorPlugs.length} opening balances`} recorded from a later statement (
-              {partitioned.priorPlugs.map((p) => `${fmtMoney(p.impliedBalance, p.currency)} before ${fmtDate(p.firstRowDate ?? p.date)}`).join("; ")}). After the import each one is recomputed:
-              removed when the statements join up, otherwise the difference, labelled so.
+              {t("imports.preview.reachBack", {
+                count: partitioned.priorPlugs.length,
+                list: partitioned.priorPlugs.map((p) => t("imports.preview.balanceBefore", { amount: fmtMoney(p.impliedBalance, p.currency), date: fmtDate(p.firstRowDate ?? p.date) })).join("; "),
+              })}
             </Card>
           )}
           {partitioned.fresh.length === 0 ? (
             <Card className="p-5 text-sm text-neutral-600">
               {partitioned.files.every((p) => p.outcome?.skip)
-                ? "Nothing to import: every file in this pick is skipped (see above)."
+                ? t("imports.preview.allSkipped")
                 : extrasToCommit
-                  ? "No new transactions in this pick, but it reports holdings, deposit terms or dividends; importing records those."
-                  : "Nothing new in this file — every row is already in the ledger."}
+                  ? t("imports.preview.onlyExtras")
+                  : t("imports.preview.allImported")}
             </Card>
           ) : (
             <CanonicalTable rows={partitioned.fresh} currency={currency} />
@@ -1069,47 +1071,49 @@ export function ImportPage() {
           {partitioned.duplicates.length > 0 && (
             <div>
               <Button size="sm" variant="ghost" onClick={() => setShowDupes((s) => !s)}>
-                {showDupes ? "Hide" : "Show"} {partitioned.duplicates.length} duplicates
+                {showDupes ? t("imports.preview.hideAlready", { count: partitioned.duplicates.length }) : t("imports.preview.showAlready", { count: partitioned.duplicates.length })}
               </Button>
               {showDupes && <CanonicalTable rows={partitioned.duplicates} currency={currency} />}
             </div>
           )}
           <div className="flex justify-between">
-            <Button onClick={() => setStep("map")}>← Back to mapping</Button>
+            <Button onClick={() => setStep("map")}>← {t("terms.actions.back")}</Button>
             <Button variant="primary" disabled={busy || partitioned.files.every((p) => p.outcome?.skip) || (partitioned.fresh.length === 0 && !extrasToCommit)} onClick={commit}>
-              {busy ? "Importing…" : partitioned.fresh.length === 0 ? "Record what the files report" : `Import ${partitioned.fresh.length} rows`}
+              {busy ? t("imports.preview.importing") : partitioned.fresh.length === 0 ? t("imports.preview.recordReported") : t("imports.preview.importRows", { count: partitioned.fresh.length })}
             </Button>
           </div>
         </div>
       )}
 
-      <Dialog open={pwPrompt !== null} onClose={() => answerPassword(null)} title="PDF password" width="max-w-md">
+      <Dialog open={pwPrompt !== null} onClose={() => answerPassword(null)} title={t("imports.password.title")} width="max-w-md">
         {pwPrompt && <PasswordForm key={pwPrompt.n} filename={pwPrompt.filename} reason={pwPrompt.reason} defaultSave={pwSave.current} onAnswer={answerPassword} />}
       </Dialog>
 
       {step === "done" && result && (
         <Card className="p-5">
           <div className="text-sm font-medium">
-            Imported {result.inserted} transactions from {result.batches} file{result.batches === 1 ? "" : "s"}
-            {result.checkpointed ? ", recorded a balance checkpoint" : ""}
-            {result.holdingCheckpoints ? `, ${result.holdingCheckpoints} holding checkpoint${result.holdingCheckpoints === 1 ? "" : "s"}` : ""}
-            {result.instrumentsCreated ? `, created ${result.instrumentsCreated} new instrument${result.instrumentsCreated === 1 ? "" : "s"}` : ""}
-            {result.termsUpdated ? `, replaced the terms of ${result.termsUpdated} deposit${result.termsUpdated === 1 ? "" : "s"} with the bank's printed ones` : ""}
-            {result.gaps ? `, recorded ${result.gaps} balance adjustment${result.gaps === 1 ? "" : "s"} where a statement's rows do not add up to the balance it prints (listed on To settle)` : ""}
-            {result.mirrorsReplaced ? `, replaced ${result.mirrorsReplaced} created counterpart${result.mirrorsReplaced === 1 ? "" : "s"} with the statement's own rows` : ""}
-            {result.mirrorsDropped ? `, removed ${result.mirrorsDropped} created counterpart${result.mirrorsDropped === 1 ? "" : "s"} the statement does not show (their other sides are unmatched again)` : ""}
-            {result.incomeReported ? `, noted ${result.incomeReported} reported dividend / interest payment${result.incomeReported === 1 ? "" : "s"}` : ""}
-            {result.incomeMatched ? `, matched ${result.incomeMatched} dividend / interest payment${result.incomeMatched === 1 ? "" : "s"} to bank credits` : ""}
-            {result.openingRecorded ? ", recorded the opening balance the statement implies" : ""}.
+            {[
+              t("imports.done.imported", { count: result.inserted, statements: t("imports.count.statements", { count: result.batches }) }),
+              ...(result.checkpointed ? [t("imports.done.statementBalance")] : []),
+              ...(result.holdingCheckpoints ? [t("imports.done.holdings", { count: result.holdingCheckpoints })] : []),
+              ...(result.instrumentsCreated ? [t("imports.done.instruments", { count: result.instrumentsCreated })] : []),
+              ...(result.termsUpdated ? [t("imports.done.terms", { count: result.termsUpdated })] : []),
+              ...(result.gaps ? [t("imports.follow.adjustments", { count: result.gaps })] : []),
+              ...(result.mirrorsReplaced ? [t("imports.done.otherSidesReplaced", { count: result.mirrorsReplaced })] : []),
+              ...(result.mirrorsDropped ? [t("imports.done.otherSidesRemoved", { count: result.mirrorsDropped })] : []),
+              ...(result.incomeReported ? [t("imports.done.incomeReported", { count: result.incomeReported })] : []),
+              ...(result.incomeMatched ? [t("imports.follow.incomeLinked", { count: result.incomeMatched })] : []),
+              ...(result.openingRecorded ? [t("imports.done.openingRecorded")] : []),
+            ].join(" ")}
           </div>
           <AutoPricesLine status={autoPrices.status} className="mt-2" />
           {result.superseded.length > 0 && (
-            <div className="mt-2 text-xs text-neutral-600">Replaced the earlier import{result.superseded.length === 1 ? "" : "s"} of the same period: {result.superseded.join(", ")}.</div>
+            <div className="mt-2 text-xs text-neutral-600">{t("imports.done.replacedEarlier", { count: result.superseded.length, files: result.superseded.join(", ") })}</div>
           )}
           {result.skipped.length > 0 && (
             <ul className="mt-2 space-y-0.5 text-xs text-amber-800 dark:text-amber-300">
               {result.skipped.map((s) => (
-                <li key={s}>Skipped {s}.</li>
+                <li key={s}>{s}</li>
               ))}
             </ul>
           )}
@@ -1122,7 +1126,7 @@ export function ImportPage() {
           )}
           {result.decisions.length > 0 && (
             <div className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
-              <div className="font-medium">Saved setup</div>
+              <div className="font-medium">{t("imports.done.decisions")}</div>
               <ul className="mt-1 list-disc pl-5">
                 {result.decisions.map((l) => (
                   <li key={l}>{l}</li>
@@ -1132,7 +1136,7 @@ export function ImportPage() {
           )}
           {result.deposits.length > 0 && (
             <div className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
-              <div className="font-medium">Deposits brought up to date from this statement ({result.deposits.length}):</div>
+              <div className="font-medium">{t("imports.done.deposits", { count: result.deposits.length })}</div>
               <ul className="mt-1 list-disc pl-5">
                 {result.deposits.map((l) => (
                   <li key={l}>{l}</li>
@@ -1142,7 +1146,7 @@ export function ImportPage() {
           )}
           {result.settled.length > 0 && (
             <div className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
-              <div className="font-medium">Redemptions paid straight to the bank, now paired with their credits ({result.settled.length}):</div>
+              <div className="font-medium">{t("imports.done.redemptions", { count: result.settled.length })}</div>
               <ul className="mt-1 list-disc pl-5">
                 {result.settled.map((l) => (
                   <li key={l}>{l}</li>
@@ -1152,7 +1156,7 @@ export function ImportPage() {
           )}
           {result.reconstructed.length > 0 && (
             <div className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
-              <div className="font-medium">Holdings reconstructed from the broker's reports ({result.reconstructed.length}):</div>
+              <div className="font-medium">{t("imports.done.holdingsRebuilt", { count: result.reconstructed.length })}</div>
               <ul className="mt-1 max-h-48 list-disc overflow-auto pl-5">
                 {result.reconstructed.map((l) => (
                   <li key={l}>{l}</li>
@@ -1165,18 +1169,18 @@ export function ImportPage() {
               {result.openingChanges.map((c) => (
                 <li key={c.date}>
                   {c.after.isZero()
-                    ? `Opening balance of ${fmtMoney(c.before, c.currency)} on ${fmtDate(c.date)} set to zero: the earlier rows reach exactly ${fmtMoney(c.impliedBalance, c.currency)}, so the statements join up.`
-                    : `Opening balance on ${fmtDate(c.date)} changed from ${fmtMoney(c.before, c.currency)} to ${fmtMoney(c.after, c.currency)}: the statement shows ${fmtMoney(c.impliedBalance, c.currency)} but the earlier rows reach ${fmtMoney(c.ledger, c.currency)}. Something between the two statements is still missing.`}
+                    ? t("imports.done.openingZero", { before: fmtMoney(c.before, c.currency), date: fmtDate(c.date), shown: fmtMoney(c.impliedBalance, c.currency) })
+                    : t("imports.done.openingChanged", { date: fmtDate(c.date), before: fmtMoney(c.before, c.currency), after: fmtMoney(c.after, c.currency), shown: fmtMoney(c.impliedBalance, c.currency), reached: fmtMoney(c.ledger, c.currency) })}
                 </li>
               ))}
             </ul>
           )}
-          <div className="mt-1 text-xs text-neutral-500">The raw files are archived with the backup set.</div>
+          <div className="mt-1 text-xs text-neutral-500">{t("imports.done.copiesKept")}</div>
           <div className="mt-4 flex gap-2">
             <Button variant="primary" onClick={() => navigate("/transactions")}>
-              View transactions
+              {t("imports.done.viewTransactions")}
             </Button>
-            <Button onClick={reset}>Import more files</Button>
+            <Button onClick={reset}>{t("imports.done.importMore")}</Button>
           </div>
         </Card>
       )}
@@ -1200,11 +1204,11 @@ function CanonicalTable({ rows, currency, compact = false }: { rows: readonly Ha
     <Table className={compact ? "mt-3" : ""}>
       <thead>
         <tr>
-          <Th>Date</Th>
-          <Th>Type</Th>
-          <Th>Narration</Th>
-          <Th right>Amount</Th>
-          <Th right>Balance</Th>
+          <Th>{t("terms.date")}</Th>
+          <Th>{t("imports.th.type")}</Th>
+          <Th>{t("terms.narration")}</Th>
+          <Th right>{t("terms.amount")}</Th>
+          <Th right>{t("terms.balance")}</Th>
         </tr>
       </thead>
       <tbody>
@@ -1222,7 +1226,7 @@ function CanonicalTable({ rows, currency, compact = false }: { rows: readonly Ha
         {!compact && rows.length > shown.length && (
           <tr>
             <Td colSpan={5} className="text-center text-xs text-neutral-500">
-              … {rows.length - shown.length} more
+              {t("imports.count.more", { count: rows.length - shown.length })}
             </Td>
           </tr>
         )}

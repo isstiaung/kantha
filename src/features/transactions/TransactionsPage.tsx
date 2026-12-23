@@ -11,6 +11,7 @@ import { cashDirection } from "@/core/engine/cashDirection";
 import { TransactionForm } from "./TransactionForm";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
+import { t } from "@/strings";
 
 const PAGE = 100;
 // Types shown with the money-in colour. The "+" or "−" itself follows the row's cash effect (core cashDirection, enums.ts conventions):
@@ -18,10 +19,10 @@ const PAGE = 100;
 const CREDIT_TYPES = new Set<TransactionType>(["SELL", "DIVIDEND", "INTEREST", "COUPON", "DEPOSIT", "CARD_PAYMENT", "MATURITY", "OPENING_BALANCE"]);
 
 /** Cash plugs the app wrote read as what they are, not as "OPENING_BALANCE". */
-function plugLabel(t: { type: string; raw: Record<string, unknown> | null }): string | null {
-  if (t.type !== "OPENING_BALANCE") return null;
-  const kind = t.raw?.adjustment;
-  return kind === "statement_gap" ? "Adjustment" : kind === "closed" ? "Write-off" : null;
+function plugLabel(txn: { type: string; raw: Record<string, unknown> | null }): string | null {
+  if (txn.type !== "OPENING_BALANCE") return null;
+  const kind = txn.raw?.adjustment;
+  return kind === "statement_gap" ? t("transactions.table.balanceAdjustment") : kind === "closed" ? t("transactions.table.writeOff") : null;
 }
 
 /** What another page passes when it opens this one on the rows behind a figure (the Accounts page's money in). */
@@ -75,40 +76,40 @@ export function TransactionsPage() {
     <>
       {confirmDialog}
       <PageHeader
-        title="Transactions"
-        subtitle={`${total.toLocaleString("en-IN")} ledger entries`}
+        title={t("terms.transactions")}
+        subtitle={t("transactions.page.count", { count: total, total: total.toLocaleString("en-IN") })}
         actions={
           <Button variant="primary" onClick={() => setEditing("new")} disabled={(accounts.data?.length ?? 0) === 0}>
-            + Transaction
+            {t("transactions.page.add")}
           </Button>
         }
       />
 
       <div className="mb-3 flex flex-wrap gap-2 [&>*]:w-auto">
-        <Select aria-label="Account filter" value={filter.accountId ?? ""} onChange={(e) => setF({ accountId: e.target.value || undefined })} className="min-w-56 flex-1">
-          <option value="">All accounts</option>
+        <Select aria-label={t("transactions.filter.account")} value={filter.accountId ?? ""} onChange={(e) => setF({ accountId: e.target.value || undefined })} className="min-w-56 flex-1">
+          <option value="">{t("transactions.filter.allAccounts")}</option>
           {(accounts.data ?? []).map((a) => (
             <option key={a.id} value={a.id}>
               {a.institution} · {a.name}
             </option>
           ))}
         </Select>
-        <Select aria-label="Type filter" value={filter.type ?? ""} onChange={(e) => setF({ type: (e.target.value || undefined) as TransactionType | undefined })} className="w-40">
-          <option value="">All types</option>
-          {TRANSACTION_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {txnTypeLabel(t)}
+        <Select aria-label={t("transactions.filter.type")} value={filter.type ?? ""} onChange={(e) => setF({ type: (e.target.value || undefined) as TransactionType | undefined })} className="w-40">
+          <option value="">{t("transactions.filter.allTypes")}</option>
+          {TRANSACTION_TYPES.map((type) => (
+            <option key={type} value={type}>
+              {txnTypeLabel(type)}
             </option>
           ))}
         </Select>
-        <Input aria-label="From date" type="date" value={filter.from ?? ""} onChange={(e) => setF({ from: e.target.value || undefined })} className="w-40" />
-        <Input aria-label="To date" type="date" value={filter.to ?? ""} onChange={(e) => setF({ to: e.target.value || undefined })} className="w-40" />
-        <Input aria-label="Search narration" placeholder="Search narration…" value={filter.search ?? ""} onChange={(e) => setF({ search: e.target.value || undefined })} className="min-w-44 flex-1" />
+        <Input aria-label={t("transactions.filter.fromDate")} type="date" value={filter.from ?? ""} onChange={(e) => setF({ from: e.target.value || undefined })} className="w-40" />
+        <Input aria-label={t("transactions.filter.toDate")} type="date" value={filter.to ?? ""} onChange={(e) => setF({ to: e.target.value || undefined })} className="w-40" />
+        <Input aria-label={t("transactions.filter.search")} placeholder={t("transactions.filter.searchPlaceholder")} value={filter.search ?? ""} onChange={(e) => setF({ search: e.target.value || undefined })} className="min-w-44 flex-1" />
       </div>
 
       {filter.ids && rowsLabel !== null ? (
         <div className="mb-3 flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-          <span>Only the rows of {rowsLabel}</span>
+          <span>{t("transactions.filter.onlyThese", { what: rowsLabel })}</span>
           <Button
             size="sm"
             variant="ghost"
@@ -117,7 +118,7 @@ export function TransactionsPage() {
               setF({ ids: undefined });
             }}
           >
-            Show all rows
+            {t("transactions.filter.showAll")}
           </Button>
         </div>
       ) : null}
@@ -126,10 +127,10 @@ export function TransactionsPage() {
           <ErrorText error={remove.error} />
         </div>
       ) : null}
-      {loadGate([txns, accounts, instruments], "the transactions") ?? (rows.length === 0 ? (
+      {loadGate([txns, accounts, instruments], t("transactions.page.loadingWhat")) ?? (rows.length === 0 ? (
         <EmptyState
-          title="No transactions"
-          hint={(accounts.data?.length ?? 0) === 0 ? "Create an account first, then add entries by hand or import a statement." : "Import a statement or add an entry by hand."}
+          title={t("transactions.page.emptyTitle")}
+          hint={(accounts.data?.length ?? 0) === 0 ? t("transactions.page.emptyNoAccounts") : t("transactions.page.empty")}
         />
       ) : (
         <>
@@ -137,32 +138,32 @@ export function TransactionsPage() {
             <thead>
               <tr>
                 <SortTh col="tradeDate" sort={sort} onSort={changeSort} defaultDir="desc">
-                  Date
+                  {t("terms.date")}
                 </SortTh>
                 <SortTh col="accountId" sort={sort} onSort={changeSort}>
-                  Account
+                  {t("terms.account")}
                 </SortTh>
                 <SortTh col="type" sort={sort} onSort={changeSort}>
-                  Type
+                  {t("transactions.table.type")}
                 </SortTh>
-                <Th className="w-full">Instrument / narration</Th>
-                <Th right className="hidden lg:table-cell">Qty</Th>
-                <Th right className="hidden lg:table-cell">Price</Th>
+                <Th className="w-full">{t("transactions.table.instrumentAndNarration")}</Th>
+                <Th right className="hidden lg:table-cell">{t("terms.quantity")}</Th>
+                <Th right className="hidden lg:table-cell">{t("terms.price")}</Th>
                 <SortTh col="amount" sort={sort} onSort={changeSort} right defaultDir="desc">
-                  Amount
+                  {t("terms.amount")}
                 </SortTh>
                 <Th />
               </tr>
             </thead>
             <tbody>
-              {rows.map((t) => {
-                const a = accountById.get(t.accountId);
-                const i = t.instrumentId ? instrumentById.get(t.instrumentId) : undefined;
-                const credit = CREDIT_TYPES.has(t.type);
-                const cash = cashDirection(t);
+              {rows.map((txn) => {
+                const a = accountById.get(txn.accountId);
+                const i = txn.instrumentId ? instrumentById.get(txn.instrumentId) : undefined;
+                const credit = CREDIT_TYPES.has(txn.type);
+                const cash = cashDirection(txn);
                 return (
-                  <tr key={t.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
-                    <Td className="num whitespace-nowrap">{fmtDate(t.tradeDate)}</Td>
+                  <tr key={txn.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+                    <Td className="num whitespace-nowrap">{fmtDate(txn.tradeDate)}</Td>
                     <Td className="text-xs text-neutral-600 dark:text-neutral-400">
                       <div className="max-w-36 truncate" title={a ? `${a.institution} · ${a.name}` : undefined}>
                         {a ? (
@@ -171,50 +172,50 @@ export function TransactionsPage() {
                             {a.name}
                           </>
                         ) : (
-                          "?"
+                          t("transactions.table.unknownAccount")
                         )}
                       </div>
                     </Td>
                     <Td>
-                      <Badge tone={credit ? "green" : t.type === "BUY" ? "blue" : "neutral"}>{plugLabel(t) ?? txnTypeLabel(t.type)}</Badge>
+                      <Badge tone={credit ? "green" : txn.type === "BUY" ? "blue" : "neutral"}>{plugLabel(txn) ?? txnTypeLabel(txn.type)}</Badge>
                     </Td>
                     <Td className="w-full max-w-0">
                       {i && <div className="truncate font-medium" title={i.name}>{i.name}</div>}
-                      {t.narration && <div className="truncate text-xs text-neutral-500" title={t.narration}>{t.narration}</div>}
+                      {txn.narration && <div className="truncate text-xs text-neutral-500" title={txn.narration}>{txn.narration}</div>}
                     </Td>
-                    <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(t.quantity)}</Td>
-                    <Td right className="hidden whitespace-nowrap lg:table-cell">{t.price ? fmtMoney(t.price, t.currency, 2) : "—"}</Td>
+                    <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(txn.quantity)}</Td>
+                    <Td right className="hidden whitespace-nowrap lg:table-cell">{txn.price ? fmtMoney(txn.price, txn.currency, 2) : "—"}</Td>
                     <Td right className={`whitespace-nowrap ${cash === "in" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>
                       {cash === "none" ? (
                         // a holding moved in or out in kind (or a split, a reward): its cost, and no money moved
-                        <span title="No money moved: this is the holding's cost">{fmtMoney(t.amount.abs(), t.currency)}</span>
+                        <span title={t("transactions.table.noMoneyMoved")}>{fmtMoney(txn.amount.abs(), txn.currency)}</span>
                       ) : (
                         <>
                           {cash === "in" ? "+" : "−"}
-                          {fmtMoney(t.amount.abs(), t.currency)}
+                          {fmtMoney(txn.amount.abs(), txn.currency)}
                         </>
                       )}
-                      {!t.fees.plus(t.taxes).isZero() && (
-                        <div className="text-[11px] font-normal text-neutral-500">fees+tax {fmtMoney(t.fees.plus(t.taxes), t.currency)}</div>
+                      {!txn.fees.plus(txn.taxes).isZero() && (
+                        <div className="text-[11px] font-normal text-neutral-500">{t("transactions.table.feesAndTax", { amount: fmtMoney(txn.fees.plus(txn.taxes), txn.currency) })}</div>
                       )}
                     </Td>
                     <Td right>
-                      {(t.raw as Record<string, unknown> | null)?.reconstructed ? (
+                      {(txn.raw as Record<string, unknown> | null)?.reconstructed ? (
                         // rebuilt from the broker's reports and the feed on every rebuild: not a row to change by hand
-                        <span className="whitespace-nowrap text-[11px] text-neutral-500" title="Rebuilt from the broker's reports and the price feed; correct the statement it is built from">
-                          rebuilt
+                        <span className="whitespace-nowrap text-[11px] text-neutral-500" title={t("transactions.table.rebuiltHint")}>
+                          {t("transactions.table.rebuilt")}
                         </span>
                       ) : (
                         <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
-                            Edit
+                          <Button size="sm" variant="ghost" onClick={() => setEditing(txn)}>
+                            {t("transactions.table.edit")}
                           </Button>
                           <Button
                             size="sm"
                             variant="ghost"
-                            aria-label="Delete transaction"
+                            aria-label={t("transactions.table.delete")}
                             onClick={async () => {
-                              if (await ask("Delete this transaction?", "Delete")) remove.mutate(t.id);
+                              if (await ask(t("transactions.table.deleteAsk"), t("terms.actions.delete"))) remove.mutate(txn.id);
                             }}
                           >
                             ✕
@@ -229,19 +230,19 @@ export function TransactionsPage() {
           </Table>
           <div className="mt-3 flex items-center justify-between text-xs text-neutral-500">
             <span>
-              {offset + 1}–{Math.min(offset + PAGE, total)} of {total.toLocaleString("en-IN")}
+              {t("transactions.table.range", { first: offset + 1, last: Math.min(offset + PAGE, total), total: total.toLocaleString("en-IN") })}
             </span>
             <div className="flex gap-1">
-              <Button size="sm" disabled={offset === 0} onClick={() => setOffset(0)} aria-label="First page">
+              <Button size="sm" disabled={offset === 0} onClick={() => setOffset(0)} aria-label={t("transactions.table.firstPage")}>
                 ⇤
               </Button>
               <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
-                ← Prev
+                {t("transactions.table.previous")}
               </Button>
               <Button size="sm" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>
-                Next →
+                {t("transactions.table.next")}
               </Button>
-              <Button size="sm" disabled={offset + PAGE >= total} onClick={() => setOffset(Math.floor((total - 1) / PAGE) * PAGE)} aria-label="Last page">
+              <Button size="sm" disabled={offset + PAGE >= total} onClick={() => setOffset(Math.floor((total - 1) / PAGE) * PAGE)} aria-label={t("transactions.table.lastPage")}>
                 ⇥
               </Button>
             </div>
@@ -249,7 +250,7 @@ export function TransactionsPage() {
         </>
       ))}
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New transaction" : "Edit transaction"} width="max-w-2xl">
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("transactions.page.newTitle") : t("transactions.page.editTitle")} width="max-w-2xl">
         {editing !== null && (
           <TransactionForm
             key={editing === "new" ? "new" : editing.id}

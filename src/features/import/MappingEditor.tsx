@@ -4,6 +4,7 @@ import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { Button, Checkbox, Field, Input, Select } from "@/ui/primitives";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { txnTypeLabel } from "@/ui/labels";
+import { t } from "@/strings";
 
 function ColumnSelect({
   value,
@@ -26,7 +27,7 @@ function ColumnSelect({
       ) : (
         !held && (
           <option value="" disabled>
-            {value ? `“${value}” is not in this file: choose a column` : "Choose a column"}
+            {value ? t("imports.columns.notInStatement", { column: value }) : t("imports.columns.chooseColumn")}
           </option>
         )
       )}
@@ -63,22 +64,22 @@ export function MappingEditor({
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-3 gap-3">
         {hideHeaderRow ? (
-          <Field label="Header row" hint="Detected from the PDF layout">
-            <Input value="auto" disabled />
+          <Field label={t("imports.columns.headerRow")} hint={t("imports.columns.headerRowPdfHint")}>
+            <Input value={t("imports.columns.headerRowFound")} disabled />
           </Field>
         ) : (
-          <Field label="Header row (0-based)" hint="Row in the sheet holding column names">
+          <Field label={t("imports.columns.headerRow")} hint={t("imports.columns.headerRowHint")}>
             <Input type="number" min={0} value={mapping.headerRow} onChange={(e) => onHeaderRowChange(Math.max(0, Number(e.target.value) || 0))} />
           </Field>
         )}
-        <Field label="Date column">
+        <Field label={t("imports.columns.dateColumn")}>
           <ColumnSelect value={mapping.date} onChange={(v) => set("date", v ?? "")} headers={headers} allowNone={false} />
         </Field>
-        <Field label="Date format">
+        <Field label={t("imports.columns.dateFormat")}>
           <Select value={mapping.dateFormat} onChange={(e) => set("dateFormat", e.target.value as DateFormat)}>
             {DATE_FORMATS.map((f) => (
               <option key={f} value={f}>
-                {f === "auto" ? "Work it out from the dates" : f === "excel-serial" ? "Excel day number" : f}
+                {f === "auto" ? t("imports.columns.dateFormatAuto") : f === "excel-serial" ? t("imports.columns.dateFormatExcel") : f}
               </option>
             ))}
           </Select>
@@ -87,7 +88,7 @@ export function MappingEditor({
 
       <div className="rounded-md border border-neutral-200 p-3 dark:border-neutral-800">
         <div className="mb-2 flex items-center gap-4 text-xs">
-          <span className="font-medium text-neutral-600 dark:text-neutral-400">Amount</span>
+          <span className="font-medium text-neutral-600 dark:text-neutral-400">{t("terms.amount")}</span>
           {(["debit_credit", "signed", "typed"] as const).map((m) => (
             <label key={m} className="flex items-center gap-1">
               <input
@@ -100,29 +101,29 @@ export function MappingEditor({
                   else setAmount({ mode: m, column: "", typeColumn: "", debitValues: ["DR", "D", "DEBIT"] });
                 }}
               />
-              {m === "debit_credit" ? "Debit + credit columns" : m === "signed" ? "One signed column" : "Amount + Dr/Cr column"}
+              {m === "debit_credit" ? t("imports.columns.modeDebitCredit") : m === "signed" ? t("imports.columns.modeSigned") : t("imports.columns.modeTyped")}
             </label>
           ))}
         </div>
         <div className="grid grid-cols-3 gap-3">
           {mapping.amount.mode === "debit_credit" && (
             <>
-              <Field label="Debit / withdrawal column">
+              <Field label={t("imports.columns.debitColumn")}>
                 <ColumnSelect value={mapping.amount.debit} onChange={(v) => setAmount({ mode: "debit_credit", debit: v ?? "", credit: (mapping.amount as { credit: string }).credit })} headers={headers} />
               </Field>
-              <Field label="Credit / deposit column">
+              <Field label={t("imports.columns.creditColumn")}>
                 <ColumnSelect value={mapping.amount.credit} onChange={(v) => setAmount({ mode: "debit_credit", debit: (mapping.amount as { debit: string }).debit, credit: v ?? "" })} headers={headers} />
               </Field>
             </>
           )}
           {mapping.amount.mode === "signed" && (
             <>
-              <Field label="Amount column">
+              <Field label={t("imports.columns.amountColumn")}>
                 <ColumnSelect value={mapping.amount.column} onChange={(v) => setAmount({ ...(mapping.amount as { mode: "signed"; debitIsNegative: boolean }), column: v ?? "" })} headers={headers} />
               </Field>
               <div className="flex items-end pb-1.5">
                 <Checkbox
-                  label="Negative values are debits"
+                  label={t("imports.columns.negativeIsDebit")}
                   checked={mapping.amount.debitIsNegative}
                   onChange={(e) => setAmount({ ...(mapping.amount as { mode: "signed"; column: string }), debitIsNegative: e.target.checked })}
                 />
@@ -131,13 +132,13 @@ export function MappingEditor({
           )}
           {mapping.amount.mode === "typed" && (
             <>
-              <Field label="Amount column">
+              <Field label={t("imports.columns.amountColumn")}>
                 <ColumnSelect value={mapping.amount.column} onChange={(v) => setAmount({ ...(mapping.amount as Extract<AmountMapping, { mode: "typed" }>), column: v ?? "" })} headers={headers} />
               </Field>
-              <Field label="Dr/Cr column">
+              <Field label={t("imports.columns.drCrColumn")}>
                 <ColumnSelect value={mapping.amount.typeColumn} onChange={(v) => setAmount({ ...(mapping.amount as Extract<AmountMapping, { mode: "typed" }>), typeColumn: v ?? "" })} headers={headers} />
               </Field>
-              <Field label="Values meaning debit" hint="comma-separated">
+              <Field label={t("imports.columns.debitValues")} hint={t("imports.columns.debitValuesHint")}>
                 <Input
                   value={mapping.amount.debitValues.join(", ")}
                   onChange={(e) =>
@@ -154,63 +155,63 @@ export function MappingEditor({
       </div>
 
       <div className="grid grid-cols-4 gap-3">
-        <Field label="Narration">
+        <Field label={t("terms.narration")}>
           <ColumnSelect value={mapping.narration} onChange={(v) => set("narration", v)} headers={headers} />
         </Field>
-        <Field label="Running balance">
+        <Field label={t("imports.columns.runningBalance")}>
           <ColumnSelect value={mapping.balance} onChange={(v) => set("balance", v)} headers={headers} />
         </Field>
-        <Field label="Fees">
+        <Field label={t("imports.columns.fees")}>
           <ColumnSelect value={mapping.fees} onChange={(v) => set("fees", v)} headers={headers} />
         </Field>
-        <Field label="Taxes">
+        <Field label={t("imports.columns.taxes")}>
           <ColumnSelect value={mapping.taxes} onChange={(v) => set("taxes", v)} headers={headers} />
         </Field>
-        <Field label="Quantity">
+        <Field label={t("terms.quantity")}>
           <ColumnSelect value={mapping.quantity} onChange={(v) => set("quantity", v)} headers={headers} />
         </Field>
-        <Field label="Price">
+        <Field label={t("terms.price")}>
           <ColumnSelect value={mapping.price} onChange={(v) => set("price", v)} headers={headers} />
         </Field>
-        <Field label="Symbol">
+        <Field label={t("imports.th.symbol")}>
           <ColumnSelect value={mapping.symbol} onChange={(v) => set("symbol", v)} headers={headers} />
         </Field>
-        <Field label="ISIN">
+        <Field label={t("imports.th.isin")}>
           <ColumnSelect value={mapping.isin} onChange={(v) => set("isin", v)} headers={headers} />
         </Field>
-        <Field label="Currency">
+        <Field label={t("terms.currency")}>
           <CurrencySelect required value={mapping.currency} onChange={(c) => set("currency", c)} />
         </Field>
-        <Field label="Skip rows matching (a regular expression)" className="col-span-3">
-          <Input value={mapping.skipRowPattern ?? ""} onChange={(e) => set("skipRowPattern", e.target.value || undefined)} placeholder="e.g. ^Opening Balance" />
+        <Field label={t("imports.columns.skipRows")} className="col-span-3">
+          <Input value={mapping.skipRowPattern ?? ""} onChange={(e) => set("skipRowPattern", e.target.value || undefined)} placeholder={t("imports.columns.skipRowsExample")} />
         </Field>
       </div>
 
       <div>
         <div className="mb-1 flex items-center justify-between">
-          <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Type rules (a regular expression on the description → the type; the first that matches wins)</span>
+          <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("imports.columns.typeRules")}</span>
           <Button size="sm" onClick={() => setRules([...rules, { pattern: "", type: "INTEREST" }])}>
-            + Rule
+            {t("imports.columns.addRule")}
           </Button>
         </div>
-        {rules.length === 0 && <div className="text-xs text-neutral-500">Default: credits are deposits, debits are withdrawals (on a card: card payments and card spends).</div>}
+        {rules.length === 0 && <div className="text-xs text-neutral-500">{t("imports.columns.noRules")}</div>}
         <div className="flex flex-col gap-1">
           {rules.map((r, idx) => (
             <div key={idx} className="grid grid-cols-[1fr_180px_auto] gap-2">
               <Input
-                aria-label={`Rule ${idx + 1} pattern`}
+                aria-label={t("imports.columns.rulePattern", { number: idx + 1 })}
                 value={r.pattern}
-                placeholder="e.g. INT\.PD|INTEREST"
+                placeholder={t("imports.columns.rulePatternExample")}
                 onChange={(e) => setRules(rules.map((x, i) => (i === idx ? { ...x, pattern: e.target.value } : x)))}
               />
-              <Select aria-label={`Rule ${idx + 1} type`} value={r.type} onChange={(e) => setRules(rules.map((x, i) => (i === idx ? { ...x, type: e.target.value as TransactionType } : x)))}>
-                {TRANSACTION_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {txnTypeLabel(t)}
+              <Select aria-label={t("imports.columns.ruleType", { number: idx + 1 })} value={r.type} onChange={(e) => setRules(rules.map((x, i) => (i === idx ? { ...x, type: e.target.value as TransactionType } : x)))}>
+                {TRANSACTION_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {txnTypeLabel(type)}
                   </option>
                 ))}
               </Select>
-              <Button size="sm" variant="ghost" aria-label={`Remove rule ${idx + 1}`} onClick={() => setRules(rules.filter((_, i) => i !== idx))}>
+              <Button size="sm" variant="ghost" aria-label={t("imports.columns.removeRule", { number: idx + 1 })} onClick={() => setRules(rules.filter((_, i) => i !== idx))}>
                 ✕
               </Button>
             </div>
@@ -248,7 +249,7 @@ export function GridPreview({ grid, limit = 10 }: { grid: Grid; limit?: number }
           ))}
         </tbody>
       </table>
-      {grid.rows.length > limit && <div className="px-2 py-1 text-[11px] text-neutral-500">… {grid.rows.length - limit} more rows</div>}
+      {grid.rows.length > limit && <div className="px-2 py-1 text-[11px] text-neutral-500">{t("imports.count.moreRows", { count: grid.rows.length - limit })}</div>}
     </div>
   );
 }

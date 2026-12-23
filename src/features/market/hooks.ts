@@ -19,6 +19,7 @@ import {
 } from "@/core/market";
 import * as repo from "@/core/repo";
 import { marketRunner } from "./runner";
+import { t } from "@/strings";
 
 export const marketKeys = {
   latestPrices: ["market", "latestPrices"] as const,
@@ -74,7 +75,7 @@ export function useRefreshMarket() {
       if (args.force) opts.force = true;
       // one refresh at a time: a price fetch for new instruments may be running
       const runner = marketRunner(db);
-      if (runner.busy) setProgress("Waiting for the price fetch in progress…");
+      if (runner.busy) setProgress(t("market.status.waiting"));
       return runner.refresh(opts);
     },
     onSuccess: (r) => setReport(r),
@@ -109,7 +110,7 @@ export function useAutoPrices() {
         const report = await run();
         setStatus({
           state: "done",
-          failed: (report?.instruments ?? []).filter((r) => asked.has(r.instrumentId) && r.error && !r.noFeed).map((r) => `${r.name} (${r.error})`),
+          failed: (report?.instruments ?? []).filter((r) => asked.has(r.instrumentId) && r.error && !r.noFeed).map((r) => t("market.auto.failedItem", { name: r.name, reason: r.error ?? "" })),
           incomplete: (report?.incompleteHistory ?? []).filter((h) => asked.has(h.instrumentId)).map((h) => h.name),
         });
       } catch (e) {
@@ -133,7 +134,7 @@ export function useAutoPrices() {
           return;
         }
         if (need.length === 0) return;
-        const label = `${need.length}${need.some((n) => n.earlier) ? "" : " new"} instrument${need.length === 1 ? "" : "s"}`;
+        const label = need.some((n) => n.earlier) ? t("market.auto.instruments", { count: need.length }) : t("market.auto.newInstruments", { count: need.length });
         await track(
           need.map((n) => n.instrument),
           label,

@@ -1,0 +1,183 @@
+{
+  "page": {
+    "title": "Transfers",
+    "subtitle": "Money moved between your own accounts. The two transactions of a transfer are linked, and count as neither income nor spending.",
+    "linkByHand": "Link by hand…",
+    "linkAll": "Link all very likely ({count})",
+    "linkAllHint": "Links every possible transfer that is very likely. The rest wait for you to link each one, or to say it is not a transfer.",
+    "linked": {
+      "one": "Linked {count} transfer.",
+      "other": "Linked {count} transfers."
+    },
+    "leftToChoose": {
+      "one": "Left {count} for you: another possible transfer uses one of its transactions.",
+      "other": "Left {count} for you: another possible transfer uses one of their transactions."
+    },
+    "daysApartAtMost": "Days apart at most",
+    "exchangeRateWithin": "Exchange rate ± %",
+    "looking": "Looking for transfers…",
+    "found": {
+      "one": "{count} possible transfer",
+      "other": "{count} possible transfers"
+    },
+    "more": "… {count} more",
+    "unknownAccount": "Unknown account"
+  },
+  "likelihood": {
+    "header": "How likely",
+    "high": "Very likely",
+    "medium": "Likely",
+    "low": "Possible",
+    "none": "Unlikely"
+  },
+  "doubtful": {
+    "title": "May not be between your accounts ({count})",
+    "about": "The app would not make these links today: a refund or a reversal, a payment to a shop, money sent to someone else's account at another bank, two different people, or nothing in either narration that ties the two. Linked transactions count as a transfer, not as spending or income. Unlink the ones that are not between your accounts. Keep one that is, and it is not listed again.",
+    "why": "Why",
+    "betterFit": "A better fit: {account}, {date}, {amount}. Unlink this link and the app suggests that one.",
+    "keepHint": "This is a transfer between your accounts: keep the link and do not list it again."
+  },
+  "otherSide": {
+    "title": "Missing the other side",
+    "about": "These transactions name another of your accounts, but that account shows no transaction for them, usually because its statement is not imported. Adding the other side records the money as a transfer, not as spending or income.",
+    "addAll": "Add all ({count})",
+    "otherSideIn": "Other side in"
+  },
+  "whichAccount": {
+    "title": "Which account?",
+    "about": "These transactions name more than one of your accounts at the same institution, or send money abroad, and no account shows the other side. Until you choose, each counts as spending or income. Choose the account the money went to. That account's statement replaces the other side later. For money sent abroad to someone else, choose \"None of these\".",
+    "noneOfThese": "None of these"
+  },
+  "possible": {
+    "title": "Possible transfers",
+    "emptyTitle": "No possible transfers",
+    "emptyHint": "Every amount that left one of your accounts and arrived in another within the days apart you allow is already linked, or you have said it is not a transfer.",
+    "daysApartHeader": "Days apart",
+    "sameDay": "Same day",
+    "daysApart": {
+      "one": "{count} day apart",
+      "other": "{count} days apart"
+    },
+    "daysApartToFirst": {
+      "one": "{count} day apart (To first)",
+      "other": "{count} days apart (To first)"
+    },
+    "why": "Why",
+    "noHints": "Nothing in either narration",
+    "notATransfer": "Not a transfer",
+    "amount": {
+      "exact": "Same amount",
+      "exchangeRate": "Exchange rate differs by {percent}%",
+      "lessFees": "Less fees",
+      "lessCashback": "Less a cashback"
+    }
+  },
+  "links": {
+    "title": "Linked transfers",
+    "empty": "No linked transfers yet.",
+    "linkedBy": "Linked by",
+    "by": {
+      "you": "You",
+      "app": "The app",
+      "appLessSure": "The app, less sure",
+      "appUnsure": "The app, unsure"
+    },
+    "unlinkAsk": "Unlink this transfer? Its two transactions will no longer count as a transfer."
+  },
+  "byHand": {
+    "title": "Link two transactions",
+    "from": {
+      "label": "From (a withdrawal)",
+      "account": "From: account",
+      "earliest": "From: earliest date",
+      "latest": "From: latest date"
+    },
+    "to": {
+      "label": "To (a deposit or a card payment)",
+      "account": "To: account",
+      "earliest": "To: earliest date",
+      "latest": "To: latest date"
+    },
+    "chooseAccount": "Choose an account",
+    "newestOnly": "Only the newest {limit} of {total} transactions in this period are listed. Set the dates to find an older one.",
+    "chooseAccountFirst": "Choose an account to list its transactions.",
+    "noneToLink": "No transactions that can be linked in this period.",
+    "alreadyTransfer": "already counts as a transfer",
+    "note": "Note (optional)",
+    "noteHint": "Kept with the link.",
+    "notePlaceholder": "For example: money for the monthly SIP",
+    "sameAccount": "Both transactions are in the same account.",
+    "amountsDiffer": "The amounts differ. Link anyway if fees explain the difference.",
+    "linking": "Linking…"
+  },
+  "hints": {
+    "fromNamesAccount": "the From narration names {institution}",
+    "fromNamesBank": "the From narration names {institution}'s bank code",
+    "toNamesAccount": "the To narration names {institution}",
+    "toNamesBank": "the To narration names {institution}'s bank code",
+    "fromCarriesDigits": "the From narration carries the last four digits of {account}, {digits}",
+    "toCarriesDigits": "the To narration carries the last four digits of {account}, {digits}",
+    "cardBillService": "the money went to a service that pays card bills, and the card shows a payment received",
+    "sharedReference": "both narrations carry the reference …{tail}",
+    "sameReference": "both carry the reference …{tail}",
+    "narrationSays": "a narration says \"{word}\"",
+    "sharedTransaction": "another possible transfer uses one of these transactions"
+  },
+  "reasons": {
+    "toIsReversal": "the To transaction is a reversal or refund, not money from the other account",
+    "fromIsReversal": "the From transaction is a reversal, not money to the other account",
+    "cardOwnCredit": "the card's credit is a cashback, a waiver or an adjustment from the card itself, not a payment from the other account",
+    "fundPurchase": "the From transaction pays for fund units through the clearing corporation, not money to this account",
+    "fromPaysShop": "the From transaction pays a shop (by card, card machine, payment gateway or UPI)",
+    "toFromShop": "the To transaction comes from a shop (by card, card machine, payment gateway or UPI)",
+    "fromOtherBank": "the From transaction went to an account at {banks}, not at {institution}",
+    "toOtherBank": "the To transaction came from an account at {banks}, not at {institution}",
+    "differentNames": "the two narrations name different people or companies",
+    "sameAccount": "both transactions are in the same account",
+    "tooFarApart": {
+      "one": "{count} day apart (more than {max})",
+      "other": "{count} days apart (more than {max})"
+    },
+    "amountsDiffer": "the amounts differ",
+    "nothingTies": "neither narration names the other account or carries a shared reference",
+    "onlyHints": "only this ties them: {hints}",
+    "holdingLinkBroken": "the payment no longer pays out, or the holding no longer arrives",
+    "differentCurrencies": "the two transactions are in different currencies ({from} leaving, {to} arriving)",
+    "paymentDoesNotName": "the payment does not name {institution}",
+    "holdingAmounts": "{paid} paid and the holding arrived at {arrived}: more than 1% apart",
+    "sameDirection": "both transactions now move money the same way",
+    "amounts": "{left} left and {arrived} arrived",
+    "lockerReversed": "The locker's row now moves money the other way (its purchase became a sale, or the reverse)",
+    "amountsWhileLinked": "{left} left and {arrived} arrived: while they stay linked, the {difference} between them counts as neither spending nor income"
+  },
+  "errors": {
+    "otherSideTransactionMissing": "Could not add the other side: the transaction was not found.",
+    "otherSideAccountMissing": "Could not add the other side: the account was not found.",
+    "otherSideCurrency": "Could not add the other side: {account} is kept in {accountCurrency}, and a {currency} transaction cannot be its side of the transfer.",
+    "otherSideAlreadyLinked": "Could not add the other side: this transaction is already part of a transfer.",
+    "linkSameTransaction": "Could not link: a transfer needs two different transactions.",
+    "linkFromMissing": "Could not link: the From transaction was not found.",
+    "linkToMissing": "Could not link: the To transaction was not found.",
+    "linkSameAccount": "Could not link: both transactions are in the same account.",
+    "linkAlreadyLinked": "Could not link: one of these transactions is already part of a transfer.",
+    "keepSameDirection": "Could not keep this link. A link cannot be kept when both of its transactions move money the same way: it is not a transfer. Unlink it."
+  },
+  "remittances": {
+    "chargesAsFees": {
+      "one": "Recorded {count} remittance charge as a fee.",
+      "other": "Recorded {count} remittance charges as fees."
+    },
+    "whichAccount": {
+      "one": "{count} remittance abroad ({amount}): did it go to {accounts}?",
+      "other": "{count} remittances abroad ({amount}): which went to {accounts}?"
+    },
+    "noAccount": {
+      "one": "{count} remittance abroad ({amount}), and none of your accounts is kept in {currency}",
+      "other": "{count} remittances abroad ({amount}), and none of your accounts is kept in {currency}"
+    },
+    "leftOnDay": "On {date}, {amount} left the bank as {currency}.",
+    "leftBetween": "From {from} to {to}, {amount} left the bank as {currency}.",
+    "whichAccountDetail": "On Transfers, under \"Which account?\", choose the account each one reached, or \"None of these\" for money sent to someone else. Until then it counts as spending.",
+    "noAccountDetail": "If it went to an account of yours (at a broker or another institution, kept in {currency}), add that account. If it paid someone else, accept this and give that as the reason."
+  }
+}

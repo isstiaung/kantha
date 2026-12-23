@@ -16,6 +16,7 @@ import * as repo from "@/core/repo";
 import { addMonths, impliedRate, maturityValue, rdInstalmentDates, settleRate, yearFraction } from "./accrual";
 import { closureOf, rebuildAccrualPrices, reproducesEvidence } from "./book";
 import { handInstalmentsTaken } from "./rdBooking";
+import { t } from "@/strings";
 import { deriveBondTerms, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, isEvidenceDerived } from "./bondEvidence";
 import { depositTerm, isFixedIncomeKind, markAssumed, monthsBetween, parseTerms, referenceMatches, rolledMaturity, serialiseTerms, termsOf, withTerms, type AssumableKey, type FixedIncomeTerms } from "./terms";
 
@@ -809,7 +810,7 @@ export interface AdoptResult {
  * A deposit renewed under its own number becomes one holding per term.
  */
 export async function adoptDeposit(db: Db, c: DepositCandidate, opts: AdoptOptions = {}, partner?: DepositCandidate): Promise<AdoptResult> {
-  if (c.adopted) throw new Error(`Deposit ${c.reference} is already linked to a holding`);
+  if (c.adopted) throw new Error(t("fixedincome.error.alreadyAdded", { reference: c.reference }));
   // A renewal is booked from its first leg so the handover rows are written once, in order.
   if (c.renewedFrom && partner && partner.reference === c.renewedFrom) {
     const first = await adoptDeposit(db, partner, { ...(opts.maturityDate ? { maturityDate: opts.maturityDate } : {}), ...(opts.asOf ? { asOf: opts.asOf } : {}), issuer: opts.issuer }, c);
@@ -1114,7 +1115,7 @@ export async function splitRenewedDeposit(db: Db, c: DepositCandidate): Promise<
  */
 export async function adoptClosure(db: Db, o: OrphanClosure, instrumentId: string): Promise<{ instrument: Instrument; retyped: number; reopened?: IsoDate }> {
   let instrument = await repo.getInstrument(db, instrumentId);
-  if (!instrument) throw new Error("Instrument not found");
+  if (!instrument) throw new Error(t("fixedincome.error.instrumentGone"));
   let terms = termsOf(instrument);
   let retyped = 0;
   // the deposit was booked closed before these credits: that closing credit was a part withdrawn
@@ -1123,8 +1124,8 @@ export async function adoptClosure(db: Db, o: OrphanClosure, instrumentId: strin
   const earlier = first ? own.filter((t) => t.type === "MATURITY" && t.tradeDate < first) : [];
   let reopened: IsoDate | undefined;
   if (earlier.length > 0) {
-    if (earlier.some((t) => t.groupId?.startsWith("renewal:"))) throw new Error(`${instrument.name} ended a term that was renewed; a later credit is not its closure`);
-    if (!closedShort(own, earlier.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), earlier[0]!.tradeDate))) throw new Error(`${instrument.name} was paid its principal in full; a later credit is not part of it`);
+    if (earlier.some((t) => t.groupId?.startsWith("renewal:"))) throw new Error(t("fixedincome.error.termRenewed", { name: instrument.name }));
+    if (!closedShort(own, earlier.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), earlier[0]!.tradeDate))) throw new Error(t("fixedincome.error.paidInFull", { name: instrument.name }));
     // units become rupees of principal: the booking, any part already out, and the earlier "closing" credit as a part
     if (terms && terms.unit !== "rupee") {
       for (const b of own.filter((t) => t.type === "BUY" || t.type === "OPENING_BALANCE")) {
@@ -1213,13 +1214,13 @@ export async function settleClosedRate(db: Db, instrument: Instrument, opts: { f
  */
 export async function adoptInstalments(db: Db, c: DepositCandidate): Promise<{ instrument: Instrument; linked: number }> {
   const owner = c.bookings.find((t) => t.instrumentId)?.instrumentId;
-  if (!owner) throw new Error(`Deposit ${c.reference} has not been added yet`);
+  if (!owner) throw new Error(t("fixedincome.error.notAddedYet", { reference: c.reference }));
   const instrument = await repo.getInstrument(db, owner);
-  if (!instrument) throw new Error("Instrument not found");
+  if (!instrument) throw new Error(t("fixedincome.error.instrumentGone"));
   const terms = termsOf(instrument);
-  if (terms?.unit !== "rupee") throw new Error(`${instrument.name} is booked as one unit; a further booking cannot be added to it`);
+  if (terms?.unit !== "rupee") throw new Error(t("fixedincome.error.oneUnit", { name: instrument.name }));
   const closure = closureOf((await repo.listTransactions(db, { instrumentId: instrument.id }, { limit: 100_000, offset: 0 })).rows);
-  if (closure && (c.lateBookings ?? []).some((t) => t.tradeDate > closure.date)) throw new Error(`${instrument.name} has already matured; a booking after that is not its instalment`);
+  if (closure && (c.lateBookings ?? []).some((t) => t.tradeDate > closure.date)) throw new Error(t("fixedincome.error.alreadyMatured", { name: instrument.name }));
   let linked = 0;
   // an RD added by hand: each debit takes the place of the hand row the app typed for its month, so it is not held twice
   const own = (await repo.listTransactions(db, { instrumentId: instrument.id }, { limit: 100_000, offset: 0 })).rows;
@@ -1258,13 +1259,13 @@ export async function linkLateBookingsDetailed(db: Db): Promise<{ linked: number
     if (!inst || termsOf(inst)?.unit !== "rupee") continue;
     const linked = (await adoptInstalments(db, c)).linked;
     n += linked;
-    if (linked > 0) lines.push(`${inst.name}: ${linked} instalment${linked === 1 ? "" : "s"} linked`);
+    if (linked > 0) lines.push(t("fixedincome.after.instalmentsLinked", { name: inst.name, count: linked }));
   }
   for (const o of scan.orphans) {
     if (!o.closes?.reopens) continue;
     await adoptClosure(db, o, o.closes.instrumentId);
     n += o.principalCredits.length + o.interestCredits.length;
-    lines.push(`${o.closes.name}: the ${o.closes.reopens} credit was a part withdrawn; closed with the rest (${o.principal.plus(o.interest).toFixed()}) on ${o.date}`);
+    lines.push(t("fixedincome.after.restClosed", { name: o.closes.name, date: o.closes.reopens, amount: o.principal.plus(o.interest).toFixed(), closed: o.date }));
   }
   return { linked: n, lines };
 }

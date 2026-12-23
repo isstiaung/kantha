@@ -1,0 +1,57 @@
+{
+  "page": {
+    "title": "Sources",
+    "subtitle": "Every institution in the plan: what is imported, the period it covers, what may be missing, and how to get each statement.",
+    "loading": "Working out where each source stands…"
+  },
+  "totals": {
+    "imported": "{count} imported",
+    "partly": "{count} partly imported",
+    "accountOnly": "{count} account only",
+    "notStarted": "{count} not started",
+    "due": {
+      "one": "{count} statement due",
+      "other": "{count} statements due"
+    }
+  },
+  "due": {
+    "title": "Due now",
+    "intro": "Statements issued since the period last imported. Open one to see how to download it.",
+    "coveredTo": "Covered to {date}",
+    "nextOnActivity": "Next: when there is activity",
+    "next": "Next: {date}",
+    "since": "since {date}"
+  },
+  "guide": {
+    "notFound": "Could not find how to get this statement.",
+    "getItNow": "Get it now"
+  },
+  "source": {
+    "account": "{account} ({type})",
+    "accountWithStatus": "{account} ({type}, {status})",
+    "noAccountInto": "No account yet. It goes into {account} ({type}).",
+    "noAccountNew": "No account yet. It goes into a new account of the type {type}.",
+    "covered": "Covered {period}",
+    "statements": {
+      "one": "{count} statement",
+      "other": "{count} statements"
+    },
+    "gapsLabel": "Gaps:",
+    "toSettle": "{count} to settle",
+    "imported": "Statements imported",
+    "possibleGaps": "Possible gaps",
+    "noStatementCovers": "no statement covers it"
+  },
+  "gaps": {
+    "noneFound": "none found",
+    "noStatement": "no statement {periods}",
+    "noStatementOf": "{account}: no statement {periods}",
+    "andMore": "{periods}, and {count} more"
+  },
+  "reads": {
+    "title": "What the app reads",
+    "intro": "A statement with a reader of its own is recognised when you choose it. Known layouts are read with a built-in column layout. Anything else can be read with your own column layout, which you set once.",
+    "builtInLayout": "built-in column layout",
+    "builtInLayoutUnconfirmed": "built-in column layout, not yet checked against a real statement"
+  }
+}

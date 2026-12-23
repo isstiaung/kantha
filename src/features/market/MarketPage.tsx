@@ -1,18 +1,22 @@
 import { useMemo, useState } from "react";
 import { useAppSettings, useInstruments } from "@/app/queries";
 import type { Instrument, Price } from "@/core/db/schema";
-import { sourceIdsFor, type IncompleteHistory } from "@/core/market";
+import { priceSourceLabel, sourceIdsFor, type IncompleteHistory } from "@/core/market";
 import { daysBetween, today } from "@/core/model/dates";
 import { Badge, Button, Card, EmptyState, ErrorText, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
-import { fmtDate, fmtMoney } from "@/ui/format";
+import { fmtDate, fmtDateTime, fmtMoney } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useRefreshMarket } from "./hooks";
 import { ManualPriceDialog } from "./ManualPriceDialog";
+import { t } from "@/strings";
 
+/** When a refresh last ran, in this computer's own time; "never" before the first one. */
 function fmtTimestamp(iso: string | null | undefined): string {
-  if (!iso) return "never";
-  return iso.replace("T", " ").slice(0, 16) + " UTC";
+  return iso ? fmtDateTime(iso) : t("market.status.never");
 }
+
+/** How old a price is, once it is older than the setting allows. */
+const OldBadge = ({ days }: { days: number }) => <Badge tone="amber">{t("market.badge.old", { count: days })}</Badge>;
 
 function fmtPrice(p: Price): string {
   // NAVs carry four decimals and small prices need more; big numbers read better with two.
@@ -21,23 +25,22 @@ function fmtPrice(p: Price): string {
 }
 
 function StatusBadge({ instr, price, staleDays, asOf, incomplete, noFeed }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string; incomplete: boolean; noFeed: boolean }) {
-  if (instr.manualValued) return <Badge tone="neutral">prices you add</Badge>;
+  if (instr.manualValued) return <Badge tone="neutral">{t("market.badge.byHand")}</Badge>;
   // no feed lists it and it is not held: a refresh after an import does not ask again; Refresh all and Refresh do
-  if (noFeed) return <Badge tone="neutral">no price feed (not held)</Badge>;
-  if (!price) return <Badge tone="red">no price</Badge>;
-  if (incomplete) return <Badge tone="amber">history incomplete</Badge>;
+  if (noFeed) return <Badge tone="neutral">{t("market.badge.noSourceNotHeld")}</Badge>;
+  if (!price) return <Badge tone="red">{t("market.badge.noPrice")}</Badge>;
+  if (incomplete) return <Badge tone="amber">{t("market.badge.historyIncomplete")}</Badge>;
   const age = daysBetween(price.date, asOf);
-  if (age > staleDays) return <Badge tone="amber">stale {age}d</Badge>;
-  return <Badge tone="green">fresh</Badge>;
+  if (age > staleDays) return <OldBadge days={age} />;
+  return <Badge tone="green">{t("market.badge.upToDate")}</Badge>;
 }
 
 /** Feeds that served only the latest price: what came before it is valued at cost until the history comes. */
 function IncompleteHistoryNote({ items, className }: { items: IncompleteHistory[]; className: string }) {
   if (items.length === 0) return null;
   return (
-    <div className={`${className} text-amber-700 dark:text-amber-400`}>
-      Price history incomplete for <span className="num">{items.length}</span> fund{items.length === 1 ? "" : "s"}: {items.map((i) => `${i.name} (from ${fmtDate(i.from)})`).join("; ")}. Only the latest price came
-      through, so earlier dates are valued at cost or at an older price. Click Refresh all again.
+    <div className={`${className} num text-amber-700 dark:text-amber-400`}>
+      {t("market.report.incomplete", { count: items.length, list: items.map((i) => t("market.report.incompleteItem", { name: i.name, date: fmtDate(i.from) })).join("; ") })}
     </div>
   );
 }
@@ -91,18 +94,18 @@ export function MarketPage() {
   return (
     <>
       <PageHeader
-        title="Market data"
-        subtitle="Daily prices and FX from free sources, cached locally. Manual prices always win."
+        title={t("market.page.title")}
+        subtitle={t("market.page.subtitle")}
         actions={
           <>
             <Button onClick={() => setManualFor("any")} disabled={(instruments.data?.length ?? 0) === 0}>
-              Add manual price
+              {t("market.page.addByHand")}
             </Button>
-            <Button disabled={refresh.isPending} onClick={() => refresh.mutate({ force: true })} title="Fetch every instrument's whole price history again, from a week before its first transaction">
-              Re-fetch full history
+            <Button disabled={refresh.isPending} onClick={() => refresh.mutate({ force: true })} title={t("market.page.refreshHistoryHint")}>
+              {t("market.page.refreshHistory")}
             </Button>
-            <Button variant="primary" disabled={refresh.isPending} onClick={() => refresh.mutate({})} title={refreshable === 0 ? "No instrument has a price feed yet; this fetches the FX rates (USD, SGD to INR)" : "Fetch prices for every instrument with a feed, and the FX rates"}>
-              {refresh.isPending ? "Refreshing..." : refreshable === 0 ? "Refresh all (FX only)" : "Refresh all"}
+            <Button variant="primary" disabled={refresh.isPending} onClick={() => refresh.mutate({})} title={refreshable === 0 ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
+              {refresh.isPending ? t("market.page.refreshing") : refreshable === 0 ? t("market.page.refreshAllRatesOnly") : t("market.page.refreshAll")}
             </Button>
           </>
         }
@@ -110,15 +113,9 @@ export function MarketPage() {
 
       <Card className="mb-4 px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-neutral-600 dark:text-neutral-400">
-          <span>
-            Last full refresh: <span className="num">{fmtTimestamp(market.data?.lastFullRefreshAt)}</span>
-          </span>
-          <span>
-            Stale after <span className="num">{staleDays}</span> days (Settings)
-          </span>
-          <span>
-            <span className="num">{refreshable}</span> of <span className="num">{rows.length}</span> instruments have a source
-          </span>
+          <span className="num">{t("market.status.lastFullRefresh", { when: fmtTimestamp(market.data?.lastFullRefreshAt) })}</span>
+          <span className="num">{t("market.status.oldAfter", { count: staleDays })}</span>
+          <span className="num">{t("market.status.withSource", { priced: refreshable, count: rows.length })}</span>
           {refresh.progress && <span className="text-neutral-900 dark:text-neutral-100">{refresh.progress}</span>}
         </div>
         {refresh.error && (
@@ -128,15 +125,14 @@ export function MarketPage() {
         )}
         {report && (
           <div className="mt-2">
-            <div>
-              Updated <span className="num">{report.instruments.filter((r) => r.fetched > 0).length}</span> instruments and{" "}
-              <span className="num">{report.fx.filter((r) => r.fetched > 0).length}</span> FX pairs
+            <div className="num">
+              {t("market.report.instruments", { count: report.instruments.filter((r) => r.fetched > 0).length })} {t("market.report.pairs", { count: report.fx.filter((r) => r.fetched > 0).length })}
               {report.errors.length > 0 && (
                 <>
-                  , <span className="text-red-700 dark:text-red-300">{report.errors.length} failed</span>
+                  {" "}
+                  <span className="text-red-700 dark:text-red-300">{t("market.report.failed", { count: report.errors.length })}</span>
                 </>
               )}
-              .
             </div>
             {report.errors.length > 0 && (
               <ul className="mt-1 list-disc pl-5 text-red-700 dark:text-red-300">
@@ -158,7 +154,7 @@ export function MarketPage() {
         {!report && <IncompleteHistoryNote items={incompleteSaved} className="mt-2" />}
         {!report && (market.data?.lastErrors.length ?? 0) > 0 && (
           <details className="mt-2">
-            <summary className="cursor-pointer text-red-700 dark:text-red-300">{market.data!.lastErrors.length} errors in the last refresh</summary>
+            <summary className="cursor-pointer text-red-700 dark:text-red-300">{t("market.report.lastErrors", { count: market.data!.lastErrors.length })}</summary>
             <ul className="mt-1 list-disc pl-5 text-red-700 dark:text-red-300">
               {market.data!.lastErrors.map((e) => (
                 <li key={e}>{e}</li>
@@ -168,19 +164,19 @@ export function MarketPage() {
         )}
       </Card>
 
-      <h2 className="mb-2 text-sm font-semibold">Prices</h2>
+      <h2 className="mb-2 text-sm font-semibold">{t("market.prices.title")}</h2>
       {rows.length === 0 ? (
-        <EmptyState title="No instruments yet" hint="Add instruments (with a Yahoo symbol or AMFI code) and refresh to pull prices." />
+        <EmptyState title={t("market.prices.empty")} hint={t("market.prices.emptyHint")} />
       ) : (
         <Table>
           <thead>
             <tr>
-              <SortTh col="name" sort={sort} onSort={setSort}>Instrument</SortTh>
-              <SortTh col="kind" sort={sort} onSort={setSort}>Kind</SortTh>
-              <SortTh col="source" sort={sort} onSort={setSort}>Source</SortTh>
-              <SortTh col="price" sort={sort} onSort={setSort} right defaultDir="desc">Last price</SortTh>
-              <SortTh col="date" sort={sort} onSort={setSort} defaultDir="desc">Date</SortTh>
-              <Th>Status</Th>
+              <SortTh col="name" sort={sort} onSort={setSort}>{t("terms.instrument")}</SortTh>
+              <SortTh col="kind" sort={sort} onSort={setSort}>{t("market.prices.kind")}</SortTh>
+              <SortTh col="source" sort={sort} onSort={setSort}>{t("market.prices.priceSource")}</SortTh>
+              <SortTh col="price" sort={sort} onSort={setSort} right defaultDir="desc">{t("market.prices.latestPrice")}</SortTh>
+              <SortTh col="date" sort={sort} onSort={setSort} defaultDir="desc">{t("terms.date")}</SortTh>
+              <Th>{t("market.prices.status")}</Th>
               <Th />
             </tr>
           </thead>
@@ -193,11 +189,11 @@ export function MarketPage() {
                 </Td>
                 <Td className="whitespace-nowrap">{KIND_LABELS[instr.kind]}</Td>
                 <Td className="whitespace-nowrap text-xs">
-                  {price?.source === "manual" && <Badge tone="blue">manual</Badge>}
-                  {price?.source !== "manual" && price?.source && <span className="mono">{price.source}</span>}
-                  {!price && sources.length > 0 && <span className="mono text-neutral-500">{sources.join(" / ")}</span>}
+                  {price?.source === "manual" && <Badge tone="blue">{priceSourceLabel(price.source)}</Badge>}
+                  {price?.source !== "manual" && price?.source && <span>{priceSourceLabel(price.source)}</span>}
+                  {!price && sources.length > 0 && <span className="text-neutral-500">{sources.map(priceSourceLabel).join(" / ")}</span>}
                   {!price && sources.length === 0 && !instr.manualValued && (
-                    <span className="text-neutral-500">none (set a symbol or identifier)</span>
+                    <span className="text-neutral-500">{t("market.prices.noSource")}</span>
                   )}
                 </Td>
                 <Td right>{price ? fmtPrice(price) : fmtMoney(null)}</Td>
@@ -208,11 +204,11 @@ export function MarketPage() {
                 <Td right>
                   <div className="flex justify-end gap-1">
                     <Button size="sm" variant="ghost" onClick={() => setManualFor(instr.id)}>
-                      Price
+                      {t("market.prices.addPrice")}
                     </Button>
                     {sources.length > 0 && (
                       <Button size="sm" variant="ghost" disabled={refresh.isPending} onClick={() => refresh.mutate({ instrumentIds: [instr.id] })}>
-                        Refresh
+                        {t("market.prices.refresh")}
                       </Button>
                     )}
                   </div>
@@ -223,18 +219,18 @@ export function MarketPage() {
         </Table>
       )}
 
-      <h2 className="mb-2 mt-6 text-sm font-semibold">FX rates</h2>
+      <h2 className="mb-2 mt-6 text-sm font-semibold">{t("market.fx.title")}</h2>
       {(fx.data?.length ?? 0) === 0 ? (
-        <div className="text-xs text-neutral-500">No FX rates yet. Refresh all fetches USD/INR, SGD/INR and USD/SGD plus any currency in your ledger.</div>
+        <div className="text-xs text-neutral-500">{t("market.fx.empty")}</div>
       ) : (
         <Table className="max-w-xl">
           <thead>
             <tr>
-              <Th>Pair</Th>
-              <Th right>Rate</Th>
-              <Th>Date</Th>
-              <Th>Source</Th>
-              <Th>Status</Th>
+              <Th>{t("market.fx.pair")}</Th>
+              <Th right>{t("market.fx.rate")}</Th>
+              <Th>{t("terms.date")}</Th>
+              <Th>{t("market.fx.source")}</Th>
+              <Th>{t("market.prices.status")}</Th>
             </tr>
           </thead>
           <tbody>
@@ -247,8 +243,8 @@ export function MarketPage() {
                   </Td>
                   <Td right>{r.rate.toDecimalPlaces(4).toFixed()}</Td>
                   <Td className="num whitespace-nowrap">{fmtDate(r.date)}</Td>
-                  <Td className="mono">{r.source}</Td>
-                  <Td>{age > staleDays ? <Badge tone="amber">stale {age}d</Badge> : <Badge tone="green">fresh</Badge>}</Td>
+                  <Td>{priceSourceLabel(r.source)}</Td>
+                  <Td>{age > staleDays ? <OldBadge days={age} /> : <Badge tone="green">{t("market.badge.upToDate")}</Badge>}</Td>
                 </tr>
               );
             })}
