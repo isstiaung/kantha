@@ -280,7 +280,7 @@ export function SpendingPage() {
         </tbody>
       </Table>
       <p className="mt-2 text-xs text-neutral-500">
-        Adds up to Spending on the Cash flow page for the same days. A card's bill is not counted; its purchases are. An amount with a minus sign is money that came back: a payment into a card that no bank account here made (someone else paid it, or its bank debit is waiting on Transfers), cashback, or refunds larger than what was spent.
+        Adds up to Spending on the Cash flow page for the same days. A card's bill is not counted; its purchases are. Where a card's statements are missing, what it came to owe in those months counts as spending on the day before its next statement. An amount with a minus sign is money that came back: a payment into a card that no bank account here made (someone else paid it, or its bank debit is waiting on Transfers), cashback, or refunds larger than what was spent.
       </p>
 
       <section className="mt-8">
@@ -367,7 +367,7 @@ export function SpendingPage() {
               ))}
             </tbody>
           </Table>
-          <p className="mt-2 text-xs text-neutral-500">A bill paid to a card whose statement is not in the app is left out here: it is many purchases, not one.</p>
+          <p className="mt-2 text-xs text-neutral-500">Card spending with no statement in the app is left out here: it is many purchases, not one.</p>
         </section>
       )}
     </>

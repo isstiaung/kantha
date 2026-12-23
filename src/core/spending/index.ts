@@ -7,7 +7,9 @@
 //     money coming back from the same party (a refund, a friend settling up) comes off what was spent with it
 //   - a card's bill paid from a bank is one move between own accounts and no spending: the card's own lines are. What is left
 //     of such a pair is a charge on the way, or the cashback of the service that paid the bill
-//   - a bill paid to a card whose statement is not in the app stands in for that card's purchases, as its own category
+//   - a bill paid to a card whose statement is not in the app stands in for that card's purchases, as its own category; so
+//     does what a card owes that none of its rows account for: a first statement starting from a balance owed, months
+//     between two statements
 //   - a payment on a card that no account here made (someone else paid it, or its bank debit was never paired) is its
 //     own line, never set against a shop
 //   - a statement's own fees, interest and the tax on them are one party per institution
@@ -19,6 +21,7 @@ import type { CashFlowEntry } from "@/core/cashflow";
 import { groupKeys } from "@/core/cashflow/payers";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
+import { isBalancePlug } from "@/core/credits";
 import { isCardBillPaid } from "@/core/transfers/match";
 import { categoryOf, type SpendCategory } from "./categories";
 import type { MerchantMarks } from "./marks";
@@ -107,6 +110,10 @@ export function spending(input: SpendingInput): Spending {
       if (cardAccount) drafts.push(fix(`BILL:${cardAccount.institution}`, `${cardOf(cardAccount)} bill`, "cardBills"));
       else if (inr.lt(0)) drafts.push(fix("OWN:BACK", "Cashback on bills paid through an app", "cashback"));
       else drafts.push(fix("OWN:CHARGE", "Charges on moves between your accounts", "fees"));
+      continue;
+    }
+    if (account.type === "credit_card" && isBalancePlug(t)) {
+      drafts.push(fix(`UNSEEN:${account.institution}`, `${cardOf(account)}: spent in months with no statement here`, "cardBills"));
       continue;
     }
     if (t.type === "FEE") {

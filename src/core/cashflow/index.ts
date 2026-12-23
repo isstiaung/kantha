@@ -17,15 +17,20 @@
 // Selling an investment is not income: its proceeds come back out of Invested, and its gain is a gain, not a saving.
 //
 // Linked rows (transfer_links) are one move. Between the two sides it is Invested, at the money side's figure; within the money
-// side only what went missing on the way (a charge, an exchange difference) is money out. A payment to a card that no
-// statement of the card shows (its row there is the app's counterpart, raw.mirrorOf) stands in for that card's spending, less
-// what the card's own rows show it owed by then: that much was counted when it was spent.
+// side only what went missing on the way (a charge, an exchange difference) is money out.
+//
+// A card starts owing nothing, so whatever its statements do not show it was owed for was spent all the same: what it
+// owed when its first statement starts, and what it owes more where a later statement starts than the rows before it add up
+// to, is money out on the day before that statement; owing less there is other money in (a payment no row shows). A payment
+// to a card that no statement of the card shows (its row there is the app's counterpart, raw.mirrorOf) is a move like any
+// other when a later statement of the card takes up the balance: the difference is counted there. After the card's last
+// statement nothing does, and the payment stands in for the card's spending beyond what its own rows show it owed.
 //
 // An unlinked payment to a fund house, broker or clearing corporation, or a credit from one, is money invested or taken out, unless
 // the investment account shows an unlinked row of its own for it (the two then cancel, as above).
 //
-// Not counted, and reported: opening balances and the app's balance plugs, an EPF balance moved between accounts, the credit a
-// card without its statement shows for a payment (the card owes less only because its spending is not in the app), and moves marked
+// Not counted, and reported: opening balances and the app's balance plugs other than a card's, an EPF balance moved between
+// accounts, the credit a card shows for a payment made after its last statement (as far as its spending is not in the app), and moves marked
 // as the owner's own whose other side is not in the app (a transfer marked internal, or a payer or payee the owner marked as an
 // own account). Units arriving or leaving in kind with no cash are not money saved; they show in the change in net worth.
 //
@@ -119,21 +124,26 @@ export function cashFlow(input: CashFlowInput): CashFlow {
     if (!inr.isZero()) entries.push({ date: t.tradeDate, kind, inr, txnId: t.id });
   };
 
-  // what each card owed before each of its rows, by its own rows in day order
+  // what each card owed before each of its rows, by its own rows in day order, and the day of the last row a statement gave it
   const owedBefore = new Map<string, Dec>();
+  const lastStated = new Map<string, IsoDate>();
   for (const a of input.accounts) {
     if (a.type !== "credit_card") continue;
     let balance = ZERO;
     for (const t of input.transactions.filter((x) => x.accountId === a.id).sort((x, y) => x.tradeDate.localeCompare(y.tradeDate) || x.id.localeCompare(y.id))) {
       owedBefore.set(t.id, balance.lt(0) ? balance.neg() : ZERO);
       balance = balance.plus(cashEffect(t));
+      if (!mirrored(t)) lastStated.set(a.id, t.tradeDate);
     }
   }
-  // A card payment whose card side is only the app's counterpart (no statement shows it): as far as it pays what the card's
-  // own rows show was owed, it is a move between own accounts like any other, the purchases being counted already.
-  // Beyond that it went to spending the app cannot see, and stands in for it. The share that is a move:
+  // A card payment whose card side is only the app's counterpart (no statement shows it). With a statement of the card after
+  // it, it is a move between own accounts like any other: that statement starts from what the card then owed, and what the
+  // rows do not add up to is counted there. After the last statement it is a move as far as it pays what the card's
+  // own rows show was owed, the purchases being counted already; beyond that it went to spending the app cannot see, and
+  // stands in for it. The share that is a move:
   const moved = (t: Transaction): Dec => {
     if (!(typeOf(t) === "credit_card" && mirrored(t))) return ONE;
+    if ((lastStated.get(t.accountId) ?? "") > t.tradeDate) return ONE;
     const paid = cashEffect(t);
     const owed = owedBefore.get(t.id) ?? ZERO;
     return !paid.gt(0) ? ZERO : owed.gte(paid) ? ONE : owed.div(paid);
@@ -188,7 +198,9 @@ export function cashFlow(input: CashFlowInput): CashFlow {
     if (inr === null) continue;
     const invest = investSide(t);
     if (isBalancePlug(t)) {
-      add(t, "notCounted", inr);
+      // a card's balance no row accounts for was spent, or paid, where no statement shows it
+      if (typeOf(t) === "credit_card") add(t, inr.lt(0) ? "out" : "otherIn", inr.abs());
+      else add(t, "notCounted", inr);
       continue;
     }
     switch (t.type) {
