@@ -154,9 +154,16 @@ function billPaidWithCashback(out: Transaction, inn: Transaction, toAccount: Acc
 
 // -- Narration hints -----------------------------------------------------------
 
+// Words of the language and of the compass that banks and card issuers are named with, and that shops, streets and people are
+// named with as much: "EXPRESS CORNER PARKING" is not American Express, "FIRST CHOICE" not a bank called First anything.
+// The list is by a rule, not by anybody's statements: the English words in the names of India's scheduled commercial
+// banks and of the large international banks, card issuers and brokers.
+const ORDINARY_WORDS = [
+  "american", "express", "first", "national", "state", "union", "central", "standard", "chartered", "federal", "city", "south", "north", "east", "west", "indian", "overseas", "united", "international", "global", "universal", "capital", "one", "direct", "interactive", "brokers", "general", "trust", "commercial", "development", "credit", "savings", "cooperative", "rural", "urban", "housing", "home", "industrial", "postal", "post", "office", "people", "citizens", "royal", "new", "discover",
+];
 // words many institutions share, never one's name on their own: "Shriram Finance" is named by "shriram", never by the "FINANCE" in
 // another lender's payout; nor is a payments app's wallet named by "UPI-ADD MONEY TO WALLET", a top-up of another one
-const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the", "card", "india", "of", "and", "co", "inc", "securities", "broking", "finance", "financial", "money", "wealth", "services", "small", "corporation", "company", "wallet"]);
+const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the", "card", "india", "of", "and", "co", "inc", "securities", "broking", "finance", "financial", "money", "wealth", "services", "small", "corporation", "company", "wallet", ...ORDINARY_WORDS]);
 
 /** Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKHDFC"). */
 // "razp" is Razorpay as a netbanking debit prints it: "<ref>/RAZPBSEINDIACOM", "<ref>/RAZPSWIGGY"
@@ -185,25 +192,39 @@ export function p2mMerchant(text: string): string | null {
 export function narrationNamesInstitution(narration: string | null | undefined, institution: string, accountType?: Account["type"]): boolean {
   const handles: string[] = [];
   const merchant = p2mMerchant(narration ?? "");
-  const text = (merchant ?? narration ?? "")
-    .toLowerCase()
-    .replace(/(\S+)@\S+/g, (_, local: string) => {
+  const lower = (merchant ?? narration ?? "").toLowerCase();
+  const strip = (x: string) => x.replace(/\b[a-z]{4}0[a-z0-9]{6}\b/g, " ").replace(/[/-][a-z]{2,6}[/-]x{4,}\d*/g, " ").replace(GATEWAY_RE, "$& ");
+  const text = strip(
+    lower.replace(/(\S+)@\S+/g, (_, local: string) => {
       handles.push(local.replace(/^[^a-z0-9]+/, ""));
       return " ";
-    })
-    .replace(/\b[a-z]{4}0[a-z0-9]{6}\b/g, " ")
-    .replace(/[/-][a-z]{2,6}[/-]x{4,}\d*/g, " ")
-    .replace(GATEWAY_RE, "$& ");
+    }),
+  );
+  // the same with each handle's own half left where it stood: a bank that joins the payee's name to the handle with a hyphen
+  // ("UPI-BLUE WEALTH-handle@bank") leaves the name's last word on the handle, and a name of two words is read across the two
+  const joined = strip(lower.replace(/(\S+)@\S+/g, "$1 "));
   const own = new Set(institution.toLowerCase().split(/[^a-z0-9]+/));
   // "HDFC CREDIT CARD", "SBI CARD": the bank's card, never a deposit account at that bank
   const cardIsOwn = accountType === undefined || accountType === "credit_card";
   const tokens = institutionTokens(institution);
-  // a name of several words printed as one, cut short where the bank's field ends ("AMERICANEXPRES")
-  const glued = gluedForm(tokens);
-  if (glued !== null && glued.test(text)) return true;
+  const words = institution.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  // A name made only of words that are anybody's ("American Express", "Bank of India", "First National Bank") is named by all
+  // of them together, in order, printed apart or as one and cut short where the bank's field ends ("AMERICAN EXPRESS CR",
+  // "AMERICANEXPRES"); never by one of them
+  if (words.length >= 2 && !words.some((w) => w.length >= 3 && !GENERIC_WORDS.has(w))) {
+    // what kind of company it is, at the end, a narration may leave off ("FIRST NATIONAL" for First National Bank), down to two words
+    const core = [...words];
+    while (core.length > 2 && FORM_WORDS.has(core[core.length - 1]!)) core.pop();
+    for (const m of joined.matchAll(wholeName(core, true))) if (!groupCompanyAfter(joined.slice(m.index + m[0].length), own, cardIsOwn)) return true;
+    return false;
+  }
+  // a name of several words of its own printed as one, cut short by the field ("KOTAKMAHINDR")
+  if (tokens.length >= 2 && wholeName(tokens, false).test(text)) return true;
   return tokens.some((tok) => {
     // a name kept as one word that the bank prints as two or three ("SampleWealth", "SAMPLE WEALTH"): a long one only, for
     // a short one could be made of anyone's words
+    const apart = tok.length >= SPLIT_NAME_MIN ? splitForm(joined, tok) : null;
+    if (apart !== null && !splitForm(text, tok)) return true;
     const t = tok.length >= SPLIT_NAME_MIN ? (splitForm(text, tok) ?? escapeRe(tok)) : escapeRe(tok);
     // "CANARA ROBECO MUTUAL FUND", "HDFC LIFE", "SBI FUNDS MANAGEMENT": the bank's name inside a group company's names the company
     for (const m of text.matchAll(new RegExp(`\\b${t}\\b`, "g"))) if (!groupCompanyAfter(text.slice(m.index + m[0].length), own, cardIsOwn)) return true;
@@ -215,17 +236,17 @@ export function narrationNamesInstitution(narration: string | null | undefined, 
 /** The least of a name's last word that still reads as it when the field cut it short. */
 const CUT_WORD_MIN = 3;
 /**
- * A name of two or more words as a bank prints it in one run: the words in order with nothing between them, the last whole or
- * cut short by the field's width ("americanexpres" for American Express). Null for a one-word name. Words printed apart are
- * matched one by one, as before.
+ * A name of two or more words as a bank prints it: the words in order, in one run or (`apart`) with anything but letters
+ * between them, the last whole or cut short by the field's width ("americanexpres", "american express cr" for American Express); never the start of a longer word.
  */
-function gluedForm(tokens: readonly string[]): RegExp | null {
-  if (tokens.length < 2) return null;
+function wholeName(tokens: readonly string[], apart: boolean): RegExp {
   const last = tokens[tokens.length - 1]!;
-  if (last.length < CUT_WORD_MIN) return null;
-  const cuts = Array.from({ length: last.length - CUT_WORD_MIN + 1 }, (_, i) => escapeRe(last.slice(0, last.length - i)));
-  return new RegExp(`\\b${tokens.slice(0, -1).map(escapeRe).join("")}(?:${cuts.join("|")})(?![a-z0-9])`);
+  const cuts = Array.from({ length: Math.max(1, last.length - CUT_WORD_MIN + 1) }, (_, i) => escapeRe(last.slice(0, last.length - i)));
+  const between = apart ? "[^a-z0-9]*" : "";
+  return new RegExp(`\\b${tokens.slice(0, -1).map(escapeRe).join(between)}${between}(?:${cuts.join("|")})(?![a-z0-9])`, "g");
 }
+/** Words for the kind of company, which a narration may leave off the end of a name. */
+const FORM_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "co", "inc", "corporation", "company", "card", "cards"]);
 
 const SPLIT_NAME_MIN = 8;
 /** `token` as `text` prints it over two or three whole words, as a pattern; null when it does not. */

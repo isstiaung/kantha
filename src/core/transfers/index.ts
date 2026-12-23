@@ -9,7 +9,7 @@ import { NOT_STATEMENT_SOURCES } from "@/core/importers/interop/shared";
 import { FxIndex } from "@/core/engine/market";
 import { addDays, nowIso, type IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
-import { cashEffect } from "@/core/credits";
+import { cashEffect, isBalancePlug } from "@/core/credits";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
@@ -397,6 +397,26 @@ function cardOwing(paid: Transaction, cards: readonly Account[], owed: ReadonlyM
 }
 
 /**
+ * Which of several cards a bill paid before any of their statements begin was for: the one whose statements start from a
+ * balance owed. It has a past the app has not seen, which the bill belongs to; a card that starts at nothing shows none. Rows
+ * the app created itself aside. Two such cards, or a card with a row by the day of the bill: not settled here.
+ */
+function cardWithPast(paid: Transaction, cards: readonly Account[], txns: readonly Transaction[]): Account | null {
+  const first = new Map<string, Transaction>();
+  for (const x of txns) {
+    if ((x.raw as Record<string, unknown> | null)?.mirrorOf !== undefined || !cards.some((c) => c.id === x.accountId)) continue;
+    const f = first.get(x.accountId);
+    if (!f || x.tradeDate < f.tradeDate || (x.tradeDate === f.tradeDate && isBalancePlug(x) && !isBalancePlug(f))) first.set(x.accountId, x);
+  }
+  if (cards.some((c) => (first.get(c.id)?.tradeDate ?? "9999") <= paid.tradeDate)) return null;
+  const fits = cards.filter((c) => {
+    const f = first.get(c.id);
+    return f !== undefined && isBalancePlug(f) && f.currency === paid.currency && cashEffect(f).lt(0);
+  });
+  return fits.length === 1 ? fits[0]! : null;
+}
+
+/**
  * Which card a payment to a service that pays card bills pays, when its line names no account at all: the one card
  * owing that amount on the day, to the rupee, or owing more by no more than the service's own cashback (the bank paid a
  * little less than the bill). Nothing ties the line to an issuer, so a part of a bill is never read into it.
@@ -537,7 +557,7 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
       const sum = owed.get(o.accountId);
       if (sum !== undefined && o.date <= t.tradeDate && o.currency === t.currency) owed.set(o.accountId, sum.minus(o.amount));
     }
-    const card = named ? cardOwing(t, cards, owed) : cardBilled(t, cards, owed);
+    const card = named ? (cardOwing(t, cards, owed) ?? cardWithPast(t, cards, txns)) : cardBilled(t, cards, owed);
     // a card picked that cannot take the other side after all (kept by the owner's own record, a row of its own the owner has yet
     // to pair): named, it is still the owner's to place
     if (!(card && offer(t, from, card)) && named && cards.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: cards });
@@ -1034,7 +1054,9 @@ export async function keepTransferLink(db: Db, linkId: string): Promise<void> {
   const link = await db.query.transferLinks.findFirst({ where: eq(transferLinks.id, linkId) });
   if (!link) return;
   const [o, i] = await Promise.all([repo.getTransaction(db, link.outTxnId), repo.getTransaction(db, link.inTxnId)]);
-  if (o && i && !legsFaceEachOther(o, i)) throw new Error("This link cannot be kept: both of its rows now move money the same way, so it is not a transfer. Unlink it.");
+  // a payment and the holding that arrived for it face each other as money leaving and arriving do
+  const boughtInKind = o && i && (isOutflowLeg(o) || o.type === "CARD_SPEND") && arrivesInKind(i);
+  if (o && i && !legsFaceEachOther(o, i) && !boughtInKind) throw new Error("This link cannot be kept: both of its rows now move money the same way, so it is not a transfer. Unlink it.");
   await rememberKept(db, link.outTxnId, link.inTxnId);
 }
 
@@ -1069,8 +1091,10 @@ function inKindLinkMismatch(o: Transaction, i: Transaction, toAccount: Account):
   const reasons: string[] = [];
   if (!(isOutflowLeg(o) || o.type === "CARD_SPEND") || !arrivesInKind(i)) return ["the payment no longer pays out, or the holding no longer arrives"];
   if (o.currency !== i.currency) return [`the legs are in different currencies (${o.currency} out, ${i.currency} in)`];
-  if (!narrationNamesAccount(o.narration, toAccount)) reasons.push(`the payment does not name ${toAccount.institution}`);
   const gap = Math.abs(dayNumber(i.tradeDate) - dayNumber(o.tradeDate));
+  // the rule's second part ties a payment through a gateway by its sum alone: not a round one, the same to the paisa, within days
+  const bySum = o.amount.eq(i.amount) && !i.amount.mod(100).isZero() && gap <= ONLY_AMOUNT_DAYS;
+  if (!bySum && !narrationNamesAccount(o.narration, toAccount)) reasons.push(`the payment does not name ${toAccount.institution}`);
   if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(`${gap} days apart (more than ${MIRROR_COUNTERPART_DAYS})`);
   if (i.amount.minus(o.amount).abs().gt(o.amount.times("0.01"))) reasons.push(`${o.amount.toFixed(2)} paid and the holding arrived at ${i.amount.toFixed(2)}: more than 1% apart`);
   return reasons;
