@@ -144,7 +144,8 @@ const GENERIC_WORDS = new Set(["bank", "ltd", "limited", "pvt", "private", "the"
 
 /** Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKHDFC"). */
 // "razp" is Razorpay as a netbanking debit prints it: "<ref>/RAZPBSEINDIACOM", "<ref>/RAZPSWIGGY"
-const GATEWAY_PREFIXES = ["atom", "razorpay", "razp", "billdesk", "payu", "ccavenue", "cashfree", "juspay", "instamojo"];
+// "billdk" is BillDesk as a netbanking debit prints it: "<ref>/BILLDKAMERICANEXPRES", "<ref>/BILLDKMSEDCL"
+const GATEWAY_PREFIXES = ["atom", "razorpay", "razp", "billdesk", "billdk", "payu", "ccavenue", "cashfree", "juspay", "instamojo"];
 const GATEWAY_RE = new RegExp(`\\b(?:${GATEWAY_PREFIXES.join("|")})(?=[a-z]{3,})`, "g");
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -180,7 +181,11 @@ export function narrationNamesInstitution(narration: string | null | undefined, 
   const own = new Set(institution.toLowerCase().split(/[^a-z0-9]+/));
   // "HDFC CREDIT CARD", "SBI CARD": the bank's card, never a deposit account at that bank
   const cardIsOwn = accountType === undefined || accountType === "credit_card";
-  return institutionTokens(institution).some((tok) => {
+  const tokens = institutionTokens(institution);
+  // a name of several words printed as one, cut short where the bank's field ends ("AMERICANEXPRES")
+  const glued = gluedForm(tokens);
+  if (glued !== null && glued.test(text)) return true;
+  return tokens.some((tok) => {
     // a name kept as one word that the bank prints as two or three ("SampleWealth", "SAMPLE WEALTH"): a long one only, for
     // a short one could be made of anyone's words
     const t = tok.length >= SPLIT_NAME_MIN ? (splitForm(text, tok) ?? escapeRe(tok)) : escapeRe(tok);
@@ -189,6 +194,21 @@ export function narrationNamesInstitution(narration: string | null | undefined, 
     // "upi-…-zerodha1@hdfcbank": the party's handle is theirs; a token at its start followed by a digit, a separator or nothing
     return handles.some((h) => new RegExp(`^${t}(?:[0-9._-]|$)`).test(h) || new RegExp(`(?:^|[._-])${t}(?:[0-9._-]|$)`).test(h));
   });
+}
+
+/** The least of a name's last word that still reads as it when the field cut it short. */
+const CUT_WORD_MIN = 3;
+/**
+ * A name of two or more words as a bank prints it in one run: the words in order with nothing between them, the last whole or
+ * cut short by the field's width ("americanexpres" for American Express). Null for a one-word name. Words printed apart are
+ * matched one by one, as before.
+ */
+function gluedForm(tokens: readonly string[]): RegExp | null {
+  if (tokens.length < 2) return null;
+  const last = tokens[tokens.length - 1]!;
+  if (last.length < CUT_WORD_MIN) return null;
+  const cuts = Array.from({ length: last.length - CUT_WORD_MIN + 1 }, (_, i) => escapeRe(last.slice(0, last.length - i)));
+  return new RegExp(`\\b${tokens.slice(0, -1).map(escapeRe).join("")}(?:${cuts.join("|")})(?![a-z0-9])`);
 }
 
 const SPLIT_NAME_MIN = 8;
@@ -265,13 +285,25 @@ function phraseRe(phrase: string, trusted: boolean): RegExp | null {
   return new RegExp(`\\b${words.map(escapeRe).join("[^a-z0-9]*")}${openEnded ? "" : "\\b"}`);
 }
 
-/** Accounts that collect money through a UPI merchant handle: a merchant payment can name these, never a bank or a card. */
+/** Accounts that collect money through a UPI merchant handle: a merchant payment can name these, never a bank. */
 const MERCHANT_COLLECTING_TYPES: ReadonlySet<string> = new Set(["broker", "mf_folio_set", "fd_platform", "bond_platform", "nps", "physical"]);
+/** What a merchant field says when the bill it collects is a card's: "HDFC BANK CREDIT CARD", "SBI CARDS AND PAYMENT", "ICICI CC". */
+const CARD_BILL_RE = /\b(?:credit|cards?|cc)\b/i;
+
+/**
+ * Whether a UPI merchant payment can be a bill paid to this card. A card's issuer collects bills as a merchant, so the
+ * merchant field names the card when it names the issuer: always for an issuer that is no bank ("AMERICAN EXPRESS CRE"); for
+ * a bank's card only when the field says card too, since a bank collects much else that way (a loan, a toll tag).
+ */
+function merchantFieldCanNameCard(merchant: string, account: Pick<Account, "institution" | "identifiers">): boolean {
+  return bankNamed(account) === null || CARD_BILL_RE.test(merchant);
+}
 
 /** `narrationNamesInstitution` for an account: its institution, or any of its other narration names. */
 export function narrationNamesAccount(narration: string | null | undefined, account: Pick<Account, "institution" | "identifiers"> & { type?: Account["type"] }): boolean {
   // "UPI/P2M/…/ICICI LOMBARD…/ICICI BANK LTD" is a premium to a group company, not money into an ICICI savings account
-  if (p2mMerchant(narration ?? "") !== null && account.type !== undefined && !MERCHANT_COLLECTING_TYPES.has(account.type)) return false;
+  const paid = p2mMerchant(narration ?? "");
+  if (paid !== null && account.type !== undefined && !MERCHANT_COLLECTING_TYPES.has(account.type) && !(account.type === "credit_card" && merchantFieldCanNameCard(paid, account))) return false;
   if (narrationNamesInstitution(narration, account.institution, account.type)) return true;
   const extra = [...ownNarrationNames(account).map((n) => ({ n, trusted: false })), ...builtinNarrationNames(account).map((n) => ({ n, trusted: true }))];
   if (extra.length === 0) return false;
@@ -428,7 +460,11 @@ function bankOfField(field: string): number | null {
  * user gave it. Cards, brokers and platforms keep money with whichever bank they like, so a bank code says nothing of them.
  */
 export function bankOfAccount(account: Pick<Account, "institution" | "identifiers" | "type">): string | null {
-  if (account.type !== "bank") return null;
+  return account.type === "bank" ? bankNamed(account) : null;
+}
+
+/** The bank an account's institution (or a name the user gave it) is, whatever kind of account it is: a card's issuing bank. */
+function bankNamed(account: Pick<Account, "institution" | "identifiers">): string | null {
   for (const name of [account.institution, ...ownNarrationNames(account)]) {
     const n = stripBankTail(compact(name));
     if (n.length < 2) continue;
