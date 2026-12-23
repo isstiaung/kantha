@@ -58,7 +58,7 @@ import { applyRecordedPatch, gridOf, recordedPatch } from "./recorded";
 import { fileDayOf } from "./fileCovers";
 import { balanceContinuity } from "./toTransactions";
 import { PdfPasswordError } from "./pdf/extract";
-import { cardFactOf, cardKey, cardNumberChains, type CardStatementFact } from "./cards/succession";
+import { cardFactOf, cardKey, cardNames, cardNumberChains, type CardStatementFact } from "./cards/succession";
 import type { SavedPasswords } from "./savedPasswords";
 import { BUILTIN_PRESETS, findBuiltinPreset, matchBuiltinPreset, normaliseHeader, toColumnMapping, type BuiltinPreset } from "./presets";
 import { applyMapping } from "./generic/mapping";
@@ -826,9 +826,12 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
   }
   // a card given a new number is one card: read off the folder's statements together, before any is placed
   const chains = cardNumberChains(files.flatMap((f) => (f.card ? [f.card] : [])));
+  const names = cardNames(files.flatMap((f) => (f.card ? [f.card] : [])), chains);
   for (const f of files) {
-    const numbers = f.card ? chains.get(cardKey(f.card)) : undefined;
-    if (numbers) f.hints = f.hints.map((h) => (h.last4 === f.card!.last4 ? { ...h, cardNumbers: numbers } : h));
+    if (!f.card) continue;
+    const numbers = chains.get(cardKey(f.card));
+    const name = names.get(cardKey(f.card));
+    f.hints = f.hints.map((h) => (h.last4 === f.card!.last4 ? { ...h, ...(numbers ? { cardNumbers: numbers } : {}), ...(name && h.name !== undefined ? { name } : {}) } : h));
   }
   for (const read of reads) lines.push(...(await linesFor(db, read)));
   io.onFile?.(statements.length, statements.length, "");

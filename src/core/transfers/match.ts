@@ -29,7 +29,7 @@ const AMBIGUITY_FACTOR = 0.9;
 /** The most an ambiguous pair scores: one step (as the Transfers page shows scores) below the bar the app links at by itself. */
 const RIVALLED_CEILING = AUTO_CONFIRM_SCORE - 0.01;
 
-export type AmountMatch = "exact" | "net_of_fees" | "fx";
+export type AmountMatch = "exact" | "net_of_fees" | "with_cashback" | "fx";
 export type SuggestionConfidence = "high" | "medium" | "low";
 
 export interface TransferSuggestion {
@@ -134,6 +134,22 @@ function fxResult(actual: Dec, expected: Dec, fxTolerancePct: number): AmountRes
   if (deviation > fxTolerancePct) return null;
   // Dead-on conversion scores 1; at the edge of tolerance 0.5.
   return { match: "fx", score: 1 - 0.5 * (deviation / fxTolerancePct), fxDeviationPct: deviation };
+}
+
+/** The most of a card bill a bill-payment service's own cashback makes up. */
+export const BILL_CASHBACK_MAX_PCT = 1;
+
+/**
+ * A card bill paid through a service that pays card bills, which added a cashback of its own: the card received the
+ * whole bill, the bank paid a little less. Only where both lines say what they are (the bank's goes to such a service, the
+ * card's is its bill being paid) and the bank's sum is short of the card's by no more than `BILL_CASHBACK_MAX_PCT` of it.
+ */
+function billPaidWithCashback(out: Transaction, inn: Transaction, toAccount: Account): AmountResult | null {
+  if (out.currency !== inn.currency || toAccount.type !== "credit_card" || inn.type !== "CARD_PAYMENT") return null;
+  const short = inn.amount.minus(out.amount);
+  if (!short.gt(0) || short.gt(inn.amount.times(BILL_CASHBACK_MAX_PCT).div(100))) return null;
+  if (!isCardBillPaid(inn.narration) || !paysCardBills(out.narration)) return null;
+  return { match: "with_cashback", score: 0.9, fxDeviationPct: null };
 }
 
 // -- Narration hints -----------------------------------------------------------
@@ -801,7 +817,7 @@ export function judgePair(out: Transaction, inn: Transaction, fromAccount: Accou
   const gap = daysBetween(out.tradeDate, inn.tradeDate);
   const dScore = dateScore(gap, opts.maxDays);
   if (dScore === 0) return { ok: false, reason: `${Math.abs(gap)} days apart (more than ${opts.maxDays})` };
-  const amount = matchAmount(out, inn, fx, opts.fxTolerancePct);
+  const amount = matchAmount(out, inn, fx, opts.fxTolerancePct) ?? billPaidWithCashback(out, inn, toAccount);
   if (!amount) return { ok: false, reason: "the amounts differ" };
   const contradiction = pairContradiction(out, inn, fromAccount, toAccount);
   if (contradiction) return { ok: false, reason: contradiction };

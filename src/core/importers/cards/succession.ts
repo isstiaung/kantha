@@ -81,3 +81,19 @@ export function cardNumberChains(facts: readonly CardStatementFact[]): Map<strin
   }
   return out;
 }
+
+/**
+ * What each card is called, by `cardKey`: what its latest statement calls it, across all the numbers it has had. A product
+ * renamed by its issuer, or changed along with the number, is the card held now.
+ */
+export function cardNames(facts: readonly CardStatementFact[], chains: ReadonlyMap<string, string[]>): Map<string, string> {
+  const cardOf = (c: CardStatementFact) => (chains.has(cardKey(c)) ? `${c.institution.trim().toLowerCase()}|${chains.get(cardKey(c))!.join(",")}` : cardKey(c));
+  const latest = new Map<string, CardStatementFact>();
+  for (const f of facts) if (f.name && (latest.get(cardOf(f))?.to ?? "") < f.to) latest.set(cardOf(f), f);
+  const out = new Map<string, string>();
+  for (const f of facts) {
+    const name = latest.get(cardOf(f))?.name;
+    if (name) out.set(cardKey(f), name);
+  }
+  return out;
+}

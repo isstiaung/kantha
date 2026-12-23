@@ -347,7 +347,7 @@ export function TransfersPage() {
                 <Td right>
                   <Badge tone={toneFor(s.confidence)}>{s.score.toFixed(2)}</Badge>
                   <div className="mt-0.5 text-[11px] text-neutral-500">
-                    {s.amountMatch === "fx" ? `fx ${s.fxDeviationPct?.toFixed(2)}% off` : s.amountMatch === "net_of_fees" ? "net of fees" : "exact"}
+                    {s.amountMatch === "fx" ? `fx ${s.fxDeviationPct?.toFixed(2)}% off` : s.amountMatch === "net_of_fees" ? "net of fees" : s.amountMatch === "with_cashback" ? "less a cashback" : "exact"}
                   </div>
                 </Td>
                 <Td className="max-w-56 text-xs text-neutral-500">{s.hints.length ? s.hints.join("; ") : "none"}</Td>
