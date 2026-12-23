@@ -17,8 +17,9 @@
 // Selling an investment is not income: its proceeds come back out of Invested, and its gain is a gain, not a saving.
 //
 // Linked rows (transfer_links) are one move. Between the two sides it is Invested, at the money side's figure; within the money
-// side only what went missing on the way (a charge, an exchange difference) is money out. A payment to a card whose own
-// statement is not in (its row there is the app's counterpart, raw.mirrorOf) stands in for that card's spending.
+// side only what went missing on the way (a charge, an exchange difference) is money out. A payment to a card that no
+// statement of the card shows (its row there is the app's counterpart, raw.mirrorOf) stands in for that card's spending, less
+// what the card's own rows show it owed by then: that much was counted when it was spent.
 //
 // An unlinked payment to a fund house, broker or clearing corporation, or a credit from one, is money invested or taken out, unless
 // the investment account shows an unlinked row of its own for it (the two then cancel, as above).
@@ -118,14 +119,34 @@ export function cashFlow(input: CashFlowInput): CashFlow {
     if (!inr.isZero()) entries.push({ date: t.tradeDate, kind, inr, txnId: t.id });
   };
 
+  // what each card owed before each of its rows, by its own rows in day order
+  const owedBefore = new Map<string, Dec>();
+  for (const a of input.accounts) {
+    if (a.type !== "credit_card") continue;
+    let balance = ZERO;
+    for (const t of input.transactions.filter((x) => x.accountId === a.id).sort((x, y) => x.tradeDate.localeCompare(y.tradeDate) || x.id.localeCompare(y.id))) {
+      owedBefore.set(t.id, balance.lt(0) ? balance.neg() : ZERO);
+      balance = balance.plus(cashEffect(t));
+    }
+  }
+  // A card payment whose card side is only the app's counterpart (no statement shows it): as far as it pays what the card's
+  // own rows show was owed, it is a move between own accounts like any other, the purchases being counted already.
+  // Beyond that it went to spending the app cannot see, and stands in for it. The share that is a move:
+  const moved = (t: Transaction): Dec => {
+    if (!(typeOf(t) === "credit_card" && mirrored(t))) return ONE;
+    const paid = cashEffect(t);
+    const owed = owedBefore.get(t.id) ?? ZERO;
+    return !paid.gt(0) ? ZERO : owed.gte(paid) ? ONE : owed.div(paid);
+  };
+
   const linked = new Set<string>();
   for (const group of linkGroups(txnById, input.links)) {
     for (const t of group) linked.add(t.id);
-    // a card payment whose card side is only the app's counterpart went to that card's spending, wherever that is listed
-    const rows = group.filter((t) => !(typeOf(t) === "credit_card" && mirrored(t)));
+    const share = new Map(group.map((t) => [t.id, moved(t)]));
+    const rows = group.filter((t) => !share.get(t.id)!.isZero());
     const money = rows.filter((t) => !investSide(t));
     const crosses = rows.some(investSide);
-    for (const t of group) if (!rows.includes(t)) add(t, "notCounted", toInr(t, cashEffect(t)) ?? ZERO);
+    for (const t of group) if (!share.get(t.id)!.eq(ONE)) add(t, "notCounted", (toInr(t, cashEffect(t)) ?? ZERO).times(ONE.minus(share.get(t.id)!)));
     // between own banks a side without a rate leaves nothing to compare the other with: neither is counted
     if (!crosses && money.filter((t) => toInr(t, cashEffect(t)) === null).length > 0) continue;
     let left = ZERO;
@@ -138,7 +159,7 @@ export function cashFlow(input: CashFlowInput): CashFlow {
         add(t, "invested", inr.plus(fee).neg());
         add(t, "out", fee);
       } else {
-        left = left.plus(inr);
+        left = left.plus(inr.times(share.get(t.id)!));
         if (last === null || t.tradeDate > last.tradeDate || (t.tradeDate === last.tradeDate && t.id > last.id)) last = t;
       }
     }

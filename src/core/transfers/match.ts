@@ -325,11 +325,27 @@ function issuerIsBank(account: Pick<Account, "institution" | "identifiers">): bo
   return bare !== account.institution.trim() && bare.length > 0 && bankNamed({ institution: bare, identifiers: {} }) !== null;
 }
 
+/** A line that says a credit card is being paid: "CREDITCARD PAYMENT", "CC PAYMENT", "CARD BILL". */
+const CARD_PAID_RE = /credit\s*card|\bcard\s*(?:payment|bill)|\bcc\s*(?:payment|bill)/i;
+
+/**
+ * Whether a line pays a credit card and prints this card's number the way a bank masks one ("CREDITCARD PAYMENT XXXX 1234",
+ * "CC PAYMENT ****1234"): any number the card has had. Four digits inside a reference or after nothing at all name no card.
+ */
+function paysCardByNumber(narration: string | null | undefined, account: Pick<Account, "identifiers">): boolean {
+  const text = (narration ?? "").replace(UPI_HANDLE_RE, " ");
+  if (!CARD_PAID_RE.test(text)) return false;
+  const tails = [account.identifiers?.last4 ?? "", ...(account.identifiers?.card_numbers ?? "").split(",")].map((x) => x.trim()).filter((x) => /^\d{4}$/.test(x));
+  return tails.some((tail) => new RegExp(`[x*]{2,}[\\s-]*${tail}(?![0-9])`, "i").test(text));
+}
+
 /** `narrationNamesInstitution` for an account: its institution, or any of its other narration names. */
 export function narrationNamesAccount(narration: string | null | undefined, account: Pick<Account, "institution" | "identifiers"> & { type?: Account["type"] }): boolean {
   // "UPI/P2M/…/ICICI LOMBARD…/ICICI BANK LTD" is a premium to a group company, not money into an ICICI savings account
   const paid = p2mMerchant(narration ?? "");
   if (paid !== null && account.type !== undefined && !MERCHANT_COLLECTING_TYPES.has(account.type) && !(account.type === "credit_card" && merchantFieldCanNameCard(paid, account))) return false;
+  // a line that pays a credit card and prints the card's own number, masked, names that card and no other
+  if (account.type === "credit_card" && paysCardByNumber(narration, account)) return true;
   // a bank's name alone is an account at the bank, its cash machine ("TO ATM/…/SAMPLE BANK") or what it collects for others
   // ("SAMPLE MERCHANT SERVICES"), never its card: a line that pays the card says card too (so does a UPI merchant field)
   const bankOnly = account.type === "credit_card" && issuerIsBank(account) && !CARD_BILL_RE.test((narration ?? "").replace(UPI_HANDLE_RE, " "));
