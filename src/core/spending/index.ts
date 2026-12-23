@@ -105,7 +105,8 @@ export function spending(input: SpendingInput): Spending {
     const others = linkedWith.get(t.id);
     if (others) {
       // what is left of a move between own accounts
-      const card = others.map((id) => txnById.get(id)).find((o) => o && mirrored(o) && accountById.get(o.accountId)?.type === "credit_card");
+      // the card's side the app created, whichever row of the two carries what is left
+      const card = [t, ...others.map((id) => txnById.get(id))].find((o) => o && mirrored(o) && accountById.get(o.accountId)?.type === "credit_card");
       const cardAccount = card ? accountById.get(card.accountId) : undefined;
       if (cardAccount) drafts.push(fix(`BILL:${cardAccount.institution}`, `${cardOf(cardAccount)} bill`, "cardBills"));
       else if (inr.lt(0)) drafts.push(fix("OWN:BACK", "Cashback on bills paid through an app", "cashback"));

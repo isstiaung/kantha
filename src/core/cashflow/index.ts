@@ -22,9 +22,9 @@
 // A card starts owing nothing, so whatever its statements do not show it was owed for was spent all the same: what it
 // owed when its first statement starts, and what it owes more where a later statement starts than the rows before it add up
 // to, is money out on the day before that statement; owing less there is other money in (a payment no row shows). A payment
-// to a card that no statement of the card shows (its row there is the app's counterpart, raw.mirrorOf) is a move like any
-// other when a later statement of the card takes up the balance: the difference is counted there. After the card's last
-// statement nothing does, and the payment stands in for the card's spending beyond what its own rows show it owed.
+// to a card that no statement of the card shows (its row there is the app's counterpart, raw.mirrorOf) is a move as far as it
+// pays what the card's own rows show it owed; beyond that it stands in for the card's unseen spending on its own day,
+// and comes off the next such line of the card, which would count it again.
 //
 // An unlinked payment to a fund house, broker or clearing corporation, or a credit from one, is money invested or taken out, unless
 // the investment account shows an unlinked row of its own for it (the two then cancel, as above).
@@ -124,29 +124,49 @@ export function cashFlow(input: CashFlowInput): CashFlow {
     if (!inr.isZero()) entries.push({ date: t.tradeDate, kind, inr, txnId: t.id });
   };
 
-  // what each card owed before each of its rows, by its own rows in day order, and the day of the last row a statement gave it
-  const owedBefore = new Map<string, Dec>();
-  const lastStated = new Map<string, IsoDate>();
+  // A card's rows that are only the app's counterpart of a bank's row (no statement shows them), walked in day order with
+  // what the card's own rows show it owed. Such a payment is a move between own accounts as far as it pays what was owed: those
+  // purchases were counted when they were made. Beyond that it paid for spending the app cannot see, and stands in for it on its
+  // own day; the same the other way for money the issuer paid back, beyond the credit the rows show. Where a later
+  // statement then starts from a balance the rows do not add up to, its opening line is that unseen spending in full, so
+  // what has stood in since the line before comes off it. And where the next statement starts with no such line, the rows
+  // with the payment in them add up to what it printed: the payment was a move, all of it.
+  const inLink = new Set(input.links.filter((l) => txnById.has(l.outTxnId) && txnById.has(l.inTxnId)).flatMap((l) => [l.outTxnId, l.inTxnId]));
+  /** Per counterpart: the part of its cash that stands in, signed as its cash is. */
+  const standsIn = new Map<string, Dec>();
+  /** Per opening or gap line of a card: what has stood in since the line before, in the card's currency. */
+  const takenUp = new Map<string, Dec>();
   for (const a of input.accounts) {
     if (a.type !== "credit_card") continue;
+    // a line of the app's dated the day before a statement stands where that statement starts: after everything else of the day
+    const rows = input.transactions
+      .filter((x) => x.accountId === a.id)
+      .sort((x, y) => x.tradeDate.localeCompare(y.tradeDate) || Number(isBalancePlug(x)) - Number(isBalancePlug(y)) || x.id.localeCompare(y.id));
     let balance = ZERO;
-    for (const t of input.transactions.filter((x) => x.accountId === a.id).sort((x, y) => x.tradeDate.localeCompare(y.tradeDate) || x.id.localeCompare(y.id))) {
-      owedBefore.set(t.id, balance.lt(0) ? balance.neg() : ZERO);
-      balance = balance.plus(cashEffect(t));
-      if (!mirrored(t)) lastStated.set(a.id, t.tradeDate);
+    let waiting: { id: string; beyond: Dec }[] = [];
+    for (const t of rows) {
+      const cash = cashEffect(t);
+      if (mirrored(t) && inLink.has(t.id)) {
+        const room = cash.gt(0) ? balance.neg() : balance;
+        const within = room.lt(0) ? ZERO : room.gt(cash.abs()) ? cash.abs() : room;
+        waiting.push({ id: t.id, beyond: cash.gt(0) ? cash.minus(within) : cash.plus(within) });
+      } else if (isBalancePlug(t)) {
+        for (const w of waiting) standsIn.set(w.id, w.beyond);
+        takenUp.set(t.id, waiting.reduce((sum, w) => sum.plus(w.beyond), ZERO));
+        waiting = [];
+      } else {
+        waiting = [];
+      }
+      balance = balance.plus(cash);
     }
+    // after the card's last statement nothing takes the balance up
+    for (const w of waiting) standsIn.set(w.id, w.beyond);
   }
-  // A card payment whose card side is only the app's counterpart (no statement shows it). With a statement of the card after
-  // it, it is a move between own accounts like any other: that statement starts from what the card then owed, and what the
-  // rows do not add up to is counted there. After the last statement it is a move as far as it pays what the card's
-  // own rows show was owed, the purchases being counted already; beyond that it went to spending the app cannot see, and
-  // stands in for it. The share that is a move:
+  /** The share of a linked row that is a move between own accounts. */
   const moved = (t: Transaction): Dec => {
-    if (!(typeOf(t) === "credit_card" && mirrored(t))) return ONE;
-    if ((lastStated.get(t.accountId) ?? "") > t.tradeDate) return ONE;
-    const paid = cashEffect(t);
-    const owed = owedBefore.get(t.id) ?? ZERO;
-    return !paid.gt(0) ? ZERO : owed.gte(paid) ? ONE : owed.div(paid);
+    const beyond = standsIn.get(t.id);
+    const cash = cashEffect(t);
+    return beyond === undefined || cash.isZero() ? ONE : ONE.minus(beyond.div(cash));
   };
 
   const linked = new Set<string>();
@@ -170,7 +190,8 @@ export function cashFlow(input: CashFlowInput): CashFlow {
         add(t, "out", fee);
       } else {
         left = left.plus(inr.times(share.get(t.id)!));
-        if (last === null || t.tradeDate > last.tradeDate || (t.tradeDate === last.tradeDate && t.id > last.id)) last = t;
+        // what is left is shown on the later row; of two on one day, on the statement's own and not the app's counterpart
+        if (last === null || t.tradeDate > last.tradeDate || (t.tradeDate === last.tradeDate && (mirrored(last) !== mirrored(t) ? mirrored(last) : t.id > last.id))) last = t;
       }
     }
     if (last) add(last, "out", left.neg());
@@ -193,14 +214,24 @@ export function cashFlow(input: CashFlowInput): CashFlow {
   for (const t of inOrder) {
     if (linked.has(t.id)) continue;
     const cash = cashEffect(t);
+    if (typeOf(t) === "credit_card" && isBalancePlug(t)) {
+      // a card's balance no row accounts for was spent, or paid, where no statement shows it: less what payments since
+      // the line before have stood in for already, which is this line's share of nothing new
+      const stood = takenUp.get(t.id) ?? ZERO;
+      const all = toInr(t, cash);
+      const before = toInr(t, stood);
+      if (all === null || before === null) continue;
+      const spent = all.neg().minus(before);
+      add(t, spent.gt(0) ? "out" : "otherIn", spent.abs());
+      add(t, "notCounted", before.neg());
+      continue;
+    }
     if (cash.isZero()) continue;
     const inr = toInr(t, cash);
     if (inr === null) continue;
     const invest = investSide(t);
     if (isBalancePlug(t)) {
-      // a card's balance no row accounts for was spent, or paid, where no statement shows it
-      if (typeOf(t) === "credit_card") add(t, inr.lt(0) ? "out" : "otherIn", inr.abs());
-      else add(t, "notCounted", inr);
+      add(t, "notCounted", inr);
       continue;
     }
     switch (t.type) {

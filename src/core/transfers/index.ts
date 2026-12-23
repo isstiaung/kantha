@@ -15,7 +15,7 @@ import * as repo from "@/core/repo";
 import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
 import { balanceReader, FUND_RAIL_RE, type BalanceReader } from "@/core/reconcile/balance";
 import { HAND_STATEMENT_SOURCE, resizeAdjustments, trackedFrom } from "@/core/importers/opening";
-import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, bindByReference, isInflowLeg, printedRateFor, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount } from "./match";
+import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, bindByReference, isInflowLeg, printedRateFor, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount, BILL_CASHBACK_MAX_PCT, isCardBillPaid, paysCardBills, paysCardByNumber } from "./match";
 
 export * from "./match";
 export * from "./coverage";
@@ -383,21 +383,31 @@ export function ownRecordAccounts(txns: readonly Pick<Transaction, "accountId" |
 const BILL_ROUNDING = "1";
 
 /**
- * Which of several cards a payment that names them all pays: the one card whose own rows show it owing that amount
- * on the day, to the rupee; else the one card that owes anything, when it owes at least as much (a part of its bill). A card
- * that owes nothing has no bill to pay. Two that fit, or none: not the app's to guess.
+ * Which of several cards a payment that names them all pays, given what each card's own rows show it owing on the day:
+ * the one card owing that amount, to the rupee; else the one card that owes anything (more than a rupee rounded off), when it
+ * owes at least as much (a part of its bill). A card that owes nothing has no bill to pay. Two that fit, or none: not the app's
+ * to guess.
  */
-function cardOwing(paid: Transaction, cards: readonly Account[], txns: readonly Transaction[]): Account | null {
-  const owed = new Map(cards.map((c) => [c.id, ZERO]));
-  for (const x of txns) {
-    const sum = owed.get(x.accountId);
-    if (sum !== undefined && x.tradeDate <= paid.tradeDate && x.currency === paid.currency) owed.set(x.accountId, sum.minus(cashEffect(x)));
-  }
+function cardOwing(paid: Transaction, cards: readonly Account[], owed: ReadonlyMap<string, Dec>): Account | null {
   const exact = cards.filter((c) => owed.get(c.id)!.minus(paid.amount).abs().lte(BILL_ROUNDING));
   if (exact.length === 1) return exact[0]!;
   if (exact.length > 1) return null;
-  const owing = cards.filter((c) => owed.get(c.id)!.gt(0));
+  const owing = cards.filter((c) => owed.get(c.id)!.gt(BILL_ROUNDING));
   return owing.length === 1 && owed.get(owing[0]!.id)!.gte(paid.amount) ? owing[0]! : null;
+}
+
+/**
+ * Which card a payment to a service that pays card bills pays, when its line names no account at all: the one card
+ * owing that amount on the day, to the rupee, or owing more by no more than the service's own cashback (the bank paid a
+ * little less than the bill). Nothing ties the line to an issuer, so a part of a bill is never read into it.
+ */
+function cardBilled(paid: Transaction, cards: readonly Account[], owed: ReadonlyMap<string, Dec>): Account | null {
+  const fits = cards.filter((c) => {
+    const bill = owed.get(c.id)!;
+    const short = bill.minus(paid.amount);
+    return short.abs().lte(BILL_ROUNDING) || (short.gt(0) && short.lte(bill.times(BILL_CASHBACK_MAX_PCT).div(100)));
+  });
+  return fits.length === 1 ? fits[0]! : null;
 }
 
 export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
@@ -455,6 +465,10 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
   const unplaced: UnplacedTransfer[] = [];
   const vouched = new Set<string>();
   const reversals = new Set<string>();
+  const beforeTrackedOn = (t: Transaction, o: Account) => trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!;
+  /** Bills to place once every row has been read, and the sums already offered to cards in this pass. */
+  const bills: { t: Transaction; from: Account; cards: Account[]; named: boolean }[] = [];
+  const offered: { accountId: string; date: IsoDate; amount: Dec; currency: string }[] = [];
   for (const t of txns) {
     if (taken.has(t.id) || t.flowClass !== null || !(isOutflowLeg(t) || isInflowLeg(t))) continue;
     if (opts.since !== undefined && t.tradeDate < opts.since) continue;
@@ -469,10 +483,9 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
       continue;
     }
     const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
-    let to: Account | null = null;
     // an account tracked from a statement balance entered by hand shows nothing of the money that moved before it; it
     // still counts as named, so a payment naming it and another account is no less ambiguous
-    const beforeTracked = (o: Account) => trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!;
+    const beforeTracked = (o: Account) => beforeTrackedOn(t, o);
     // a bank's penny verification (₹1 to check the account) is not money moved
     if (named.length > 1 && t.amount.gte(10)) {
       // two of our accounts in one narration: not ours to guess. Unless one of them shows the money already (its own row, a
@@ -493,45 +506,75 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
       }
       // offered: the accounts the user has not declined for it, whose statements do not cover the day (they would show it)
       const open = named.filter((o) => o.currency === t.currency && !beforeTracked(o) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !(covered(o.id, t.tradeDate) && !outsideLedger(t, o)));
-      // several cards of one issuer, which the narration cannot tell apart: the bill is the card's that owes it
-      to = isOutflowLeg(t) && named.every((o) => o.type === "credit_card") ? cardOwing(t, open, txns) : null;
-      if (!to) {
-        if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open });
-        continue;
+      // several cards of one issuer, which the narration cannot tell apart: the bill is the card's that owes it, judged
+      // below with the other bills, in day order
+      if (isOutflowLeg(t) && named.every((o) => o.type === "credit_card")) bills.push({ t, from, cards: open, named: true });
+      else if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open });
+      continue;
+    }
+    if (named.length !== 1) {
+      // a service that pays card bills names itself, never the card: the bill may be a card's no statement shows paid yet
+      if (named.length === 0 && from.type === "bank" && isOutflowLeg(t) && t.amount.gte(10) && paysCardBills(t.narration)) {
+        const cards = accounts.filter((o) => o.type === "credit_card" && o.id !== t.accountId && o.status !== "closed" && o.currency === t.currency && !beforeTracked(o) && !kept.has(o.id) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !covered(o.id, t.tradeDate));
+        if (cards.length > 0) bills.push({ t, from, cards, named: false });
       }
+      continue;
     }
-    if (!to) {
-      if (named.length !== 1) continue;
-      to = named[0]!;
+    offer(t, from, named[0]!);
+  }
+  // Bills whose card the narration does not settle, oldest first and then by what they say, never by id: each other
+  // side offered takes its sum off what that card owes for the bills after it, as the created row would on a later import, so a
+  // folder read in one go and the same statements month by month place the same bills
+  const said = (t: Transaction) => `${t.tradeDate}|${t.amount.toFixed(2).padStart(20, "0")}|${t.narration ?? ""}|${t.sourceRowHash ?? ""}|${t.id}`;
+  bills.sort((a, b) => said(a.t).localeCompare(said(b.t)));
+  for (const { t, from, cards, named } of bills) {
+    const owed = new Map(cards.map((c) => [c.id, ZERO]));
+    for (const x of txns) {
+      const sum = owed.get(x.accountId);
+      if (sum !== undefined && x.tradeDate <= t.tradeDate && x.currency === t.currency) owed.set(x.accountId, sum.minus(cashEffect(x)));
     }
-    if (beforeTracked(to)) continue;
+    for (const o of offered) {
+      const sum = owed.get(o.accountId);
+      if (sum !== undefined && o.date <= t.tradeDate && o.currency === t.currency) owed.set(o.accountId, sum.minus(o.amount));
+    }
+    const card = named ? cardOwing(t, cards, owed) : cardBilled(t, cards, owed);
+    // a card picked that cannot take the other side after all (kept by the owner's own record, a row of its own the owner has yet
+    // to pair): named, it is still the owner's to place
+    if (!(card && offer(t, from, card)) && named && cards.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: cards });
+  }
+  return { mirrors: out, unplaced };
+
+  /** The other side of `t` offered in `to`, unless one of the reasons below says none can be created there. */
+  function offer(t: Transaction, from: Account, to: Account): boolean {
+    if (beforeTrackedOn(t, to)) return false;
     // an account the owner keeps by their own record lists what went there: a word of its name in a bank's narration
     // creates nothing in it. Its own row pairs by a shared id or amount, or the owner says where the money went
-    if (kept.has(to.id)) continue;
+    if (kept.has(to.id)) return false;
     // the money's other side can only be created where no statement shows it: a different currency
     // would be a figure the account never held, and an account whose statement covers that date already
     // shows its own side (or genuinely does not: then it is an unmatched transfer to look at, not a gap)
-    if (to.currency !== t.currency) continue;
-    if (declinedMirrors.has(pairKey(rowIdentity(t), to.id))) continue;
+    if (to.currency !== t.currency) return false;
+    if (declinedMirrors.has(pairKey(rowIdentity(t), to.id))) return false;
     // a broker's trading ledger never shows money paid through the fund rails: it does not cover that side
-    if (covered(to.id, t.tradeDate) && !outsideLedger(t, to)) continue;
+    if (covered(to.id, t.tradeDate) && !outsideLedger(t, to)) return false;
     const outgoing = isOutflowLeg(t);
     const d = dayNumber(t.tradeDate);
     const near = (o: Transaction) => o.accountId === to.id && !taken.has(o.id) && o.amount.eq(t.amount) && o.currency === t.currency && Math.abs(dayNumber(o.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS;
     const counterpart = txns.some((o) => near(o) && (outgoing ? isInflowLeg(o) : isOutflowLeg(o)));
-    if (counterpart) continue;
+    if (counterpart) return false;
     // a bond or deposit platform whose purchases arrive in kind: the holding arriving for the money is its other side
     // (at its price, while the payment carries the interest accrued since: within 1%)
-    if (outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && txns.some((o) => o.accountId === to.id && !taken.has(o.id) && arrivesInKind(o) && o.currency === t.currency && Math.abs(dayNumber(o.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS && o.amount.minus(t.amount).abs().lte(t.amount.times("0.01")))) continue;
+    if (outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && txns.some((o) => o.accountId === to.id && !taken.has(o.id) && arrivesInKind(o) && o.currency === t.currency && Math.abs(dayNumber(o.tradeDate) - d) <= MIRROR_COUNTERPART_DAYS && o.amount.minus(t.amount).abs().lte(t.amount.times("0.01")))) return false;
     // and what such a platform pays into the bank is a deposit's interest or a bond's coupon or principal: it comes out of the
     // holding (booked from the platform's statement or the terms), never out of cash there. A created withdrawal would
     // take the interest off the money deposited and hide it as income
     // A refund is the exception: the same money paid to the platform within REFUND_DAYS before (an order not allotted, a
     // cancelled booking) comes back from its cash, so its other side is created as before
-    if (!outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && !txns.some((o) => o.accountId === t.accountId && isOutflowLeg(o) && o.amount.eq(t.amount) && o.currency === t.currency && o.tradeDate <= t.tradeDate && dayNumber(t.tradeDate) - dayNumber(o.tradeDate) <= REFUND_DAYS && narrationNamesAccount(o.narration, to))) continue;
+    if (!outgoing && IN_KIND_PLATFORM_TYPES.has(to.type) && !txns.some((o) => o.accountId === t.accountId && isOutflowLeg(o) && o.amount.eq(t.amount) && o.currency === t.currency && o.tradeDate <= t.tradeDate && dayNumber(t.tradeDate) - dayNumber(o.tradeDate) <= REFUND_DAYS && narrationNamesAccount(o.narration, to))) return false;
     out.push({ leg: t, fromAccount: from, toAccount: to, ...(forFunds.has(`${t.id}|${to.id}`) ? { paysForFunds: true as const } : {}) });
+    if (outgoing && to.type === "credit_card") offered.push({ accountId: to.id, date: t.tradeDate, amount: t.amount, currency: t.currency });
+    return true;
   }
-  return { mirrors: out, unplaced };
 }
 
 /**
@@ -658,7 +701,7 @@ export async function dropMirrorsDisprovedByRows(db: Db, accountId: string, _row
  */
 export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: readonly Transaction[], maxDays: number = MIRROR_COUNTERPART_DAYS): Promise<number> {
   const mirrors = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => !!(t.raw as Record<string, unknown> | null)?.mirrorOf);
-  if (mirrors.length === 0) return 0;
+  if (mirrors.length === 0) return takeBillsFromOtherCards(db, accountId, rows, maxDays);
   // a card's own spend row is money out of the card, like a withdrawal is out of a bank
   const isDebitLeg = (t: Transaction) => isOutflowLeg(t) || t.type === "CARD_SPEND";
   // same direction (a card's own row is CARD_PAYMENT where the mirror said DEPOSIT), same money, within the window a mirror
@@ -692,7 +735,80 @@ export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: re
     await resizeAdjustments(db, accountId, mirror.tradeDate < real.tradeDate ? mirror.tradeDate : real.tradeDate);
     replaced++;
   }
-  return replaced;
+  return replaced + (await takeBillsFromOtherCards(db, accountId, rows.filter((r) => !used.has(r.id)), maxDays));
+}
+
+/**
+ * A bill the app placed on another card by what that card owed, which this card's own statement now shows paid:
+ * the statement's line is the debit's other side, and the created one was a wrong guess. For each of this card's lines that
+ * say its bill was paid and are linked to nothing: a created other side of the same sum on another card within the window,
+ * whose bank line could as well be this card's (it names this card, or it goes to a service that pays card bills and names no
+ * account; never when it prints the other card's own number), hands its link to the line, is deleted, and that card's opening
+ * and adjustment lines are sized again. Where the bank paid less than the line by the service's cashback the created
+ * side is only taken away, and the pair is found by the cashback rule itself. Not when a debit linked to nothing could be this line's.
+ */
+async function takeBillsFromOtherCards(db: Db, accountId: string, rows: readonly Transaction[], maxDays: number): Promise<number> {
+  const mirrorOf = (t: Transaction) => (t.raw as Record<string, unknown> | null)?.mirrorOf;
+  const reals = rows.filter((r) => !mirrorOf(r) && r.type === "CARD_PAYMENT" && isInflowLeg(r) && isCardBillPaid(r.narration));
+  if (reals.length === 0) return 0;
+  const accounts = await repo.listAccounts(db);
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const account = accountById.get(accountId);
+  if (account?.type !== "credit_card") return 0;
+  const all = await repo.allTransactions(db);
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const links = await db.select().from(transferLinks);
+  const linkOf = new Map<string, TransferLink>();
+  for (const l of links) {
+    linkOf.set(l.outTxnId, l);
+    linkOf.set(l.inTxnId, l);
+  }
+  const namesNobody = (t: Transaction) => !accounts.some((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
+  const couldPayThisCard = (t: Transaction) => narrationNamesAccount(t.narration, account) || (paysCardBills(t.narration) && namesNobody(t));
+  /** The bank's sum is the line's, or short of it by no more than a service's cashback. */
+  const sameBill = (bank: Transaction, line: Transaction): "same" | "cashback" | null => {
+    if (bank.currency !== line.currency) return null;
+    if (bank.amount.eq(line.amount)) return "same";
+    const short = line.amount.minus(bank.amount);
+    return short.gt(0) && short.lte(line.amount.times(BILL_CASHBACK_MAX_PCT).div(100)) && paysCardBills(bank.narration) ? "cashback" : null;
+  };
+  const fromBank = (t: Transaction) => isOutflowLeg(t) && accountById.get(t.accountId)?.type !== "credit_card";
+  const pairs: { real: Transaction; mirror: Transaction; source: Transaction; link: TransferLink; kind: "same" | "cashback"; gap: number }[] = [];
+  for (const real of reals) {
+    if (linkOf.has(real.id)) continue;
+    const d = dayNumber(real.tradeDate);
+    const within = (t: Transaction) => Math.abs(dayNumber(t.tradeDate) - d) <= maxDays;
+    // a debit of this sum paired with nothing may be the line's own: the pairing rules say, and no guess is undone for it
+    if (all.some((x) => !linkOf.has(x.id) && x.flowClass === null && fromBank(x) && within(x) && sameBill(x, real) !== null && couldPayThisCard(x))) continue;
+    for (const m of all) {
+      const sourceId = mirrorOf(m);
+      const other = accountById.get(m.accountId);
+      if (typeof sourceId !== "string" || m.accountId === accountId || other?.type !== "credit_card" || !isInflowLeg(m) || !within(m)) continue;
+      const source = byId.get(sourceId);
+      const link = linkOf.get(m.id);
+      if (!source || !link || !fromBank(source) || (link.outTxnId !== source.id && link.inTxnId !== source.id)) continue;
+      const kind = sameBill(source, real);
+      if (kind === null || !couldPayThisCard(source)) continue;
+      // a line that prints the other card's number is that card's bill, whatever this card's statement shows of the same sum
+      if (paysCardByNumber(source.narration, other) && !paysCardByNumber(source.narration, account)) continue;
+      pairs.push({ real, mirror: m, source, link, kind, gap: Math.abs(dayNumber(m.tradeDate) - d) });
+    }
+  }
+  const key = (t: Transaction) => `${t.tradeDate}|${t.type}|${t.amount.toFixed()}|${t.narration ?? ""}|${t.sourceRowHash ?? ""}|${t.id}`;
+  pairs.sort((a, b) => a.gap - b.gap || (a.kind === b.kind ? 0 : a.kind === "same" ? -1 : 1) || key(a.mirror).localeCompare(key(b.mirror)) || key(a.real).localeCompare(key(b.real)));
+  let taken = 0;
+  const used = new Set<string>();
+  for (const { real, mirror, source, link, kind } of pairs) {
+    if (used.has(real.id) || used.has(mirror.id)) continue;
+    used.add(real.id);
+    used.add(mirror.id);
+    await unlinkTransfer(db, link.id);
+    if (kind === "same") await confirmTransfer(db, { fromTxnId: source.id, toTxnId: real.id, note: HANDOVER_LINK_NOTE });
+    await repo.deleteTransaction(db, mirror.id);
+    await resizeAdjustments(db, mirror.accountId, mirror.tradeDate);
+    taken++;
+  }
+  return taken;
 }
 
 /**

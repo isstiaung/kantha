@@ -328,15 +328,20 @@ function issuerIsBank(account: Pick<Account, "institution" | "identifiers">): bo
 /** A line that says a credit card is being paid: "CREDITCARD PAYMENT", "CC PAYMENT", "CARD BILL". */
 const CARD_PAID_RE = /credit\s*card|\bcard\s*(?:payment|bill)|\bcc\s*(?:payment|bill)/i;
 
+/** A line that says a bill is being paid and not of what kind: a bank's own "IB BILLPAY", "BILL PAY", "BILLPAYMENT". */
+const BILL_PAY_RE = /\bbill\s*pay/i;
+
 /**
  * Whether a line pays a credit card and prints this card's number the way a bank masks one ("CREDITCARD PAYMENT XXXX 1234",
  * "CC PAYMENT ****1234"): any number the card has had. Four digits inside a reference or after nothing at all name no card.
+ * A bank's own bill-pay line says no "card" and prints the number whole as a card's is masked, its first digits, four or more
+ * X or * and its last four ("IB BILLPAY DR-ABCDXY-123456XXXXXX1234"): a number of that shape after a bill-pay word is the card's too.
  */
-function paysCardByNumber(narration: string | null | undefined, account: Pick<Account, "identifiers">): boolean {
+export function paysCardByNumber(narration: string | null | undefined, account: Pick<Account, "identifiers">): boolean {
   const text = (narration ?? "").replace(UPI_HANDLE_RE, " ");
-  if (!CARD_PAID_RE.test(text)) return false;
   const tails = [account.identifiers?.last4 ?? "", ...(account.identifiers?.card_numbers ?? "").split(",")].map((x) => x.trim()).filter((x) => /^\d{4}$/.test(x));
-  return tails.some((tail) => new RegExp(`[x*]{2,}[\\s-]*${tail}(?![0-9])`, "i").test(text));
+  if (CARD_PAID_RE.test(text) && tails.some((tail) => new RegExp(`[x*]{2,}[\\s-]*${tail}(?![0-9])`, "i").test(text))) return true;
+  return BILL_PAY_RE.test(text) && tails.some((tail) => new RegExp(`(?<![0-9a-z])\\d{2,}[x*]{4,}${tail}(?![0-9])`, "i").test(text));
 }
 
 /** `narrationNamesInstitution` for an account: its institution, or any of its other narration names. */
@@ -721,8 +726,8 @@ export function paysCardBills(narration: string | null | undefined): boolean {
   return CARD_BILL_SERVICE_RE.test((narration ?? "").toLowerCase().replace(GATEWAY_RE, "$& "));
 }
 
-/** A card's line for its bill being paid ("PAYMENT RECEIVED", "IMPS PMT", "NETBANKING TRANSFER", "BBPS Payment received"), as against a refund, a cashback or a reversal. */
-const CARD_BILL_PAID_RE = /\bPAYMENT\b|\bPMT\b|\bTRANSFER\b|\bBBPS\b|AUTO\s*PAY|AUTO\s*DEBIT/i;
+/** A card's line for its bill being paid ("PAYMENT RECEIVED", "IMPS PMT", "ONLINE PYMT RECD", "NETBANKING TRANSFER", "BBPS Payment received"), as against a refund, a cashback or a reversal. */
+const CARD_BILL_PAID_RE = /\bPAYMENT\b|\bPMT\b|\bPYMT\b|\bPAYMT\b|\bTRANSFER\b|\bBBPS\b|AUTO\s*PAY|AUTO\s*DEBIT/i;
 export function isCardBillPaid(narration: string | null | undefined): boolean {
   const n = narration ?? "";
   return CARD_BILL_PAID_RE.test(n) && !CARD_OWN_CREDIT_RE.test(n) && !isReversal(n);
