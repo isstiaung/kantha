@@ -6,7 +6,7 @@ import type { Dec } from "@/core/model/decimal";
 import { parseAmount } from "../generic/parse";
 import { parseFile } from "../generic/parseFile";
 import { isPdf } from "../loadGrid";
-import { extractPdfPages, type PdfPage, type PdfTextItem } from "../pdf/extract";
+import { extractPdfPages, primeExtractedPages, type PdfPage, type PdfTextItem } from "../pdf/extract";
 import type { InstrumentRef } from "../toTransactions";
 import type { Grid } from "../types";
 import type { ParseInput, ParseResult } from "./types";
@@ -100,6 +100,7 @@ export function pdfPagesFor(input: ParseInput): Promise<PdfPage[]> {
  */
 export function primePdfPages(input: ParseInput, pages: PdfPage[]): void {
   pdfCache.set(input.bytes, new Map([[input.password ?? "", Promise.resolve(pages)]]));
+  primeExtractedPages(input.bytes, pages, input.password);
 }
 
 // ---------------------------------------------------------------------------

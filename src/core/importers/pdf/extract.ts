@@ -56,6 +56,14 @@ function isPasswordException(e: unknown): e is { name: string; code: number } {
  */
 const extracted = new WeakMap<Uint8Array, Map<string, Promise<PdfPage[]>>>();
 
+/**
+ * Pages already in hand for these bytes: every reader of them finds these and opens nothing. For a caller that holds a
+ * file's text and not the file (a masked layout a reader is fitted to and checked against).
+ */
+export function primeExtractedPages(bytes: Uint8Array, pages: PdfPage[], password?: string): void {
+  extracted.set(bytes, new Map([[password ?? "", Promise.resolve(pages)]]));
+}
+
 export function extractPdfPages(bytes: Uint8Array, opts: ExtractPdfOptions = {}): Promise<PdfPage[]> {
   const key = opts.password ?? "";
   let byPassword = extracted.get(bytes);

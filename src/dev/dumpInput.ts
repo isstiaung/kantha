@@ -8,8 +8,8 @@ import type { PdfPage } from "@/core/importers/pdf/extract";
 
 export function inputFromDump(pagesJson: string): ParseInput {
   const pages = JSON.parse(readFileSync(pagesJson, "utf8")) as PdfPage[];
-  // bytes of its own, so each dump has its own pages; the name ends in .pdf as the real file's does
-  const input: ParseInput = { filename: pagesJson.replace(/\.pages\.json$/, ".pdf"), bytes: new TextEncoder().encode(pagesJson) };
+  // bytes of its own, so each dump has its own pages (and its own hash); the name ends in .pdf as the real file's does
+  const input: ParseInput = { filename: pagesJson.replace(/\.pages\.json$/, ".pdf"), bytes: new TextEncoder().encode(`%PDF-dump ${pagesJson}`) };
   primePdfPages(input, pages);
   return input;
 }
