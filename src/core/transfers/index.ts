@@ -9,6 +9,7 @@ import { NOT_STATEMENT_SOURCES } from "@/core/importers/interop/shared";
 import { FxIndex } from "@/core/engine/market";
 import { addDays, nowIso, type IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
+import { cashEffect } from "@/core/credits";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, type CoveredSpan } from "./coverage";
@@ -378,6 +379,27 @@ export function ownRecordAccounts(txns: readonly Pick<Transaction, "accountId" |
   return new Set([...sources].filter(([, s]) => s.size > 0 && [...s].every((x) => NOT_STATEMENT_SOURCES.has(x))).map(([id]) => id));
 }
 
+/** What a card's bill may differ by from what the card owes and still be that bill: a rupee rounded off. */
+const BILL_ROUNDING = "1";
+
+/**
+ * Which of several cards a payment that names them all pays: the one card whose own rows show it owing that amount
+ * on the day, to the rupee; else the one card that owes anything, when it owes at least as much (a part of its bill). A card
+ * that owes nothing has no bill to pay. Two that fit, or none: not the app's to guess.
+ */
+function cardOwing(paid: Transaction, cards: readonly Account[], txns: readonly Transaction[]): Account | null {
+  const owed = new Map(cards.map((c) => [c.id, ZERO]));
+  for (const x of txns) {
+    const sum = owed.get(x.accountId);
+    if (sum !== undefined && x.tradeDate <= paid.tradeDate && x.currency === paid.currency) owed.set(x.accountId, sum.minus(cashEffect(x)));
+  }
+  const exact = cards.filter((c) => owed.get(c.id)!.minus(paid.amount).abs().lte(BILL_ROUNDING));
+  if (exact.length === 1) return exact[0]!;
+  if (exact.length > 1) return null;
+  const owing = cards.filter((c) => owed.get(c.id)!.gt(0));
+  return owing.length === 1 && owed.get(owing[0]!.id)!.gte(paid.amount) ? owing[0]! : null;
+}
+
 export async function suggestMirrors(db: Db, opts: SuggestOptions = {}): Promise<MirrorSuggestion[]> {
   return (await mirrorsAndUnplaced(db, opts)).mirrors;
 }
@@ -447,6 +469,7 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
       continue;
     }
     const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
+    let to: Account | null = null;
     // an account tracked from a statement balance entered by hand shows nothing of the money that moved before it; it
     // still counts as named, so a payment naming it and another account is no less ambiguous
     const beforeTracked = (o: Account) => trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!;
@@ -470,11 +493,17 @@ async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirro
       }
       // offered: the accounts the user has not declined for it, whose statements do not cover the day (they would show it)
       const open = named.filter((o) => o.currency === t.currency && !beforeTracked(o) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !(covered(o.id, t.tradeDate) && !outsideLedger(t, o)));
-      if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open });
-      continue;
+      // several cards of one issuer, which the narration cannot tell apart: the bill is the card's that owes it
+      to = isOutflowLeg(t) && named.every((o) => o.type === "credit_card") ? cardOwing(t, open, txns) : null;
+      if (!to) {
+        if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open });
+        continue;
+      }
     }
-    if (named.length !== 1) continue;
-    const to = named[0]!;
+    if (!to) {
+      if (named.length !== 1) continue;
+      to = named[0]!;
+    }
     if (beforeTracked(to)) continue;
     // an account the owner keeps by their own record lists what went there: a word of its name in a bank's narration
     // creates nothing in it. Its own row pairs by a shared id or amount, or the owner says where the money went
