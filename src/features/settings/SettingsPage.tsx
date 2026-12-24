@@ -10,7 +10,7 @@ import { isTauri } from "@/platform/env";
 import { clearDir, importsDir } from "@/platform";
 import { useDb } from "@/app/DbProvider";
 import { Button, Card, Dialog, ErrorText, Field, Input, loadGate, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
-import { currentLocale, locales, t } from "@/strings";
+import { asWritten, currentLocale, locales, t } from "@/strings";
 import { localeName, saveLocale } from "@/strings/locale";
 import { fmtDateTime } from "@/ui/format";
 import { ExportPanel } from "@/features/export/ExportPanel";
@@ -195,7 +195,7 @@ export function SettingsPage() {
               {save.error ? <ErrorText error={save.error} /> : null}
             </div>
           )}
-          {loadGate([settings], t("settings.app.what"))}
+          {loadGate([settings], { failed: t("settings.app.loadFailed") })}
         </Card>
       </div>
 
@@ -316,7 +316,7 @@ export function SettingsPage() {
           <ErrorText error={deleteBatch.error} />
         </div>
       ) : null}
-      {loadGate([batches], t("settings.history.what")) ?? ((batches.data?.length ?? 0) === 0 ? (
+      {loadGate([batches], { failed: t("settings.history.loadFailed") }) ?? ((batches.data?.length ?? 0) === 0 ? (
         <div className="text-xs text-neutral-500">{t("settings.history.none")}</div>
       ) : (
         <Table>
@@ -342,7 +342,7 @@ export function SettingsPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    aria-label={t("settings.deleteImport.aria", { file: b.filename })}
+                    aria-label={t("settings.deleteImport.aria", { file: asWritten(b.filename) })}
                     disabled={deleteBatch.isPending}
                     onClick={() => setDeleting({ id: b.id, filename: b.filename, rowCount: b.rowCount })}
                   >

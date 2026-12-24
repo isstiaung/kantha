@@ -5,11 +5,12 @@ import { D, type Dec } from "@/core/model/decimal";
 import { addDays, eachDay, eachMonthEnd, today, type IsoDate } from "@/core/model/dates";
 import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/app/queries";
 import { Badge, Button, Card, EmptyState, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
-import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty, titleCase } from "@/ui/format";
+import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty } from "@/ui/format";
 import { OUTSIDE_PART_LABELS, outsidePortfolio } from "@/core/analytics/networthSplit";
 import { describeLedgerWarning } from "@/core/reconcile";
-import { ASSET_CLASS_LABELS, GEO_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
+import { ACCOUNT_TYPE_LABELS, ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
 import { t, type StringKey } from "@/strings";
+import { money } from "@/strings/format";
 import { NetWorthChart } from "./NetWorthChart";
 import { SettleTile } from "./SettleTile";
 import { ASSET_CLASS_COLORS } from "./palette";
@@ -33,22 +34,34 @@ const DIMS: { key: Dim; label: StringKey }[] = [
   { key: "byLiquidity", label: "dashboard.breakdown.liquidity" },
 ];
 
-/** A stored value's label where the app has one; a sub-class is the owner's own word, shown as written. */
-const known = (labels: Readonly<Record<string, string>>, key: string): string => (Object.hasOwn(labels, key) ? labels[key]! : titleCase(key));
+/** A stored value's label where the app has one; one it has none for, in plain words, never the stored code. */
+const known = (labels: Readonly<Record<string, string>>, key: string): string => (Object.hasOwn(labels, key) ? labels[key]! : key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()));
+
+/**
+ * A sub-class is the owner's own word ("India direct", "FD"), shown as written. A holding with none is grouped under what it is
+ * (a mutual fund, a bank account, cash in a currency): that is shown by its label, never by the stored code.
+ */
+function subClassLabel(key: string): string {
+  for (const labels of [KIND_LABELS, ACCOUNT_TYPE_LABELS, ASSET_CLASS_LABELS] as Readonly<Record<string, string>>[]) if (Object.hasOwn(labels, key)) return labels[key]!;
+  return key;
+}
 
 /** What a row of the breakdown is called: the account, or the label of the value it groups by. */
 function breakdownLabel(dim: Dim, key: string, accountName: ReadonlyMap<string, string>): string {
   switch (dim) {
     case "byAccount":
-      return accountName.get(key) ?? key;
+      return accountName.get(key) ?? t("dashboard.names.anAccount");
     case "byAssetClass":
       return key === "liability" ? t("dashboard.tiles.cardsOwe") : known(ASSET_CLASS_LABELS, key);
     case "byGeography":
       return known(GEO_LABELS, key);
     case "byLiquidity":
       return known(LIQUIDITY_LABELS, key);
+    case "bySubClass":
+      return subClassLabel(key);
     default:
-      return titleCase(key);
+      // a currency is its code
+      return key;
   }
 }
 
@@ -88,7 +101,7 @@ export function DashboardPage() {
   const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
-  const gate = loadGate([input, settings], t("dashboard.loadName"));
+  const gate = loadGate([input, settings], { failed: t("dashboard.loadName") });
   if (gate) return gate;
   if (!now || series.length === 0) {
     return (
@@ -109,7 +122,7 @@ export function DashboardPage() {
     <>
       <PageHeader
         title={t("dashboard.title")}
-        subtitle={t("dashboard.asOf", { date: fmtDate(asOf) })}
+        subtitle={t("dashboard.asOf", { date: asOf })}
         actions={
           <div className="flex gap-1">
             {RANGES.map((r) => (
@@ -175,13 +188,13 @@ export function DashboardPage() {
 
         <Card className="p-4">
           <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("terms.needsAttention")}</div>
-          <Attention valued={now.valued} warnings={now.warnings.map((w) => describeLedgerWarning(w, instrumentById, accountById))} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? id} />
+          <Attention valued={now.valued} warnings={now.warnings.map((w) => describeLedgerWarning(w, instrumentById, accountById))} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? t("dashboard.names.aHolding")} />
         </Card>
       </div>
 
       <Card className="mb-4 p-4">
         <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("dashboard.holdings.title")}</div>
-        <HoldingsTable valued={now.valued} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? id} />
+        <HoldingsTable valued={now.valued} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? t("dashboard.names.aHolding")} />
       </Card>
     </>
   );
@@ -203,7 +216,7 @@ function Attention({
   const items: { label: string; detail: string; tone: "red" | "amber"; badge: string }[] = [];
   for (const v of valued) {
     const name = v.position.instrumentId ? instrumentName(v.position.instrumentId) : t("dashboard.attention.cash", { currency: v.position.currency });
-    const account = accountName.get(v.position.accountId) ?? v.position.accountId;
+    const account = accountName.get(v.position.accountId) ?? t("dashboard.names.anAccount");
     if (v.atCost) items.push({ label: name, detail: t("dashboard.attention.atCost", { account }), tone: "amber", badge: t("dashboard.attention.atCostBadge") });
     else if (v.unpriced) items.push({ label: name, detail: t("dashboard.attention.noPrice", { account }), tone: "red", badge: t("dashboard.attention.noPriceBadge") });
     else if (v.fxStale)
@@ -257,9 +270,9 @@ function OutsideLine({ valued }: { valued: ValuedPosition[] }) {
   if (out.parts.length === 0) return null;
   // a list of parts, each a text of its own; the list is joined, never a sentence built from words
   const text = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: OUTSIDE_PART_LABELS[p.part], amount: fmtInrCompact(p.valueInr) })).join(" · ");
-  const full = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: OUTSIDE_PART_LABELS[p.part], amount: fmtMoney(p.valueInr, "INR") })).join(", ");
+  const full = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: OUTSIDE_PART_LABELS[p.part], amount: money(p.valueInr, "INR") })).join(", ");
   return (
-    <div className="num mt-0.5 text-[11px] text-neutral-500" title={t("dashboard.tiles.outsideHint", { total: fmtMoney(out.totalInr, "INR"), parts: full })}>
+    <div className="num mt-0.5 text-[11px] text-neutral-500" title={t("dashboard.tiles.outsideHint", { total: money(out.totalInr, "INR"), parts: full })}>
       {t("dashboard.tiles.outside", { parts: text })}
     </div>
   );
@@ -279,7 +292,7 @@ function HoldingsTable({
   const rows = sortRows(valued, sort, (v, by) => {
     switch (by) {
       case "account":
-        return accountName.get(v.position.accountId) ?? v.position.accountId;
+        return accountName.get(v.position.accountId) ?? t("dashboard.names.anAccount");
       case "holding":
         return v.position.instrumentId ? instrumentName(v.position.instrumentId) : t("dashboard.attention.cash", { currency: v.position.currency });
       case "qty":
@@ -311,12 +324,12 @@ function HoldingsTable({
           const name = v.accountLevel ? t("dashboard.holdings.wholeAccount") : p.instrumentId ? instrumentName(p.instrumentId) : t("dashboard.attention.cash", { currency: p.currency });
           return (
             <tr key={p.key}>
-              <Td className="whitespace-nowrap text-xs text-neutral-600 dark:text-neutral-400">{accountName.get(p.accountId) ?? p.accountId}</Td>
+              <Td className="whitespace-nowrap text-xs text-neutral-600 dark:text-neutral-400">{accountName.get(p.accountId) ?? t("dashboard.names.anAccount")}</Td>
               <Td className="w-full max-w-0">
                 <div className="truncate font-medium">{name}</div>
               </Td>
-              <Td right className="whitespace-nowrap">{p.instrumentId && !v.accountLevel ? fmtQty(p.quantity, 4) : "—"}</Td>
-              <Td right className="whitespace-nowrap">{v.priceNative ? fmtMoney(v.priceNative, v.currency, 2) : "—"}</Td>
+              <Td right className="whitespace-nowrap">{p.instrumentId && !v.accountLevel ? fmtQty(p.quantity, 4) : t("terms.format.none")}</Td>
+              <Td right className="whitespace-nowrap">{fmtMoney(v.priceNative, v.currency, 2)}</Td>
               <Td right className="whitespace-nowrap">{fmtMoney(v.valueNative, v.currency)}</Td>
               <Td right className="whitespace-nowrap font-medium">{fmtMoney(v.valueInr, "INR", 0)}</Td>
               <Td className="whitespace-nowrap">

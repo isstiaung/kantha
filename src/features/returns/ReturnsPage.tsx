@@ -24,9 +24,10 @@ import { compareWith, stopComparing } from "@/core/analytics/benchmarkChoice";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { Badge, Button, Card, EmptyState, ErrorText, Input, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
-import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
+import { fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS } from "@/ui/labels";
 import { t, type StringKey } from "@/strings";
+import { rupeesInWords } from "@/strings/format";
 import { ASSET_CLASS_COLORS, INK } from "@/features/dashboard/palette";
 import { BenchmarkChart, type GrowthLine } from "./BenchmarkChart";
 import { useAnalytics } from "./useAnalytics";
@@ -95,7 +96,7 @@ export function ReturnsPage() {
   const accountName = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, `${a.institution} · ${a.name}`])), [accounts.data]);
   const instrumentName = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i.name])), [instruments.data]);
 
-  if (analyticsError) return loadGate([{ isPending: false, error: analyticsError }], t("returns.loadWhat"));
+  if (analyticsError) return loadGate([{ isPending: false, error: analyticsError }], { failed: t("returns.loadWhat") });
   if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   if (!analytics || analytics.earliest === null) {
     return (
@@ -114,11 +115,11 @@ export function ReturnsPage() {
           ? t("returns.subtitle.choose")
           : view === "portfolio"
             ? range.clamped
-              ? t("returns.subtitle.portfolioFromFirst", { from: fmtDate(range.from), to: fmtDate(range.to) })
-              : t("returns.subtitle.portfolio", { from: fmtDate(range.from), to: fmtDate(range.to) })
+              ? t("returns.subtitle.portfolioFromFirst", { from: range.from, to: range.to })
+              : t("returns.subtitle.portfolio", { from: range.from, to: range.to })
             : range.clamped
-              ? t("returns.subtitle.boughtFromFirst", { from: fmtDate(addDays(range.from, 1)), to: fmtDate(range.to), today: fmtDate(asOf) })
-              : t("returns.subtitle.bought", { from: fmtDate(addDays(range.from, 1)), to: fmtDate(range.to), today: fmtDate(asOf) })
+              ? t("returns.subtitle.boughtFromFirst", { from: addDays(range.from, 1), to: range.to, today: asOf })
+              : t("returns.subtitle.bought", { from: addDays(range.from, 1), to: range.to, today: asOf })
       }
       actions={
         <div className="flex flex-col items-end gap-1">
@@ -412,8 +413,8 @@ function BenchmarkBadge({ b, annualised }: { b: BenchmarkComparison; annualised:
     return (
       <Badge tone="amber">
         {b.twr.gap.missing === "fx"
-          ? t("returns.benchmark.noRates", { benchmark: label, from: fmtDate(b.twr.gap.from), to: fmtDate(b.twr.gap.to) })
-          : t("returns.benchmark.noPrices", { benchmark: label, from: fmtDate(b.twr.gap.from), to: fmtDate(b.twr.gap.to) })}
+          ? t("returns.benchmark.noRates", { benchmark: label, from: b.twr.gap.from, to: b.twr.gap.to })
+          : t("returns.benchmark.noPrices", { benchmark: label, from: b.twr.gap.from, to: b.twr.gap.to })}
       </Badge>
     );
   }
@@ -427,7 +428,7 @@ function BenchmarkBadge({ b, annualised }: { b: BenchmarkComparison; annualised:
       {t("returns.benchmark.return", { benchmark: label, rate: fmtPct(twrV) })}
       {cumulative && twrV !== null && <span className="ml-1 text-[10px] opacity-75">{t("returns.cumulativeMark")}</span>}
       {same !== null && <span className="ml-1 opacity-75">{t("returns.benchmark.sameMoney", { rate: fmtPct(same) })}</span>}
-      {b.sameFlowsXirr.kind === "gap" && <span className="ml-1 opacity-75">{t("returns.benchmark.sameMoneyNoPrice", { date: fmtDate(b.sameFlowsXirr.gap.from) })}</span>}
+      {b.sameFlowsXirr.kind === "gap" && <span className="ml-1 opacity-75">{t("returns.benchmark.sameMoneyNoPrice", { date: b.sameFlowsXirr.gap.from })}</span>}
     </Badge>
   );
 }
@@ -533,10 +534,10 @@ function ScopeTable({ rows, name }: { rows: ScopeReturns[]; name: (s: ScopeRetur
 /** Says when a period's value at the start or at the end is not all prices of that day, since the gain then is not all the period's own. */
 function NotPricedNote({ from, to, start, end }: { from: string; to: string; start: NotPriced; end: NotPriced }) {
   const lines: string[] = [];
-  if (start.atCost > 0) lines.push(t("returns.notPriced.startAtCost", { count: start.atCost, date: fmtDate(from), amount: fmtInrCompact(start.atCostInr) }));
-  if (start.oldPrice > 0) lines.push(t("returns.notPriced.startOldPrice", { count: start.oldPrice, date: fmtDate(from), amount: fmtInrCompact(start.oldPriceInr) }));
-  if (end.atCost > 0) lines.push(t("returns.notPriced.endAtCost", { count: end.atCost, date: fmtDate(to), amount: fmtInrCompact(end.atCostInr) }));
-  if (end.oldPrice > 0) lines.push(t("returns.notPriced.endOldPrice", { count: end.oldPrice, date: fmtDate(to), amount: fmtInrCompact(end.oldPriceInr) }));
+  if (start.atCost > 0) lines.push(t("returns.notPriced.startAtCost", { count: start.atCost, date: from, amount: rupeesInWords(start.atCostInr) }));
+  if (start.oldPrice > 0) lines.push(t("returns.notPriced.startOldPrice", { count: start.oldPrice, date: from, amount: rupeesInWords(start.oldPriceInr) }));
+  if (end.atCost > 0) lines.push(t("returns.notPriced.endAtCost", { count: end.atCost, date: to, amount: rupeesInWords(end.atCostInr) }));
+  if (end.oldPrice > 0) lines.push(t("returns.notPriced.endOldPrice", { count: end.oldPrice, date: to, amount: rupeesInWords(end.oldPriceInr) }));
   if (lines.length === 0) return null;
   return (
     <div className="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">

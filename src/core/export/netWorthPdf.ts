@@ -1,12 +1,13 @@
 // Net worth export as of a date. pdf-lib with the standard Helvetica fonts,
-// which only encode WinAnsi: amounts are written as "INR 1,23,456" (no rupee glyph) and any
-// character outside Latin-1 is replaced. Pure TS: no Tauri/DOM.
+// which only encode WinAnsi: amounts are written as the app writes them everywhere (strings/format.ts) with "INR" where
+// the rupee sign would be ("INR 1,23,456"), and any character outside Latin-1 is replaced. Pure TS: no Tauri/DOM.
 
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from "pdf-lib";
 import type { Db } from "@/core/db/drizzle";
 import { type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import { t } from "@/strings";
+import { dayTime, moneyFixed, percent } from "@/strings/format";
 import { assetClassLabel, buildSnapshot, geographyLabel, type Snapshot } from "./snapshot";
 
 export const TOP_HOLDINGS = 15;
@@ -20,18 +21,13 @@ const INK = rgb(0.1, 0.1, 0.12);
 const MUTED = rgb(0.45, 0.45, 0.5);
 const RULE = rgb(0.82, 0.82, 0.85);
 
-const inrFmt = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
-const pctFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-
-/** "INR 1,23,456" with an ASCII minus; values are rounded for display only. */
+/** Whole rupees as the app writes them, with "INR" for the sign the font cannot draw: "INR 1,23,456", "-INR 5,000"; a dash for none. Rounded for display only. */
 export function fmtInr(v: Dec | null): string {
-  if (v === null) return t("settings.export.pdf.notAvailable");
-  const n = v.toDecimalPlaces(0).toNumber();
-  return `${n < 0 ? "-" : ""}INR ${inrFmt.format(Math.abs(n))}`;
+  return sanitizePdfText(moneyFixed(v, "INR", 0));
 }
 
 function fmtPct(v: Dec | null): string {
-  return v === null ? "" : `${pctFmt.format(v.toNumber())}%`;
+  return v === null ? "" : percent(v);
 }
 
 const WINANSI_EXTRA = new Set([0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026, 0x20ac, 0x2122]);
@@ -96,6 +92,23 @@ class Writer {
     this.y -= size;
     this.text(text, MARGIN, size, opts);
     this.y -= opts.gap ?? 6;
+  }
+
+  /** A sentence or more, broken between words into as many lines as the page's width needs. */
+  paragraph(text: string, size = 10, opts: { font?: PDFFont; color?: ReturnType<typeof rgb>; gap?: number } = {}): void {
+    const font = opts.font ?? this.font;
+    const width = PAGE_W - 2 * MARGIN;
+    const lines: string[] = [];
+    let at = "";
+    for (const word of sanitizePdfText(text).split(/\s+/).filter(Boolean)) {
+      const next = at ? `${at} ${word}` : word;
+      if (at && font.widthOfTextAtSize(next, size) > width) {
+        lines.push(at);
+        at = word;
+      } else at = next;
+    }
+    if (at) lines.push(at);
+    lines.forEach((l, i) => this.line(l, size, { ...opts, gap: i === lines.length - 1 ? (opts.gap ?? 6) : 2 }));
   }
 
   heading(text: string): void {
@@ -211,11 +224,11 @@ export async function snapshotToPdf(s: Snapshot, generatedAt: Date = new Date())
 
   if (s.warnings.length > 0) {
     w.heading(t("settings.export.pdf.warnings"));
-    for (const msg of s.warnings.slice(0, 10)) w.line(msg, 8, { color: MUTED, gap: 3 });
+    for (const msg of s.warnings.slice(0, 10)) w.paragraph(msg, 8, { color: MUTED, gap: 3 });
     if (s.warnings.length > 10) w.line(t("settings.export.pdf.more", { count: s.warnings.length - 10 }), 8, { color: MUTED });
   }
 
-  w.footers(t("settings.export.pdf.footer", { when: generatedAt.toISOString().replace("T", " ").slice(0, 16), app: t("app.name") }));
+  w.footers(t("settings.export.pdf.footer", { when: dayTime(generatedAt.toISOString()), app: t("app.name") }));
   return doc.save();
 }
 

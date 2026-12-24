@@ -15,12 +15,13 @@ import { MANUAL_SOURCE } from "@/core/market/types";
 import { D, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { TargetDimension } from "@/core/model/enums";
-import { fieldList } from "@/core/model/labels";
+import { exactPercent, fieldList, priceText } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { addGoalLink, createGoal, deleteGoal, deleteGoalLink, updateGoal, updateGoalLink, type GoalInput, type GoalLinkInput } from "@/core/repo/goals";
 import { replaceTargets } from "@/core/repo/targets";
 import { dec } from "@/core/snapshot/build";
 import { t, type StringKey } from "@/strings";
+import { money } from "@/strings/format";
 import {
   accountRefOf,
   describeAccount,
@@ -107,7 +108,7 @@ export const goalLinkAdd = defineAction({
       allocationPct: D(p.allocationPct),
     }),
   describe: (p) => {
-    const values = { name: p.goal.name, percent: p.allocationPct };
+    const values = { name: p.goal.name, percent: exactPercent(D(p.allocationPct)) };
     if (p.account && p.instrument) return t("core.decisions.goalLinkBoth", { ...values, account: describeAccount(p.account), instrument: describeInstrument(p.instrument) });
     if (p.instrument) return t("core.decisions.goalLinkInstrument", { ...values, instrument: describeInstrument(p.instrument) });
     return t("core.decisions.goalLinkAccount", { ...values, account: p.account ? describeAccount(p.account) : "" });
@@ -119,7 +120,7 @@ export const goalLinkUpdate = defineAction({
   accounts: accountsNamedIn,
   prepare: async (db, input: { id: string; allocationPct: string }): Promise<{ link: GoalLinkRef; allocationPct: string }> => ({ link: await goalLinkRefOf(db, input.id), allocationPct: dec(D(input.allocationPct)) }),
   apply: async (db, p: { link: GoalLinkRef; allocationPct: string }) => updateGoalLink(db, need(await resolveGoalLink(db, p.link)).id, { allocationPct: D(p.allocationPct) }),
-  describe: (p) => t("core.decisions.goalLinkUpdate", { name: p.link.goal.name, percent: p.allocationPct }),
+  describe: (p) => t("core.decisions.goalLinkUpdate", { name: p.link.goal.name, percent: exactPercent(D(p.allocationPct)) }),
 });
 
 export const goalLinkDelete = defineAction({
@@ -152,7 +153,7 @@ export const priceManualAdd = defineAction({
   kind: "price.manual.add",
   prepare: async (db, input: ManualPriceInput): Promise<ManualPrice> => ({ instrument: await instrumentRefOf(db, input.instrumentId), date: input.date, price: D(input.price).toFixed(), currency: input.currency }),
   apply: async (db, p: ManualPrice) => addManualPrice(db, { instrumentId: need(await resolveInstrument(db, p.instrument)).id, date: p.date, price: p.price, currency: p.currency }),
-  describe: (p) => t("core.decisions.priceByHandAdd", { instrument: describeInstrument(p.instrument), price: p.price, currency: p.currency, date: p.date }),
+  describe: (p) => t("core.decisions.priceByHandAdd", { instrument: describeInstrument(p.instrument), price: priceText(D(p.price), p.currency), date: p.date }),
 });
 
 type ManualPriceGone = { instrument: InstrumentRef; date: IsoDate };
@@ -223,16 +224,19 @@ export const cashflowPayer = defineAction({
   describe: (p) => t(p.mark === null ? "core.decisions.payerAsAppReads" : (PAYER_KEY[p.mark] ?? "core.decisions.payerNotPay"), { payer: p.payer }),
 });
 
-type CreditMarked = { payer: string; key: string; date: string; amount: string; mark: CreditMark | null };
+type CreditMarked = { payer: string; key: string; date: string; amount: string; currency?: string; mark: CreditMark | null };
 
-/** Cash flow: what one credit counts as, kept under its payer, day and amount as the bank prints them. */
+/**
+ * Cash flow: what one credit counts as, kept under its payer, day and amount as the bank prints them. The currency is
+ * for the line only; a decision kept before it was is a rupee credit, as bank credits are unless they say otherwise.
+ */
 export const cashflowCredit = defineAction({
   kind: "cashflow.credit",
   accounts: noAccounts,
   retry: true,
   apply: (db, p: CreditMarked) => setCreditMark(db, p.key, p.mark),
   describe: (p) => {
-    const values = { amount: p.amount, payer: p.payer, date: p.date };
+    const values = { amount: money(D(p.amount), p.currency ?? "INR"), payer: p.payer, date: p.date };
     return p.mark === null ? t("core.decisions.creditAsPayer", { ...values }) : p.mark === "pay" ? t("core.decisions.creditPay", { ...values }) : t("core.decisions.creditBack", { ...values });
   },
 });

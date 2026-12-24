@@ -8,6 +8,7 @@ import type { ValuedPosition } from "@/core/engine/valuation";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { AccountStatus, AccountType, AssetClass, Geography, InstrumentKind } from "@/core/model/enums";
+import { describeLedgerWarning } from "@/core/reconcile";
 import { loadEngineInput } from "@/core/reconcile/load";
 import { t, type StringKey } from "@/strings";
 
@@ -101,6 +102,7 @@ export interface Snapshot {
   accounts: AccountRow[];
   /** Sum of positive holding values; the denominator for weights. */
   holdingsTotalInr: Dec;
+  /** What the ledger could not count as written, in names (never a row's or an account's id), each with what to do about it. */
   warnings: string[];
 }
 
@@ -156,5 +158,5 @@ export async function buildSnapshot(db: Db, asOf: IsoDate): Promise<Snapshot> {
     row.totalInr = row.totalInr === null || h.valueInr === null ? null : row.totalInr.plus(h.valueInr);
   }
 
-  return { asOf, point, holdings, accounts: [...accountRows.values()], holdingsTotalInr, warnings };
+  return { asOf, point, holdings, accounts: [...accountRows.values()], holdingsTotalInr, warnings: warnings.map((w) => describeLedgerWarning(w, instrumentById, accountById).detail) };
 }

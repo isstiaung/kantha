@@ -3,7 +3,7 @@ import ReactECharts from "echarts-for-react";
 import type { EChartsOption } from "echarts";
 import type { IsoDate } from "@/core/model/dates";
 import { INK, SURFACE, usePrefersDark } from "@/features/dashboard/palette";
-import { fmtPct } from "@/ui/format";
+import { fmtDate, fmtPct } from "@/ui/format";
 import { t } from "@/strings";
 
 export interface GrowthLine {
@@ -59,7 +59,7 @@ export function BenchmarkChart({ dates, lines }: { dates: IsoDate[]; lines: Grow
             const txt = v === null || v === undefined ? t("returns.chart.noPrice") : `${v.toFixed(1)} (${fmtPct(v - 100)})`;
             return `${s.marker} ${s.seriesName}<span style="float:right;margin-left:16px;font-variant-numeric:tabular-nums">${txt}</span>`;
           });
-          return `<div style="font-weight:600;margin-bottom:4px">${date}</div>${rows.join("<br/>")}`;
+          return `<div style="font-weight:600;margin-bottom:4px">${fmtDate(date)}</div>${rows.join("<br/>")}`;
         },
       },
       xAxis: {

@@ -13,6 +13,7 @@ import { GoalForm } from "./GoalForm";
 import { useGoalLinks, useGoals } from "./hooks";
 import { useConfirm } from "@/ui/confirm";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 
 export function GoalsPage() {
   const [ask, confirmDialog] = useConfirm();
@@ -48,7 +49,7 @@ export function GoalsPage() {
   };
 
   const failed = analyticsError ?? goals.error ?? links.error;
-  if (failed) return loadGate([{ isPending: false, error: failed }], t("goals.loadWhat"));
+  if (failed) return loadGate([{ isPending: false, error: failed }], { failed: t("goals.loadWhat") });
   if (isLoading || goals.isLoading || links.isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
 
   return (
@@ -124,7 +125,7 @@ function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress
           <div className="text-base font-semibold">{p.goal.name}</div>
           <div className="text-xs text-neutral-500">
             {[
-              t("goals.card.target", { amount: fmtMoney(p.goal.targetAmount, "INR", 0), date: fmtDate(p.goal.targetDate) }),
+              t("goals.card.target", { amount: money(p.goal.targetAmount, "INR"), date: p.goal.targetDate }),
               t("goals.card.monthsLeft", { count: p.monthsLeft }),
               t("goals.card.expectedReturn", { rate: fmtPct(p.growthPct.toNumber()) }),
             ].join(" · ")}

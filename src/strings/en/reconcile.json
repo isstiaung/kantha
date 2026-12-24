@@ -71,8 +71,8 @@
     "button": "Rebuild",
     "hint": "Reads the broker's statements, the splits and the ledger again as they stand now. Transactions you edited keep the edit.",
     "done": {
-      "one": "Rebuilt from the ledger as it stands, the broker's statements and the splits: {count} transaction ({splits} from splits, {sales} from what the broker's tax statement says was sold, {income} from the units its dividends and interest were paid on).",
-      "other": "Rebuilt from the ledger as it stands, the broker's statements and the splits: {count} transactions ({splits} from splits, {sales} from what the broker's tax statement says was sold, {income} from the units its dividends and interest were paid on)."
+      "one": "Rebuilt from the ledger as it stands, the broker's statements and the splits: {count} transaction ({splits} from splits, {sales} from what the broker's Tax P&L says was sold, {income} from the units its dividends and interest were paid on).",
+      "other": "Rebuilt from the ledger as it stands, the broker's statements and the splits: {count} transactions ({splits} from splits, {sales} from what the broker's Tax P&L says was sold, {income} from the units its dividends and interest were paid on)."
     }
   },
   "attention": {
@@ -232,8 +232,8 @@
       "couponFrequency": "coupon frequency",
       "title": "{name}: valued on assumed terms ({terms})",
       "detail": {
-        "one": "The statements did not print its {terms}, so the app assumed it; the value rests on that. The deposit advice or the bond's terms state it.",
-        "other": "The statements did not print its {terms}, so the app assumed them; the value rests on that. The deposit advice or the bond's terms state them."
+        "one": "The statements did not print its {terms}, so the app assumed it; the value rests on that. The FD advice or the bond's terms state it.",
+        "other": "The statements did not print its {terms}, so the app assumed them; the value rests on that. The FD advice or the bond's terms state them."
       },
       "why": "It prints the terms the value is worked out from."
     },
@@ -255,7 +255,7 @@
         "one": "{count} transaction of this account was rebuilt from the broker's statements, so its holdings rest on that reading.",
         "other": "{count} transactions of this account were rebuilt from the broker's statements, so its holdings rest on that reading."
       },
-      "detail": "The depository's consolidated statement lists the units actually held; importing it checks every holding against the ledger.",
+      "detail": "The depository's consolidated account statement (CAS) lists the units actually held; importing it checks every holding against the ledger.",
       "why": "It lists every unit held in the demat account at the month's end."
     },
     "handValue": {
@@ -263,7 +263,6 @@
         "one": "{name}: counted at a value entered by hand on {date}, {count} day ago",
         "other": "{name}: counted at a value entered by hand on {date}, {count} days ago"
       },
-      "unknownInstitution": "?",
       "detail": "Its value in net worth is the last one entered by hand. One more than {days} days old may be far from its value today. Add a dated value, or accept this with a reason.",
       "detailPrice": "Its value in net worth is the last one entered by hand. One more than {days} days old may be far from its value today. Add a dated value (a price on Market data), or accept this with a reason.",
       "noRecentTitle": "{name}: valued by hand, with no recent value"
@@ -300,18 +299,18 @@
         "one": "{count} linked transfer may not be between your accounts, or no longer balances",
         "other": "{count} linked transfers may not be between your accounts, or no longer balance"
       },
-      "each": "{from} → {to} {date} {amount}: {reasons}",
+      "each": "{from} → {to}, {date}, {amount}: {reasons}",
       "detail": "{list}. Until unlinked they count as transfers, not as money spent or earned. On Transfers, unlink each one that is not yours and keep each one that is."
     },
     "deposits": {
       "title": {
-        "one": "{account}: {count} deposit found in its statements, not added yet",
-        "other": "{account}: {count} deposits found in its statements, not added yet"
+        "one": "{account}: {count} FD found in its statements, not added yet",
+        "other": "{account}: {count} FDs found in its statements, not added yet"
       },
       "each": "…{reference} from {date}, {amount}",
       "eachClosed": "…{reference} from {date}, {amount}, closed {closed}",
-      "detail": "{list}. The app adds a deposit it finds by itself only when it has every value the Add form asks for. Add each one from Fixed income → Deposits found, with the interest rate and maturity from its advice, or ignore one that is not a deposit.",
-      "why": "It prints the deposit's interest rate and maturity."
+      "detail": "{list}. The app adds an FD it finds by itself only when it has every value the Add form asks for. Add each one from Fixed income → {section}, with the interest rate and maturity from its FD advice, or ignore one that is not an FD.",
+      "why": "It prints the FD's interest rate and maturity."
     },
     "hole": {
       "title": "{account}: no statement from {from} to {to}",
@@ -419,7 +418,7 @@
     "mf": "Mutual funds",
     "us": "US stocks and ESOPs",
     "fixedIncome": "Fixed income",
-    "retirement": "Retirement",
+    "retirement": "EPF, PPF and NPS",
     "gold": "Gold",
     "crossChecks": "Cross-checks"
   },
@@ -432,10 +431,10 @@
   "sources": {
     "groups": {
       "banks": "Banks",
-      "indian": "Indian stocks and funds",
+      "indian": "Indian shares and mutual funds",
       "bonds": "Bonds",
-      "fds": "Fixed deposits",
-      "retirement": "Retirement",
+      "fds": "Fixed deposits (FDs)",
+      "retirement": "EPF, PPF and NPS",
       "cards": "Credit cards",
       "us": "US stocks and ESOPs",
       "gold": "Gold",
@@ -457,7 +456,7 @@
     },
     "formats": {
       "xlsxCsv": "XLSX / CSV",
-      "csvXlsxAlsoReads": "CSV (XLSX also reads)",
+      "csvXlsxAlsoReads": "CSV (XLSX is read too)",
       "xlsx": "XLSX",
       "pdfPassword": "PDF (password)",
       "pdf": "PDF",
@@ -540,23 +539,23 @@
       "note2": "Do not also import an XLS for dates a PDF already covers: the two print narrations differently, so the same transactions get in twice."
     },
     "bankStatementAxis": {
-      "title": "Monthly relationship statement (PDF), or the NetBanking statement for the current period",
-      "steps": "Past months: search your email for the Axis Bank monthly relationship statement of each month the item names → save the PDF. Current period: Axis NetBanking → Accounts → Statement → choose the account → custom period, up to 12 months per file, from the month after the last PDF → Download as Excel (XLS).",
+      "title": "Monthly relationship statement (PDF), or the net banking statement for the current period",
+      "steps": "Past months: search your email for the Axis Bank monthly relationship statement of each month the item names → save the PDF. Current period: Axis net banking → Accounts → Statement → choose the account → custom period, up to 12 months per file, from the month after the last PDF → Download as Excel (XLS).",
       "range": "Each month the item names. The monthly PDFs cover the whole life of the account; use XLS only for the months after the last PDF.",
       "note1": "The monthly statement also carries the Deposit(s) summary: each FD's interest rate, principal, maturity and end date.",
       "note2": "It also prints a Forex card's own table: import the PDFs of the months the card was open into the Forex card's account too (never an XLS), leaving out a month whose statement has no Forex card table.",
-      "note3": "If a month's email is missing, ask Axis for a copy of the statement through NetBanking service requests or the branch.",
+      "note3": "If a month's email is missing, ask Axis for a copy of the statement through net banking service requests or the branch.",
       "cadenceNote": "Axis also emails a monthly statement."
     },
     "axisForexStatement": {
       "title": "Forex card statement",
-      "steps": "For days whose monthly relationship statement prints no Forex card table: Axis Bank customer care, or NetBanking → Service requests → ask for the Forex card's statement for the dates the item names → save the PDF. If Axis cannot supply it, press Adjust to statements beside the Forex card's account on Reconcile.",
+      "steps": "For days whose monthly relationship statement prints no Forex card table: Axis Bank customer care, or net banking → Service requests → ask for the Forex card's statement for the dates the item names → save the PDF. If Axis cannot supply it, press Adjust to statements beside the Forex card's account on Reconcile.",
       "range": "The dates the item names.",
       "note1": "No reader is fitted to this layout: it is read with your own column layout."
     },
     "bankStatementCanara": {
       "title": "Savings account statement",
-      "steps": "Canara NetBanking (or the Canara ai1 app) → Accounts → Account Statement → choose the account → set the period → Download as CSV.",
+      "steps": "Canara net banking (or the Canara ai1 app) → Accounts → Account Statement → choose the account → set the period → Download as CSV.",
       "range": "The dates the item names. For a full history, since the account opened; several years per file is fine.",
       "note1": "Import the CSV as downloaded; the app reads its =\"…\" cells.",
       "note2": "The PPF account has its own statement."
@@ -570,9 +569,9 @@
     },
     "bankStatementBoi": {
       "title": "Savings account statement",
-      "steps": "BOI Star Connect NetBanking (or the BOI Omni Neo app) → Accounts → Account Statement → choose the account → set the period → Download as Excel (or PDF).",
+      "steps": "BOI Star Connect net banking (or the BOI Omni Neo app) → Accounts → Account Statement → choose the account → set the period → Download as Excel (or PDF).",
       "range": "The dates the item names. For a full history, since the account opened; one FY per file if the portal limits the range.",
-      "note1": "FD interest and TDS show on this statement; each FD's terms are on its deposit advice."
+      "note1": "FD interest and TDS show on this statement; each FD's terms are on its FD advice."
     },
     "bankStatementDbs": {
       "title": "SGD account statement",
@@ -589,7 +588,7 @@
     },
     "cardStatementAxis": {
       "title": "Credit card statement",
-      "steps": "Axis NetBanking or Axis Mobile → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
+      "steps": "Axis net banking or the Axis Mobile app → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
       "range": "Each statement month the item names. For a full history, every month since the card was issued.",
       "note1": "Prefer XLS where offered; older PDF layouts differ.",
       "cadenceNote": "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed."
@@ -598,12 +597,12 @@
       "title": "Card statement",
       "steps": "americanexpress.com/in → Log in → Statements & Activity → choose the statement period → Download → CSV (or PDF). Repeat for each month.",
       "range": "Each statement month the item names. For a full history, every month since the card was issued.",
-      "note1": "For months older than the site lists, ask Amex customer service for copies.",
+      "note1": "For months older than the site lists, ask Amex customer care for copies.",
       "cadenceNote": "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed."
     },
     "cardStatementIcici": {
       "title": "Amazon Pay credit card statement",
-      "steps": "ICICI NetBanking or iMobile Pay → Cards → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
+      "steps": "ICICI net banking or the iMobile Pay app → Cards → Credit Cards → Statements → each month the item names → Download. Months the app no longer lists: the monthly statement emails.",
       "range": "Each statement month the item names. For a full history, every month since the card was issued.",
       "cadenceNote": "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed."
     },
@@ -614,36 +613,36 @@
       "cadenceNote": "A month after the last statement's end; billing dates vary by card. None for a month with no spend and nothing owed."
     },
     "fdAdvice": {
-      "title": "Deposit advice (FD receipt)",
-      "steps": "NetBanking or the app → Deposits (Fixed or Term deposits) → open the deposit → View details or Download advice. Or the advice emailed or handed over when the deposit was opened.",
-      "range": "One advice per deposit: the one the item names, closed ones too.",
+      "title": "FD advice (FD receipt)",
+      "steps": "Net banking or the bank's app → Deposits (Fixed or Term deposits) → open the FD → View details or Download advice. Or the advice emailed or handed over when the FD was opened.",
+      "range": "One advice per FD: the one the item names, closed ones too.",
       "note1": "Read off the principal, interest rate, start date, maturity date, payout (at maturity, or monthly or quarterly interest) and compounding (most banks compound quarterly).",
-      "note2": "Interest and TDS on the savings statement are matched to the deposit."
+      "note2": "Interest and TDS on the savings statement are matched to the FD."
     },
     "fdAdviceHdfc": {
       "title": "Fixed Deposit Summary",
       "steps": "HDFC NetBanking → Accounts → Fixed Deposits → Fixed Deposit Summary → Download (PDF).",
-      "range": "As of today: it lists every open deposit.",
-      "note1": "Import it into the HDFC savings account. It records each deposit's terms and holds no transactions.",
-      "note2": "A closed deposit's terms come from its own advice or from the savings statement."
+      "range": "As of today: it lists every open FD.",
+      "note1": "Import it into the HDFC savings account. It records each FD's terms and holds no transactions.",
+      "note2": "A closed FD's terms come from its own advice or from the savings statement."
     },
     "fdAdviceAxis": {
       "title": "Deposit(s) summary in the monthly relationship statement",
-      "steps": "Search your email for the Axis Bank monthly relationship statement of the month the item names → save the PDF. Its Deposit(s) summary prints each FD's interest rate, principal, maturity value, term and end date. One deposit's advice: Axis NetBanking → Deposits → the deposit → Download advice.",
-      "range": "The month the item names; the latest month for open deposits.",
+      "steps": "Search your email for the Axis Bank monthly relationship statement of the month the item names → save the PDF. Its Deposit(s) summary prints each FD's interest rate, principal, maturity value, term and end date. One FD's advice: Axis net banking → Deposits → the FD → Download advice.",
+      "range": "The month the item names; the latest month for open FDs.",
       "note1": "Import it into the Axis savings account; it is the same file as the bank statement."
     },
     "fdAdviceCanara": {
-      "title": "Deposit advice (FD receipt)",
-      "steps": "Canara NetBanking (or the ai1 app) → Accounts → Deposit accounts → the deposit → Account details → Download the deposit receipt. Or ask the branch for the deposit advice.",
-      "range": "The deposit the item names, closed ones too.",
+      "title": "FD advice (FD receipt)",
+      "steps": "Canara net banking (or the ai1 app) → Accounts → Deposit accounts → the FD → Account details → Download the FD receipt. Or ask the branch for the FD advice.",
+      "range": "The FD the item names, closed ones too.",
       "note1": "It states the principal, interest rate, start date, maturity date, payout and compounding.",
-      "note2": "Enter its terms on the deposit under Fixed income → Deposits found in bank statements."
+      "note2": "Enter its terms on the FD under Fixed income, where the app lists the FDs it found in bank statements."
     },
     "fdAdviceBoi": {
-      "title": "Deposit advice (FD receipt)",
-      "steps": "BOI Star Connect NetBanking → Accounts → Term Deposits → the deposit → Account details → Download the deposit advice. Or ask the branch for it.",
-      "range": "The deposit the item names, closed ones too.",
+      "title": "FD advice (FD receipt)",
+      "steps": "BOI Star Connect net banking → Accounts → Term Deposits → the FD → Account details → Download the FD advice. Or ask the branch for it.",
+      "range": "The FD the item names, closed ones too.",
       "note1": "It states the principal, interest rate, start date, maturity date, payout and compounding.",
       "note2": "Interest and TDS show on the BOI savings statement."
     },
@@ -656,10 +655,10 @@
     },
     "goldInvoice": {
       "title": "Purchase invoice or hallmark (HUID)",
-      "steps": "Find the jeweller's invoice: it states the net weight, purity and price. Or read the hallmark on the piece: the BIS mark, the purity number (999 or 995 is 24k, 916 is 22k, 750 is 18k, 585 is 14k) and a six-character HUID. BIS Care app → Verify HUID → enter the HUID → it shows the purity and the jeweller.",
+      "steps": "Find the jeweller's invoice: it states the net weight, purity and price. Or read the hallmark on the piece: the BIS mark, the purity number (999 or 995 is 24 carat, 916 is 22 carat, 750 is 18 carat, 585 is 14 carat) and a six-character HUID. BIS Care app → Verify HUID → enter the HUID → it shows the purity and the jeweller.",
       "range": "The piece the item names.",
       "note1": "Enter the net gold weight from the invoice, not the gross weight with stones.",
-      "note2": "HUID marking is required on hallmarked jewellery sold from July 2021; older pieces may carry only the purity number."
+      "note2": "HUID marking is required on hallmarked jewellery sold from Jul 2021; older pieces may carry only the purity number."
     },
     "manualValuation": {
       "title": "Dated value (screenshot or statement)",
@@ -673,7 +672,7 @@
       "steps": "Import → Download template → open the CSV in a spreadsheet → one row per trade, deposit, withdrawal, fee or income, from your order emails, the broker's order history or your notes → save it in Documents/statements (own/my-trades.csv, say) → Import Documents/statements.",
       "range": "What no statement can be had for: trades from before an institution's statements start, an account that gives no statement.",
       "note1": "Columns: date (YYYY-MM-DD), account (Institution · Name, or the institution alone), type (buy, sell, deposit, withdraw, fee, income, transfer_in, transfer_out), asset (INFY, AAPL; empty for money), quantity, price, amount, currency (the trade's money: INR, USD…), fee, fee_in (the currency of the fee, when it is not the trade's), note.",
-      "note2": "A buy or sell needs the quantity and either the price or the amount (quantity × price); the app works out the other. An order e-mail's \"Average price\" is the price, its \"Trade value\" the amount.",
+      "note2": "A buy or sell needs the quantity and either the price or the amount (quantity × price); the app works out the other. An order email's \"Average price\" is the price, its \"Trade value\" the amount.",
       "note3": "Shares held abroad: currency is the trade's own (USD, say), and the app takes that day's exchange rate for the rupee cost.",
       "note4": "A row missing what it needs is not booked; the import and To settle say which row and what to fill. Edit the file and import again: the newest version of the file replaces the one before, corrections included.",
       "note5": "Several accounts can share one file. An account the app does not have yet is added as the file names it.",
@@ -698,7 +697,7 @@
     },
     "stableFdReceipts": {
       "title": "FD receipts",
-      "steps": "Stable Money app → FDs → each FD, matured and closed ones too → Download receipt. Else the partner bank's or NBFC's deposit advice, emailed at booking.",
+      "steps": "Stable Money app → FDs → each FD, matured and closed ones too → Download receipt. Else the partner bank's or NBFC's FD advice, emailed at booking.",
       "range": "Every FD, closed ones too.",
       "note1": "No reader for receipts: enter each FD's terms with Fixed income → + FD or bond. Interest and maturity credits are matched from the bank statement.",
       "note2": "An FD with a partner bank or NBFC booked here belongs here, not under that partner's own account."
@@ -716,8 +715,8 @@
     },
     "ppfStatement": {
       "title": "PPF account statement",
-      "steps": "Canara NetBanking (or the ai1 app) → Accounts → the PPF account → Account Statement → from the opening date to today → Download (CSV or PDF). Or have the PPF passbook updated at the branch and scan it.",
-      "range": "Whole FYs, since the account opened (interest is credited once a year, on 31 March).",
+      "steps": "Canara net banking (or the ai1 app) → Accounts → the PPF account → Account Statement → from the opening date to today → Download (CSV or PDF). Or have the PPF passbook updated at the branch and scan it.",
+      "range": "Whole FYs, since the account opened (interest is credited once a year, on 31 Mar).",
       "note1": "The PDF has its own reader; a CSV is read by the reader for PPF passbooks. Interest credits become INTEREST, a penalty debit a FEE.",
       "note2": "The latest statement balance values the account; no interest is assumed after it.",
       "cadenceNote": "After 31 Mar, once the year's interest is credited."
@@ -748,7 +747,7 @@
       "note3": "An FD booked through a platform belongs under that platform."
     },
     "equitylistGrants": {
-      "title": "Option grants and vesting schedules",
+      "title": "ESOP grants and vesting schedules",
       "steps": "EquityList (the link in your grant email) → Grants → Export (CSV or Excel). Also download each grant letter (PDF) for reference.",
       "range": "Every grant, vested and unvested.",
       "note1": "The file you export is what is imported; grant letters are not read.",
@@ -757,11 +756,11 @@
     },
     "indmoneyUsStatement": {
       "title": "US stocks transaction statement",
-      "steps": "INDmoney app → US Stocks → Reports → Trades Report → all dates → Download (Excel). If the app also offers a transaction statement of the wallet (deposits, dividends, US tax withheld), download that as CSV or Excel too.",
+      "steps": "INDmoney app → US Stocks → Reports → Trades Report → all dates → Download (Excel). If the app also offers a transaction statement of the wallet (deposits, dividends, US tax deducted), download that as CSV or Excel too.",
       "range": "Since the first trade; one file can hold every year.",
       "note1": "The Trades Report lists each buy and sell with its commission, checked against its own totals; it has no wallet deposits, dividends or withdrawals.",
-      "note2": "Money the bank sent abroad (a debit printing the dollars and the exchange rate) is recorded arriving here: check each on Transfers.",
-      "note3": "A wallet transaction statement, when there is one, also lists dividends and the US tax withheld on them. A PDF statement is not read."
+      "note2": "A remittance under LRS (a bank debit printing the dollars and the exchange rate) is recorded arriving here: check each on Transfers.",
+      "note3": "A wallet transaction statement, when there is one, also lists dividends and the US tax deducted on them. A PDF statement is not read."
     },
     "digitalGoldStatement": {
       "title": "Digital gold transaction statement",
@@ -772,9 +771,9 @@
     },
     "physicalGoldList": {
       "title": "Physical gold inventory",
-      "steps": "List each piece: item, net grams, purity (24k, 22k, 18k), purchase date, cost in INR. Then enter each piece as a purchase in the account that holds it (Transactions → + Transaction).",
+      "steps": "List each piece: item, net grams, purity (24, 22 or 18 carat), purchase date, cost in rupees. Then enter each piece as a purchase in the account that holds it (Transactions → + Transaction).",
       "range": "Everything you hold.",
-      "note1": "Purity comes from the invoice or the hallmark (916 is 22k, 750 is 18k)."
+      "note1": "Purity comes from the invoice or the hallmark (916 is 22 carat, 750 is 18 carat)."
     },
     "hdfcsecTrades": {
       "title": "Trade book (transaction statement)",
@@ -812,7 +811,7 @@
     "mahindraFinance": "Mahindra Finance FDs",
     "sundaramFinance": "Sundaram Finance FDs",
     "boiFds": "Bank of India FDs",
-    "equitylist": "EquityList option grants",
+    "equitylist": "EquityList ESOP grants",
     "indmoneyUs": "INDmoney US stocks",
     "digitalGold": "digital gold bought through Paytm, PhonePe or Google Pay",
     "physicalGold": "physical gold",
@@ -828,7 +827,8 @@
   },
   "names": {
     "aFund": "A fund",
-    "aHolding": "A holding"
+    "aHolding": "A holding",
+    "anAccount": "An account"
   },
   "lines": {
     "notValued": {
@@ -844,8 +844,8 @@
     "redeemed": "redeemed on {date} for {amount}; the depository had not yet removed the units by the statement date, and its next statement should not list them",
     "unlisted": "the statement does not list it, while the ledger holds {units}",
     "unlistedNote": "the statement does not list it, while the ledger holds {units}; {note}",
-    "notBooked": "not booked yet: add it from Fixed income → Deposits found in bank statements",
-    "depositVerified": "the deposit's terms reproduce what the bank paid at maturity or closure; its printed month-end balance credits interest only on the bank's crediting dates, so it may trail the accrued value by up to a quarter's interest",
+    "notBooked": "not booked yet: add it from Fixed income → {section}",
+    "depositVerified": "the FD's terms reproduce what the bank paid at maturity or closure; its printed month-end balance credits interest only on the bank's crediting dates, so it may trail the accrued value by up to a quarter's interest",
     "speaksFor": "the printed balance speaks for {date}, the bank's last crediting date",
     "speaksForPaidIn": "the printed balance speaks for {date}, the bank's last crediting date, plus {amount} paid in since",
     "noValue": "no {currency} value for {name} on {date}"
@@ -871,7 +871,7 @@
         "one": "{account}: its last statement balance is {count} day old",
         "other": "{account}: its last statement balance is {count} days old"
       },
-      "detail": "Its last statement balance is of {date}."
+      "detail": "Its last statement balance is from {date}."
     },
     "noValue": {
       "title": "{name} is valued by hand but has no value",
@@ -890,13 +890,13 @@
     },
     "noPrice": {
       "atCost": "{name} has no price: valued at what it cost ({cost})",
-      "atCostDetail": "No price source or accrual prices it, so net worth counts it at what it cost. Add a price source, its terms (a bond or a deposit), or a value entered by hand.",
+      "atCostDetail": "No price source or accrual prices it, so net worth counts it at what it cost. Add a price source, its terms (a bond or an FD), or a value entered by hand.",
       "none": "{name} has no price at all",
       "noneDetail": "You hold it, but it cannot be valued."
     },
     "accrualStopped": {
       "title": "{name}: still held, but its accrual stopped on {date}",
-      "detail": "It is past the maturity date it was booked with, and no statement shows it closed: was it renewed, or are the terms wrong? Edit its interest rate and maturity from the deposit advice (or choose “renews automatically”), or import the bank's deposit summary where it issues one."
+      "detail": "It is past the maturity date it was booked with, and no statement shows it closed: was it renewed, or are the terms wrong? Edit its interest rate and maturity from the FD advice (or choose “renews automatically”), or import the bank's FD summary where it issues one."
     },
     "sourceEnded": {
       "title": {
@@ -917,7 +917,7 @@
         "one": "{name}: last price is {count} day old",
         "other": "{name}: last price is {count} days old"
       },
-      "detail": "Its last price is of {date} ({price} {currency})."
+      "detail": "Its last price is from {date} ({price})."
     },
     "purity": {
       "title": "{name} is valued as 24 carat gold (999): its purity is assumed",
@@ -936,8 +936,8 @@
       "detail": "A fund bought through the broker sits in its demat and is already in {broker}. The fund statement imported into {folio} lists the same purchases. Delete that import in Settings, and ask for a statement without demat holdings."
     },
     "unlinked": {
-      "out": "{amount} {currency} paid out on {date} names another account of yours, but is not linked as a transfer",
-      "in": "{amount} {currency} received on {date} names another account of yours, but is not linked as a transfer"
+      "out": "{amount} paid out on {date} names another account of yours, but is not linked as a transfer",
+      "in": "{amount} received on {date} names another account of yours, but is not linked as a transfer"
     },
     "depositCheck": {
       "title": "{name}: {message}",
@@ -949,15 +949,15 @@
         "other": "{count} transfers between your accounts ({total}) have no other side yet"
       },
       "each": "{accounts}: {count}",
-      "detail": "{list}. Until the other side exists they count as money leaving, and the account that received them is short. On Transfers the app can add every other side; importing the other account's statement replaces them."
+      "detail": "{list}. Until the other side exists they count as money leaving, and the account that received them is short. On Transfers, “Add all” adds every other side; importing the other account's statement replaces them."
     },
     "doubtedLinks": {
       "title": {
         "one": "{count} linked transfer ({total}) may not be between your accounts, or no longer balances",
         "other": "{count} linked transfers ({total}) may not be between your accounts, or no longer balance"
       },
-      "each": "{from} → {to} {date} {amount} {currency}: {reasons}",
-      "eachBetter": "{from} → {to} {date} {amount} {currency}: {reasons} ({institution} {betterDate} fits better)",
+      "each": "{from} → {to}, {date}, {amount}: {reasons}",
+      "eachBetter": "{from} → {to}, {date}, {amount}: {reasons} (the one at {institution} on {betterDate} fits better)",
       "detail": "{list}. Until unlinked they count as transfers, not as money spent or earned. On Transfers, under “May not be between your accounts”, unlink each one that is not yours and keep each one that is (a difference you keep stays inside the transfer)."
     },
     "noExchangeRate": {
@@ -972,7 +972,7 @@
         "one": "{count} dividend or interest payment reported by {account} has no matching bank credit",
         "other": "{count} dividend or interest payments reported by {account} have no matching bank credit"
       },
-      "each": "{what} {date} {amount} {currency}",
+      "each": "{what}, {date}, {amount}",
       "unknown": "?",
       "andMore": "{list}; …",
       "detail": "{list}. A bank credit within {days} days of the ex-date is matched automatically after every import and each time the app opens, when it is the same amount, 90% of it after TDS (to the larger of ₹1 or 0.25%), the registrar's whole-rupee rounding of it, or several payments of one company made together; UPI, IMPS and card credits never are. Import the bank statement that covers these dates."

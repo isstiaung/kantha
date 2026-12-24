@@ -3,6 +3,7 @@
 import type { TransactionType } from "@/core/model/enums";
 import type { CanonicalRow } from "./types";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 
 export interface HashedRow {
   row: CanonicalRow;
@@ -179,7 +180,7 @@ export function possibleCrossFileDuplicates(
       const hash = f.hashes[i]!;
       const other = earlier.get(hash) ?? stored.get(hash);
       if (row.balance === undefined && other !== undefined && other !== f.filename) {
-        out.push(t("imports.problem.sameRow", { file: f.filename, row: `${row.tradeDate} ${row.narration ?? ""} ${row.amount.toFixed()}`.replace(/\s+/g, " ").trim(), other }));
+        out.push(t("imports.problem.sameRow", { file: f.filename, row: t("imports.rowLabel.row", { date: row.tradeDate, narration: row.narration ?? "", amount: money(row.amount, row.currency) }).replace(/\s+/g, " ").trim(), other }));
       }
     });
     f.rows.forEach((_, i) => {

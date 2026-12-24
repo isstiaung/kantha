@@ -5,7 +5,7 @@
       "other": "{total} transactions"
     },
     "add": "+ Transaction",
-    "loadingWhat": "the transactions",
+    "loadingWhat": "Could not load the transactions",
     "emptyTitle": "No transactions",
     "emptyNoAccounts": "Add an account first, then add transactions by hand or import a statement.",
     "empty": "Import a statement, or add a transaction by hand.",
@@ -53,7 +53,7 @@
     "amountPlaceholder": "Quantity × price",
     "fees": "Fees",
     "taxes": "Taxes",
-    "taxesLabel": "Taxes (STT, TDS, tax withheld)",
+    "taxesLabel": "Taxes (STT, TDS)",
     "accountCurrency": "This account's cash is in {currency}",
     "notes": "Notes",
     "feeRefund": "Recorded as a refund: a fee given back",

@@ -1,13 +1,13 @@
 {
   "title": "Returns",
-  "loadWhat": "the returns",
+  "loadWhat": "Could not load the returns",
   "notAvailable": "n/a",
   "annualised": "Annualised",
   "cumulative": "Cumulative",
   "cumulativeMark": "cumulative",
   "empty": {
     "title": "No transactions yet",
-    "hint": "Returns need transactions in investment accounts (brokers, mutual funds, retirement). Import a statement or add transactions first."
+    "hint": "Returns need transactions in investment accounts (brokers, mutual funds, EPF, PPF and NPS). Import a statement or add transactions first."
   },
   "subtitle": {
     "choose": "Choose the first and last day",

@@ -12,6 +12,8 @@ import { TransactionForm } from "./TransactionForm";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
 import { t } from "@/strings";
+import { quantity } from "@/strings/format";
+import { D } from "@/core/model/decimal";
 
 const PAGE = 100;
 // Types shown with the money-in colour. The "+" or "−" itself follows the row's cash effect (core cashDirection, enums.ts conventions):
@@ -77,7 +79,7 @@ export function TransactionsPage() {
       {confirmDialog}
       <PageHeader
         title={t("terms.transactions")}
-        subtitle={t("transactions.page.count", { count: total, total: total.toLocaleString("en-IN") })}
+        subtitle={t("transactions.page.count", { count: total, total: quantity(D(total)) })}
         actions={
           <Button variant="primary" onClick={() => setEditing("new")} disabled={(accounts.data?.length ?? 0) === 0}>
             {t("transactions.page.add")}
@@ -127,7 +129,7 @@ export function TransactionsPage() {
           <ErrorText error={remove.error} />
         </div>
       ) : null}
-      {loadGate([txns, accounts, instruments], t("transactions.page.loadingWhat")) ?? (rows.length === 0 ? (
+      {loadGate([txns, accounts, instruments], { failed: t("transactions.page.loadingWhat") }) ?? (rows.length === 0 ? (
         <EmptyState
           title={t("transactions.page.emptyTitle")}
           hint={(accounts.data?.length ?? 0) === 0 ? t("transactions.page.emptyNoAccounts") : t("transactions.page.empty")}
@@ -230,7 +232,7 @@ export function TransactionsPage() {
           </Table>
           <div className="mt-3 flex items-center justify-between text-xs text-neutral-500">
             <span>
-              {t("transactions.table.range", { first: offset + 1, last: Math.min(offset + PAGE, total), total: total.toLocaleString("en-IN") })}
+              {t("transactions.table.range", { first: quantity(D(offset + 1)), last: quantity(D(Math.min(offset + PAGE, total))), total: quantity(D(total)) })}
             </span>
             <div className="flex gap-1">
               <Button size="sm" disabled={offset === 0} onClick={() => setOffset(0)} aria-label={t("transactions.table.firstPage")}>

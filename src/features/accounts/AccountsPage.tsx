@@ -7,6 +7,7 @@ import { netWorthAt } from "@/core/engine/networth";
 import { today } from "@/core/model/dates";
 import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS, countryLabel } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
@@ -80,7 +81,7 @@ export function AccountsPage() {
       />
       {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
       {note && <div className="mb-3 text-xs text-neutral-600">{note}</div>}
-      {loadGate([accounts], t("accounts.page.what")) ?? (rows.length === 0 ? (
+      {loadGate([accounts], { failed: t("accounts.page.loadFailed") }) ?? (rows.length === 0 ? (
         <EmptyState
           title={t("accounts.page.emptyTitle")}
           hint={t("accounts.page.emptyHint")}
@@ -115,12 +116,12 @@ export function AccountsPage() {
                 </Td>
                 <Td className="num">{fmtDate(a.openedAt)}</Td>
                 <Td right className="num">
-                  {values === null ? t("app.format.pending") : values.get(a.id)?.cash ? fmtMoney(values.get(a.id)!.cash!, "INR") : values.get(a.id)?.cashNoFx ? <span className="text-amber-700 dark:text-amber-300">{t("accounts.row.noExchangeRate", { currency: a.currency })}</span> : <span className="text-neutral-400">{t("app.format.none")}</span>}
+                  {values === null ? t("app.format.pending") : values.get(a.id)?.cash ? fmtMoney(values.get(a.id)!.cash!, "INR") : values.get(a.id)?.cashNoFx ? <span className="text-amber-700 dark:text-amber-300">{t("accounts.row.noExchangeRate", { currency: a.currency })}</span> : <span className="text-neutral-400">{t("terms.format.none")}</span>}
                 </Td>
                 <Td right className="num">
                   {values === null ? t("app.format.pending") : (() => {
                     const v = values.get(a.id);
-                    if (!v || (!v.holdings && !v.unpriced && !v.atCost)) return <span className="text-neutral-400">{t("app.format.none")}</span>;
+                    if (!v || (!v.holdings && !v.unpriced && !v.atCost)) return <span className="text-neutral-400">{t("terms.format.none")}</span>;
                     const notes = [
                       ...(v.atCost ? [t("accounts.row.atCostNote", { count: v.atCost })] : []),
                       ...(v.unpriced ? [t("accounts.row.noPriceNote", { count: v.unpriced })] : []),
@@ -260,7 +261,7 @@ export function AccountsPage() {
                     // an account closed on a date ends at zero: the action closes it and writes off what the ledger still holds
                     onSuccess: ({ account, writtenOff }) => {
                       setEditing(null);
-                      if (account.status === "closed" && account.closedAt) setNote(writtenOff ? t("accounts.closed.writtenOff", { account: account.name, amount: fmtMoney(writtenOff.amount.neg(), writtenOff.currency), date: fmtDate(account.closedAt) }) : null);
+                      if (account.status === "closed" && account.closedAt) setNote(writtenOff ? t("accounts.closed.writtenOff", { account: account.name, amount: money(writtenOff.amount.neg(), writtenOff.currency), date: account.closedAt }) : null);
                     },
                   },
                 );

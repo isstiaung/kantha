@@ -20,6 +20,7 @@ import { clearFeedPrices, currenciesInUse, earliestFxDate, earliestTransactionDa
 import { priceSourceLabel, type CorporateAction, type FetchResult, type FxSource, type PriceSource } from "./types";
 import { errorMessage, glitchDates } from "./util";
 import { t } from "@/strings";
+import { day } from "@/strings/format";
 
 /** Where backfill starts when an instrument has no transactions yet. */
 export const DEFAULT_BACKFILL_START: IsoDate = "2014-01-01";
@@ -138,7 +139,16 @@ export interface MarketSettings {
   lastRefreshAt: IsoTimestamp | null;
   lastFullRefreshAt: IsoTimestamp | null;
   lastErrors: string[];
+  /**
+   * What each line of `lastErrors` is about, in the same order: an instrument's id, `ERRORS_OF_FX` for a currency pair,
+   * `ERRORS_OF_CODES` for the AMFI scheme codes. A run for a few instruments replaces the lines of what it covered by this,
+   * never by reading the lines, which are written for the reader in the language of the day.
+   */
+  lastErrorsOf?: string[];
 }
+
+export const ERRORS_OF_FX = "fx";
+export const ERRORS_OF_CODES = "codes";
 
 export async function getMarketSettings(db: Db): Promise<MarketSettings> {
   const stored = (await repo.getSetting<Partial<MarketSettings>>(db, MARKET_SETTINGS_KEY)) ?? {};
@@ -193,10 +203,10 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
       try {
         await pace();
         const r = await resolveAmfiCodes(db, http, pending);
-        if (r.resolved.length > 0) notes.push(t("market.refresh.codesFound", { count: r.resolved.length, list: r.resolved.map((x) => `${x.instrument.name} → ${x.schemeCode}`).join("; ") }));
+        if (r.resolved.length > 0) notes.push(t("market.refresh.codesFound", { count: r.resolved.length, list: r.resolved.map((x) => t("market.refresh.codeItem", { name: x.instrument.name, code: x.schemeCode })).join("; ") }));
         if (r.unlisted.length > 0) notes.push(t("market.refresh.codesUnlisted", { count: r.unlisted.length, list: r.unlisted.map((x) => x.name).join("; ") }));
       } catch (e) {
-        codeErrors.push(`AMFI scheme codes: ${errorMessage(e)}`);
+        codeErrors.push(t("market.refresh.codesFailed", { reason: errorMessage(e) }));
       }
     }
   }
@@ -246,20 +256,31 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   // a failed code lookup only matters when a fund that needed it went unpriced; otherwise the history portal served
   const uncodedFailed = instruments.some((r) => r.error && !r.noFeed && fundsWithoutCode(all.filter((i) => i.id === r.instrumentId)).length > 0);
   if (codeErrors.length > 0 && !uncodedFailed) notes.push(...codeErrors.map((error) => t("market.refresh.codesFailedButPriced", { error })));
-  const errors = [
-    ...(uncodedFailed ? codeErrors : []),
-    ...fx.filter((r) => r.error).map((r) => `FX ${r.base}/${r.quote}: ${r.error}`),
-    ...instruments.filter((r) => r.error && !r.noFeed).map((r) => `${r.name}: ${r.error}`),
+  // each line with what it is about, so a later run knows whose line it replaces without reading it
+  const failed: { of: string; line: string }[] = [
+    ...(uncodedFailed ? codeErrors.map((line) => ({ of: ERRORS_OF_CODES, line })) : []),
+    ...fx.filter((r) => r.error).map((r) => ({ of: ERRORS_OF_FX, line: t("market.refresh.rateFailed", { pair: `${r.base}/${r.quote}`, reason: r.error! }) })),
+    ...instruments.filter((r) => r.error && !r.noFeed).map((r) => ({ of: r.instrumentId, line: t("market.refresh.instrumentFailed", { name: r.name, reason: r.error! }) })),
   ];
+  const errors = failed.map((f) => f.line);
   const report: RefreshReport = { asOf, startedAt, finishedAt, instruments, fx, errors, notes, incompleteHistory };
 
   const prev = await getMarketSettings(db);
-  // a run for a few instruments replaces only the error lines of what it covered
-  const covered = (line: string) => ids === null || wanted.some((i) => line.startsWith(`${i.name}: `)) || (wantFx && line.startsWith("FX ")) || line.startsWith("AMFI scheme codes: ");
+  // a run for a few instruments replaces only the error lines of what it covered. A line saved before each carried what
+  // it is about is known by how it was written then
+  const prevOf = prev.lastErrorsOf && prev.lastErrorsOf.length === prev.lastErrors.length ? prev.lastErrorsOf : [];
+  const covered = (line: string, of: string | undefined): boolean => {
+    if (ids === null || of === ERRORS_OF_CODES) return true;
+    if (of === ERRORS_OF_FX) return wantFx;
+    if (of) return ids.has(of);
+    return wanted.some((i) => line.startsWith(`${i.name}: `)) || (wantFx && line.startsWith("FX ")) || line.startsWith("AMFI scheme codes: ");
+  };
+  const kept = prev.lastErrors.map((line, i) => ({ of: prevOf[i] ?? "", line })).filter((f) => !covered(f.line, f.of || undefined));
   const next: MarketSettings = {
     lastRefreshAt: finishedAt,
     lastFullRefreshAt: ids === null ? finishedAt : prev.lastFullRefreshAt,
-    lastErrors: [...prev.lastErrors.filter((l) => !covered(l)), ...errors],
+    lastErrors: [...kept, ...failed].map((f) => f.line),
+    lastErrorsOf: [...kept, ...failed].map((f) => f.of),
     backfilled: memo.backfilled,
     eventsFrom: memo.eventsFrom,
     incompleteHistory: memo.incomplete,
@@ -490,7 +511,7 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   const fromFor = (src: PriceSource): IsoDate => (start.eventsOnly && !src.reportsCorporateActions && start.latest ? start.latest : from);
   if (from > ctx.asOf) return { ...base, source: candidates[0]?.id ?? null, fetched: 0, from, skipped: "up-to-date" };
 
-  ctx.progress(`${instr.name}: fetching ${from} to ${ctx.asOf}`);
+  ctx.progress(t("market.refresh.fetching", { name: instr.name, from, to: ctx.asOf }));
   let used: PriceSource | null = null;
   let result: FetchResult | null = null;
   let usedFrom = from;
@@ -509,12 +530,12 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
         usedFrom = srcFrom;
         break;
       }
-      failures.push(`${src.id}: no data`);
+      failures.push(t("market.refresh.sourceFailed", { source: priceSourceLabel(src.id), reason: t("market.refresh.noPrices") }));
       notFound = false;
     } catch (e) {
       if (isNotFound(e)) unknownTicker = true;
       else notFound = false;
-      failures.push(`${src.id}: ${errorMessage(e)}`);
+      failures.push(t("market.refresh.sourceFailed", { source: priceSourceLabel(src.id), reason: errorMessage(e) }));
     }
   }
   // A listed fund whose ticker the feed no longer knows, or whose closes stopped well short of today (a renamed ticker keeps
@@ -528,18 +549,18 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
     if (ended) {
       try {
         const nav = await navOfListedFund(ctx, instr);
-        if (!nav) failures.push("nav: AMFI does not list its ISIN");
+        if (!nav) failures.push(t("market.refresh.navNotTaken", { reason: t("market.refresh.navNotListed") }));
         else if (nav.result.points.some((p) => p.date > lastClose)) {
           used = mfapiSource;
           result = { ...nav.result, resolved: { amfi: nav.scheme.schemeCode, amfi_name: nav.scheme.schemeName } };
           usedFrom = nav.from;
           nowAtNav = nav.scheme;
         } else {
-          failures.push("nav: nothing later than the ticker's last close");
+          failures.push(t("market.refresh.navNotTaken", { reason: t("market.refresh.navNothingLater") }));
           notFound = false;
         }
       } catch (e) {
-        failures.push(`nav: ${errorMessage(e)}`);
+        failures.push(t("market.refresh.navNotTaken", { reason: errorMessage(e) }));
         notFound = false;
       }
     }
@@ -590,7 +611,7 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   if (glitches.size > 0) {
     rows = rows.filter((r) => !glitches.has(r.date));
     await repo.deleteFeedPrices(ctx.db, instr.id, sourceId, [...glitches]);
-    ctx.note(t("market.refresh.pricesLeftOut", { name: instr.name, count: glitches.size, source: priceSourceLabel(sourceId), dates: [...glitches].sort().join(", ") }));
+    ctx.note(t("market.refresh.pricesLeftOut", { name: instr.name, count: glitches.size, source: priceSourceLabel(sourceId), dates: [...glitches].sort().map((d) => day(d)).join(", ") }));
   }
   await repo.upsertPrices(ctx.db, rows);
   // a backfill counts as done only once a source served the whole range; a failed or partial attempt is tried again next time
@@ -671,7 +692,7 @@ async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record
   for (const [base, quote] of pairs) {
     const result = { base, quote, source: fxSource.id, to: asOf };
     if (!fxSource.supports(base, quote)) {
-      results.push({ ...result, fetched: 0, from: asOf, unsupported: true, error: `${base}/${quote} is not published by ${fxSource.id}; enter rates manually` });
+      results.push({ ...result, fetched: 0, from: asOf, unsupported: true, error: t("market.refresh.pairNotPublished", { pair: `${base}/${quote}`, source: priceSourceLabel(fxSource.id) }) });
       continue;
     }
     const key = `${base}/${quote}`;

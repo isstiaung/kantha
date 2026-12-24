@@ -9,6 +9,7 @@ import { KIND_LABELS } from "@/ui/labels";
 import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useRefreshMarket } from "./hooks";
 import { ManualPriceDialog } from "./ManualPriceDialog";
 import { t } from "@/strings";
+import { quantity } from "@/strings/format";
 
 /** When a refresh last ran, in this computer's own time; "never" before the first one. */
 function fmtTimestamp(iso: string | null | undefined): string {
@@ -40,7 +41,7 @@ function IncompleteHistoryNote({ items, className }: { items: IncompleteHistory[
   if (items.length === 0) return null;
   return (
     <div className={`${className} num text-amber-700 dark:text-amber-400`}>
-      {t("market.report.incomplete", { count: items.length, list: items.map((i) => t("market.report.incompleteItem", { name: i.name, date: fmtDate(i.from) })).join("; ") })}
+      {t("market.report.incomplete", { count: items.length, list: items.map((i) => t("market.report.incompleteItem", { name: i.name, date: i.from })).join("; ") })}
     </div>
   );
 }
@@ -241,7 +242,7 @@ export function MarketPage() {
                   <Td className="num font-medium">
                     {r.base}/{r.quote}
                   </Td>
-                  <Td right>{r.rate.toDecimalPlaces(4).toFixed()}</Td>
+                  <Td right>{quantity(r.rate, 4)}</Td>
                   <Td className="num whitespace-nowrap">{fmtDate(r.date)}</Td>
                   <Td>{priceSourceLabel(r.source)}</Td>
                   <Td>{age > staleDays ? <OldBadge days={age} /> : <Badge tone="green">{t("market.badge.upToDate")}</Badge>}</Td>

@@ -12,6 +12,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { fieldList } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { t, type StringKey } from "@/strings";
+import { money } from "@/strings/format";
 import { accountRefOf, accountsInCreationOrder, describeAccount, need, resolveAccount, type AccountRef } from "../refs";
 import { accountsNamedIn, noAccounts, defineAction } from "../registry";
 import { changedFields } from "./fields";
@@ -136,7 +137,7 @@ export const accountStatementBalance = defineAction({
     return adjusted;
   },
   describe: (p) => {
-    const values = { account: describeAccount(p.account), date: p.date, balance: p.balance };
+    const values = { account: describeAccount(p.account), date: p.date, balance: money(D(p.balance), p.account.currency) };
     return p.trackFrom ? t("core.decisions.statementBalanceStart", { ...values }) : t("core.decisions.statementBalance", { ...values });
   },
 });

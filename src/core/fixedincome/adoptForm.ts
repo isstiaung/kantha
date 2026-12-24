@@ -90,7 +90,7 @@ export function checkAdoptFields(form: Pick<AdoptForm, "first" | "second" | "las
         ? t("fixedincome.adoptProblem.rate", { rate: f.rate })
         : !dateOk
           ? second
-            ? t("fixedincome.adoptProblem.handover", { date: f.maturityDate, start: first.startDate, closed: String(second.closedDate) })
+            ? t("fixedincome.adoptProblem.handover", { date: f.maturityDate, start: first.startDate, closed: second.closedDate ?? t("terms.format.none") })
             : t("fixedincome.adoptProblem.maturity", { date: f.maturityDate, start: lastStart ?? first.startDate })
           : !termOk
             ? t("fixedincome.adoptProblem.term", { months: f.termMonths })

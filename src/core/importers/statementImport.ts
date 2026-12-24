@@ -23,6 +23,7 @@ import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkOvernightFoliosWi
 import { absentFromSnapshot } from "@/core/holdings/snapshot";
 import { today, type IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
+import { transactionTypeLabel } from "@/core/model/labels";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { afterImportCommitted, noteFileReturned, type ReplayResult } from "@/core/decisions";
@@ -40,6 +41,7 @@ import { instrumentIdLookup, resolveInstruments } from "./resolve";
 import { checkpointFromRows, openingBalanceFromRows, PRINTED_BALANCE, printedPlaceOf, type InstrumentRef } from "./toTransactions";
 import type { CanonicalRow, Grid } from "./types";
 import { t } from "@/strings";
+import { money, quantity } from "@/strings/format";
 
 const GENERIC = "generic";
 
@@ -238,7 +240,9 @@ export interface DatedLine {
   label: string;
 }
 
-const rowLabel = (r: { tradeDate: string; type: string; amount: Dec; narration?: string | null }) => `${r.tradeDate} ${r.narration?.trim() || r.type} ${r.amount.toFixed(2)}`;
+/** A dated row as one line to show: its day, what the statement says of it, its amount. Never a key: the key is beside it. */
+const rowLabel = (r: { tradeDate: string; type: string; amount: Dec; currency: string; narration?: string | null }) =>
+  t("imports.rowLabel.row", { date: r.tradeDate, narration: r.narration?.trim() || transactionTypeLabel(r.type), amount: money(r.amount, r.currency) });
 
 /**
  * What a read file has that a download of the same period can lack: its dated rows (not its period sums, not an
@@ -253,11 +257,11 @@ export function datedLinesOf(parsed: Pick<ParseResult, "rows" | "reportedIncome"
   }
   for (const x of parsed.reportedIncome ?? []) {
     const key = incomeKey({ kind: x.kind, date: x.date, isin: x.instrumentRef.isin ?? null, symbol: x.instrumentRef.symbol ?? null, amount: x.amount, currency: x.currency });
-    out.push({ key: `income|${key}`, date: x.date, label: t(x.kind === "DIVIDEND" ? "imports.rowLabel.dividend" : "imports.rowLabel.interest", { date: x.date, name: x.instrumentRef.symbol ?? x.instrumentRef.isin ?? "", amount: x.amount.toFixed(2) }) });
+    out.push({ key: `income|${key}`, date: x.date, label: t(x.kind === "DIVIDEND" ? "imports.rowLabel.dividend" : "imports.rowLabel.interest", { date: x.date, name: x.instrumentRef.symbol ?? x.instrumentRef.isin ?? "", amount: money(x.amount, x.currency) }) });
   }
   for (const l of parsed.lots ?? []) {
     const key = lotKey({ ...l, isin: l.instrumentRef.isin ?? null, symbol: l.instrumentRef.symbol ?? null });
-    out.push({ key: `lot|${key}`, date: l.exitDate, label: t("imports.rowLabel.sold", { date: l.exitDate, quantity: l.quantity.toFixed(), name: l.instrumentRef.symbol ?? l.instrumentRef.isin ?? "" }) });
+    out.push({ key: `lot|${key}`, date: l.exitDate, label: t("imports.rowLabel.sold", { date: l.exitDate, quantity: quantity(l.quantity), name: l.instrumentRef.symbol ?? l.instrumentRef.isin ?? "" }) });
   }
   return out;
 }
@@ -282,8 +286,8 @@ async function batchLines(db: Db, b: ImportBatch): Promise<DatedLine[]> {
     const inst = t.instrumentId ? instruments.get(t.instrumentId) : undefined;
     return { key: `row|${t.tradeDate}|${t.type}|${t.amount.toFixed()}|${inst?.isin ?? inst?.symbol ?? ""}|${t.quantity?.toFixed() ?? ""}|${(t.narration ?? "").replace(/\s+/g, " ").trim()}`, date: t.tradeDate, label: rowLabel(t) };
   });
-  for (const x of await repo.listReportedIncome(db, { importBatchId: b.id })) out.push({ key: `income|${incomeKey(x)}`, date: x.date, label: t(x.kind === "DIVIDEND" ? "imports.rowLabel.dividend" : "imports.rowLabel.interest", { date: x.date, name: x.symbol ?? x.isin ?? "", amount: x.amount.toFixed(2) }) });
-  for (const l of await repo.listReportedLots(db, { importBatchId: b.id })) out.push({ key: `lot|${lotKey(l)}`, date: l.exitDate, label: t("imports.rowLabel.sold", { date: l.exitDate, quantity: l.quantity.toFixed(), name: l.symbol ?? l.isin ?? "" }) });
+  for (const x of await repo.listReportedIncome(db, { importBatchId: b.id })) out.push({ key: `income|${incomeKey(x)}`, date: x.date, label: t(x.kind === "DIVIDEND" ? "imports.rowLabel.dividend" : "imports.rowLabel.interest", { date: x.date, name: x.symbol ?? x.isin ?? "", amount: money(x.amount, x.currency) }) });
+  for (const l of await repo.listReportedLots(db, { importBatchId: b.id })) out.push({ key: `lot|${lotKey(l)}`, date: l.exitDate, label: t("imports.rowLabel.sold", { date: l.exitDate, quantity: quantity(l.quantity), name: l.symbol ?? l.isin ?? "" }) });
   return out;
 }
 

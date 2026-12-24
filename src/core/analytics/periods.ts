@@ -1,10 +1,11 @@
-// Reporting periods and Indian financial-year arithmetic. Pure TS.
+// Reporting periods and Indian financial-year arithmetic. Pure TS; a financial year's name comes from the app's texts.
 //
 // A period is a half-open window of flows (from, to] with values measured at the END of `from` and the
 // END of `to`. That is why "ALL" starts the day before the first transaction: the opening value is zero
 // and the first deposit is counted as a flow rather than folded into the opening value.
 
 import { addDays, eachDay, eachMonthEnd, type IsoDate } from "@/core/model/dates";
+import { financialYear } from "@/strings/format";
 
 export type PeriodKind = "1Y" | "3Y" | "5Y" | "YTD" | "FY" | "ALL";
 export const PERIOD_KINDS: readonly PeriodKind[] = ["1Y", "3Y", "5Y", "YTD", "FY", "ALL"];
@@ -47,8 +48,9 @@ export function indianFy(date: IsoDate): number {
   return m >= 4 ? y : y - 1;
 }
 
+/** A financial year as every text names it: "FY 2026-27". */
 export function fyLabel(startYear: number): string {
-  return `FY ${startYear}-${pad2((startYear + 1) % 100)}`;
+  return financialYear(startYear);
 }
 
 export function fyRange(startYear: number): { from: IsoDate; to: IsoDate } {

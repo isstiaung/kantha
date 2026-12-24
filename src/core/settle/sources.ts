@@ -189,9 +189,6 @@ export interface SourcesOverview {
 /** Gap spans listed per account; the rest are counted. */
 export const MAX_GAPS = 6;
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const fmtDay = (iso: IsoDate) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
-
 /** Whether a batch is this source's: its account is the source's, or its parser id or file name names the source and its own account's source does not. */
 function batchIsFor(b: ImportBatch, s: PlanSource, accountSource: Map<string, PlanSource | null>, mine: ReadonlySet<string>): boolean {
   if (DERIVED_BATCH_SOURCES.has(b.source)) return false;
@@ -262,7 +259,7 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     if (!i.id.startsWith("gap:hole:") || !i.accountId) continue;
     const s = i.settlers[0];
     if (!s?.from || !s.to) continue;
-    holes.set(i.accountId, [...(holes.get(i.accountId) ?? []), { kind: "statement", from: s.from, to: s.to, label: t("reconcile.settle.period.fromTo", { from: fmtDay(s.from), to: fmtDay(s.to) }) }]);
+    holes.set(i.accountId, [...(holes.get(i.accountId) ?? []), { kind: "statement", from: s.from, to: s.to, label: t("reconcile.settle.period.fromTo", { from: s.from, to: s.to }) }]);
   }
 
   const sourceAccount = (a: Account): SourceAccount => {

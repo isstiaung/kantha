@@ -11,11 +11,12 @@ import { FUND_EVENT_KINDS, type FundEventKind } from "@/core/model/enums";
 import { fundEventLabel, fundEventViews, instrumentsReachedByEvents, type FundEventView } from "@/core/fundevents";
 import { perform } from "@/core/decisions";
 import { Badge, Button, Dialog, ErrorText, Table, Td, Th } from "@/ui/primitives";
-import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
+import { fmtDate } from "@/ui/format";
 import { EventForm, WindUpForm } from "./FundEventForms";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { t, type StringKey } from "@/strings";
+import { money, percent, quantity } from "@/strings/format";
 
 type Mode = { type: "list" } | { type: "pick" } | { type: "add"; kind: FundEventKind } | { type: "edit"; view: FundEventView } | { type: "windup" };
 
@@ -33,41 +34,41 @@ function figures(v: FundEventView, nameOf: (id: string) => string, currency: str
   const units = v.facts?.units ?? null;
   switch (e.kind) {
     case "payout_extinguish": {
-      const u = fmtQty(units ?? D(e.params.units), 3);
-      const amount = fmtMoney(D(e.params.amount), currency);
+      const u = quantity(units ?? D(e.params.units), 3);
+      const amount = money(D(e.params.amount), currency);
       return e.params.final ? t("instruments.events.figures.cancelledLast", { units: u, amount }) : t("instruments.events.figures.cancelled", { units: u, amount });
     }
     case "payout_keep": {
-      const amount = fmtMoney(D(e.params.amount), currency);
+      const amount = money(D(e.params.amount), currency);
       const interest = e.params.incomeType === "INTEREST";
       // more than the cost: the cost went to nil and the part beyond it is income
       const returned = v.facts?.capitalReturned;
       const beyond = v.facts?.incomeBooked;
       if (returned && beyond) {
-        const values = { amount, returned: fmtMoney(returned, currency), beyond: fmtMoney(beyond, currency) };
+        const values = { amount, returned: money(returned, currency), beyond: money(beyond, currency) };
         return interest ? t("instruments.events.figures.keptBeyondInterest", { ...values }) : t("instruments.events.figures.keptBeyondDividend", { ...values });
       }
       if (v.facts?.bookedAs === "income" || e.params.treatment === "income") return interest ? t("instruments.events.figures.keptInterest", { amount }) : t("instruments.events.figures.keptDividend", { amount });
       const f = v.facts?.costFraction;
-      return f ? t("instruments.events.figures.keptCapitalShare", { amount, percent: f.times(100).toDecimalPlaces(2).toFixed() }) : t("instruments.events.figures.keptCapital", { amount });
+      return f ? t("instruments.events.figures.keptCapitalShare", { amount, percent: percent(f.times(100), 2) }) : t("instruments.events.figures.keptCapital", { amount });
     }
     case "side_pocket": {
       const f = v.facts?.costFraction;
-      const cost = f && f.gt(0) ? t("instruments.events.figures.costMoved", { percent: f.times(100).toDecimalPlaces(4).toFixed() }) : t("instruments.events.figures.noCostMoved");
+      const cost = f && f.gt(0) ? t("instruments.events.figures.costMoved", { percent: percent(f.times(100), 2) }) : t("instruments.events.figures.noCostMoved");
       const allotted = v.incoming
         ? units
-          ? t("instruments.events.figures.allottedFrom", { units: fmtQty(units, 3), name: nameOf(e.instrumentId) })
+          ? t("instruments.events.figures.allottedFrom", { units: quantity(units, 3), name: nameOf(e.instrumentId) })
           : t("instruments.events.figures.allottedFromUnknown", { name: nameOf(e.instrumentId) })
         : units
-          ? t("instruments.events.figures.allottedOf", { units: fmtQty(units, 3), name: nameOf(e.params.sideInstrumentId) })
+          ? t("instruments.events.figures.allottedOf", { units: quantity(units, 3), name: nameOf(e.params.sideInstrumentId) })
           : t("instruments.events.figures.allottedOfUnknown", { name: nameOf(e.params.sideInstrumentId) });
       return `${allotted} ${cost}`;
     }
     case "merger": {
-      const ratio = e.params.ratio;
-      if (v.incoming) return units ? t("instruments.events.figures.mergedFrom", { units: fmtQty(units, 3), name: nameOf(e.instrumentId), ratio }) : t("instruments.events.figures.mergedFromUnknown", { name: nameOf(e.instrumentId), ratio });
+      const ratio = quantity(D(e.params.ratio));
+      if (v.incoming) return units ? t("instruments.events.figures.mergedFrom", { units: quantity(units, 3), name: nameOf(e.instrumentId), ratio }) : t("instruments.events.figures.mergedFromUnknown", { name: nameOf(e.instrumentId), ratio });
       return v.facts && units
-        ? t("instruments.events.figures.mergedInto", { held: fmtQty(v.facts.held, 3), units: fmtQty(units, 3), name: nameOf(e.params.toInstrumentId), ratio })
+        ? t("instruments.events.figures.mergedInto", { held: quantity(v.facts.held, 3), units: quantity(units, 3), name: nameOf(e.params.toInstrumentId), ratio })
         : t("instruments.events.figures.mergedIntoUnknown", { name: nameOf(e.params.toInstrumentId), ratio });
     }
   }
@@ -80,7 +81,7 @@ function paidToText(v: FundEventView): string {
   if (p.kind === "untracked") return t("instruments.events.notInApp");
   if (p.kind === "creditGone") return t("instruments.events.paidTo.creditGone");
   if (p.kind === "credit") return t("instruments.events.paidTo.credit");
-  return p.narration ? t("instruments.events.paidTo.creditInNarration", { account: p.account, date: fmtDate(p.date), narration: p.narration }) : t("instruments.events.paidTo.creditIn", { account: p.account, date: fmtDate(p.date) });
+  return p.narration ? t("instruments.events.paidTo.creditInNarration", { account: p.account, date: p.date, narration: p.narration }) : t("instruments.events.paidTo.creditIn", { account: p.account, date: p.date });
 }
 
 export function FundEventsDialog({ instrument, instruments, onClose }: { instrument: Instrument | null; instruments: readonly Instrument[]; onClose: () => void }) {

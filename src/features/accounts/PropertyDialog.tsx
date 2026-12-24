@@ -12,7 +12,6 @@ import { parseMoneyInput } from "@/core/model/moneyInput";
 import * as repo from "@/core/repo";
 import { useDbMutation } from "@/app/queries";
 import { t } from "@/strings";
-import { fmtDate } from "@/ui/format";
 import { Button, ErrorText, Field, Input, Select } from "@/ui/primitives";
 import { ManualPriceList } from "@/features/market/ManualPriceDialog";
 
@@ -144,7 +143,7 @@ export async function planShareChange(db: Db, accountId: string, c: ShareChange)
   }
   if (!c.date) throw new Error(t("accounts.property.errors.changeDateMissing"));
   if (c.date > today()) throw new Error(t("accounts.property.errors.changeDateFuture"));
-  if (c.date < first.tradeDate) throw new Error(t("accounts.property.errors.changeBeforeFirst", { date: fmtDate(first.tradeDate) }));
+  if (c.date < first.tradeDate) throw new Error(t("accounts.property.errors.changeBeforeFirst", { date: first.tradeDate }));
   const amount = figure(t("accounts.property.paidOrReceived"), c.amount) ?? ZERO;
   return { how: "changed", instrumentId: held.instrumentId, diff, date: c.date, amount, pct: share.times(100).toDecimalPlaces(4).toFixed() };
 }

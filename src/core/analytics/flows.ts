@@ -67,11 +67,9 @@ import { scopeValue, type AnalyticsContext } from "./context";
 import type { Scope } from "./scope";
 import type { CashFlow } from "./xirr";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 
-/** A day, a sum in rupees, an instrument and an account as a note names them: 31/12/2024, ₹4,000, and names, never ids. */
-export const noteDay = (iso: IsoDate): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
-export const noteInr = (v: Dec): string => `${v.lt(0) ? "-" : ""}₹${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Number(v.abs().toFixed(0)))}`;
-/** (the id only when the record is not there) */
+/** An instrument and an account as a note names them: by name, never by id (the id only when the record is not there). A note's day and its sum in rupees are written as every text writes them (strings/format.ts). */
 export const noteInstrument = (ctx: ValuationContext, id: string): string => ctx.instruments.get(id)?.name ?? id;
 export function noteAccount(ctx: ValuationContext, id: string): string {
   const account = ctx.accounts.get(id);
@@ -83,12 +81,12 @@ export const noteSubject = (ctx: ValuationContext, txn: Pick<Transaction, "accou
 
 /** The notes a period's figures carry, as a page says them. */
 const NOTE = {
-  movedNoWorth: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.movedNoWorth", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
+  movedNoWorth: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.movedNoWorth", { date: txn.tradeDate, name: noteSubject(ctx, txn) }),
   wholeAccount: (ctx: ValuationContext, accountId: string): string => t("returns.notes.wholeAccount", { account: noteAccount(ctx, accountId) }),
   noRate: (count: number): string => t("returns.notes.noRate", { count }),
-  atCost: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.atCost", { count, date: noteDay(day), amount: noteInr(sum) }),
-  oldPrice: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.oldPrice", { count, date: noteDay(day), amount: noteInr(sum) }),
-  oldRate: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.oldRate", { count, date: noteDay(day), amount: noteInr(sum) }),
+  atCost: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.atCost", { count, date: day, amount: money(sum, "INR") }),
+  oldPrice: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.oldPrice", { count, date: day, amount: money(sum, "INR") }),
+  oldRate: (count: number, day: IsoDate, sum: Dec): string => t("returns.notes.oldRate", { count, date: day, amount: money(sum, "INR") }),
 };
 
 export interface ExternalFlow {

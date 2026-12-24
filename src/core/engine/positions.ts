@@ -12,6 +12,7 @@ import type { IsoDate } from "@/core/model/dates";
 import type { TransactionType } from "@/core/model/enums";
 import { transactionTypeLabel } from "@/core/model/labels";
 import { t } from "@/strings";
+import { day, quantity } from "@/strings/format";
 
 export interface Lot {
   txnId: string;
@@ -749,7 +750,7 @@ export class PositionBook {
     const held = pos.quantity;
     const newHeld = held.minus(remove);
     if (held.lte(0) || newHeld.lte(0)) {
-      if (newHeld.lt(0)) this.warn(txn, t("core.positions.removesMoreThanHeld", { units: remove.toFixed(), instrument: pos.instrumentId ?? "", held: held.toFixed() }));
+      if (newHeld.lt(0)) this.warn(txn, t("core.positions.removesMoreThanHeld", { units: quantity(remove), instrument: pos.instrumentId ?? "", held: quantity(held) }));
       pos.lots.length = 0;
       pos.quantity = newHeld;
       this.recomputeCost(pos);
@@ -789,11 +790,11 @@ export class PositionBook {
   }
 
   /**
-   * A warning's line: the row's day, its type in words, then its id and its account's, which the page that shows the warning
-   * turns into names (describeLedgerWarning, src/core/reconcile/index.ts), and what is wrong.
+   * A warning's line: the row's day as the app writes a day, its type in words, then its id and its account's, which the page
+   * that shows the warning turns into names (describeLedgerWarning, src/core/reconcile/index.ts), and what is wrong.
    */
   private warn(txn: Transaction, msg: string): void {
-    this.warnings.push(`${txn.tradeDate} ${transactionTypeLabel(txn.type)} ${txn.id} [${txn.accountId}]: ${msg}`);
+    this.warnings.push(`${day(txn.tradeDate)} ${transactionTypeLabel(txn.type)} ${txn.id} [${txn.accountId}]: ${msg}`);
   }
 }
 

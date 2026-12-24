@@ -12,6 +12,7 @@ import { ASSET_CLASS_LABELS, GEO_LABELS } from "@/ui/labels";
 import { ASSET_CLASS_COLORS, INK, usePrefersDark } from "@/features/dashboard/palette";
 import { useAnalytics } from "@/features/returns/useAnalytics";
 import { t, type StringKey } from "@/strings";
+import { money } from "@/strings/format";
 import { useTargets } from "./hooks";
 
 const DIM_KEY: Record<TargetDimension, StringKey> = { asset_class: "terms.assetClass", geography: "allocation.dimension.geography", currency: "terms.currency" };
@@ -50,7 +51,7 @@ export function AllocationPage() {
   const outside = useMemo(() => (universe === "portfolio" ? outsidePortfolio(valued) : null), [valued, universe]);
   const moves = useMemo(() => (alloc ? rebalanceMoves(alloc) : []), [alloc]);
 
-  if (analyticsError || targets.error) return loadGate([{ isPending: false, error: analyticsError ?? targets.error }], t("allocation.loadWhat"));
+  if (analyticsError || targets.error) return loadGate([{ isPending: false, error: analyticsError ?? targets.error }], { failed: t("allocation.loadWhat") });
   if (isLoading || targets.isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   if (!analytics || !alloc) return <EmptyState title={t("allocation.empty.title")} hint={t("allocation.empty.hint")} />;
 
@@ -217,7 +218,7 @@ export function AllocationPage() {
               ))}
             </ul>
           )}
-          <p className="mt-3 text-[11px] text-neutral-500">{t("allocation.rebalance.note", { amount: fmtMoney(REBALANCE_MIN_INR, "INR", 0) })}</p>
+          <p className="mt-3 text-[11px] text-neutral-500">{t("allocation.rebalance.note", { amount: money(REBALANCE_MIN_INR, "INR") })}</p>
         </Card>
       </div>
     </>

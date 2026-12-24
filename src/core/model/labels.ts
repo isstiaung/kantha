@@ -1,7 +1,9 @@
 // Words for the closed vocabularies wherever src/core names one in a text it gives a page: never the stored code. The
 // pages have their own labels (src/ui/labels.ts); src/core cannot import those.
 
-import { currentLocale, t, type StringKey } from "@/strings";
+import { t, type StringKey } from "@/strings";
+import { list, quantity } from "@/strings/format";
+import type { Dec } from "./decimal";
 import type { FundEventKind, TransactionType } from "./enums";
 
 const TYPE_KEY: Record<TransactionType, StringKey> = {
@@ -45,8 +47,10 @@ const FUND_EVENT_KEY: Record<FundEventKind, StringKey> = {
 /** A fund event's kind as it reads inside a sentence ("side-pocket allotment"). */
 export const fundEventWords = (kind: string): string => (Object.hasOwn(FUND_EVENT_KEY, kind) ? t(FUND_EVENT_KEY[kind as FundEventKind]) : plainWords(kind));
 
-/** A number of units as a sentence writes it ("1 unit", "0.5 units"): the number as given, the word by how many. */
-export const unitsText = (units: string | { toFixed(): string }): string => t("core.units", { count: typeof units === "string" ? units : units.toFixed() });
+/** A number of units as a sentence writes it ("1 unit", "0.5 units", "1,00,000 units"): the number as the app writes a quantity, the word by how many. */
+export const unitsText = (units: Dec): string => t("core.units", { count: quantity(units) });
+
+export { exactPercent, price as priceText } from "@/strings/format";
 
 /** The names of the fields in `keys`, as a list the language writes ("name, status and notes"); a field with no label keeps its words. */
 export function fieldList(keys: readonly string[], labels: Readonly<Record<string, StringKey>>): string {
@@ -54,4 +58,4 @@ export function fieldList(keys: readonly string[], labels: Readonly<Record<strin
 }
 
 /** Several things named one after another, as the language writes a list. */
-export const wordList = (items: readonly string[]): string => new Intl.ListFormat(currentLocale(), { style: "long", type: "conjunction" }).format(items);
+export const wordList = (items: readonly string[]): string => list(items);

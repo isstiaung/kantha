@@ -13,6 +13,7 @@ import type { DailyPoint, FetchResult, PriceSource } from "../types";
 import { fetchYahooDaily } from "./yahoo";
 import { fetchIbjaRates, type IbjaPurity, type IbjaRates } from "./ibja";
 import { t } from "@/strings";
+import { money, percent } from "@/strings/format";
 
 export const GOLD_SOURCE_ID = "gold:india";
 
@@ -156,7 +157,7 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
           const landed = landedOn(date);
           if (fine && landed) {
             if (fine.minus(landed).abs().gt(landed.times(IBJA_LANDED_TOLERANCE))) {
-              offScale.push(t("market.gold.offScale", { date, price: fine.toFixed(2), percent: IBJA_LANDED_TOLERANCE.times(100).toFixed(), landed: landed.toFixed(2) }));
+              offScale.push(t("market.gold.offScale", { date, price: money(fine, "INR"), percent: percent(IBJA_LANDED_TOLERANCE.times(100), 0), landed: money(landed, "INR") }));
               continue;
             }
           } else unchecked++;

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { SavedPassword } from "@/core/importers/savedPasswords";
 import { savedPasswords } from "@/features/import/savedPasswords";
-import { t } from "@/strings";
+import { asWritten, t } from "@/strings";
 import { Button, Card, ErrorText, Field, Input } from "@/ui/primitives";
 import { useConfirm } from "@/ui/confirm";
 
@@ -78,10 +78,10 @@ export function StatementPasswords() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    aria-label={t("settings.passwords.removeAria", { label: e.label })}
+                    aria-label={t("settings.passwords.removeAria", { label: asWritten(e.label) })}
                     disabled={busy}
                     onClick={async () => {
-                      if (await ask(t("settings.passwords.removeConfirm", { label: e.label }), t("terms.actions.remove"))) await change(() => savedPasswords.remove(e.id));
+                      if (await ask(t("settings.passwords.removeConfirm", { label: asWritten(e.label) }), t("terms.actions.remove"))) await change(() => savedPasswords.remove(e.id));
                     }}
                   >
                     {t("terms.actions.remove")}

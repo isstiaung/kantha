@@ -6,9 +6,10 @@ import type { Account, Instrument } from "@/core/db/schema";
 import { defaultsForParser, type BespokeParser, type Detection, type InstrumentRef, type ParseResult } from "@/core/importers";
 import type { InstrumentSeen } from "@/core/importers/bespoke/types";
 import { ACCOUNT_TYPE_LABELS, KIND_LABELS } from "@/ui/labels";
-import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
+import { fmtDate, fmtMoney } from "@/ui/format";
 import { Badge, Card, Table, Td, Th } from "@/ui/primitives";
-import { t } from "@/strings";
+import { asWritten, t } from "@/strings";
+import { days, money, quantity, withDays } from "@/strings/format";
 
 export interface BespokeFile {
   filename: string;
@@ -119,7 +120,7 @@ export function BespokeReview({
             <summary className="cursor-pointer text-amber-800 dark:text-amber-300">{t("imports.review.readerNotes", { count: warnings.length })}</summary>
             <ul className="mt-1 max-h-40 overflow-auto text-neutral-600 dark:text-neutral-400">
               {warnings.slice(0, 200).map((w, i) => (
-                <li key={i}>{files.length > 1 ? t("imports.note.file", { file: w.file, text: w.text }) : w.text}</li>
+                <li key={i}>{files.length > 1 ? t("imports.note.file", { file: asWritten(w.file), text: withDays(w.text) }) : withDays(w.text)}</li>
               ))}
             </ul>
           </details>
@@ -178,13 +179,13 @@ export function BespokeReview({
             {t("imports.review.incomeCounts", {
               dividends: income.filter((i) => i.kind === "DIVIDEND").length,
               interest: income.filter((i) => i.kind === "INTEREST").length,
-              total: fmtMoney(income.reduce((n, i) => n.plus(i.amount), income[0]!.amount.minus(income[0]!.amount)), income[0]!.currency),
+              total: money(income.reduce((n, i) => n.plus(i.amount), income[0]!.amount.minus(income[0]!.amount)), income[0]!.currency),
             })}{" "}
             {t("imports.review.incomeExplained")}
           </div>
           {periods.length > 0 && (
             <div className="mt-2 text-xs text-neutral-500">
-              {t("imports.review.covers", { periods: periods.map((p) => t("imports.note.range", { from: fmtDate(p.from), to: fmtDate(p.to) })).join(", ") })}
+              {t("imports.review.covers", { periods: periods.map((p) => days(p.from, p.to)).join(", ") })}
             </div>
           )}
         </Card>
@@ -201,7 +202,7 @@ export function BespokeReview({
                   {c.note ? ` · ${c.note}` : ""}
                 </span>
                 <span className="num whitespace-nowrap text-neutral-500">
-                  {c.quantity ? t("imports.review.units", { quantity: fmtQty(c.quantity) }) : ""}
+                  {c.quantity ? t("imports.review.units", { quantity: quantity(c.quantity) }) : ""}
                   {c.quantity && c.value ? " · " : ""}
                   {c.value ? fmtMoney(c.value, c.currency) : ""}
                 </span>

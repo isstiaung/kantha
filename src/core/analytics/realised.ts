@@ -21,12 +21,12 @@ import { defaultAssetClassForAccount, type ValuationContext } from "@/core/engin
 import { InKindMoves, acquiredOn, carryLots, costMovedOut, exchangeTradeDay, insertByDate, returnsCapital } from "@/core/engine/positions";
 import type { AnalyticsContext } from "./context";
 import { addMonths, fyLabel, indianFy } from "./periods";
-import { noteDay, noteInstrument } from "./flows";
+import { noteInstrument } from "./flows";
 import { t } from "@/strings";
 
 /** The note a sale of more than was held carries, as the page says it. */
 const soldMoreThanHeld = (ctx: ValuationContext, sale: Pick<RealisedSale, "date" | "instrumentId">): string =>
-  t("returns.realised.soldMoreThanHeld", { date: noteDay(sale.date), instrument: noteInstrument(ctx, sale.instrumentId) });
+  t("returns.realised.soldMoreThanHeld", { date: sale.date, instrument: noteInstrument(ctx, sale.instrumentId) });
 
 export interface ConsumedLot {
   acquiredTxnId: string;

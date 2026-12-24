@@ -13,6 +13,7 @@ import { SettleList } from "./SettleList";
 import { txnTypeLabel } from "@/ui/labels";
 import { readerLabel } from "@/ui/readerLabel";
 import { t, type StringKey } from "@/strings";
+import { money } from "@/strings/format";
 
 type Tone = "green" | "amber" | "red" | "neutral" | "blue";
 
@@ -38,7 +39,7 @@ const STATUS_LABELS: Record<AccountReconciliation["status"], StringKey> = { ok: 
 const SEVERITY_LABELS: Record<HealthIssue["severity"], StringKey> = { info: "reconcile.attention.severity.info", warn: "reconcile.attention.severity.warn", error: "reconcile.attention.severity.error" };
 
 function fmtMeasure(v: Dec | null, line: ReconciliationLine): string {
-  if (v === null) return "—";
+  if (v === null) return t("terms.format.none");
   return line.measure === "quantity" ? fmtQty(v) : fmtMoney(v, line.currency);
 }
 
@@ -67,7 +68,7 @@ export function ReconcilePage() {
     mutationFn: (accountId: string) => perform(db, "reconcile.adjustToStatement", { accountId }),
     onSuccess: (r, accountId) => {
       // each adjustment is a text of its own; the list of them is joined
-      const list = r.map((x) => t("reconcile.adjust.item", { amount: fmtMoney(x.amount, x.currency), date: fmtDate(x.date) })).join(", ");
+      const list = r.map((x) => t("reconcile.adjust.item", { amount: money(x.amount, x.currency), date: x.date })).join(", ");
       setAdjusted({ accountId, text: r.length === 0 ? t("reconcile.adjust.nothing") : t("reconcile.adjust.done", { count: r.length, list }) });
       void qc.invalidateQueries();
     },
@@ -183,7 +184,7 @@ export function ReconcilePage() {
                       <Td className="text-xs">
                         {line ? (
                           <>
-                            <div>{line.instrumentId ? (line.instrumentName ?? instrumentById.get(line.instrumentId)?.name ?? line.instrumentId) : line.basis === "cash" ? t("terms.balance") : t("reconcile.table.accountValue")}</div>
+                            <div>{line.instrumentId ? (line.instrumentName ?? instrumentById.get(line.instrumentId)?.name ?? t("reconcile.names.aHolding")) : line.basis === "cash" ? t("terms.balance") : t("reconcile.table.accountValue")}</div>
                             <div className="text-neutral-500">{lineKind(line)}</div>
                           </>
                         ) : (

@@ -52,7 +52,9 @@ import { BespokeReview, type BespokeFile } from "./BespokeReview";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { acquireLedgerLock } from "@/core/ledgerLock";
 import { perform, type ReplayResult } from "@/core/decisions";
-import { t, type StringKey } from "@/strings";
+import { asWritten, t, type StringKey } from "@/strings";
+import { money, quantity, withDays } from "@/strings/format";
+import { D } from "@/core/model/decimal";
 
 /** What a replay after an import did, for the done card. */
 function replayLines(r: ReplayResult): string[] {
@@ -582,7 +584,7 @@ export function ImportPage() {
         if (parser && parsed?.period) {
           const c = await importConflicts(db, { source: parser.id, accountId: account.id, period: parsed.period, sha256: await sha256HexBytes(f.file.bytes), features: featuresOf(parsed) });
           if (c.duplicate) outcome = { skip: t("imports.detail.alreadyImportedAs", { file: c.duplicate.filename }) };
-          else if (c.containing) outcome = { skip: t("imports.skip.alreadyCovers", { file: c.containing.filename, from: fmtDate(parsed.period.from), to: fmtDate(parsed.period.to) }) };
+          else if (c.containing) outcome = { skip: t("imports.skip.alreadyCovers", { file: c.containing.filename, from: parsed.period.from, to: parsed.period.to }) };
           else if (c.partial.length > 0) outcome = { skip: t("imports.skip.overlapsPartly", { files: c.partial.map((b) => b.filename).join(", ") }) };
           else if (c.replaces.length > 0) {
             outcome = { replaces: c.replaces.map((b) => b.filename) };
@@ -819,7 +821,7 @@ export function ImportPage() {
           </div>
           {files.some((f) => f.warnings.length > 0) && (
             <ul className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-              {files.flatMap((f) => f.warnings.map((w, i) => <li key={`${f.path}-${i}`}>{files.length > 1 ? t("imports.note.file", { file: f.filename, text: w }) : w}</li>))}
+              {files.flatMap((f) => f.warnings.map((w, i) => <li key={`${f.path}-${i}`}>{files.length > 1 ? t("imports.note.file", { file: asWritten(f.filename), text: withDays(w) }) : withDays(w)}</li>))}
             </ul>
           )}
           {detections.length > 0 && (
@@ -868,7 +870,7 @@ export function ImportPage() {
               <Badge tone={allErrors.length ? "amber" : "neutral"}>{t("imports.count.notRead", { count: allErrors.length })}</Badge>
               {checkpoint && (
                 <span className="text-xs text-neutral-500">
-                  {t("imports.map.statementBalance", { amount: fmtMoney(checkpoint.balance, currency), date: fmtDate(checkpoint.date) })}
+                  {t("imports.map.statementBalance", { amount: money(checkpoint.balance, currency), date: checkpoint.date })}
                 </span>
               )}
               {continuity && (
@@ -880,7 +882,7 @@ export function ImportPage() {
                 <Badge tone={chain.breaks.length ? "red" : "green"}>
                   {chain.breaks.length
                     ? t("imports.map.statementsBreak", { count: chain.breaks.length })
-                    : t("imports.map.statementsFollow", { count: chain.links.length, from: fmtDate(chain.links[0]!.from), to: fmtDate(chain.links[chain.links.length - 1]!.to) })}
+                    : t("imports.map.statementsFollow", { count: chain.links.length, from: chain.links[0]!.from, to: chain.links[chain.links.length - 1]!.to })}
                 </Badge>
               )}
             </div>
@@ -902,10 +904,10 @@ export function ImportPage() {
                 <ul className="space-y-0.5">
                   {chain.breaks.slice(0, 12).map((b) => (
                     <li key={`${b.before.name}|${b.after.name}`}>
-                      <span className="font-medium">{b.before.name}</span> {t("imports.map.breakLine.closes", { amount: fmtMoney(b.before.closing, currency), date: fmtDate(b.before.to) })} <span className="font-medium">{b.after.name}</span>{" "}
+                      <span className="font-medium">{b.before.name}</span> {t("imports.map.breakLine.closes", { amount: money(b.before.closing, currency), date: b.before.to })} <span className="font-medium">{b.after.name}</span>{" "}
                       {b.overlap
-                        ? t("imports.map.breakLine.opensOverlap", { amount: fmtMoney(b.after.opening, currency), date: fmtDate(b.after.from), difference: fmtMoney(b.delta, currency) })
-                        : t("imports.map.breakLine.opens", { amount: fmtMoney(b.after.opening, currency), date: fmtDate(b.after.from), difference: fmtMoney(b.delta, currency) })}
+                        ? t("imports.map.breakLine.opensOverlap", { amount: money(b.after.opening, currency), date: b.after.from, difference: money(b.delta, currency) })
+                        : t("imports.map.breakLine.opens", { amount: money(b.after.opening, currency), date: b.after.from, difference: money(b.delta, currency) })}
                     </li>
                   ))}
                   {chain.breaks.length > 12 && <li className="text-neutral-500">{t("imports.count.more", { count: chain.breaks.length - 12 })}</li>}
@@ -1028,14 +1030,14 @@ export function ImportPage() {
           )}
           {partitioned.checkpoint && partitioned.fresh.length > 0 && (
             <div className="text-xs text-neutral-500">
-              {t("imports.map.statementBalance", { amount: fmtMoney(partitioned.checkpoint.balance, currency), date: fmtDate(partitioned.checkpoint.date) })}
+              {t("imports.map.statementBalance", { amount: money(partitioned.checkpoint.balance, currency), date: partitioned.checkpoint.date })}
             </div>
           )}
           {partitioned.opening && partitioned.fresh.length > 0 && (
             <Card className="p-3 text-xs">
               <span className="text-neutral-500">
-                {t("imports.preview.openingShown", { amount: fmtMoney(partitioned.opening.balance, currency), date: fmtDate(partitioned.opening.firstRowDate) })}{" "}
-                {partitioned.opening.alreadyOnLedger ? t("imports.preview.openingDifference") : t("imports.preview.openingRecorded", { date: fmtDate(partitioned.opening.date) })}{" "}
+                {t("imports.preview.openingShown", { amount: money(partitioned.opening.balance, currency), date: partitioned.opening.firstRowDate })}{" "}
+                {partitioned.opening.alreadyOnLedger ? t("imports.preview.openingDifference") : t("imports.preview.openingRecorded", { date: partitioned.opening.date })}{" "}
                 {t("imports.preview.adjustmentNote")}
               </span>
             </Card>
@@ -1044,7 +1046,7 @@ export function ImportPage() {
             <Card className="p-3 text-xs text-neutral-600">
               {t("imports.preview.reachBack", {
                 count: partitioned.priorPlugs.length,
-                list: partitioned.priorPlugs.map((p) => t("imports.preview.balanceBefore", { amount: fmtMoney(p.impliedBalance, p.currency), date: fmtDate(p.firstRowDate ?? p.date) })).join("; "),
+                list: partitioned.priorPlugs.map((p) => t("imports.preview.balanceBefore", { amount: money(p.impliedBalance, p.currency), date: p.firstRowDate ?? p.date })).join("; "),
               })}
             </Card>
           )}
@@ -1063,7 +1065,7 @@ export function ImportPage() {
             <Card>
               <ul className="list-disc pl-5 text-sm text-amber-800 dark:text-amber-300">
                 {partitioned.crossFile.map((w, i) => (
-                  <li key={i}>{w}</li>
+                  <li key={i}>{withDays(w)}</li>
                 ))}
               </ul>
             </Card>
@@ -1169,8 +1171,8 @@ export function ImportPage() {
               {result.openingChanges.map((c) => (
                 <li key={c.date}>
                   {c.after.isZero()
-                    ? t("imports.done.openingZero", { before: fmtMoney(c.before, c.currency), date: fmtDate(c.date), shown: fmtMoney(c.impliedBalance, c.currency) })
-                    : t("imports.done.openingChanged", { date: fmtDate(c.date), before: fmtMoney(c.before, c.currency), after: fmtMoney(c.after, c.currency), shown: fmtMoney(c.impliedBalance, c.currency), reached: fmtMoney(c.ledger, c.currency) })}
+                    ? t("imports.done.openingZero", { before: money(c.before, c.currency), date: c.date, shown: money(c.impliedBalance, c.currency) })
+                    : t("imports.done.openingChanged", { date: c.date, before: money(c.before, c.currency), after: money(c.after, c.currency), shown: money(c.impliedBalance, c.currency), reached: money(c.ledger, c.currency) })}
                 </li>
               ))}
             </ul>
@@ -1193,7 +1195,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone: "gre
   return (
     <Card className="p-4">
       <div className="text-xs text-neutral-500">{label}</div>
-      <div className={`num text-2xl font-semibold ${color}`}>{value.toLocaleString("en-IN")}</div>
+      <div className={`num text-2xl font-semibold ${color}`}>{quantity(D(value))}</div>
     </Card>
   );
 }
@@ -1220,7 +1222,7 @@ function CanonicalTable({ rows, currency, compact = false }: { rows: readonly Ha
             </Td>
             <Td className="max-w-lg truncate text-xs">{row.narration ?? row.instrumentRef?.name ?? ""}</Td>
             <Td right>{fmtMoney(row.amount, row.currency || currency)}</Td>
-            <Td right className="text-neutral-500">{row.balance ? fmtMoney(row.balance, row.currency || currency) : "—"}</Td>
+            <Td right className="text-neutral-500">{fmtMoney(row.balance, row.currency || currency)}</Td>
           </tr>
         ))}
         {!compact && rows.length > shown.length && (

@@ -24,6 +24,8 @@ import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
 import { perform } from "@/core/decisions";
 import { t, type StringKey } from "@/strings";
+import { money, percent, quantity } from "@/strings/format";
+import { D } from "@/core/model/decimal";
 
 const SUGGESTIONS_KEY = (o: SuggestOptions) => ["transfers", "suggestions", o] as const;
 const LINKS_KEY = ["transfers", "links"] as const;
@@ -211,7 +213,7 @@ export function TransfersPage() {
                     {d.reasons.join("; ")}
                     {d.better && (
                       <div className="mt-0.5 text-neutral-500">
-                        {t("transfers.doubtful.betterFit", { account: `${d.better.account.institution} · ${d.better.account.name}`, date: fmtDate(d.better.leg.tradeDate), amount: fmtMoney(d.better.leg.amount, d.better.leg.currency) })}
+                        {t("transfers.doubtful.betterFit", { account: `${d.better.account.institution} · ${d.better.account.name}`, date: d.better.leg.tradeDate, amount: money(d.better.leg.amount, d.better.leg.currency) })}
                       </div>
                     )}
                   </Td>
@@ -369,7 +371,7 @@ export function TransfersPage() {
                 <Td right>
                   <Badge tone={toneFor(s.confidence)}>{t(LIKELIHOOD_KEY[s.confidence])}</Badge>
                   <div className="mt-0.5 text-[11px] text-neutral-500">
-                    {s.amountMatch === "fx" ? t("transfers.possible.amount.exchangeRate", { percent: (s.fxDeviationPct ?? 0).toFixed(2) }) : t(AMOUNT_KEY[s.amountMatch])}
+                    {s.amountMatch === "fx" ? t("transfers.possible.amount.exchangeRate", { percent: percent(s.fxDeviationPct ?? 0, 2) }) : t(AMOUNT_KEY[s.amountMatch])}
                   </div>
                 </Td>
                 <Td className="max-w-56 text-xs text-neutral-500">{s.hints.length ? s.hints.join("; ") : t("transfers.possible.noHints")}</Td>
@@ -510,7 +512,7 @@ function TxnPicker({
         <Input aria-label={t(keys.latest)} type="date" value={to} onChange={(e) => setTo(e.target.value)} />
       </div>
       <div className="max-h-72 overflow-auto rounded-md border border-neutral-200 dark:border-neutral-800">
-        {cut && <div className="border-b border-neutral-100 p-2 text-[11px] text-amber-700 dark:border-neutral-800 dark:text-amber-400">{t("transfers.byHand.newestOnly", { limit: PICK_LIMIT, total: txns.data!.total.toLocaleString("en-IN") })}</div>}
+        {cut && <div className="border-b border-neutral-100 p-2 text-[11px] text-amber-700 dark:border-neutral-800 dark:text-amber-400">{t("transfers.byHand.newestOnly", { limit: PICK_LIMIT, total: quantity(D(txns.data!.total)) })}</div>}
         {txns.error ? (
           <div className="p-2">
             <ErrorText error={txns.error} />

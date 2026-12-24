@@ -12,11 +12,17 @@ import * as repo from "@/core/repo";
 import { depositValueOn, unitValueOn, accrualPriceSeriesFor, priceDecimals, fitConvention, maturityGap, maturityValue, monthsPerPeriod, periodEnds, rdInstalmentDates, settleRate, yearFractionBy } from "./accrual";
 import { buildPositionBook } from "@/core/engine/positions";
 import { t } from "@/strings";
+import { money, quantity } from "@/strings/format";
 
-// The check lines, worded here: inside the checks `t` is a deposit's terms.
-const maturityDiffers = (printed: string, given: string, difference: string): string => t("fixedincome.check.maturityDiffers", { printed, given, difference });
-const instalmentsMissing = (count: number, ledger: string, expected: string, instalment: string, missing: string): string => t("fixedincome.check.instalmentsMissing", { count, ledger, expected, instalment, missing });
-const instalmentsOver = (count: number, ledger: string, expected: string, instalment: string): string => t("fixedincome.check.instalmentsOver", { count, ledger, expected, instalment });
+// The check lines, worded here: inside the checks `t` is a deposit's terms. Amounts are in the deposit's currency.
+const maturityDiffers = (printed: Dec, gap: Dec, currency: string): string => {
+  const values = { printed: money(printed, currency), given: money(printed.plus(gap), currency), difference: money(gap.abs(), currency) };
+  return gap.gt(0) ? t("fixedincome.check.maturityOver", { ...values }) : t("fixedincome.check.maturityUnder", { ...values });
+};
+const instalmentsMissing = (count: number, ledger: Dec, expected: Dec, instalment: Dec, missing: Dec, currency: string): string =>
+  t("fixedincome.check.instalmentsMissing", { count, ledger: money(ledger, currency), expected: money(expected, currency), instalment: money(instalment, currency), missing: quantity(missing, 2) });
+const instalmentsOver = (count: number, ledger: Dec, expected: Dec, instalment: Dec, currency: string): string =>
+  t("fixedincome.check.instalmentsOver", { count, ledger: money(ledger, currency), expected: money(expected, currency), instalment: money(instalment, currency) });
 import { rdInstalmentsToBook } from "./rdBooking";
 import { atPurchaseYield } from "./bondYield";
 import { couponCreditsPerUnit, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, observedCouponSeries } from "./bondEvidence";
@@ -540,9 +546,10 @@ export interface DepositCheck {
  * closing date, or by ten days ago while it runs), and a printed maturity amount must be what the
  * terms give. Each miss is a check line saying what to do.
  */
-export function depositChecks(instrument: Pick<Instrument, "id" | "name" | "kind" | "identifiers">, own: readonly Transaction[], asOf: IsoDate): DepositCheck[] {
+export function depositChecks(instrument: Pick<Instrument, "id" | "name" | "kind" | "identifiers"> & { currency?: string }, own: readonly Transaction[], asOf: IsoDate): DepositCheck[] {
   const t = termsOf(instrument);
   if (!t || t.kind === "bond") return [];
+  const currency = instrument.currency ?? "INR";
   const out: DepositCheck[] = [];
   const gap = maturityGap(t);
   if (gap && !gap.isZero()) {
@@ -550,7 +557,7 @@ export function depositChecks(instrument: Pick<Instrument, "id" | "name" | "kind
       instrumentId: instrument.id,
       name: instrument.name,
       kind: "maturity_amount_differs",
-      message: maturityDiffers(t.maturityAmount!.toFixed(), t.maturityAmount!.plus(gap).toFixed(), `${gap.gt(0) ? "+" : ""}${gap.toFixed()}`),
+      message: maturityDiffers(t.maturityAmount!, gap, currency),
       expected: t.maturityAmount!,
       actual: t.maturityAmount!.plus(gap),
     });
@@ -568,7 +575,7 @@ export function depositChecks(instrument: Pick<Instrument, "id" | "name" | "kind
         instrumentId: instrument.id,
         name: instrument.name,
         kind: "rd_instalments_missing",
-        message: missing.gt(0) ? instalmentsMissing(due, ledger.toFixed(), expected.toFixed(), t.instalment.toFixed(), missing.toDecimalPlaces(2).toFixed()) : instalmentsOver(due, ledger.toFixed(), expected.toFixed(), t.instalment.toFixed()),
+        message: missing.gt(0) ? instalmentsMissing(due, ledger, expected, t.instalment, missing, currency) : instalmentsOver(due, ledger, expected, t.instalment, currency),
         expected,
         actual: ledger,
       });

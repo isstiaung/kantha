@@ -20,8 +20,7 @@ import { savedPasswords } from "@/features/import/savedPasswords";
 import { marketRunner, replacingData } from "@/features/market/runner";
 import { clearDir, createBackupAt, importsDir, statementsDir, writeBytes } from "@/platform";
 import { useConfirm } from "@/ui/confirm";
-import { fmtDate } from "@/ui/format";
-import { t, type StringKey } from "@/strings";
+import { asWritten, t, type StringKey } from "@/strings";
 import { Badge, Button, Card, Dialog } from "@/ui/primitives";
 import { ComparisonView, notFinalAfter, type Comparison } from "./RebuildCheck";
 
@@ -122,14 +121,14 @@ export function RebuildFromStatements() {
         const asOf = lastCompleteDay();
         let notFinal: string[] = [];
         if (refreshNeededForFinalPrices(await getMarketSettings(db), asOf)) {
-          say(t("settings.check.refreshingFirst", { date: fmtDate(asOf) }));
+          say(t("settings.check.refreshingFirst", { date: asOf }));
           notFinal = notFinalAfter(await marketRunner(db).refresh({}), asOf);
         }
         say(t("settings.check.working"));
         const snapshot = await buildSnapshot(db, asOf);
         const path = file(`results-snapshot-${at}.json`);
         await writeBytes(path, new TextEncoder().encode(serializeSnapshot(snapshot)));
-        return { value: snapshot, text: [t("settings.rebuild.exported", { count: lineCount(snapshot), date: fmtDate(asOf), path }), ...notFinal].join(" ") };
+        return { value: snapshot, text: [t("settings.rebuild.exported", { count: lineCount(snapshot), date: asOf, path }), ...notFinal].join(" ") };
       });
 
       // 2-5. the setup saved; the kept copies of files imported before but no longer in the folder held; a backup, then the
@@ -235,7 +234,7 @@ export function RebuildFromStatements() {
                       <li key={l.line.id} className="flex gap-2">
                         <span className="w-16 shrink-0 text-neutral-500">{t(LINE_STATE[l.state])}</span>
                         <span className="break-all">
-                          {l.line.hint?.part ? t("settings.rebuild.linePart", { file: l.line.file.relPath, part: l.line.hint.part }) : l.line.file.relPath}: <span className="text-neutral-500">{l.text}</span>
+                          {l.line.hint?.part ? t("settings.rebuild.linePart", { file: asWritten(l.line.file.relPath), part: l.line.hint.part }) : l.line.file.relPath}: <span className="text-neutral-500">{l.text}</span>
                           {l.line.warnings?.map((w) => (
                             <span key={w} className="block text-amber-700 dark:text-amber-300">
                               {t("settings.rebuild.warning", { warning: w })}

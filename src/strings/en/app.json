@@ -55,14 +55,11 @@
     "close": "Close"
   },
   "load": {
-    "failed": "Could not load {what}",
-    "thisPage": "this page",
+    "failedPage": "Could not load this page",
     "hint": "Nothing was changed. Open the page again, or restart the app if it keeps failing."
   },
   "format": {
-    "none": "—",
-    "pending": "…",
-    "dateRange": "{from} to {to}"
+    "pending": "…"
   },
   "state": {
     "cancelled": "Cancelled. Nothing was changed."
@@ -105,8 +102,8 @@
       "sgb": "SGB",
       "bond": "Bond",
       "sdi": "SDI",
-      "fd": "Fixed deposit",
-      "option_grant": "Option grant",
+      "fd": "FD",
+      "option_grant": "ESOP grant",
       "gold_physical": "Physical gold",
       "real_estate": "Property",
       "nps_scheme": "NPS scheme",
@@ -114,7 +111,7 @@
       "index": "Index"
     },
     "accountType": {
-      "bank": "Bank",
+      "bank": "Bank account",
       "broker": "Broker",
       "mf_folio_set": "MF folios",
       "esop_plan": "ESOP plan",

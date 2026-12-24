@@ -8,10 +8,11 @@ import { guideById, settleList, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Accep
 import { perform } from "@/core/decisions";
 import { payoutSuggestionOf } from "@/core/fixedincome/payoutSuggestions";
 import { Badge, Button, Card, Dialog, ErrorText, Field, Textarea } from "@/ui/primitives";
-import { fmtDate, fmtMoney } from "@/ui/format";
+import { fmtMoney } from "@/ui/format";
 import { GuideDetails } from "./GuideDetails";
 import { D } from "@/core/model/decimal";
 import { t, type StringKey } from "@/strings";
+import { money } from "@/strings/format";
 
 const KIND_LABEL: Record<OpenItemKind, StringKey> = { mismatch: "reconcile.settle.kind.mismatch", doubt: "reconcile.settle.kind.doubt", gap: "reconcile.settle.kind.gap", plan: "reconcile.settle.kind.plan" };
 const KIND_TONE: Record<OpenItemKind, "red" | "amber" | "blue" | "neutral"> = { mismatch: "red", doubt: "amber", gap: "blue", plan: "neutral" };
@@ -35,13 +36,13 @@ const MEASURE_LABEL: Record<"off" | "unrecorded" | "unverified" | "plan", String
 };
 
 function period(s: Settler): string | null {
-  if (s.from && s.to) return t("reconcile.settle.period.fromTo", { from: fmtDate(s.from), to: fmtDate(s.to) });
-  if (s.to) return t("reconcile.settle.period.upTo", { to: fmtDate(s.to) });
-  if (s.from) return t("reconcile.settle.period.from", { from: fmtDate(s.from) });
+  if (s.from && s.to) return t("reconcile.settle.period.fromTo", { from: s.from, to: s.to });
+  if (s.to) return t("reconcile.settle.period.upTo", { to: s.to });
+  if (s.from) return t("reconcile.settle.period.from", { from: s.from });
   return null;
 }
 
-const tolerance = () => fmtMoney(REOPEN_TOLERANCE, "INR", 0);
+const tolerance = () => money(REOPEN_TOLERANCE, "INR");
 
 /** When an accepted item comes back by itself: what it rests on changing, else its amount moving, else its gaining one. */
 function reopens(basis: string | undefined, hasAmount: boolean): string {
@@ -50,7 +51,7 @@ function reopens(basis: string | undefined, hasAmount: boolean): string {
 }
 
 function acceptedLine(a: Acceptance): string {
-  const said = a.amount !== null ? t("reconcile.settle.accepted.lineWithAmount", { date: fmtDate(a.acceptedAt), amount: fmtMoney(D(a.amount), a.currency ?? "INR"), reason: a.reason }) : t("reconcile.settle.accepted.line", { date: fmtDate(a.acceptedAt), reason: a.reason });
+  const said = a.amount !== null ? t("reconcile.settle.accepted.lineWithAmount", { date: a.acceptedAt, amount: money(D(a.amount), a.currency ?? "INR"), reason: a.reason }) : t("reconcile.settle.accepted.line", { date: a.acceptedAt, reason: a.reason });
   return `${said} ${reopens(a.basis, a.amount !== null)}`;
 }
 
@@ -100,7 +101,7 @@ function ItemRow({ item, onAccept, onApply, onPayout, busy }: { item: OpenItem; 
       </div>
       <div className="flex w-44 shrink-0 flex-col items-end gap-1">
         <div className="text-right">
-          <div className="text-sm tabular-nums">{item.atStake ? fmtMoney(item.atStake.amount, item.atStake.currency) : "—"}</div>
+          <div className="text-sm tabular-nums">{fmtMoney(item.atStake?.amount, item.atStake?.currency)}</div>
           {item.atStake && <div className="text-[11px] text-neutral-500">{t(MEASURE_LABEL[item.kind === "plan" ? "plan" : item.atStake.measure])}</div>}
         </div>
         <div className="flex flex-wrap justify-end gap-1">
@@ -187,8 +188,8 @@ export function SettleList({ asOf }: { asOf: string }) {
         {data && (
           <div className="flex flex-wrap gap-1 text-xs">
             <Badge tone={data.totals.count === 0 ? "green" : "amber"}>{t("reconcile.settle.totals.count", { count: data.totals.count })}</Badge>
-            <Badge tone={data.totals.measuredInr.isZero() ? "green" : "red"}>{t("reconcile.settle.totals.measured", { amount: fmtMoney(data.totals.measuredInr, "INR") })}</Badge>
-            <Badge tone="neutral">{t("reconcile.settle.totals.unverified", { amount: fmtMoney(data.totals.unverifiedInr, "INR") })}</Badge>
+            <Badge tone={data.totals.measuredInr.isZero() ? "green" : "red"}>{t("reconcile.settle.totals.measured", { amount: money(data.totals.measuredInr, "INR") })}</Badge>
+            <Badge tone="neutral">{t("reconcile.settle.totals.unverified", { amount: money(data.totals.unverifiedInr, "INR") })}</Badge>
             {data.totals.withoutInr > 0 && <Badge tone="neutral">{t("reconcile.settle.totals.withoutInr", { count: data.totals.withoutInr })}</Badge>}
             <Badge tone="neutral">{t("reconcile.settle.totals.plan", { count: data.totals.plan })}</Badge>
           </div>
@@ -263,7 +264,7 @@ export function SettleList({ asOf }: { asOf: string }) {
                     <Badge tone="green">{t(KIND_LABEL[s.kind])}</Badge> {s.title}
                   </span>
                   <span className="shrink-0 text-neutral-500">
-                    {s.amount ? t("reconcile.settle.settled.onWithAmount", { amount: fmtMoney(s.amount, s.currency ?? "INR"), date: fmtDate(s.settledAt) }) : t("reconcile.settle.settled.on", { date: fmtDate(s.settledAt) })}
+                    {s.amount ? t("reconcile.settle.settled.onWithAmount", { amount: money(s.amount, s.currency ?? "INR"), date: s.settledAt }) : t("reconcile.settle.settled.on", { date: s.settledAt })}
                   </span>
                 </li>
               ))}
@@ -284,7 +285,7 @@ export function SettleList({ asOf }: { asOf: string }) {
           <div className="space-y-3 text-sm">
             <p>{accepting.title}</p>
             <p className="text-xs text-neutral-500">
-              {accepting.atStake ? t("reconcile.settle.accept.withAmount", { amount: fmtMoney(accepting.atStake.amount, accepting.atStake.currency) }) : t("reconcile.settle.accept.noAmount")} {reopens(accepting.basis, accepting.atStake !== null)}
+              {accepting.atStake ? t("reconcile.settle.accept.withAmount", { amount: money(accepting.atStake.amount, accepting.atStake.currency) }) : t("reconcile.settle.accept.noAmount")} {reopens(accepting.basis, accepting.atStake !== null)}
             </p>
             <Field label={t("reconcile.settle.accept.reason")}>
               <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t("reconcile.settle.accept.reasonExample")} />

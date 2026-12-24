@@ -15,7 +15,8 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
 import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
-import { currentLocale, t, type StringKey } from "@/strings";
+import { t, type StringKey } from "@/strings";
+import { month, signed } from "@/strings/format";
 import { SavingsChart } from "./SavingsChart";
 
 const STEP_KEY: Record<CashFlowStep, StringKey> = { fy: "cashflow.steps.fy", year: "cashflow.steps.year", month: "cashflow.steps.month" };
@@ -28,16 +29,13 @@ function share(rate: Dec | null): string {
 }
 const savedMoreThanEarned = (totals: CashFlowTotals) => totals.saved.gt(0) && totals.saved.gt(totals.income);
 
-/** A calendar month ("2025-04") as the reader's language names it. */
-const monthLabel = (month: string): string => new Intl.DateTimeFormat(currentLocale(), { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
-
 /** Points between two savings rates, when both are shown. */
 function pointsBetween(now: CashFlowTotals, before: CashFlowTotals | null): number | null {
   const a = now.savingsRate;
   const b = before?.savingsRate ?? null;
   return a === null || b === null || a.gt(1) || b.gt(1) ? null : a.minus(b).times(100).toNumber();
 }
-const fmtPoints = (n: number) => t("cashflow.period.points", { points: `${n > 0 ? "+" : ""}${n.toFixed(1)}` });
+const fmtPoints = (n: number) => t("cashflow.period.points", { points: signed(n) });
 
 interface Row {
   period: CashFlowPeriod;
@@ -56,7 +54,7 @@ export function CashFlowPage() {
   const marks = useQuery({ queryKey: ["cashflow", "payers"] as const, queryFn: () => payerMarks(db) });
   const credits = useQuery({ queryKey: ["cashflow", "credits"] as const, queryFn: () => creditMarks(db) });
   const mark = useDbMutation((d, p: { payer: string; keys: string[]; mark: PayerMark | null }) => perform(d, "cashflow.payer", p));
-  const markCredit = useDbMutation((d, p: { payer: string; key: string; date: string; amount: string; mark: CreditMark | null }) => perform(d, "cashflow.credit", p));
+  const markCredit = useDbMutation((d, p: { payer: string; key: string; date: string; amount: string; currency: string; mark: CreditMark | null }) => perform(d, "cashflow.credit", p));
   const [step, setStep] = useState<CashFlowStep>("fy");
   const [picked, setPicked] = useState<string | null>(null);
   const [allPayers, setAllPayers] = useState(false);
@@ -81,7 +79,7 @@ export function CashFlowPage() {
     if (!flow || !first) return [];
     return periods.map((p) => {
       // a month is named, not shown as the ledger keeps it
-      const period = step === "month" ? { ...p, label: monthLabel(p.label) } : p;
+      const period = step === "month" ? { ...p, label: month(p.label) } : p;
       const totals = cashFlowTotals(flow.entries, period.from, period.to);
       const prior = yearBefore(period);
       const after = netWorth.get(period.to) ?? ZERO;
@@ -96,8 +94,8 @@ export function CashFlowPage() {
   }, [flow, first, periods, netWorth, step]);
   const all = useMemo(() => (flow && first ? cashFlowTotals(flow.entries, first, asOf) : null), [flow, first, asOf]);
 
-  if (error) return loadGate([{ isPending: false, error }], t("cashflow.page.loadWhat"));
-  const waiting = loadGate([links, marks, credits], t("cashflow.page.loadWhat"));
+  if (error) return loadGate([{ isPending: false, error }], { failed: t("cashflow.page.loadWhat") });
+  const waiting = loadGate([links, marks, credits], { failed: t("cashflow.page.loadWhat") });
   if (waiting) return waiting;
   if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   if (!flow || !all || rows.length === 0) {
@@ -120,7 +118,7 @@ export function CashFlowPage() {
     <>
       <PageHeader
         title={t("cashflow.page.title")}
-        subtitle={t("cashflow.page.subtitle", { from: fmtDate(first), to: fmtDate(asOf) })}
+        subtitle={t("cashflow.page.subtitle", { from: first!, to: asOf })}
         actions={
           <div className="flex gap-1">
             {(Object.keys(STEP_KEY) as CashFlowStep[]).map((s) => (
@@ -230,7 +228,7 @@ export function CashFlowPage() {
         busy={mark.isPending || markCredit.isPending}
         onMark={(p, m) => mark.mutate({ payer: p.name, keys: p.keys, mark: m })}
         credits={credits.data ?? {}}
-        onCredit={(p, txn, m) => markCredit.mutate({ payer: p.name, key: creditKey(txn), date: txn.tradeDate, amount: txn.amount.toFixed(2), mark: m })}
+        onCredit={(p, txn, m) => markCredit.mutate({ payer: p.name, key: creditKey(txn), date: txn.tradeDate, amount: txn.amount.toFixed(2), currency: txn.currency, mark: m })}
         open={open}
       />
       <ErrorText error={mark.error} />
@@ -295,7 +293,7 @@ function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: strin
   return (
     <section className="my-2 max-w-3xl">
       <h2 className="mb-2 text-sm font-semibold">
-        {t("cashflow.breakdown.title", { period: row.period.label, from: fmtDate(row.period.from), to: fmtDate(row.period.to) })}
+        {t("cashflow.breakdown.title", { period: row.period.label, from: row.period.from, to: row.period.to })}
       </h2>
       <Table>
         <tbody>
@@ -417,12 +415,12 @@ function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: P
                         <Td>{fmtDate(txn.tradeDate)}</Td>
                         <Td />
                         <Td right>
-                          <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open([txn.id], t("cashflow.payers.openCreditLabel", { payer: p.name, date: fmtDate(txn.tradeDate) }))}>
+                          <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open([txn.id], t("cashflow.payers.openCreditLabel", { payer: p.name, date: txn.tradeDate }))}>
                             {amount}
                           </button>
                         </Td>
                         <Td>
-                          <Select aria-label={t("cashflow.payers.creditCountsAsLabel", { amount, date: fmtDate(txn.tradeDate), payer: p.name })} className="w-44" disabled={busy} value={now} onChange={(e) => onCredit(p, txn, e.target.value as CreditMark)}>
+                          <Select aria-label={t("cashflow.payers.creditCountsAsLabel", { amount, date: txn.tradeDate, payer: p.name })} className="w-44" disabled={busy} value={now} onChange={(e) => onCredit(p, txn, e.target.value as CreditMark)}>
                             {now === "" && <option value="">{p.counts === "own" ? t("cashflow.payers.counts.own") : t("cashflow.payers.counts.notPay")}</option>}
                             <option value="pay">{t("terms.pay")}</option>
                             <option value="back">{t("cashflow.payers.credit.back")}</option>

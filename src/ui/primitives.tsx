@@ -110,13 +110,16 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
 }
 
 /** What a page shows in place of its content while its figures load or when they failed to load: never an empty state, which would
- * read as "you have nothing". Null when every query has its data. */
-export function loadGate(queries: readonly { isPending: boolean; error: unknown }[], what = t("app.load.thisPage")): ReactNode {
+ * read as "you have nothing". Null when every query has its data. `what` is the whole text shown when a query failed
+ * (`{ failed: "Could not load the accounts" }`); with none it says the page could not be loaded. A bare string is the old way, the
+ * end of "Could not load …", kept until every page gives its whole text. */
+export function loadGate(queries: readonly { isPending: boolean; error: unknown }[], what?: { failed: string }): ReactNode {
   const failed = queries.find((q) => q.error);
   if (failed) {
+    const title = what?.failed ?? t("app.load.failedPage");
     return (
       <div className="flex flex-col gap-2">
-        <div className="text-sm font-medium">{t("app.load.failed", { what })}</div>
+        <div className="text-sm font-medium">{title}</div>
         <ErrorText error={failed.error} />
         <div className="text-xs text-neutral-500">{t("app.load.hint")}</div>
       </div>

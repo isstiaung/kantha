@@ -31,6 +31,7 @@ import {
 } from "@/core/fixedincome";
 import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
 import { fmtMoney } from "@/ui/format";
+import { money } from "@/strings/format";
 import type { FixedIncomeHolding } from "./hooks";
 import { conventionLabel, roundingLabel } from "./labels";
 import { t, type StringKey } from "@/strings";
@@ -430,8 +431,8 @@ export function FixedIncomeForm({
             {preview.gap && !preview.gap.isZero() && (
               <div className="mt-1 text-amber-700 dark:text-amber-400">
                 {preview.gap.gt(0)
-                  ? t("fixedincome.form.previewOver", { bank: fmtMoney(preview.maturity.minus(preview.gap)), difference: fmtMoney(preview.gap.abs()) })
-                  : t("fixedincome.form.previewUnder", { bank: fmtMoney(preview.maturity.minus(preview.gap)), difference: fmtMoney(preview.gap.abs()) })}
+                  ? t("fixedincome.form.previewOver", { bank: money(preview.maturity.minus(preview.gap)), difference: money(preview.gap.abs()) })
+                  : t("fixedincome.form.previewUnder", { bank: money(preview.maturity.minus(preview.gap)), difference: money(preview.gap.abs()) })}
               </div>
             )}
             {preview.gap && preview.gap.isZero() && <div className="mt-1 text-green-700 dark:text-green-400">{t("fixedincome.form.previewAgrees")}</div>}

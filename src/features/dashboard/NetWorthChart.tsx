@@ -64,7 +64,11 @@ export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
       legend: { top: 0, left: 0, icon: "roundRect", itemWidth: 10, itemHeight: 10, textStyle: { color: ink.secondary } },
       tooltip: {
         trigger: "axis",
-        axisPointer: { type: "cross", label: { backgroundColor: ink.secondary } },
+        // the pointer's own labels: the day and the rupees as the app writes them, never the chart's raw figures
+        axisPointer: {
+          type: "cross",
+          label: { backgroundColor: ink.secondary, formatter: (p) => (p.axisDimension === "x" ? fmtDate(new Date(Number(p.value)).toISOString().slice(0, 10)) : fmtInrCompact(D(Number(p.value)))) },
+        },
         backgroundColor: surface,
         borderColor: ink.grid,
         textStyle: { color: ink.primary, fontSize: 12 },

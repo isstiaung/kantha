@@ -35,18 +35,18 @@ export const SPEND_CATEGORIES = [
 export type SpendCategory = (typeof SPEND_CATEGORIES)[number];
 
 /**
- * The English names as the journal of decisions stores them ("Spending: file … under …", decisions/actions/goals.ts): kept as
- * they are for that one use. Everything a page shows asks `categoryLabel` instead.
+ * The English names as the journal of decisions words them ("Spending: file … under …", decisions/actions/goals.ts; worded
+ * each time from the category's key, which is what the journal stores): the same words as the catalog's, for that one use. Everything a page shows asks `categoryLabel` instead.
  */
 export const CATEGORY_LABEL: Record<SpendCategory, string> = {
   groceries: "Groceries",
   food: "Eating out and food delivery",
   shopping: "Shopping",
   travel: "Travel and stays",
-  transport: "Car, fuel and getting around",
-  bills: "Phone, internet and utilities",
+  transport: "Fuel, cabs and commute",
+  bills: "Bills and recharges",
   home: "Rent and home",
-  health: "Health",
+  health: "Medical",
   fun: "Entertainment",
   software: "Subscriptions and software",
   education: "Education",
@@ -58,7 +58,7 @@ export const CATEGORY_LABEL: Record<SpendCategory, string> = {
   fees: "Fees, interest and charges",
   cardBills: "Card spending with no statement here",
   other: "Other",
-  paidForYou: "Paid back to you, or paid into a card for you",
+  paidForYou: "Reimbursed, or paid into a card for you",
   cashback: "Cashback and rewards",
 };
 

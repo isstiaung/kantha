@@ -4,7 +4,7 @@ Every word the app shows is in `src/strings/en/*.json`, one file a part of the a
 
 ## Adding or changing a text
 - Add the text to the JSON file of its part and use `t("part.group.name", { value })`. Keys are typed: a key that is not in the English catalog does not compile.
-- Values go in as `{name}` placeholders. Format money, dates and numbers in code and pass the result in.
+- Values go in as `{name}` placeholders. A day goes in as the app keeps it (`"2026-12-24"`) and is shown as "24 Dec 2026" by `t()` itself; money, quantities, months and percentages go through `src/strings/format.ts` (see "Days, money and numbers").
 - A number of things gets forms, chosen by `count`: `"rows": { "one": "{count} row", "other": "{count} rows" }`. A `"zero"` form is optional.
 - One text a sentence. Never glue a sentence from fragments.
 - Never call `t()` at the top level of a module: the language is set after modules load.
@@ -13,6 +13,51 @@ Every word the app shows is in `src/strings/en/*.json`, one file a part of the a
 
 ## Adding a language
 Make a folder beside `en` named by the language's code (`hi`, `ta`), holding the same files with whatever is translated; register it with `addCatalog(code, catalog)` where the app starts. Anything not translated is shown in English. The choice appears under Settings once a second language is registered.
+
+## English as used in India
+The app's English is the English of a reader in India: the words an Indian bank's, broker's or fund house's own app and statements use, in plain modern sentences. Another country's English is another language's catalog.
+- **Spelling** is British-Indian: realised, cancelled, organise, recognise, colour, centre, cheque, programme, instalment, "email" (no hyphen).
+- **Plain and modern.** No officialese: never "kindly", "the same" for "it", "do the needful", "revert" for "reply", "as per".
+- **Money** is in rupees grouped in lakhs and crores (₹1,23,456), and sizes are "lakh" and "crore", never "million", "billion" or "k".
+- **The year** is the financial year, April to March: "FY 2026-27", "this financial year"; never "fiscal year" or "tax year".
+- **Words an Indian reader already has are used as they are**, not explained away: FD, RD, SIP, NAV, folio, units, demat account, AMC, PAN, TDS, GST, EPF, PPF, NPS, UPI, NEFT, IMPS, RTGS, net banking, passbook, cheque, ATM, cashback, EMI, LRS.
+
+| Idea | Term | Never |
+|---|---|---|
+| A term deposit with a bank or a company | **FD** ("fixed deposit (FD)" where a page first names it); a monthly-instalment one is an **RD** | deposit (alone), term deposit, CD, time deposit |
+| Money put into an account | **Deposit** (the transaction type only) | |
+| Money your employer or client pays back for what you spent for them | **Reimbursement**; it was **reimbursed** | paid back to you (for a payer), expense claim |
+| Tax taken off before money reached you | **TDS** | tax withheld, withholding |
+| Tax you paid yourself | **Income tax** (advance tax, self-assessment tax), **GST** | |
+| What a bank's narration calls pay | "salary" when quoting or describing the narration; the app's own line stays **Pay**, which covers a contractor's fees too | paycheck, payroll, wages |
+| Shares of an Indian company | **Shares**; of a US one: **US stocks** | securities, scrips |
+| Who holds your shares | **Broker**; the account is a **demat account**; "brokerage" is the fee a broker charges | brokerage (for the firm), custodian |
+| A mutual fund's company | **AMC** or "fund house" | fund family, asset manager |
+| EPF, PPF, NPS | each by its name; together "EPF, PPF and NPS" | retirement accounts (alone), pension pot, 401(k)-style words |
+| Sending money abroad | **Remittance** (under LRS) | wire |
+| A number to reach you on | **Mobile number** | phone, cell |
+
+Spending categories use the words Indian apps do: "Bills and recharges", "Fuel, cabs and commute", "Eating out and food delivery", "Groceries", "Rent and home", "Medical".
+
+## Days, money and numbers
+One way everywhere, in tables and in sentences alike; all of it is in `src/strings/format.ts`, which core may use.
+
+| What | Written | How |
+|---|---|---|
+| A day | 24 Dec 2026 | pass the day itself (`"2026-12-24"`) as the value: `t()` shows it. In a table: `fmtDate` / `day()` |
+| A day the reader must type, or a file's name | 2026-12-24 | `asWritten(text)` |
+| A month | Dec 2026 | `month("2026-12")` |
+| A stretch of days | 1 Apr 2026 to 31 Mar 2027 | `days(from, to)`, or a text of its own with `{from}` and `{to}` |
+| A financial year | FY 2026-27 | `financialYear(2026)` |
+| A moment | 21 Dec 2026, 10:07 | `dayTime(iso)` |
+| Money in a sentence | ₹25,000 · ₹12,34,567.80 · -₹640 · $1,234.50 · 1,200 JPY | `money(amount, currency)`: paise only when there are any |
+| Money in a column | ₹25,000.00 | `moneyFixed` / `fmtMoney` |
+| Rupees in short, on a tile or an axis | ₹12.5L · ₹4.56Cr | `rupeesShort` / `fmtInrCompact` |
+| Rupees by size, in a sentence | ₹12.5 lakh · ₹4.56 crore | `rupeesInWords` |
+| A quantity | 12,34,567.125 | `quantity(units)` |
+| A percentage | 7.5% | `percent(n)` |
+
+Never `toFixed()`, `toString()`, `toLocaleString()`, an `Intl` formatter or a list of month names of a file's own in a text's value, and never a "₹" or a currency code written into a text beside a plain number.
 
 ## One term per idea
 Every text follows these. Where a new text needs an idea that is here, use its term.
@@ -31,7 +76,7 @@ Every text follows these. Where a new text needs an idea that is here, use its t
 | Pay + interest + dividends − tax paid | **Income** | earnings |
 | What was spent, net of money back | **Spending** (figure); "spent" as a verb | expenses, outflow |
 | Gross money leaving, before money back | **Money out** (only as a part of Spending) | |
-| Anything that comes off spending | **Money back** (the figure); a **refund** from a shop; **paid back to you** by a person or a payer; **cashback** from a card or app | other money in, reimbursement, money in |
+| Anything that comes off spending | **Money back** (the figure); a **refund** from a shop; a **reimbursement** from a payer of your pay; **paid back to you** by a person; **cashback** from a card or app | other money in |, money in |
 | Income less spending | **Saved**; **Savings rate** | kept |
 | Into / out of investments | **Put in**, **Taken out**, **Net invested** | contributed, net contributions, net in, external flows, withdrawn |
 | Someone who pays you | **Payer** | |
@@ -67,7 +112,7 @@ Every text follows these. Where a new text needs an idea that is here, use its t
 ## Holdings
 | Idea | Term | Never |
 |---|---|---|
-| A thing that can be held (fund, share, deposit, bond) | **Instrument** | security, scheme, asset |
+| A thing that can be held (fund, share, FD, bond) | **Instrument** | security, scheme, asset |
 | Your position in one | **Holding** | position |
 | What something is worth | **Value**; on a day: "Value today", "Value on {date}" | worth today, worth now, market value, current value |
 | Everything you have less what you owe | **Net worth** | |

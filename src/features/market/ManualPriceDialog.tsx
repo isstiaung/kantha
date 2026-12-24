@@ -8,6 +8,7 @@ import { fmtDate, fmtMoney } from "@/ui/format";
 import { useAddManualPrice, useManualPrices, useRemoveManualPrice } from "./hooks";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 
 export function ManualPriceDialog({
   open,
@@ -106,9 +107,9 @@ export function ManualPriceList({ instrumentId, what = t("market.byHand.priceWor
               size="sm"
               variant="ghost"
               disabled={remove.isPending}
-              aria-label={t("market.byHand.remove", { what, date: fmtDate(p.date) })}
+              aria-label={t("market.byHand.remove", { what, date: p.date })}
               onClick={async () => {
-                if (await ask(t("market.byHand.removeQuestion", { what, date: fmtDate(p.date), amount: fmtMoney(p.price, p.currency) }), t("terms.actions.remove"))) remove.mutate({ instrumentId, date: p.date });
+                if (await ask(t("market.byHand.removeQuestion", { what, date: p.date, amount: money(p.price, p.currency) }), t("terms.actions.remove"))) remove.mutate({ instrumentId, date: p.date });
               }}
             >
               {t("terms.actions.remove")}

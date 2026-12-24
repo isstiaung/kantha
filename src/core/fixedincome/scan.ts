@@ -17,6 +17,7 @@ import { addMonths, impliedRate, maturityValue, rdInstalmentDates, settleRate, y
 import { closureOf, rebuildAccrualPrices, reproducesEvidence } from "./book";
 import { handInstalmentsTaken } from "./rdBooking";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 import { deriveBondTerms, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, isEvidenceDerived } from "./bondEvidence";
 import { depositTerm, isFixedIncomeKind, markAssumed, monthsBetween, parseTerms, referenceMatches, rolledMaturity, serialiseTerms, termsOf, withTerms, type AssumableKey, type FixedIncomeTerms } from "./terms";
 
@@ -1265,7 +1266,7 @@ export async function linkLateBookingsDetailed(db: Db): Promise<{ linked: number
     if (!o.closes?.reopens) continue;
     await adoptClosure(db, o, o.closes.instrumentId);
     n += o.principalCredits.length + o.interestCredits.length;
-    lines.push(t("fixedincome.after.restClosed", { name: o.closes.name, date: o.closes.reopens, amount: o.principal.plus(o.interest).toFixed(), closed: o.date }));
+    lines.push(t("fixedincome.after.restClosed", { name: o.closes.name, date: o.closes.reopens, amount: money(o.principal.plus(o.interest), instruments.find((i) => i.id === o.closes!.instrumentId)?.currency ?? "INR"), closed: o.date }));
   }
   return { linked: n, lines };
 }

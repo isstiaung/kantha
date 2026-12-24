@@ -32,10 +32,14 @@ import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, Table, 
 import { useConfirm } from "@/ui/confirm";
 import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 import { termText } from "./labels";
 
 /** "FD" or "RD", as a bank calls a fixed or a recurring deposit. */
 const kindShort = (kind: DepositCandidate["kind"]): string => (kind === "rd" ? t("fixedincome.found.rd") : t("fixedincome.found.fd"));
+/** The currency a found FD or RD is in: that of the transactions that opened it, or closed it. */
+const currencyOf = (c: DepositCandidate): string => c.bookings[0]?.currency ?? "INR";
+const closureCurrency = (o: OrphanClosure): string => o.principalCredits[0]?.currency ?? "INR";
 
 const KEY = ["deposits", "candidates"];
 
@@ -52,7 +56,7 @@ function useCandidates() {
       // added RDs whose ledger misses instalments their schedule says were paid
       const asOf = today();
       const checks = instruments.filter((i) => i.kind === "fd").flatMap((i) => depositChecks(i, txns.filter((t) => t.instrumentId === i.id), asOf)).filter((c) => c.kind === "rd_instalments_missing");
-      return { candidates: scan.candidates, orphans: scan.orphans, ignored, checks, unassigned: { count: unassigned.length, total: unassigned.reduce((s, t) => s.plus(t.amount), D(0)) } };
+      return { candidates: scan.candidates, orphans: scan.orphans, ignored, checks, unassigned: { count: unassigned.length, total: unassigned.reduce((s, t) => s.plus(t.amount), D(0)), currency: unassigned[0]?.currency ?? "INR" } };
     },
   });
 }
@@ -191,7 +195,7 @@ export function DepositsFound() {
                     {c.renewedFrom && <div className="text-[11px] text-neutral-500">{t("fixedincome.found.renewedFrom", { reference: c.renewedFrom.slice(-4) })}</div>}
                     {c.renewals?.map((r) => (
                       <div key={r.date} className="text-[11px] text-neutral-500">
-                        {t("fixedincome.found.termEnded", { date: fmtDate(r.date), interest: fmtMoney(r.interest) })}
+                        {t("fixedincome.found.termEnded", { date: r.date, interest: money(r.interest, currencyOf(c)) })}
                       </div>
                     ))}
                   </Td>
@@ -230,7 +234,7 @@ export function DepositsFound() {
         <ul className="mt-2 space-y-1 text-xs text-amber-700 dark:text-amber-400">
           {data.data!.checks.map((c) => (
             <li key={c.instrumentId}>
-              {c.name}: {c.message}
+              {t("fixedincome.found.check", { name: c.name, message: c.message })}
             </li>
           ))}
         </ul>
@@ -243,10 +247,10 @@ export function DepositsFound() {
               <li key={`${o.accountId}|${o.reference}`} className="flex items-center gap-2">
                 <span>
                   {o.interest.gt(0)
-                    ? t("fixedincome.found.orphanInterest", { reference: o.reference.slice(-4), date: fmtDate(o.date), principal: fmtMoney(o.principal), interest: fmtMoney(o.interest) })
-                    : t("fixedincome.found.orphan", { reference: o.reference.slice(-4), date: fmtDate(o.date), principal: fmtMoney(o.principal) })}{" "}
+                    ? t("fixedincome.found.orphanInterest", { reference: o.reference.slice(-4), date: o.date, principal: money(o.principal, closureCurrency(o)), interest: money(o.interest, closureCurrency(o)) })
+                    : t("fixedincome.found.orphan", { reference: o.reference.slice(-4), date: o.date, principal: money(o.principal, closureCurrency(o)) })}{" "}
                   {o.closes?.reopens
-                    ? t("fixedincome.found.orphanRest", { name: o.closes.name, date: fmtDate(o.closes.reopens) })
+                    ? t("fixedincome.found.orphanRest", { name: o.closes.name, date: o.closes.reopens })
                     : o.closes
                       ? t("fixedincome.found.orphanOpen", { name: o.closes.name })
                       : t("fixedincome.found.orphanUnknown")}
@@ -264,7 +268,7 @@ export function DepositsFound() {
       )}
       {(data.data?.unassigned.count ?? 0) > 0 && (
         <div className="mt-2 text-xs text-neutral-500">
-          {t("fixedincome.found.unassigned", { count: data.data!.unassigned.count, total: fmtMoney(data.data!.unassigned.total) })}
+          {t("fixedincome.found.unassigned", { count: data.data!.unassigned.count, total: money(data.data!.unassigned.total, data.data!.unassigned.currency) })}
         </div>
       )}
       {adopting && (
@@ -307,6 +311,7 @@ function AdoptDialog({
   const form = adoptDefaults(c, partner, issuer, today());
   const { first, second, settled, lastStart } = form;
   const label = (x: DepositCandidate) => kindShort(x.kind);
+  const currency = currencyOf(first);
   const renewals = first.renewals ?? [];
   const [name, setName] = useState(form.name);
   const [rate, setRate] = useState(form.rate);
@@ -343,15 +348,15 @@ function AdoptDialog({
         }}
       >
         <div className="text-xs text-neutral-500">
-          {t("fixedincome.adopt.paidIn", { count: first.bookings.length, principal: fmtMoney(first.principal), date: fmtDate(first.startDate) })}{" "}
+          {t("fixedincome.adopt.paidIn", { count: first.bookings.length, principal: money(first.principal, currency), date: first.startDate })}{" "}
           {second
-            ? t("fixedincome.adopt.rolled", { amount: fmtMoney(first.maturityAmount ?? D(0)), reference: second.reference.slice(-6), closed: fmtDate(second.closedDate), interest: fmtMoney(second.interestTotal) })
+            ? t("fixedincome.adopt.rolled", { amount: money(first.maturityAmount ?? D(0), currency), reference: second.reference.slice(-6), closed: second.closedDate ?? fmtDate(null), interest: money(second.interestTotal, currency) })
             : renewals.length > 0
-              ? `${renewals.map((r) => t("fixedincome.adopt.termEnded", { date: fmtDate(r.date), months: r.termMonths, interest: fmtMoney(r.interest), principal: fmtMoney(first.principal) })).join(" ")} ${
-                  first.closedDate ? t("fixedincome.adopt.termsClosed", { count: renewals.length + 1, closed: fmtDate(first.closedDate) }) : t("fixedincome.adopt.termsOpen", { count: renewals.length + 1 })
+              ? `${renewals.map((r) => t("fixedincome.adopt.termEnded", { date: r.date, months: r.termMonths, interest: money(r.interest, currency), principal: money(first.principal, currency) })).join(" ")} ${
+                  first.closedDate ? t("fixedincome.adopt.termsClosed", { count: renewals.length + 1, closed: first.closedDate }) : t("fixedincome.adopt.termsOpen", { count: renewals.length + 1 })
                 }`
               : first.closedDate
-                ? t("fixedincome.adopt.closed", { closed: fmtDate(first.closedDate), interest: fmtMoney(first.interestTotal) })
+                ? t("fixedincome.adopt.closed", { closed: first.closedDate, interest: money(first.interestTotal, currency) })
                 : first.known
                   ? t("fixedincome.adopt.openKnown", { name: first.known.name })
                   : t("fixedincome.adopt.openUnknown")}
@@ -367,10 +372,10 @@ function AdoptDialog({
             <div className="text-xs text-neutral-600 dark:text-neutral-400">
               <div className="mb-1">{t("fixedincome.adopt.impliedRates")}</div>
               <div className="num">
-                {label(first)} …{first.reference.slice(-4)}: {renewalRates?.firstRate ? fmtPct(renewalRates.firstRate.toNumber(), 2) : "—"}
+                {t("fixedincome.adopt.impliedRateOf", { kind: label(first), reference: first.reference.slice(-4), rate: fmtPct(renewalRates?.firstRate?.toNumber(), 2) })}
               </div>
               <div className="num">
-                {t("fixedincome.found.fd")} …{second.reference.slice(-4)}: {renewalRates?.secondRate ? fmtPct(renewalRates.secondRate.toNumber(), 2) : "—"}
+                {t("fixedincome.adopt.impliedRateOf", { kind: t("fixedincome.found.fd"), reference: second.reference.slice(-4), rate: fmtPct(renewalRates?.secondRate?.toNumber(), 2) })}
               </div>
             </div>
           </div>

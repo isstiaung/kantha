@@ -38,7 +38,15 @@ type Keys<T, P extends string = ""> = T extends string ? P : IsForms<T> extends 
 
 /** Every key of the English catalog. */
 export type StringKey = Keys<typeof en>;
-export type StringValues = Readonly<Record<string, string | number>>;
+/** A value shown exactly as written: a date the reader is to type, a file's name that happens to be a date. */
+export class AsWritten {
+  constructor(readonly text: string) {}
+  toString(): string {
+    return this.text;
+  }
+}
+export const asWritten = (text: string): AsWritten => new AsWritten(text);
+export type StringValues = Readonly<Record<string, string | number | AsWritten>>;
 /** A catalog of another language: the same shape, any part of it. */
 export type Catalog = { readonly [k: string]: Leaf | Catalog };
 
@@ -88,5 +96,26 @@ export function t(key: StringKey, values: StringValues = {}): string {
     const n = Number(values.count);
     text = (n === 0 ? found.zero : undefined) ?? found[plural.select(n)] ?? found.other;
   }
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (values[name] === undefined ? whole : String(values[name])));
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => {
+    const value = values[name];
+    if (value === undefined) return whole;
+    // a day is kept as 2026-12-24 everywhere in the app and never shown so: a text given one shows it as its language writes a day
+    return typeof value === "string" && ISO_DAY.test(value) ? showDay(value) : String(value);
+  });
+}
+
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MONTH_KEYS = ["m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11", "m12"] as const;
+
+/** The short name of month 1 to 12 ("Dec"). */
+export function monthName(month: number): string {
+  const key = MONTH_KEYS[month - 1];
+  return key ? t(`terms.months.${key}`) : String(month);
+}
+
+/** A day kept as "2026-12-24", as the language writes it ("24 Dec 2026"); anything else comes back as it is. */
+export function showDay(iso: string): string {
+  const m = ISO_DAY.exec(iso);
+  if (!m) return iso;
+  return t("terms.format.date", { day: Number(m[3]), month: monthName(Number(m[2])), year: asWritten(m[1]!) });
 }

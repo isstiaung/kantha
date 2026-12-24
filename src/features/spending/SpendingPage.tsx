@@ -15,7 +15,8 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
 import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
-import { currentLocale, t, type StringKey } from "@/strings";
+import { t, type StringKey } from "@/strings";
+import { month as monthLabel, percentChange } from "@/strings/format";
 import { SpendingChart, type MonthBar } from "./SpendingChart";
 
 const STEP_KEY: Record<CashFlowStep, StringKey> = { fy: "cashflow.steps.fy", year: "cashflow.steps.year", month: "cashflow.steps.month" };
@@ -27,9 +28,6 @@ const CHART_MONTHS = 24;
 
 type Filed = { merchant: string; keys: string[]; category: SpendCategory | null };
 type Open = (ids: string[], label: string) => void;
-
-/** A calendar month ("2025-04") as the reader's language names it. */
-const monthLabel = (month: string): string => new Intl.DateTimeFormat(currentLocale(), { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
 
 /** Every calendar month from one day's to another's, oldest first. */
 function monthsBetween(from: IsoDate, to: IsoDate): string[] {
@@ -52,7 +50,7 @@ function monthsBetween(from: IsoDate, to: IsoDate): string[] {
 function changeOn(now: Dec, before: Dec | undefined): number | null {
   return before === undefined || !before.gt(0) ? null : now.minus(before).div(before).times(100).toNumber();
 }
-const fmtChange = (n: number): string => `${n > 0 ? "+" : ""}${fmtPct(n)}`;
+const fmtChange = (n: number): string => percentChange(n);
 
 export function SpendingPage() {
   const { db } = useDb();
@@ -114,8 +112,8 @@ export function SpendingPage() {
     };
   }, [spent, range, openCategory]);
 
-  if (error) return loadGate([{ isPending: false, error }], t("spending.page.loadWhat"));
-  const waiting = loadGate([links, payers, credits, marks], t("spending.page.loadWhat"));
+  if (error) return loadGate([{ isPending: false, error }], { failed: t("spending.page.loadWhat") });
+  const waiting = loadGate([links, payers, credits, marks], { failed: t("spending.page.loadWhat") });
   if (waiting) return waiting;
   if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   if (!spent || !range || !view || !first || spent.items.length === 0) {
@@ -145,7 +143,7 @@ export function SpendingPage() {
     <>
       <PageHeader
         title={t("terms.spending")}
-        subtitle={t("spending.page.subtitle", { from: fmtDate(range.from), to: fmtDate(range.to) })}
+        subtitle={t("spending.page.subtitle", { from: range.from, to: range.to })}
         actions={
           <div className="flex flex-wrap items-center gap-1">
             {(Object.keys(STEP_KEY) as CashFlowStep[]).map((s) => (
@@ -190,7 +188,7 @@ export function SpendingPage() {
         />
         <Tile label={t("spending.tiles.perMonth")} value={fmtInrCompact(view.perMonth)} note={t("spending.tiles.perMonthNote")} />
         <Tile label={t("spending.tiles.topMonth")} value={view.topMonth ? monthLabel(view.topMonth.month) : "—"} note={view.topMonth ? fmtMoney(view.topMonth.inr, "INR", 0) : ""} />
-        <Tile label={t("spending.tiles.biggest")} value={top ? fmtInrCompact(top.inr) : "—"} note={top ? t("spending.tiles.biggestNote", { payee: nameOf(top.party), date: fmtDate(top.date) }) : ""} />
+        <Tile label={t("spending.tiles.biggest")} value={top ? fmtInrCompact(top.inr) : "—"} note={top ? t("spending.tiles.biggestNote", { payee: nameOf(top.party), date: top.date }) : ""} />
       </div>
 
       <h2 className="mb-2 text-sm font-semibold">{t("spending.when.title")}</h2>
@@ -371,7 +369,7 @@ export function SpendingPage() {
                   <Td>{nameOf(i.party)}</Td>
                   <Td>{categoryLabel(i.category)}</Td>
                   <Td right>
-                    <Amount value={i.inr} onClick={() => open([i.txnId], t("spending.labels.payeeDate", { payee: nameOf(i.party), date: fmtDate(i.date) }))} />
+                    <Amount value={i.inr} onClick={() => open([i.txnId], t("spending.labels.payeeDate", { payee: nameOf(i.party), date: i.date }))} />
                   </Td>
                 </tr>
               ))}

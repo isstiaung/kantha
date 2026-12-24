@@ -70,6 +70,7 @@ import { afterStatements, changedLedger, closingOf, commitStatement, coversRecor
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
 import { t, type StringKey } from "@/strings";
+import { financialYear, money } from "@/strings/format";
 
 /** Below this, a parser's claim is ignored, as on the Import page. */
 const MIN_CONFIDENCE = 0.5;
@@ -242,7 +243,8 @@ function mappingUnread(mapped: ReturnType<typeof applyMapping>, type: AccountTyp
   const out = mapped.errors.map((e) => (e.rowIndex >= 0 ? t("imports.note.row", { row: e.rowIndex + 1, text: e.message }) : e.message));
   const c = balanceContinuity(mapped.rows, type ? { liability: LIABILITY_ACCOUNT_TYPES.has(type) } : {});
   for (const b of c.breaks) {
-    const figures = { date: b.tradeDate, statement: b.statement.toFixed(2), rows: b.computed.toFixed(2) };
+    const currency = mapped.rows.find((r) => r.rowIndex === b.rowIndex)?.currency ?? "INR";
+    const figures = { date: b.tradeDate, statement: money(b.statement, currency), rows: money(b.computed, currency) };
     out.push(b.narration ? t("imports.problem.balanceBreakAt", { ...figures, narration: b.narration }) : t("imports.problem.balanceBreak", { ...figures }));
   }
   return out;
@@ -898,7 +900,7 @@ export function folderChecks(files: readonly ScannedFile[], lines: readonly Plan
     const year = yearInName(f.filename);
     const what = f.printed ?? f.period;
     if (!year || !what) continue;
-    if (what.to < year.from || what.from > year.to) add(f.sha256, t(f.printed ? "imports.check.wrongYearPrinted" : "imports.check.wrongYearRows", { year: `FY${year.from.slice(0, 4)}-${year.to.slice(2, 4)}`, from: what.from, to: what.to }));
+    if (what.to < year.from || what.from > year.to) add(f.sha256, t(f.printed ? "imports.check.wrongYearPrinted" : "imports.check.wrongYearRows", { year: financialYear(Number(year.from.slice(0, 4))), from: what.from, to: what.to }));
   }
   // gaps between printed periods of one report and account
   const groups = new Map<string, ScannedFile[]>();

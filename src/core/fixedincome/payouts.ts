@@ -67,6 +67,7 @@ import { loadPayoutVerdicts, verdictIndex, type PayoutVerdictRow } from "./payou
 import { rebuildAccrualPrices } from "./book";
 import { termsOf, type FixedIncomeTerms } from "./terms";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 
 export { PAYOUT_MARK } from "./paidToBank";
 /** How far a credit may be from what the terms give: the issuer's rounding and its small adjustments. */
@@ -725,9 +726,9 @@ export async function attributeInterestPaidToBank(db: Db): Promise<string[]> {
   }
   const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${a.name}`]));
   return [
-    ...[...found].map(([id, f]) => t("fixedincome.after.interestFound", { name: byId.get(id)?.name ?? t("fixedincome.after.aHolding"), count: f.n, total: f.total.toFixed(2) })),
+    ...[...found].map(([id, f]) => t("fixedincome.after.interestFound", { name: byId.get(id)?.name ?? t("fixedincome.after.aHolding"), count: f.n, total: money(f.total, byId.get(id)?.currency ?? "INR") })),
     ...suggestions.map((s) => {
-      const values = { name: byId.get(s.instrumentId)?.name ?? t("fixedincome.after.aHolding"), count: s.credits.length, account: accountName.get(s.accountId) ?? t("fixedincome.after.aBankAccount"), total: s.total.toFixed(2) };
+      const values = { name: byId.get(s.instrumentId)?.name ?? t("fixedincome.after.aHolding"), count: s.credits.length, account: accountName.get(s.accountId) ?? t("fixedincome.after.aBankAccount"), total: money(s.total, s.currency) };
       return s.holding === "bond" ? t("fixedincome.after.looksLikeCoupons", { ...values }) : t("fixedincome.after.looksLikeInterest", { ...values });
     }),
   ];

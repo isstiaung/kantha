@@ -67,7 +67,7 @@
     "notATransfer": "Not a transfer",
     "amount": {
       "exact": "Same amount",
-      "exchangeRate": "Exchange rate differs by {percent}%",
+      "exchangeRate": "Exchange rate differs by {percent}",
       "lessFees": "Less fees",
       "lessCashback": "Less a cashback"
     }

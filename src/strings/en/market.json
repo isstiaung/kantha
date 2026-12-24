@@ -133,10 +133,21 @@
       "one": "{count} fund is not in AMFI's NAV list (closed or merged?): {list}",
       "other": "{count} funds are not in AMFI's NAV list (closed or merged?): {list}"
     },
+    "codeItem": "{name} ({code})",
+    "codesFailed": "AMFI scheme codes: {reason}",
     "codesFailedButPriced": "{error} (the funds were priced through the AMFI history portal instead)",
+    "fetching": "{name}: fetching prices for {from} to {to}",
+    "sourceFailed": "{source}: {reason}",
+    "noPrices": "no prices",
+    "navNotTaken": "Fund NAV: {reason}",
+    "navNotListed": "AMFI does not list its ISIN",
+    "navNothingLater": "nothing later than the last close of its exchange ticker",
+    "instrumentFailed": "{name}: {reason}",
+    "rateFailed": "Exchange rate {pair}: {reason}",
+    "pairNotPublished": "{pair} is not published by {source}",
     "askingAgain": "{name}: asking for the full price history again",
     "stillIncomplete": "{name}: price history still incomplete, only the latest price came through",
-    "navFilled": "{name}: priced at its fund NAV ({fund}, AMFI scheme {code}) from {from} until its exchange price source's first close on {first}",
+    "navFilled": "{name}: priced at its fund NAV ({fund}, AMFI scheme code {code}) from {from} until its exchange price source's first close on {first}",
     "navEmpty": "{name}: its fund NAV before {first} could not be fetched (an empty answer; asked again at the next refresh)",
     "navFailed": "{name}: its fund NAV before {first} could not be fetched ({reason})",
     "splits": {
@@ -149,7 +160,7 @@
       "one": "{name}: {count} price from {source} left out as an error of the price source ({dates}: far from the closes on either side)",
       "other": "{name}: {count} prices from {source} left out as errors of the price source ({dates}: far from the closes on either side)"
     },
-    "nowAtNav": "{name}: now priced at its fund NAV ({fund}, AMFI scheme {code}, found from its ISIN): its exchange ticker gives no price any more. To use the traded price instead, set its new Yahoo symbol on the Instruments page and clear the AMFI scheme code",
+    "nowAtNav": "{name}: now priced at its fund NAV ({fund}, AMFI scheme code {code}, found from its ISIN): its exchange ticker gives no price any more. To use the traded price instead, set its new Yahoo symbol on the Instruments page and clear the AMFI scheme code",
     "nowPricedAs": "{name}: now priced as {identifiers} (found from its ISIN; the old symbol is no longer listed)",
     "onlyLatest": "{name}: only the latest price came through from {source}",
     "pricesFrom": {
@@ -171,12 +182,13 @@
       "one": "IBJA's price for {count} day was taken without the check against the international price (no USD/INR exchange rate stored for it yet)",
       "other": "IBJA's prices for {count} days were taken without the check against the international price (no USD/INR exchange rate stored for them yet)"
     },
-    "offScale": "{date}: 999 at {price} a gram is not within {percent}% of the international price landed with duty ({landed})",
+    "offScale": "{date}: 999 at {price} a gram is not within {percent} of the international price landed with duty ({landed})",
+    "dayProblem": "{date}: {problem}",
     "unknownLayout": {
       "one": "{date}: {count} figure, a layout not known",
       "other": "{date}: {count} figures, a layout not known"
     },
-    "openCloseApart": "{date}: opening and closing prices more than {percent}% apart",
+    "openCloseApart": "{date}: opening and closing prices more than {percent} apart",
     "no999": "no 999 price",
     "purityOff": "{purity} at {price} is not {purity}/999 of 999's {fine}",
     "pdfNotLinked": "its home page no longer links the 30-day PDF",

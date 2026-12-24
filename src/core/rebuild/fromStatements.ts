@@ -24,7 +24,7 @@ import { isStatementPath, planFolder, runFolderPlan, type FolderEntry, type Fold
 import { withLedgerLock } from "@/core/ledgerLock";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
-import { t } from "@/strings";
+import { asWritten, t } from "@/strings";
 
 /** Where a kept copy is listed among the folder's files (for display and order): it is not in the folder. A path, so a value
  * and not a text of the catalog. */
@@ -170,8 +170,8 @@ export async function waitingReport(db: Db, missing: readonly MissingCopy[] = []
       const list = some(f.decisions.map((d) => d.what));
       lines.push(
         f.keptCopy
-          ? t("settings.rebuild.waiting.neededNotInFolder", { file: f.filename, why: f.keptCopy, count: f.decisions.length, list })
-          : t("settings.rebuild.waiting.neededNotImported", { file: f.filename, count: f.decisions.length, list }),
+          ? t("settings.rebuild.waiting.neededNotInFolder", { file: asWritten(f.filename), why: f.keptCopy, count: f.decisions.length, list })
+          : t("settings.rebuild.waiting.neededNotImported", { file: asWritten(f.filename), count: f.decisions.length, list }),
       );
     }
     if (heldBehind.length > 0) lines.push(t("settings.rebuild.waiting.heldBehind", { count: heldBehind.length, list: some(heldBehind.map((d) => d.what)) }));
@@ -179,7 +179,7 @@ export async function waitingReport(db: Db, missing: readonly MissingCopy[] = []
   }
   // a file whose kept copy could not be had but that no waiting decision needs: still named, the data it held is not rebuilt
   const unneeded = missing.filter((m) => !files.has(m.sha256));
-  if (unneeded.length > 0) lines.push(t("settings.rebuild.waiting.notImportedAgain", { list: unneeded.map((m) => t("settings.rebuild.waiting.fileWhy", { file: m.filename, why: m.why })).join("; ") }));
+  if (unneeded.length > 0) lines.push(t("settings.rebuild.waiting.notImportedAgain", { list: unneeded.map((m) => t("settings.rebuild.waiting.fileWhy", { file: asWritten(m.filename), why: m.why })).join("; ") }));
   return { waiting, failed: all.filter((d) => d.status === "failed").length, files: out, heldBehind, lines };
 }
 
@@ -244,7 +244,7 @@ export async function rebuildFromStatements(db: Db, io: RebuildIo, step: RunStep
     await io.wipe();
     const bits = [t("settings.rebuild.run.deleted", { path: backup })];
     if (copies.held.length > 0) bits.push(t("settings.rebuild.run.fromCopies", { count: copies.held.length, list: some(copies.held.map((k) => k.filename)) }));
-    if (copies.missing.length > 0) bits.push(t("settings.rebuild.run.noCopies", { count: copies.missing.length, list: some(copies.missing.map((m) => t("settings.rebuild.waiting.fileWhy", { file: m.filename, why: m.why }))) }));
+    if (copies.missing.length > 0) bits.push(t("settings.rebuild.run.noCopies", { count: copies.missing.length, list: some(copies.missing.map((m) => t("settings.rebuild.waiting.fileWhy", { file: asWritten(m.filename), why: m.why }))) }));
     return { value: { folder, ...copies }, text: bits.join(" ") };
   });
 
@@ -256,7 +256,7 @@ export async function rebuildFromStatements(db: Db, io: RebuildIo, step: RunStep
 
   return step("import", async (say) => {
     const source = withKeptCopies(kept.folder, kept.held, io);
-    const plan = await planFolder(db, source.entries, { read: source.read, fileDay: source.fileDay, passwords: io.passwords, onFile: (i, n, name) => (io.onFile ? io.onFile(i, n, name) : say(name ? t("settings.rebuild.run.reading", { number: i + 1, total: n, file: name }) : t("settings.rebuild.run.importing"))) });
+    const plan = await planFolder(db, source.entries, { read: source.read, fileDay: source.fileDay, passwords: io.passwords, onFile: (i, n, name) => (io.onFile ? io.onFile(i, n, name) : say(name ? t("settings.rebuild.run.reading", { number: i + 1, total: n, file: asWritten(name) }) : t("settings.rebuild.run.importing"))) });
     io.onPlan?.(plan);
     const run = await runFolderPlan(db, plan.lines, {
       read: source.read,
@@ -267,11 +267,11 @@ export async function rebuildFromStatements(db: Db, io: RebuildIo, step: RunStep
     await io.changed?.();
     const left = plan.lines.filter(leftOut);
     // files that look wrong against the others (a second download, the wrong year, a gap): said, not stopped for
-    const doubtful = [...new Map(plan.lines.filter((l) => l.warnings?.length).map((l) => [l.file.sha256, t("settings.rebuild.run.fileWarnings", { file: l.file.relPath, warnings: l.warnings!.join("; ") })])).values()];
+    const doubtful = [...new Map(plan.lines.filter((l) => l.warnings?.length).map((l) => [l.file.sha256, t("settings.rebuild.run.fileWarnings", { file: asWritten(l.file.relPath), warnings: l.warnings!.join("; ") })])).values()];
     const waiting = await waitingReport(db, kept.missing);
     if (run.failed.length > 0)
       throw new Error(
-        [t("settings.rebuild.run.failed", { count: run.failed.length, list: run.failed.map((f) => t("settings.rebuild.waiting.fileWhy", { file: f.filename, why: f.message })).join("; ") }), ...waiting.lines].join(" "),
+        [t("settings.rebuild.run.failed", { count: run.failed.length, list: run.failed.map((f) => t("settings.rebuild.waiting.fileWhy", { file: asWritten(f.filename), why: f.message })).join("; ") }), ...waiting.lines].join(" "),
       );
     const text = [
       t("settings.rebuild.run.imported", { count: run.done }),

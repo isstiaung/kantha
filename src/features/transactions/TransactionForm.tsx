@@ -9,6 +9,7 @@ import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitiv
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { txnTypeLabel } from "@/ui/labels";
 import { t } from "@/strings";
+import { money, quantity } from "@/strings/format";
 
 /** Types that need an instrument + quantity. */
 const INSTRUMENT_TYPES = new Set<TransactionType>(["BUY", "SELL", "REWARD", "SPLIT", "BONUS", "CORP_ACTION", "MATURITY"]);
@@ -206,7 +207,7 @@ export function TransactionForm({
         <Field label={t("terms.price")}>
           <Input inputMode="decimal" value={f.price} onChange={(e) => setLinked("price", e.target.value)} placeholder="1500.50" />
         </Field>
-        <Field label={t("transactions.form.amount")} hint={refundHint(f.type, f.amount) ?? (typed.amount && computedAmount && toDec(f.amount) && !toDec(f.amount)!.eq(D(computedAmount)) ? t("transactions.form.amountComputed", { amount: computedAmount }) : t("transactions.form.amountHint"))}>
+        <Field label={t("transactions.form.amount")} hint={refundHint(f.type, f.amount) ?? (typed.amount && computedAmount && toDec(f.amount) && !toDec(f.amount)!.eq(D(computedAmount)) ? t("transactions.form.amountComputed", { amount: f.currency ? money(D(computedAmount), f.currency.toUpperCase()) : quantity(D(computedAmount)) }) : t("transactions.form.amountHint"))}>
           <Input inputMode="decimal" value={f.amount} onChange={(e) => setLinked("amount", e.target.value)} placeholder={t("transactions.form.amountPlaceholder")} />
         </Field>
         <Field label={t("transactions.form.fees")}>

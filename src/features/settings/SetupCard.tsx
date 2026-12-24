@@ -9,7 +9,7 @@ import { useAutoPrices } from "@/features/market/hooks";
 import { today } from "@/core/model/dates";
 import { pickFiles, pickSavePath, readBytes, statementsDir, writeBytes } from "@/platform";
 import { useConfirm } from "@/ui/confirm";
-import { t } from "@/strings";
+import { asWritten, t } from "@/strings";
 import { Button, Card, ErrorText } from "@/ui/primitives";
 
 /** What a load did, a sentence for each outcome. */
@@ -67,7 +67,7 @@ export function SetupCard() {
       const setup = parseSetup(new TextDecoder().decode(await readBytes(path)));
       const ok = await ask(
         <>
-          <p>{t("settings.decisions.loadConfirm", { count: setup.decisions.length, file: path.split(/[\\/]/).pop() ?? path })}</p>
+          <p>{t("settings.decisions.loadConfirm", { count: setup.decisions.length, file: asWritten(path.split(/[\\/]/).pop() ?? path) })}</p>
           <p className="mt-2 text-neutral-500">{t("settings.decisions.loadConfirmHint")}</p>
         </>,
         t("settings.decisions.loadAction"),
@@ -94,7 +94,7 @@ export function SetupCard() {
     setMsg(null);
     const ok = await ask(
       <>
-        <p>{t("settings.decisions.skipConfirm", { file: file.filename })}</p>
+        <p>{t("settings.decisions.skipConfirm", { file: asWritten(file.filename) })}</p>
         <p className="mt-2 text-neutral-500">{t("settings.decisions.skipConfirmHint")}</p>
       </>,
       t("settings.decisions.skipAction"),
@@ -108,7 +108,7 @@ export function SetupCard() {
         return replayWaiting(db);
       });
       await qc.invalidateQueries();
-      setMsg(`${t("settings.decisions.skipped", { file: file.filename })} ${outcomeLine(r)}`);
+      setMsg(`${t("settings.decisions.skipped", { file: asWritten(file.filename) })} ${outcomeLine(r)}`);
       autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
     } catch (e) {
       setError(e);

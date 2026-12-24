@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useDb } from "@/app/DbProvider";
 import { exportCsvBundle, holdingsXlsx, netWorthPdf, zipFiles } from "@/core/export";
+import { D } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import { pickSavePath, writeBytes } from "@/platform";
 import { t, type StringKey } from "@/strings";
+import { quantity } from "@/strings/format";
 import { Button, Card, ErrorText, Field, Input } from "@/ui/primitives";
 
 type Job = "csv" | "xlsx" | "pdf";
@@ -32,7 +34,7 @@ export function ExportPanel() {
       }
       setProgress(t("settings.export.building", { what }));
       const bytes = await build();
-      setProgress(t("settings.export.writing", { what, size: (bytes.byteLength / 1024).toFixed(0) }));
+      setProgress(t("settings.export.writing", { what, size: quantity(D(bytes.byteLength).div(1024), 0) }));
       await writeBytes(path, bytes);
       setProgress(t("settings.export.saved", { what, path }));
     } catch (e) {

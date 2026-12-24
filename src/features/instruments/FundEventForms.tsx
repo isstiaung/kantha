@@ -23,8 +23,9 @@ import {
   type PaidTo,
 } from "@/core/fundevents";
 import { Badge, Button, Checkbox, ErrorText, Field, Input, Select, Table, Td, Th } from "@/ui/primitives";
-import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
+import { fmtDate, fmtMoney } from "@/ui/format";
 import { t } from "@/strings";
+import { money, percent, quantity } from "@/strings/format";
 
 /** A typed number, or null when it is not one. */
 export function decOrNull(s: string): Dec | null {
@@ -48,7 +49,7 @@ function useProposal(instrumentId: string, accountId: string, date: string, paid
 
 function AccountPicker({ proposal, value, onChange }: { proposal: FundEventProposal | undefined; value: string; onChange: (id: string) => void }) {
   const accounts = useAccounts();
-  const options = proposal && proposal.accounts.length > 0 ? proposal.accounts.map((a) => ({ id: a.id, label: t("instruments.eventForm.accountUnits", { account: a.label, units: fmtQty(a.units, 3) }) })) : (accounts.data ?? []).filter((a) => a.type !== "bank" && a.type !== "credit_card").map((a) => ({ id: a.id, label: `${a.institution} · ${a.name}` }));
+  const options = proposal && proposal.accounts.length > 0 ? proposal.accounts.map((a) => ({ id: a.id, label: t("instruments.eventForm.accountUnits", { account: a.label, units: quantity(a.units, 3) }) })) : (accounts.data ?? []).filter((a) => a.type !== "bank" && a.type !== "credit_card").map((a) => ({ id: a.id, label: `${a.institution} · ${a.name}` }));
   if (options.length === 1 && options[0]!.id === value) return null;
   return (
     <Field label={t("instruments.eventForm.account")}>
@@ -77,7 +78,7 @@ function PaidToPicker({ credits, value, initial, currency, onPick }: { credits: 
           <label className="flex items-start gap-2 py-0.5">
             <input type="radio" name="paidTo" checked={value === earlier.txnId} onChange={() => onPick(earlier.txnId, null)} />
             <span>
-              {t("instruments.eventForm.creditChosenBefore", { date: fmtDate(earlier.date), amount: fmtMoney(D(earlier.amount), currency) })}
+              {t("instruments.eventForm.creditChosenBefore", { date: earlier.date, amount: money(D(earlier.amount), currency) })}
               {earlier.narration ? <span className="text-neutral-500"> · {earlier.narration}</span> : null}
             </span>
           </label>
@@ -217,8 +218,8 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
           hint={
             pr && isIsoDate(date)
               ? pr.nav
-                ? t("instruments.eventForm.heldThatDayNav", { units: fmtQty(pr.units, 3), nav: pr.nav.price.toFixed(), date: fmtDate(pr.nav.date) })
-                : t("instruments.eventForm.heldThatDay", { units: fmtQty(pr.units, 3) })
+                ? t("instruments.eventForm.heldThatDayNav", { units: quantity(pr.units, 3), nav: quantity(pr.nav.price), date: pr.nav.date })
+                : t("instruments.eventForm.heldThatDay", { units: quantity(pr.units, 3) })
               : undefined
           }
         >
@@ -255,7 +256,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
             hint={
               treatment === "return_of_capital"
                 ? pr
-                  ? t("instruments.eventForm.countsAsCapitalHintCost", { cost: fmtMoney(pr.cost, currency) })
+                  ? t("instruments.eventForm.countsAsCapitalHintCost", { cost: money(pr.cost, currency) })
                   : t("instruments.eventForm.countsAsCapitalHint")
                 : t("instruments.eventForm.countsAsIncomeHint")
             }
@@ -295,7 +296,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
               }
             }}
           />
-          {amt && pickedCredit && !pickedCredit.amount.eq(amt) && <div className="text-xs text-amber-700 dark:text-amber-400">{t("instruments.eventForm.creditDiffers", { credit: fmtMoney(pickedCredit.amount, pickedCredit.currency), amount: fmtMoney(amt, currency) })}</div>}
+          {amt && pickedCredit && !pickedCredit.amount.eq(amt) && <div className="text-xs text-amber-700 dark:text-amber-400">{t("instruments.eventForm.creditDiffers", { credit: money(pickedCredit.amount, pickedCredit.currency), amount: money(amt, currency) })}</div>}
         </>
       )}
 
@@ -325,7 +326,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
           ) : (
             <div />
           )}
-          <Field label={t("instruments.eventForm.unitsAllotted")} hint={pr && isIsoDate(date) ? t("instruments.eventForm.unitsAllottedHintHeld", { units: fmtQty(pr.units, 3) }) : t("instruments.eventForm.unitsAllottedHint")}>
+          <Field label={t("instruments.eventForm.unitsAllotted")} hint={pr && isIsoDate(date) ? t("instruments.eventForm.unitsAllottedHintHeld", { units: quantity(pr.units, 3) }) : t("instruments.eventForm.unitsAllottedHint")}>
             <Input
               inputMode="decimal"
               value={units}
@@ -346,7 +347,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
               }}
             />
           </Field>
-          <Field label={t("instruments.eventForm.navTotal")} hint={pr?.navBefore ? t("instruments.eventForm.navTotalHintLast", { nav: pr.navBefore.price.toFixed(), date: fmtDate(pr.navBefore.date) }) : t("instruments.eventForm.navTotalHint")}>
+          <Field label={t("instruments.eventForm.navTotal")} hint={pr?.navBefore ? t("instruments.eventForm.navTotalHintLast", { nav: quantity(pr.navBefore.price), date: pr.navBefore.date }) : t("instruments.eventForm.navTotalHint")}>
             <Input
               inputMode="decimal"
               value={navTotal}
@@ -358,7 +359,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
           </Field>
           <div className="col-span-2 text-xs text-neutral-500">
             {t("instruments.eventForm.costSplit")}
-            {share && pr && share.gte(0) && share.lt(1) ? ` ${t("instruments.eventForm.costSplitHere", { percent: share.times(100).toDecimalPlaces(4).toFixed(), cost: fmtMoney(pr.cost, currency), moved: fmtMoney(pr.cost.times(share), currency) })}` : ""} {t("instruments.eventForm.costSplitDates")}
+            {share && pr && share.gte(0) && share.lt(1) ? ` ${t("instruments.eventForm.costSplitHere", { percent: percent(share.times(100), 2), cost: money(pr.cost, currency), moved: money(pr.cost.times(share), currency) })}` : ""} {t("instruments.eventForm.costSplitDates")}
           </div>
         </div>
       )}
@@ -377,7 +378,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
           </Field>
           <Field
             label={t("instruments.eventForm.ratio")}
-            hint={r && pr && isIsoDate(date) ? t("instruments.eventForm.ratioHintUnits", { units: fmtQty(pr.units, 3), after: fmtQty(pr.units.times(r), 3) }) : t("instruments.eventForm.ratioHint")}
+            hint={r && pr && isIsoDate(date) ? t("instruments.eventForm.ratioHintUnits", { units: quantity(pr.units, 3), after: quantity(pr.units.times(r), 3) }) : t("instruments.eventForm.ratioHint")}
           >
             <Input
               inputMode="decimal"
@@ -490,7 +491,7 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
         <>
           {heldAt && (
             <div className="text-xs text-neutral-500">
-              {t("instruments.windUp.heldOn", { units: fmtQty(heldAt.units, 3), date: fmtDate(heldAt.date) })}
+              {t("instruments.windUp.heldOn", { units: quantity(heldAt.units, 3), date: heldAt.date })}
             </div>
           )}
           <Table>

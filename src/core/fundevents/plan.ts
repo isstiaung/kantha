@@ -30,6 +30,7 @@ import type { IsoDate } from "@/core/model/dates";
 import type { FlowClass, FundEventKind, TransactionType } from "@/core/model/enums";
 import type { FundEvent, PaidTo } from "./types";
 import { t } from "@/strings";
+import { money as moneyShown, quantity } from "@/strings/format";
 
 /** The role of the row that carries a payout's money out of the holding's account. */
 export const PAID_ROLE = "paid";
@@ -112,6 +113,8 @@ export const fundEventRoleOf = (t: Transaction): string | null => {
   return typeof v === "string" ? v : null;
 };
 
+// The three below write figures into narrations, which are stored and known by their words: they stay exactly as they are.
+// What a message shows goes through strings/format (`moneyShown`, `quantity`) and a day goes in as it is kept.
 /** "1,234.5" with Indian grouping; for narrations. */
 const num = (d: Dec, dp = 3): string => {
   const [i, f] = d.toDecimalPlaces(dp).toFixed().split(".");
@@ -122,8 +125,6 @@ const num = (d: Dec, dp = 3): string => {
 };
 const money = (d: Dec, currency: string) => (currency === "INR" ? `₹${num(d, 2)}` : `${currency} ${num(d, 2)}`);
 const pct = (f: Dec) => `${f.times(100).toDecimalPlaces(4).toFixed()}%`;
-/** A day as a message shows it: dd/mm/yyyy. Never for a narration, which is stored. */
-const day = (d: IsoDate) => d.split("-").reverse().join("/");
 
 /** Plan every event's rows, each on the ledger as the events before it left it. */
 export function planFundEvents(input: PlanInput): PlannedEvent[] {
@@ -248,7 +249,8 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
   const name = inst?.name ?? "the holding";
   // the name in a message; `name` above is written into narrations, which are stored as they are
   const shown = inst?.name ?? t("instruments.events.theHolding");
-  const date = day(e.date);
+  // a message is given the day as it is kept and shows it itself
+  const date = e.date;
   const currency = inst?.currency ?? "INR";
   const problems: string[] = [];
   const tag = (role: string, more: Record<string, unknown> = {}) => ({ fundEvent: e.id, fundEventRole: role, ...more });
@@ -277,7 +279,7 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
     }
     if (credit && free(credit)) {
       links.usedBy.set(credit.id, e.id);
-      if (!credit.amount.eq(amount)) problems.push(t("instruments.eventForm.creditDiffers", { credit: money(credit.amount, credit.currency), amount: money(amount, currency) }));
+      if (!credit.amount.eq(amount)) problems.push(t("instruments.eventForm.creditDiffers", { credit: moneyShown(credit.amount, credit.currency), amount: moneyShown(amount, currency) }));
       return { row: row(PAID_ROLE, { instrumentId: null, type: "WITHDRAWAL", quantity: null, price: null, amount, narration: `${name}: payout paid into ${input.accountLabel(credit.accountId)} on ${credit.tradeDate}`, raw: { holding: e.instrumentId, paidTo: credit.id }, linkTo: credit.id }), ...(rebound ? { rebound } : {}) };
     }
     problems.push(credit ? t("instruments.eventProblem.creditLinkedElsewhere") : t("instruments.eventProblem.creditGone"));
@@ -296,7 +298,7 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
       let units = p.final ? (held.gt(0) ? held : ZERO) : D(p.units);
       if (p.final && held.lte(0)) problems.push(t("instruments.eventProblem.lastNoUnits", { name: shown, date }));
       if (!p.final && units.gt(held)) {
-        problems.push(held.gt(0) ? t("instruments.eventProblem.moreThanHeld", { held: num(held), date, units: num(units) }) : t("instruments.eventProblem.moreThanHeldNone", { held: num(held), date, units: num(units) }));
+        problems.push(held.gt(0) ? t("instruments.eventProblem.moreThanHeld", { held: quantity(held, 3), date, units: quantity(units, 3) }) : t("instruments.eventProblem.moreThanHeldNone", { held: quantity(held, 3), date, units: quantity(units, 3) }));
         units = held.gt(0) ? held : ZERO;
       }
       facts.units = units;
@@ -330,7 +332,7 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
           facts.capitalReturned = returned;
           income = amount.minus(returned);
           if (income.gt(0)) {
-            const values = { date, cost: money(cost, currency), returned: money(returned, currency), income: money(income, currency) };
+            const values = { date, cost: moneyShown(cost, currency), returned: moneyShown(returned, currency), income: moneyShown(income, currency) };
             problems.push(p.incomeType === "DIVIDEND" ? t("instruments.eventProblem.beyondCostDividend", { ...values }) : t("instruments.eventProblem.beyondCostInterest", { ...values }));
             facts.bookedAs = "income";
             facts.incomeBooked = income;
@@ -388,7 +390,7 @@ function planOne(e: FundEvent, rows: readonly Transaction[], input: PlanInput, s
       // units bought on the split day itself are not settled: they get no side-pocket units and keep their whole cost (the cost
       // row comes before the day's purchases)
       const sameDay = rows.filter((t) => t.instrumentId === e.instrumentId && t.type === "BUY" && unsettledOn(t, e.date, input.exchangeSettled?.(e.accountId) ?? false)).reduce((q, t) => q.plus(t.quantity ?? ZERO), ZERO);
-      if (sameDay.gt(0) && f.gt(0)) problems.push(t("instruments.eventProblem.unsettledSameDay", { units: num(sameDay), date }));
+      if (sameDay.gt(0) && f.gt(0)) problems.push(t("instruments.eventProblem.unsettledSameDay", { units: quantity(sameDay, 3), date }));
       if (f.gt(0)) out.push(row("cost", { instrumentId: e.instrumentId, type: "CORP_ACTION", quantity: ZERO, price: null, amount: ZERO, narration: `${name}: ${pct(f)} of the cost moved to its side pocket ${side.name} (NAV ${p.navSide} of ${p.navTotal})`, raw: { costFraction: f.toFixed(), child: side.id } }));
       break;
     }

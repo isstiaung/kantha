@@ -4,6 +4,7 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { remittanceNarration, remittanceOf, remittanceTargets, type Remittance } from "./remittanceText";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 import type { Db } from "@/core/db/drizzle";
 import { transactions, transferLinks, type Account, type ImportBatch, type Transaction, type TransferLink } from "@/core/db/schema";
 import { NOT_STATEMENT_SOURCES } from "@/core/importers/interop/shared";
@@ -1097,7 +1098,7 @@ function inKindLinkMismatch(o: Transaction, i: Transaction, toAccount: Account):
   const bySum = o.amount.eq(i.amount) && !i.amount.mod(100).isZero() && gap <= ONLY_AMOUNT_DAYS;
   if (!bySum && !narrationNamesAccount(o.narration, toAccount)) reasons.push(t("transfers.reasons.paymentDoesNotName", { institution: toAccount.institution }));
   if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(t("transfers.reasons.tooFarApart", { count: gap, max: MIRROR_COUNTERPART_DAYS }));
-  if (i.amount.minus(o.amount).abs().gt(o.amount.times("0.01"))) reasons.push(t("transfers.reasons.holdingAmounts", { paid: o.amount.toFixed(2), arrived: i.amount.toFixed(2) }));
+  if (i.amount.minus(o.amount).abs().gt(o.amount.times("0.01"))) reasons.push(t("transfers.reasons.holdingAmounts", { paid: money(o.amount, o.currency), arrived: money(i.amount, i.currency) }));
   return reasons;
 }
 
@@ -1106,7 +1107,7 @@ function handoverLinkMismatch(o: Transaction, i: Transaction): string[] {
   if (!(isOutflowLeg(o) || o.type === "CARD_SPEND") || !isInflowLeg(i)) return [t("transfers.reasons.sameDirection")];
   if (o.currency !== i.currency) return [t("transfers.reasons.differentCurrencies", { from: o.currency, to: i.currency })];
   const reasons: string[] = [];
-  if (!o.amount.eq(i.amount)) reasons.push(t("transfers.reasons.amounts", { left: o.amount.toFixed(2), arrived: i.amount.toFixed(2) }));
+  if (!o.amount.eq(i.amount)) reasons.push(t("transfers.reasons.amounts", { left: money(o.amount, o.currency), arrived: money(i.amount, i.currency) }));
   const gap = Math.abs(dayNumber(i.tradeDate) - dayNumber(o.tradeDate));
   if (gap > MIRROR_COUNTERPART_DAYS) reasons.push(t("transfers.reasons.tooFarApart", { count: gap, max: MIRROR_COUNTERPART_DAYS }));
   return reasons;
@@ -1114,7 +1115,7 @@ function handoverLinkMismatch(o: Transaction, i: Transaction): string[] {
 
 /** Two linked transactions of different amounts: what left, what arrived, and what the difference counts as meanwhile. */
 const amountsWhileLinked = (o: Transaction, i: Transaction): string =>
-  t("transfers.reasons.amountsWhileLinked", { left: o.amount.toFixed(2), arrived: i.amount.toFixed(2), difference: o.amount.minus(i.amount).abs().toFixed(2) });
+  t("transfers.reasons.amountsWhileLinked", { left: money(o.amount, o.currency), arrived: money(i.amount, i.currency), difference: money(o.amount.minus(i.amount).abs(), o.currency) });
 
 export function companionLinkMismatch(o: Transaction, i: Transaction): string[] {
   const reasons: string[] = [];

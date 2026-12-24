@@ -29,12 +29,13 @@ import { carriesPayoutMark } from "@/core/fixedincome/paidToBank";
 import { termsOf, type FixedIncomeTerms } from "@/core/fixedincome/terms";
 import { monthsPerPeriod, periodEnds, periodsPerYear, yearFraction } from "@/core/fixedincome/accrual";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
-import { unitsText } from "@/core/model/labels";
+import { exactPercent, unitsText } from "@/core/model/labels";
 import { addDays } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { confirmTransfer, unlinkTransfer } from "@/core/transfers";
 import { resizeAdjustments } from "@/core/importers/opening";
 import { t } from "@/strings";
+import { money } from "@/strings/format";
 import { couponFromSymbol } from "./reconstruct";
 import { sharingDemat } from "./demat";
 
@@ -246,10 +247,11 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
         linked.add(credit.id);
         txns = await repo.allTransactions(db);
         out.booked++;
-        const values = { name, units: unitsText(units), principal: principal.toFixed(2), date: credit.tradeDate };
-        const percent = fraction.times(100).toDecimalPlaces(2).toFixed();
-        if (fraction.eq(1)) out.lines.push(coupon.gt(0) ? t("core.holdings.bondRedeemedCoupon", { ...values, coupon: coupon.toFixed(2) }) : t("core.holdings.bondRedeemed", { ...values }));
-        else out.lines.push(coupon.gt(0) ? t("core.holdings.bondPartRedeemedCoupon", { ...values, percent, coupon: coupon.toFixed(2) }) : t("core.holdings.bondPartRedeemed", { ...values, percent }));
+        const values = { name, units: unitsText(units), principal: money(principal, credit.currency), date: credit.tradeDate };
+        const percent = exactPercent(fraction.times(100));
+        const couponShown = money(coupon, credit.currency);
+        if (fraction.eq(1)) out.lines.push(coupon.gt(0) ? t("core.holdings.bondRedeemedCoupon", { ...values, coupon: couponShown }) : t("core.holdings.bondRedeemed", { ...values }));
+        else out.lines.push(coupon.gt(0) ? t("core.holdings.bondPartRedeemedCoupon", { ...values, percent, coupon: couponShown }) : t("core.holdings.bondPartRedeemed", { ...values, percent }));
         if (!out.accounts.includes(accountId)) out.accounts.push(accountId);
       }
     }

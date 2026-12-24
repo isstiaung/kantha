@@ -3,7 +3,8 @@
 // every move to another page while any run is, and says why in the app's own dialog.
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { useBlocker } from "react-router";
-import { currentLocale, t } from "@/strings";
+import { t } from "@/strings";
+import { list } from "@/strings/format";
 import { Button, Dialog } from "@/ui/primitives";
 
 type Register = (id: string, label: string | null) => void;
@@ -38,7 +39,7 @@ export function RunGuard({ children }: { children: ReactNode }) {
     if (blocker.state === "blocked" && runs.size === 0) blocker.reset();
   }, [blocker, runs.size]);
   // the runs by name, joined as the language joins a list ("The import and the rebuild")
-  const what = new Intl.ListFormat(currentLocale(), { style: "long", type: "conjunction" }).format([...runs.values()]);
+  const what = list([...runs.values()]);
   return (
     <RunGuardContext.Provider value={register}>
       {children}

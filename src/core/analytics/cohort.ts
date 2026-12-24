@@ -28,17 +28,17 @@ import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, type IsoDate } from "@/core/model/dates";
 import { InKindMoves, PositionBook, acquiredOn, inKindReferenceKey, instrumentKey, lotCostIn, returnsCapital, type Lot, type Position } from "@/core/engine/positions";
 import { holdingClass, unitsWorthOn, valuePositions, type ValuationContext, type ValuedPosition } from "@/core/engine/valuation";
-import { carvedInKind, noteAccount, noteDay, noteInstrument, noteSubject, type NotPriced } from "./flows";
+import { carvedInKind, noteAccount, noteInstrument, noteSubject, type NotPriced } from "./flows";
 import type { AnalyticsContext } from "./context";
 import { xirr, type CashFlow, type XirrResult } from "./xirr";
 import { t } from "@/strings";
 
 /** The notes the figures of what was bought carry, as a page says them. */
 const NOTE = {
-  purchaseNoRate: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.purchaseNoRate", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
-  receivedNoRate: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.receivedNoRate", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
-  movedNotFollowed: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.movedNotFollowed", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
-  leftNoWorth: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.leftNoWorth", { date: noteDay(txn.tradeDate), name: noteSubject(ctx, txn) }),
+  purchaseNoRate: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.purchaseNoRate", { date: txn.tradeDate, name: noteSubject(ctx, txn) }),
+  receivedNoRate: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.receivedNoRate", { date: txn.tradeDate, name: noteSubject(ctx, txn) }),
+  movedNotFollowed: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.movedNotFollowed", { date: txn.tradeDate, name: noteSubject(ctx, txn) }),
+  leftNoWorth: (ctx: ValuationContext, txn: Transaction): string => t("returns.notes.leftNoWorth", { date: txn.tradeDate, name: noteSubject(ctx, txn) }),
   heldInWholeAccount: (ctx: ValuationContext, instrumentId: string, accountId: string): string =>
     t("returns.notes.heldInWholeAccount", { name: noteInstrument(ctx, instrumentId), account: noteAccount(ctx, accountId) }),
   noRate: (count: number): string => t("returns.notes.noRate", { count }),

@@ -5,8 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { today } from "@/core/model/dates";
-import { dueNow, guideById, sourcesOverview, whatTheAppReads, DUE_STATUS_LABELS, SOURCE_STATUS_LABELS, type SourceAccount, type SourceDue, type SourceRow, type SourceStatus } from "@/core/settle";
+import { dueNow, guideById, sourcesOverview, whatTheAppReads, dueStatusLabel, sourceStatusLabel, type SourceAccount, type SourceDue, type SourceRow, type SourceStatus } from "@/core/settle";
 import { t } from "@/strings";
+import { days } from "@/strings/format";
 import { Badge, Button, Card, ErrorText, PageHeader } from "@/ui/primitives";
 import { fmtDate } from "@/ui/format";
 import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS } from "@/ui/labels";
@@ -16,8 +17,8 @@ import { GuideDetails } from "@/features/reconcile/GuideDetails";
 const STATUS_TONE: Record<SourceStatus, "green" | "amber" | "blue" | "neutral"> = { imported: "green", partly: "amber", account_only: "blue", not_started: "neutral" };
 
 function span(from: string | null, to: string | null): string {
-  if (!from && !to) return t("app.format.none");
-  return from === to ? fmtDate(from) : t("app.format.dateRange", { from: fmtDate(from), to: fmtDate(to) });
+  if (!from || !to || from === to) return fmtDate(from ?? to);
+  return days(from, to);
 }
 
 function accountLabel(a: Pick<SourceAccount, "institution" | "name">): string {
@@ -31,7 +32,7 @@ function GapsText({ accounts }: { accounts: SourceAccount[] }) {
     const periods = a.moreGaps > 0 ? t("sources.gaps.andMore", { periods: listed, count: a.moreGaps }) : listed;
     return [accounts.length > 1 ? t("sources.gaps.noStatementOf", { account: a.name, periods }) : t("sources.gaps.noStatement", { periods })];
   });
-  if (parts.length === 0) return <span className="text-neutral-400">{accounts.some((a) => a.rows > 0) ? t("sources.gaps.noneFound") : t("app.format.none")}</span>;
+  if (parts.length === 0) return <span className="text-neutral-400">{accounts.some((a) => a.rows > 0) ? t("sources.gaps.noneFound") : t("terms.format.none")}</span>;
   return <span className="text-amber-700 dark:text-amber-400">{parts.join("; ")}</span>;
 }
 
@@ -52,16 +53,16 @@ function GuideBlock({ id }: { id: string }) {
   );
 }
 
-/** "Next: 15/11/2026", or a Due / Overdue chip with the date it came due. */
+/** "Next: 15 Nov 2026", or a Due / Overdue chip with the date it came due. */
 function DueText({ due }: { due: SourceDue | null }) {
   if (!due || due.status === "not_started") return null;
   // a document issued only when something happens (a card's bill) with nothing since its last one: none is coming
   if (!due.nextDue) return <span className="text-xs text-neutral-500">{t("sources.due.nextOnActivity")}</span>;
-  if (due.status === "up_to_date") return <span className="text-xs text-neutral-500">{t("sources.due.next", { date: fmtDate(due.nextDue) })}</span>;
+  if (due.status === "up_to_date") return <span className="text-xs text-neutral-500">{t("sources.due.next", { date: due.nextDue })}</span>;
   return (
     <span className="inline-flex items-center gap-1 text-xs text-neutral-500">
-      <Badge tone={due.status === "overdue" ? "red" : "amber"}>{DUE_STATUS_LABELS[due.status]}</Badge>
-      {t("sources.due.since", { date: fmtDate(due.nextDue) })}
+      <Badge tone={due.status === "overdue" ? "red" : "amber"}>{dueStatusLabel(due.status)}</Badge>
+      {t("sources.due.since", { date: due.nextDue })}
     </span>
   );
 }
@@ -79,7 +80,7 @@ function DueItem({ s }: { s: SourceRow }) {
             <span className="text-xs text-neutral-400"> {open ? "▾" : "▸"}</span>
           </button>
           <div className="text-xs text-neutral-500">
-            {t("sources.due.coveredTo", { date: fmtDate(due.lastCovered) })} · <DueText due={due} />
+            {t("sources.due.coveredTo", { date: due.lastCovered ?? t("terms.format.none") })} · <DueText due={due} />
           </div>
         </div>
         <Link to={target ? `/import?account=${encodeURIComponent(target.id)}` : "/import"}>
@@ -122,7 +123,7 @@ function SourceItem({ s }: { s: SourceRow }) {
     <li className="border-b border-neutral-100 py-2.5 last:border-0 dark:border-neutral-800">
       <div className="flex flex-wrap items-start gap-3">
         <div className="w-28 shrink-0 pt-0.5">
-          <Badge tone={STATUS_TONE[s.status]}>{SOURCE_STATUS_LABELS[s.status]}</Badge>
+          <Badge tone={STATUS_TONE[s.status]}>{sourceStatusLabel(s.status)}</Badge>
         </div>
         <div className="min-w-0 flex-1 space-y-0.5">
           <button type="button" className="text-left text-sm font-medium hover:underline" onClick={() => setOpen((x) => !x)}>

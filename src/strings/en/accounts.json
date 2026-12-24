@@ -4,7 +4,7 @@
     "subtitle": "Where your money and holdings are kept: one for each account, set of folios or card.",
     "addProperty": "+ Property",
     "addAccount": "+ Account",
-    "what": "the accounts",
+    "loadFailed": "Could not load the accounts",
     "emptyTitle": "No accounts yet",
     "emptyHint": "Start with your bank accounts: every other account is checked against the money that moves through them.",
     "addFirst": "Add your first account"
@@ -67,7 +67,7 @@
     "narrationNames": "Also named in narrations as",
     "narrationNamesHint": "Other names that bank statements use for money going to or from this account, separated by commas. A Zerodha account already knows Indian Clearing Corp, BSE StAR MF and ICCL, because Coin pays for funds through them.",
     "narrationNamesPlaceholder": "Indian Clearing Corp, BSE StAR MF",
-    "upi": "UPI or client ID",
+    "upi": "UPI ID or client ID",
     "upiHint": "Optional. It appears in narrations.",
     "upiPlaceholder": "name@okhdfcbank",
     "notes": "Notes"
@@ -75,8 +75,8 @@
   "moneyIn": {
     "title": "Money in",
     "intro": "Money that came into each bank account, by kind. Interest or a dividend the bank took back is taken off its column. Choose a figure to see its transactions.",
-    "introPeriod": "Money that came into each bank account, {period}, by kind. Interest or a dividend the bank took back is taken off its column. Choose a figure to see its transactions.",
-    "what": "the money in",
+    "introPeriod": "Money that came into each bank account from {from} to {to}, by kind. Interest or a dividend the bank took back is taken off its column. Choose a figure to see its transactions.",
+    "loadFailed": "Could not load the money that came in",
     "fromDate": "From date",
     "toDate": "To date",
     "startAfterEnd": "The start date must not be after the end date.",
@@ -90,9 +90,20 @@
     },
     "openLabel": "{what} · {account} · {period}",
     "unknownAccount": "?",
-    "notCounted": "Not counted:",
-    "notCountedFigure": "{count} {what}, {amount}",
-    "notCountedLabel": "Not counted: {what}"
+    "notCounted": {
+      "balances": {
+        "one": "Not counted: {count} opening balance or balance adjustment, {amount}",
+        "other": "Not counted: {count} opening balances or balance adjustments, {amount}"
+      },
+      "reversals": {
+        "one": "Not counted: {count} payment that came back, {amount}",
+        "other": "Not counted: {count} payments that came back, {amount}"
+      }
+    },
+    "notCountedList": {
+      "balances": "Not counted: opening balances or balance adjustments",
+      "reversals": "Not counted: payments that came back"
+    }
   },
   "property": {
     "title": "Add a property",
@@ -106,7 +117,7 @@
     "sharePlaceholder": "50",
     "value": "Whole property's value",
     "valueLabel": "Whole property's value (₹)",
-    "valueHint": "Your best figure: the local price per square foot times the area, or a valuer's figure",
+    "valueHint": "Your best figure: the going rate per sq ft in the locality times the area, or a valuer's figure",
     "zeroPlaceholder": "0",
     "valuedOn": "Valued on",
     "history": "History (optional)",

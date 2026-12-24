@@ -1,6 +1,6 @@
 {
   "title": "Allocation",
-  "loadWhat": "the allocation",
+  "loadWhat": "Could not load the allocation",
   "empty": {
     "title": "No transactions yet",
     "hint": "Add accounts and transactions first."
@@ -22,7 +22,7 @@
     "banks": "bank balances",
     "cards": "credit cards",
     "property": "property",
-    "bankDeposits": "deposits held in banks",
+    "bankDeposits": "FDs held in banks",
     "elsewhere": "other"
   },
   "targets": {

@@ -23,6 +23,7 @@ import { estimatesCarryBack, staleDaysFor } from "@/core/engine/market";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 import { settlementDay } from "./exchangeHolidays";
 import { t } from "@/strings";
+import { day, money, price, quantity } from "@/strings/format";
 
 export { loadEngineInput } from "./load";
 export { ledgerBalance, plugToReach } from "./balance";
@@ -152,7 +153,7 @@ function reconcileBalance(e: Engine, account: Account, cp: Checkpoint): Reconcil
       const float = fundRailFloat(e.txns.filter((x) => x.accountId === account.id && x.currency === cp.currency), cp.date, (id) => byId.get(id)?.narration, (id) => e.ctx.instruments.get(id)?.kind === "mf", (id) => ["mf", "etf"].includes(e.ctx.instruments.get(id)?.kind ?? ""));
       if (!float.isZero()) {
         engine = engine.minus(float);
-        note = t("reconcile.lines.fundRails", { amount: float.toFixed(2) });
+        note = t("reconcile.lines.fundRails", { amount: money(float, cp.currency) });
       }
     }
   } else {
@@ -220,7 +221,7 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
       // only while units remain: after the final redemption nothing is held, whatever was repaid in parts before
       if (partial.gt(0) && engine.gt(0)) {
         engine = engine.plus(partial);
-        note = t("reconcile.lines.partRedeemed", { units: partial.toFixed() });
+        note = t("reconcile.lines.partRedeemed", { units: quantity(partial) });
       }
     }
     // a bond redeemed shortly before the statement date, against the issuer's payment: depositories extinguish redeemed
@@ -230,10 +231,10 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     if (instrument && (instrument.kind === "bond" || instrument.kind === "sdi") && engine.isZero() && cp.quantity.gt(0)) {
       const redeemed = e.txns.find((t) => holders.has(t.accountId) && t.instrumentId === cp.instrumentId && t.type === "MATURITY" && t.tradeDate <= cp.date && t.tradeDate >= addDaysIso(cp.date, typeof (t.raw as Record<string, unknown> | null)?.redeems === "string" ? -REDEMPTION_PAID_LAG_DAYS : -REDEMPTION_LAG_DAYS) && (t.raw as Record<string, unknown> | null)?.redemption === "full" && (cp.quantity !== null && (t.quantity?.eq(cp.quantity) ?? false)));
       if (redeemed) {
-        return { ...base, measure: "quantity", statement: cp.quantity, engine, diff: ZERO, tolerance: HOLDING_QTY_TOLERANCE, status: "ok", note: t("reconcile.lines.redeemed", { date: redeemed.tradeDate, amount: redeemed.amount.toFixed(2) }) };
+        return { ...base, measure: "quantity", statement: cp.quantity, engine, diff: ZERO, tolerance: HOLDING_QTY_TOLERANCE, status: "ok", note: t("reconcile.lines.redeemed", { date: redeemed.tradeDate, amount: money(redeemed.amount, redeemed.currency) }) };
       }
     }
-    if (unlisted && !engine.isZero()) note = note ? t("reconcile.lines.unlistedNote", { units: engine.toFixed(), note }) : t("reconcile.lines.unlisted", { units: engine.toFixed() });
+    if (unlisted && !engine.isZero()) note = note ? t("reconcile.lines.unlistedNote", { units: quantity(engine), note }) : t("reconcile.lines.unlisted", { units: quantity(engine) });
     const diff = engine.minus(cp.quantity);
     return { ...base, measure: "quantity", statement: cp.quantity, engine, diff, tolerance: HOLDING_QTY_TOLERANCE, status: statusFor(diff, cp.quantity, HOLDING_QTY_TOLERANCE), ...(note ? { note } : {}) };
   }
@@ -242,7 +243,7 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
   let note: string | undefined;
   // A deposit the bank's summary reports but the ledger has not booked yet: a to-do, not a discrepancy.
   if (!pos && instrument && (instrument.kind === "fd" || instrument.kind === "bond" || instrument.kind === "sdi")) {
-    return { ...base, measure: "value", statement, engine: ZERO, diff: statement.neg(), tolerance: CASH_TOLERANCE, status: "warn", note: t("reconcile.lines.notBooked") };
+    return { ...base, measure: "value", statement, engine: ZERO, diff: statement.neg(), tolerance: CASH_TOLERANCE, status: "warn", note: t("reconcile.lines.notBooked", { section: t("fixedincome.found.title") }) };
   }
   // a deposit whose bank prints a balance that steps only when interest is credited (Axis, quarterly) speaks for the last
   // crediting date, plus the instalments paid since; terms that reproduce what the bank paid need no print to check
@@ -265,7 +266,7 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     if (at !== null) {
       const engineValue = at.plus(basis.paidIn);
       const diff = engineValue.minus(statement);
-      return { ...base, measure: "value", statement, engine: engineValue, diff, tolerance: CASH_TOLERANCE, status: statusFor(diff, statement, CASH_TOLERANCE), note: basis.paidIn.isZero() ? t("reconcile.lines.speaksFor", { date: basis.date }) : t("reconcile.lines.speaksForPaidIn", { date: basis.date, amount: basis.paidIn.toFixed(2) }) };
+      return { ...base, measure: "value", statement, engine: engineValue, diff, tolerance: CASH_TOLERANCE, status: statusFor(diff, statement, CASH_TOLERANCE), note: basis.paidIn.isZero() ? t("reconcile.lines.speaksFor", { date: basis.date }) : t("reconcile.lines.speaksForPaidIn", { date: basis.date, amount: money(basis.paidIn, cp.currency) }) };
     }
   }
   if (!pos || pos.quantity.isZero()) engine = ZERO;
@@ -275,7 +276,7 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     if (!v || v.atCost) engine = null;
     else if (cp.currency === INR) engine = v.valueInr;
     else if (v.currency === cp.currency) engine = v.valueNative;
-    if (engine === null) note = t("reconcile.lines.noValue", { currency: cp.currency, name: instrument?.name ?? cp.instrumentId, date: cp.date });
+    if (engine === null) note = t("reconcile.lines.noValue", { currency: cp.currency, name: instrument?.name ?? t("reconcile.names.aHolding"), date: cp.date });
   }
   const diff = engine === null ? null : engine.minus(statement);
   return {
@@ -460,7 +461,9 @@ export function describeLedgerWarning(w: string, instruments: ReadonlyMap<string
     }
     const a = accounts.get(id);
     return a ? `${a.institution} · ${a.name}` : "";
-  }).replace(/\s+\[\s*\]/g, "").replace(/\s{2,}/g, " ").trim();
+  }).replace(/\s+\[\s*\]/g, "").replace(/\s{2,}/g, " ").trim()
+    // the warning begins with its day as the ledger keeps it: shown as the app writes a day (the words above are read from `w`, never from this)
+    .replace(/^\d{4}-\d{2}-\d{2}(?=\s)/, (iso) => day(iso));
   const inst = instrumentId ? instruments.get(instrumentId) : undefined;
   if (/more of .* than held/i.test(w)) {
     return {
@@ -552,7 +555,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
           id: `sweep_out:${inst.id}`,
           kind: "sweep_out",
           severity: laterIn ? "warn" : "info",
-          title: t("reconcile.health.overnight.title", { amount: out.toFixed(2), date: since }),
+          title: t("reconcile.health.overnight.title", { amount: money(out, inst.currency), date: since }),
           detail: laterIn ? t("reconcile.health.overnight.detailMissing") : t("reconcile.health.overnight.detail"),
           route: "/accounts",
           instrumentId: inst.id,
@@ -563,7 +566,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
         // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
         const cost = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => (x.costInr ? sum.plus(x.costInr) : sum), ZERO);
         issues.push(cost.gt(0)
-          ? { id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t("reconcile.health.noPrice.atCost", { name: inst.name, cost: cost.toFixed(2) }), detail: t("reconcile.health.noPrice.atCostDetail"), route: "/market", instrumentId: inst.id }
+          ? { id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t("reconcile.health.noPrice.atCost", { name: inst.name, cost: money(cost, INR) }), detail: t("reconcile.health.noPrice.atCostDetail"), route: "/market", instrumentId: inst.id }
           : { id: `no_price:${inst.id}`, kind: "no_price", severity: "error", title: t("reconcile.health.noPrice.none", { name: inst.name }), detail: t("reconcile.health.noPrice.noneDetail"), route: "/market", instrumentId: inst.id });
       } else if (p.stale && inst.priceSource === "accrual") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: t("reconcile.health.accrualStopped.title", { name: inst.name, date: p.date }), detail: t("reconcile.health.accrualStopped.detail"), route: "/instruments", instrumentId: inst.id });
@@ -581,12 +584,12 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
           // whole sentences: what happened, what the bank shows of it (when it shows any), and what settles it
           const detail = [
             t(inst.kind === "mf" ? "reconcile.health.sourceEnded.fund" : "reconcile.health.sourceEnded.share"),
-            ...(paid.length === 0 ? [] : [t("reconcile.health.sourceEnded.paid", { count: paid.length, total: paid.reduce((sum, x) => sum.plus(x.amount), ZERO).toFixed(2), from: paid[0]!.tradeDate, to: paid[paid.length - 1]!.tradeDate })]),
+            ...(paid.length === 0 ? [] : [t("reconcile.health.sourceEnded.paid", { count: paid.length, total: money(paid.reduce((sum, x) => sum.plus(x.amount), ZERO), paid[0]!.currency), from: paid[0]!.tradeDate, to: paid[paid.length - 1]!.tradeDate })]),
             t(inst.kind === "mf" ? "reconcile.health.sourceEnded.fundSettles" : "reconcile.health.sourceEnded.shareSettles"),
           ].join(" ");
           issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", subtype: "feed_ended", severity: "warn", title: t("reconcile.health.sourceEnded.title", { name: inst.name, date: p.date, count: age }), detail, route: "/market", instrumentId: inst.id });
         } else {
-          issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: t("reconcile.health.oldPrice.title", { name: inst.name, count: age }), detail: t("reconcile.health.oldPrice.detail", { date: p.date, price: p.price.toFixed(), currency: p.currency }), route: "/market", instrumentId: inst.id });
+          issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: t("reconcile.health.oldPrice.title", { name: inst.name, count: age }), detail: t("reconcile.health.oldPrice.detail", { date: p.date, price: price(p.price, p.currency) }), route: "/market", instrumentId: inst.id });
         }
       }
     }
@@ -624,7 +627,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
         id: `counted_twice:${e.folio}:${e.instrumentId}`,
         kind: "counted_twice",
         severity: "error",
-        title: t("reconcile.health.countedTwice.title", { name: instOf.get(e.instrumentId)?.name ?? t("reconcile.names.aFund"), count: e.n, units: e.units.toFixed(), folio: label(e.folio), broker: label(e.broker) }),
+        title: t("reconcile.health.countedTwice.title", { name: instOf.get(e.instrumentId)?.name ?? t("reconcile.names.aFund"), count: e.n, units: quantity(e.units), folio: label(e.folio), broker: label(e.broker) }),
         detail: t("reconcile.health.countedTwice.detail", { broker: label(e.broker), folio: label(e.folio) }),
         route: "/accounts",
         instrumentId: e.instrumentId,
@@ -659,8 +662,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       id: `unmatched_transfer:${row.id}`,
       kind: "unmatched_transfer",
       severity: "warn",
-      title: t(isOutflowLeg(row) ? "reconcile.health.unlinked.out" : "reconcile.health.unlinked.in", { amount: row.amount.toFixed(2), currency: row.currency, date: row.tradeDate }),
-      detail: `${a ? `${a.institution} · ${a.name}` : row.accountId}${row.narration ? ` · ${row.narration}` : ""}`,
+      title: t(isOutflowLeg(row) ? "reconcile.health.unlinked.out" : "reconcile.health.unlinked.in", { amount: money(row.amount, row.currency), date: row.tradeDate }),
+      detail: `${a ? `${a.institution} · ${a.name}` : t("reconcile.names.anAccount")}${row.narration ? ` · ${row.narration}` : ""}`,
       route: "/transfers",
       accountId: row.accountId,
       transactionId: row.id,
@@ -668,8 +671,9 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
   }
 
   // A deposit whose ledger misses an RD instalment, or whose terms miss the maturity amount the bank printed
+  const currencyOf = (instrumentId: string): string => input.instruments.find((i) => i.id === instrumentId)?.currency ?? INR;
   for (const c of await allDepositChecks(db, date)) {
-    issues.push({ id: `deposit_check:${c.instrumentId}:${c.kind}`, kind: "deposit_check", severity: "warn", title: t("reconcile.health.depositCheck.title", { name: c.name, message: c.message }), detail: t("reconcile.health.depositCheck.detail", { expected: c.expected.toFixed(2), actual: c.actual.toFixed(2) }), route: "/instruments", instrumentId: c.instrumentId });
+    issues.push({ id: `deposit_check:${c.instrumentId}:${c.kind}`, kind: "deposit_check", severity: "warn", title: t("reconcile.health.depositCheck.title", { name: c.name, message: c.message }), detail: t("reconcile.health.depositCheck.detail", { expected: money(c.expected, currencyOf(c.instrumentId)), actual: money(c.actual, currencyOf(c.instrumentId)) }), route: "/instruments", instrumentId: c.instrumentId });
   }
 
   // Transfers to or from an account of ours whose other side no statement can show: every one, whatever its size, so
@@ -682,7 +686,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     // one total per currency: amounts in different currencies are not added
     const byCurrency = new Map<string, Dec>();
     for (const m of pendingMirrors) byCurrency.set(m.leg.currency, (byCurrency.get(m.leg.currency) ?? ZERO).plus(m.leg.amount));
-    const total = [...byCurrency].map(([c, v]) => (byCurrency.size === 1 && c === INR ? v.toFixed(2) : `${v.toFixed(2)} ${c}`)).join(" + ");
+    const total = [...byCurrency].map(([c, v]) => money(v, c)).join(" + ");
     const byPair = new Map<string, number>();
     for (const m of pendingMirrors) byPair.set(`${m.fromAccount.institution} → ${m.toAccount.institution} · ${m.toAccount.name}`, (byPair.get(`${m.fromAccount.institution} → ${m.toAccount.institution} · ${m.toAccount.name}`) ?? 0) + 1);
     issues.push({
@@ -702,9 +706,9 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     // one total per currency, as for the transfers with no other side: amounts in different currencies are not added
     const byCurrency = new Map<string, Dec>();
     for (const d of doubtful) byCurrency.set(d.out.currency, (byCurrency.get(d.out.currency) ?? ZERO).plus(d.out.amount));
-    const total = [...byCurrency].map(([c, v]) => (byCurrency.size === 1 && c === INR ? v.toFixed(2) : `${v.toFixed(2)} ${c}`)).join(" + ");
+    const total = [...byCurrency].map(([c, v]) => money(v, c)).join(" + ");
     const each = doubtful.map((d) => {
-      const values = { from: d.fromAccount.institution, to: d.toAccount.institution, date: d.out.tradeDate, amount: d.out.amount.toFixed(2), currency: d.out.currency, reasons: d.reasons.join("; ") };
+      const values = { from: d.fromAccount.institution, to: d.toAccount.institution, date: d.out.tradeDate, amount: money(d.out.amount, d.out.currency), reasons: d.reasons.join("; ") };
       return d.better ? t("reconcile.health.doubtedLinks.eachBetter", { ...values, institution: d.better.account.institution, betterDate: d.better.leg.tradeDate }) : t("reconcile.health.doubtedLinks.each", { ...values });
     });
     issues.push({
@@ -739,8 +743,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
   for (const r of overdue) overdueByAccount.set(r.accountId, [...(overdueByAccount.get(r.accountId) ?? []), r]);
   for (const [accountId, rows] of overdueByAccount) {
     const a = accountById.get(accountId);
-    const label = a ? `${a.institution} · ${a.name}` : accountId;
-    const sample = rows.slice(0, 4).map((r) => t("reconcile.health.income.each", { what: r.symbol ?? r.isin ?? t("reconcile.health.income.unknown"), date: r.date, amount: r.amount.toFixed(2), currency: r.currency })).join("; ");
+    const label = a ? `${a.institution} · ${a.name}` : t("reconcile.names.anAccount");
+    const sample = rows.slice(0, 4).map((r) => t("reconcile.health.income.each", { what: r.symbol ?? r.isin ?? t("reconcile.health.income.unknown"), date: r.date, amount: money(r.amount, r.currency) })).join("; ");
     issues.push({
       id: `unmatched_income:${accountId}`,
       kind: "unmatched_income",
@@ -761,7 +765,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       id: `reconstructed_holdings:${accountId}`,
       kind: "reconstructed_holdings",
       severity: "info",
-      title: t("reconcile.health.rebuilt.title", { count: n, account: a ? `${a.institution} · ${a.name}` : accountId }),
+      title: t("reconcile.health.rebuilt.title", { count: n, account: a ? `${a.institution} · ${a.name}` : t("reconcile.names.anAccount") }),
       detail: t("reconcile.health.rebuilt.detail"),
       route: "/transactions",
       accountId,

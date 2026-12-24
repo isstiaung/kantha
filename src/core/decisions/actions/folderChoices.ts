@@ -6,7 +6,7 @@
 import type { Db } from "@/core/db/drizzle";
 import { wordList } from "@/core/model/labels";
 import * as repo from "@/core/repo";
-import { t } from "@/strings";
+import { asWritten, t } from "@/strings";
 import type { PresetRef } from "../refs";
 import { defineAction, noAccounts } from "../registry";
 
@@ -23,7 +23,7 @@ export const importReader = defineAction({
   kind: "import.reader",
   accounts: noAccounts,
   apply: async (_db, _p: ImportReader): Promise<void> => undefined,
-  describe: (p) => t("core.decisions.importReader", { file: p.filename, reader: p.label }),
+  describe: (p) => t("core.decisions.importReader", { file: asWritten(p.filename), reader: p.label }),
 });
 
 type ImportPick = {
@@ -42,7 +42,7 @@ export const importPick = defineAction({
   kind: "import.pick",
   accounts: noAccounts,
   apply: async (_db, _p: ImportPick): Promise<void> => undefined,
-  describe: (p) => t("core.decisions.importPick", { file: p.chosen.filename, from: p.period.from, to: p.period.to, others: wordList(p.others.map((o) => o.filename)) }),
+  describe: (p) => t("core.decisions.importPick", { file: asWritten(p.chosen.filename), from: p.period.from, to: p.period.to, others: wordList(p.others.map((o) => o.filename)) }),
 });
 
 /** The latest reader the user chose for each file (by SHA-256). */

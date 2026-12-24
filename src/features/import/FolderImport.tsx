@@ -15,8 +15,8 @@ import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { useAutoPrices } from "@/features/market/hooks";
 import { pickFolder, statementsDir } from "@/platform";
 import { Badge, Button, Card, ErrorText, Select, Table, Td, Th } from "@/ui/primitives";
-import { fmtDate } from "@/ui/format";
 import { t } from "@/strings";
+import { withDays } from "@/strings/format";
 import { archiveStatement, fileDay, folderEntries, readBytes } from "./folderRun";
 import { usePasswordPrompt } from "./usePasswordPrompt";
 import { savedPasswords } from "./savedPasswords";
@@ -295,7 +295,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                           {onOpenFile && <option value="by_hand">{t("imports.folder.mapOnImportPage")}</option>}
                         </Select>
                       ) : (
-                        (l.file.reader?.label ?? "—")
+                        (l.file.reader?.label ?? t("terms.format.none"))
                       )}
                       {l.guess && !l.file.readerChosen && <div className="mt-0.5 text-amber-700 dark:text-amber-300">{t("imports.folder.guessWarning")}</div>}
                     </Td>
@@ -329,7 +329,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                           <option value="skip">{t("imports.folder.doNotImport")}</option>
                         </Select>
                       ) : (
-                        <span className="text-neutral-500">—</span>
+                        <span className="text-neutral-500">{t("terms.format.none")}</span>
                       )}
                       {"by" in l.target && l.target.by && <div className="mt-0.5 text-neutral-500">{t("imports.folder.placedBy", { reason: l.target.by })}</div>}
                     </Td>
@@ -344,7 +344,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                           {l.choice.downloads.map((d) => (
                             <div key={d.sha256} className="rounded border border-neutral-200 p-1.5 dark:border-neutral-700">
                               <div className="font-medium break-all">{d.filename}</div>
-                              <div>{d.first && d.last ? t("imports.folder.rowsSpan", { count: d.rows, from: fmtDate(d.first), to: fmtDate(d.last) }) : t("imports.count.rows", { count: d.rows })}</div>
+                              <div>{d.first && d.last ? t("imports.folder.rowsSpan", { count: d.rows, from: d.first, to: d.last }) : t("imports.count.rows", { count: d.rows })}</div>
                               {d.onlyHere.length > 0 && (
                                 <div className="text-neutral-500">
                                   {d.onlyHere.length > 5 ? t("imports.folder.onlyHereMore", { rows: d.onlyHere.slice(0, 5).join("; "), count: d.onlyHere.length - 5 }) : t("imports.folder.onlyHere", { rows: d.onlyHere.join("; ") })}
@@ -366,7 +366,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                       {/* what looks wrong about the file against the others: a second download, the wrong year, a gap */}
                       {l.warnings?.map((w) => (
                         <div key={w} className="mt-0.5 text-amber-700 dark:text-amber-300">
-                          ⚠ {w}
+                          ⚠ {withDays(w)}
                         </div>
                       ))}
                     </Td>

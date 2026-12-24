@@ -21,7 +21,8 @@ import {
   type SnapshotValue,
 } from "@/core/snapshot";
 import { pickFiles, pickSavePath, readBytes, statementsDir, writeBytes } from "@/platform";
-import { t, type StringKey } from "@/strings";
+import { asWritten, t, type StringKey } from "@/strings";
+import { dayTime } from "@/strings/format";
 import { Button, Card, Dialog, ErrorText } from "@/ui/primitives";
 import { fmtDate } from "@/ui/format";
 
@@ -67,18 +68,18 @@ export function RebuildCheck() {
       // its prices are final once a full refresh has run after the close: run the normal one first when none has
       let unsettled: string[] = [];
       if (refreshNeededForFinalPrices(await getMarketSettings(db), asOf)) {
-        setMsg(t("settings.check.refreshingFirst", { date: fmtDate(asOf) }));
+        setMsg(t("settings.check.refreshingFirst", { date: asOf }));
         try {
           unsettled = notFinalAfter(await marketRunner(db).refresh({}), asOf);
         } catch (e) {
-          unsettled = [t("settings.check.refreshFailed", { why: e instanceof Error ? e.message : String(e), date: fmtDate(asOf) })];
+          unsettled = [t("settings.check.refreshFailed", { why: e instanceof Error ? e.message : String(e), date: asOf })];
         }
         await qc.invalidateQueries();
       }
       setMsg(t("settings.check.working"));
       const snapshot = await buildSnapshot(db, asOf);
       await writeBytes(path, new TextEncoder().encode(serializeSnapshot(snapshot)));
-      setMsg(t("settings.check.exported", { count: lineCount(snapshot), date: fmtDate(asOf), path }));
+      setMsg(t("settings.check.exported", { count: lineCount(snapshot), date: asOf, path }));
       setNotFinal(unsettled);
     } catch (e) {
       setError(e);
@@ -100,7 +101,7 @@ export function RebuildCheck() {
         return;
       }
       const saved = parseSnapshot(new TextDecoder().decode(await readBytes(path)));
-      setMsg(t("settings.check.workingAsOf", { date: fmtDate(saved.asOf) }));
+      setMsg(t("settings.check.workingAsOf", { date: saved.asOf }));
       const now = await buildSnapshot(db, saved.asOf);
       setComparison({ file: path, saved, differences: diffSnapshots(saved, now), notCompared: sectionsNotCompared(saved, now) });
       setMsg(null);
@@ -116,7 +117,7 @@ export function RebuildCheck() {
     <Card className="mt-4 p-4">
       <h2 className="mb-1 text-sm font-semibold">{t("settings.check.title")}</h2>
       <p className="mb-2 text-xs text-neutral-500">{t("settings.check.intro")}</p>
-      <p className="mb-3 text-xs text-neutral-500">{t("settings.check.asOf", { date: fmtDate(lastCompleteDay()) })}</p>
+      <p className="mb-3 text-xs text-neutral-500">{t("settings.check.asOf", { date: lastCompleteDay() })}</p>
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" disabled={busy !== null} onClick={() => void save()}>
           {busy === "save" ? t("settings.check.exporting") : t("settings.check.export")}
@@ -146,18 +147,18 @@ export function RebuildCheck() {
 /** What the refresh before a results export left not final, one line each. */
 export function notFinalAfter(r: RefreshReport, asOf: string): string[] {
   const out: string[] = [];
-  if (r.errors.length > 0) out.push(t("settings.check.notRefreshed", { date: fmtDate(asOf), list: r.errors.join("; ") }));
+  if (r.errors.length > 0) out.push(t("settings.check.notRefreshed", { date: asOf, list: r.errors.join("; ") }));
   if (r.incompleteHistory.length > 0) out.push(t("settings.check.historyIncomplete", { list: r.incompleteHistory.map((h) => h.name).join("; ") }));
   return out;
 }
 
 export function ComparisonView({ c }: { c: Comparison }) {
   const groups = groupDifferences(c.differences);
-  const name = c.file.split(/[\\/]/).pop() ?? c.file;
+  const name = asWritten(c.file.split(/[\\/]/).pop() ?? c.file);
   return (
     <div className="flex max-h-[75vh] flex-col gap-3 overflow-y-auto text-sm">
       <p className="text-xs text-neutral-500">
-        {c.saved.createdAt ? t("settings.check.aboutSaved", { name, date: fmtDate(c.saved.asOf), saved: fmtDate(c.saved.createdAt) }) : t("settings.check.about", { name, date: fmtDate(c.saved.asOf) })}
+        {c.saved.createdAt ? t("settings.check.aboutSaved", { name, date: c.saved.asOf, saved: dayTime(c.saved.createdAt) }) : t("settings.check.about", { name, date: c.saved.asOf })}
       </p>
       {c.differences.length === 0 ? (
         <p className="font-medium text-emerald-700 dark:text-emerald-400">{t("settings.check.noDifferences")}</p>
@@ -281,9 +282,12 @@ function show(v: SnapshotValue | SnapshotRecord, absent: boolean, section: Secti
   if (v === null) return t("settings.check.noValue");
   if (typeof v === "boolean") return v ? t("terms.actions.yes") : t("terms.actions.no");
   if (typeof v === "object") return Object.entries(v).map(([k, x]) => t("settings.check.valueOf", { field: fieldLabel(section, k), value: show(x, false, section) })).join("; ");
+  // a day is shown as the app shows days; every other figure as the export holds it, to the last digit
+  if (typeof v === "string" && ISO_DAY.test(v)) return fmtDate(v);
   return String(v);
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const NUMBER = /^-?\d+(\.\d+)?$/;
 
 /** After less before, when both are numbers. */

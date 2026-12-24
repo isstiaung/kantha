@@ -12,15 +12,20 @@ import {
   creditPeriodLabel,
   creditsByAccount,
   NOT_COUNTED_KINDS,
-  notCountedLabel,
   type CreditGroup,
   type CreditPeriod,
+  type NotCountedKind,
 } from "@/core/credits";
 import { today } from "@/core/model/dates";
-import { t } from "@/strings";
+import { t, type StringKey } from "@/strings";
+import { days, money } from "@/strings/format";
 import { Input, loadGate, Select, Table, Td, Th } from "@/ui/primitives";
-import { fmtDate, fmtMoney } from "@/ui/format";
+import { fmtMoney } from "@/ui/format";
 import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
+
+/** Credits left out of the total, by kind: the line that says how many and how much (it opens them), and what their list is called. */
+const NOT_COUNTED_FIGURE: Record<NotCountedKind, StringKey> = { balances: "accounts.moneyIn.notCounted.balances", reversals: "accounts.moneyIn.notCounted.reversals" };
+const NOT_COUNTED_LIST: Record<NotCountedKind, StringKey> = { balances: "accounts.moneyIn.notCountedList.balances", reversals: "accounts.moneyIn.notCountedList.reversals" };
 
 /** Money that came into each bank account in a period, by kind; each figure opens its rows on the Transactions page. */
 export function MoneyIn() {
@@ -41,7 +46,7 @@ export function MoneyIn() {
     [input.data, links.data, from, to],
   );
   const accountById = useMemo(() => new Map((input.data?.accounts ?? []).map((a) => [a.id, a])), [input.data]);
-  const periodText = from && to ? t("app.format.dateRange", { from: fmtDate(from), to: fmtDate(to) }) : "";
+  const periodText = from && to ? days(from, to) : "";
 
   const open = (group: CreditGroup, what: string, accountId: string) => {
     const a = accountById.get(accountId);
@@ -50,7 +55,7 @@ export function MoneyIn() {
   };
   const figure = (group: CreditGroup, currency: string, what: string, accountId: string, strong = false) =>
     group.txnIds.length === 0 ? (
-      <span className="text-neutral-400">{t("app.format.none")}</span>
+      <span className="text-neutral-400">{t("terms.format.none")}</span>
     ) : (
       <button
         type="button"
@@ -67,7 +72,7 @@ export function MoneyIn() {
       <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold">{t("accounts.moneyIn.title")}</h2>
-          <p className="text-xs text-neutral-500">{periodText ? t("accounts.moneyIn.introPeriod", { period: periodText }) : t("accounts.moneyIn.intro")}</p>
+          <p className="text-xs text-neutral-500">{from && to ? t("accounts.moneyIn.introPeriod", { from, to }) : t("accounts.moneyIn.intro")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 [&>*]:w-auto">
           <Select aria-label={t("terms.period")} value={period} onChange={(e) => setPeriod(e.target.value as CreditPeriod)} className="w-48">
@@ -88,7 +93,7 @@ export function MoneyIn() {
       {period === "custom" && !range ? (
         <p className="text-xs text-neutral-500">{customFrom && customTo ? t("accounts.moneyIn.startAfterEnd") : t("accounts.moneyIn.chooseDates")}</p>
       ) : (
-        loadGate([input, links], t("accounts.moneyIn.what")) ??
+        loadGate([input, links], { failed: t("accounts.moneyIn.loadFailed") }) ??
         (credits === null || credits.length === 0 ? (
           <p className="text-xs text-neutral-500">{t("accounts.moneyIn.noBankAccounts")}</p>
         ) : (
@@ -124,13 +129,10 @@ export function MoneyIn() {
                       {figure({ total: e.total, txnIds: e.txnIds }, e.currency, t("accounts.moneyIn.title"), e.accountId, true)}
                       {skipped.map((k) => {
                         const g = e.notCounted[k];
-                        const n = g.txnIds.length;
-                        const what = notCountedLabel(k, n);
                         return (
                           <div key={k} className="text-[11px] text-neutral-500">
-                            {t("accounts.moneyIn.notCounted")}{" "}
-                            <button type="button" className="underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(g, t("accounts.moneyIn.notCountedLabel", { what: notCountedLabel(k, 2) }), e.accountId)}>
-                              {t("accounts.moneyIn.notCountedFigure", { count: n, what, amount: fmtMoney(g.total, e.currency) })}
+                            <button type="button" className="underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(g, t(NOT_COUNTED_LIST[k]), e.accountId)}>
+                              {t(NOT_COUNTED_FIGURE[k], { count: g.txnIds.length, amount: money(g.total, e.currency) })}
                             </button>
                           </div>
                         );

@@ -22,7 +22,8 @@ import type { OpenItem } from "@/core/settle/types";
 import { declineMirror, deriveLinkedRates, LINKED_RATE_KEY, listDeclined, listRejectedPairs, rowIdentity, unplacedTransfers } from "./index";
 import { isOutflowLeg } from "./match";
 import { REMIT_RE, remittanceOf, remittanceTargets } from "./remittanceText";
-import { currentLocale, t } from "@/strings";
+import { t } from "@/strings";
+import { list, money } from "@/strings/format";
 
 // GST as a bank splits it: central, state or integrated ("010125ABC01111 DPO# CGST COM")
 const CHARGE_RE = /\b(commission|charges?|fees?|[cis]?gst|service tax)\b/i;
@@ -145,12 +146,14 @@ export async function remittanceItems(db: Db, asOf: IsoDate, cut = false): Promi
     const home = g.legs.reduce((s, l) => s.plus(l.leg.amount), ZERO);
     const dates = g.legs.map((l) => l.leg.tradeDate).sort();
     const ask = key.endsWith("|ask");
-    const accounts = new Intl.ListFormat(currentLocale(), { type: "disjunction" }).format(g.to.map((a) => `${a.institution} · ${a.name}`));
-    const amount = `${g.currency} ${foreign.toFixed(2)}`;
+    const accounts = list(g.to.map((a) => `${a.institution} · ${a.name}`), "or");
+    const amount = money(foreign, g.currency);
+    // what left the bank, in the bank account's own currency
+    const homeAmount = money(home, g.legs[0]!.leg.currency);
     const left =
       dates[0] === dates[n - 1]
-        ? t("transfers.remittances.leftOnDay", { date: dates[0]!, amount: home.toFixed(2), currency: g.currency })
-        : t("transfers.remittances.leftBetween", { from: dates[0]!, to: dates[n - 1]!, amount: home.toFixed(2), currency: g.currency });
+        ? t("transfers.remittances.leftOnDay", { date: dates[0]!, amount: homeAmount, currency: g.currency })
+        : t("transfers.remittances.leftBetween", { from: dates[0]!, to: dates[n - 1]!, amount: homeAmount, currency: g.currency });
     out.push({
       id: `gap:remittance:${key}`,
       basis: `${n}|${foreign.toFixed()}`,

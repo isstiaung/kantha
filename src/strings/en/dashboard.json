@@ -1,6 +1,6 @@
 {
   "title": "Dashboard",
-  "loadName": "the dashboard",
+  "loadName": "Could not load the dashboard",
   "asOf": "As of {date}",
   "empty": {
     "title": "Nothing to show yet",
@@ -55,6 +55,10 @@
     "noPrice": "No price",
     "oldRate": "Exchange rate from {date}",
     "oldPrice": "Old price from {date}"
+  },
+  "names": {
+    "aHolding": "A holding",
+    "anAccount": "An account"
   },
   "settle": {
     "failed": "Could not work out what is to settle.",

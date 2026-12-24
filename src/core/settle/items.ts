@@ -44,7 +44,8 @@ import { READER_GUIDES } from "@/core/importers/readerGuides";
 import { EDGE_DAYS, writtenByApp } from "@/core/transfers/coverage";
 import { HAND_STATEMENT_SOURCE, hasStatementStarts } from "@/core/importers/opening";
 import type { AssumableKey } from "@/core/fixedincome/terms";
-import { currentLocale, t, type StringKey } from "@/strings";
+import { t, type StringKey } from "@/strings";
+import { list as namesInARow, money, quantity } from "@/strings/format";
 
 /** Days between two statements that still count as joined (a weekend, a statement cut on a holiday). */
 export const HOLE_DAYS = 3;
@@ -77,27 +78,11 @@ export function nextStatementOut(guideId: string, covered: IsoDate, minDays: num
 const noStatementExists = (guideId: string): boolean => guideById(guideId).noReader === true;
 
 const INR = "INR";
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** "28 Oct 2026". */
-export function fmtDay(iso: IsoDate): string {
-  const [y, m, d] = iso.split("-");
-  return `${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`;
-}
-
-/** "₹1,830.40" for INR, "SGD 292.45" otherwise; Indian digit grouping. */
-export function fmtMoney(amount: Dec, currency: string): string {
-  const n = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(amount.toFixed(2)));
-  return currency === INR ? `₹${n}` : `${currency} ${n}`;
-}
 
 const label = (a: Pick<Account, "institution" | "name">) => `${a.institution} · ${a.name}`;
 
-/** "3 units", "1 unit": a number of units as a text shows it. */
-const unitsText = (n: Dec): string => t("reconcile.items.units", { count: n.toFixed() });
-
-/** Names in a row as the language lists them: "A and B". */
-const listOf = (names: readonly string[]): string => new Intl.ListFormat(currentLocale(), { style: "long", type: "conjunction" }).format(names);
+/** "3 units", "1 unit", "12,34,567.125 units": a number of units as a text shows it (a grouped figure is never one, so it takes the form for many). */
+const unitsText = (n: Dec): string => t("reconcile.items.units", { count: quantity(n) });
 
 /** A term the app may have assumed, as a text names it. */
 const ASSUMED_TERM: Record<AssumableKey, StringKey> = {
@@ -215,8 +200,8 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
     for (const line of r.lines) {
       if (line.status === "ok" || line.diff === null) continue;
       const more = line.diff.gt(0);
-      const amount = line.measure === "quantity" ? unitsText(line.diff.abs()) : fmtMoney(line.diff.abs(), line.currency);
-      const titleValues = { account: label(a), amount, date: fmtDay(line.date) };
+      const amount = line.measure === "quantity" ? unitsText(line.diff.abs()) : money(line.diff.abs(), line.currency);
+      const titleValues = { account: label(a), amount, date: line.date };
       const title =
         line.basis === "holding"
           ? t(more ? "reconcile.items.mismatch.holdingMore" : "reconcile.items.mismatch.holdingLess", { ...titleValues, holding: line.instrumentName ?? t("reconcile.items.aHolding") })
@@ -228,18 +213,18 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
         line.measure === "quantity"
           ? line.engine === null
             ? line.note
-              ? t("reconcile.items.mismatch.unitsNoneNote", { statement: line.statement.toFixed(), note: line.note })
-              : t("reconcile.items.mismatch.unitsNone", { statement: line.statement.toFixed() })
+              ? t("reconcile.items.mismatch.unitsNoneNote", { statement: quantity(line.statement), note: line.note })
+              : t("reconcile.items.mismatch.unitsNone", { statement: quantity(line.statement) })
             : line.note
-              ? t("reconcile.items.mismatch.unitsNote", { statement: line.statement.toFixed(), ledger: line.engine.toFixed(), note: line.note })
-              : t("reconcile.items.mismatch.units", { statement: line.statement.toFixed(), ledger: line.engine.toFixed() })
+              ? t("reconcile.items.mismatch.unitsNote", { statement: quantity(line.statement), ledger: quantity(line.engine), note: line.note })
+              : t("reconcile.items.mismatch.units", { statement: quantity(line.statement), ledger: quantity(line.engine) })
           : line.engine === null
             ? line.note
-              ? t("reconcile.items.mismatch.moneyNoneNote", { statement: fmtMoney(line.statement, line.currency), note: line.note })
-              : t("reconcile.items.mismatch.moneyNone", { statement: fmtMoney(line.statement, line.currency) })
+              ? t("reconcile.items.mismatch.moneyNoneNote", { statement: money(line.statement, line.currency), note: line.note })
+              : t("reconcile.items.mismatch.moneyNone", { statement: money(line.statement, line.currency) })
             : line.note
-              ? t("reconcile.items.mismatch.moneyNote", { statement: fmtMoney(line.statement, line.currency), ledger: fmtMoney(line.engine, line.currency), note: line.note })
-              : t("reconcile.items.mismatch.money", { statement: fmtMoney(line.statement, line.currency), ledger: fmtMoney(line.engine, line.currency) });
+              ? t("reconcile.items.mismatch.moneyNote", { statement: money(line.statement, line.currency), ledger: money(line.engine, line.currency), note: line.note })
+              : t("reconcile.items.mismatch.money", { statement: money(line.statement, line.currency), ledger: money(line.engine, line.currency) });
       const settlers: Settler[] = [];
       // a fund the statement holds none of while the ledger still does: its payouts are recorded on its Events list
       let fundGone: string | null = null;
@@ -264,11 +249,11 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
         const spans = (await coverageNow()).get(a.id) ?? [];
         // statements back to back count as one stretch here, joined or not: what each holds is in the ledger
         const ownCovered = mergeAdjacent(spans).some((s) => s.from <= (from ?? line.date) && s.to >= line.date);
-        if (!ownCovered) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? t("reconcile.items.why.movementsBetween", { date: fmtDay(from) }) : t("reconcile.items.why.movementsUpTo") });
+        if (!ownCovered) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: from ? t("reconcile.items.why.movementsBetween", { date: from }) : t("reconcile.items.why.movementsUpTo") });
         // a broker's funds statement covering the days says nothing of a trade its tradebook lacks, which moves cash too
         else if (statementGuideFor(a) === "zerodha-funds-statement") settlers.push({ guideId: "zerodha-tradebook-equity", ...(from ? { from } : {}), to: line.date, why: t("reconcile.items.mismatch.whyTradeMovesCash") });
         for (const o of await staleCounterparts(db, ctx, a, from ?? addDays(line.date, -90), line.date, await coverageNow())) {
-          settlers.push({ guideId: statementGuideFor(o.account), from: o.since, to: line.date, why: t("reconcile.items.mismatch.whyOtherAccount", { other: label(o.account), date: fmtDay(o.end) }) });
+          settlers.push({ guideId: statementGuideFor(o.account), from: o.since, to: line.date, why: t("reconcile.items.mismatch.whyOtherAccount", { other: label(o.account), date: o.end }) });
         }
         if (settlers.length === 0) settlers.push({ guideId: statementGuideFor(a), ...(from ? { from } : {}), to: line.date, why: t("reconcile.items.why.movementsUpTo") });
       }
@@ -441,7 +426,7 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: `doubt:ended:${inst.id}`,
       basis: `${inst.id}|${unitsOf(positions)}`,
       kind: "doubt",
-      title: last ? t("reconcile.items.ended.title", { name: inst.name, date: fmtDay(last) }) : t("reconcile.items.ended.titleNoDate", { name: inst.name }),
+      title: last ? t("reconcile.items.ended.title", { name: inst.name, date: last }) : t("reconcile.items.ended.titleNoDate", { name: inst.name }),
       detail: issue.detail ?? issue.title,
       atStake: valueOf(positions),
       settlers,
@@ -528,7 +513,7 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: `doubt:holdings:${a.id}`,
       basis: open.map((v) => `${v.position.instrumentId}:${v.position.quantity.toFixed()}`).sort().join(";"),
       kind: "doubt",
-      title: lastConfirmed ? t("reconcile.items.holdings.since", { account: label(a), count: open.length, date: fmtDay(lastConfirmed) }) : t("reconcile.items.holdings.never", { account: label(a), count: open.length }),
+      title: lastConfirmed ? t("reconcile.items.holdings.since", { account: label(a), count: open.length, date: lastConfirmed }) : t("reconcile.items.holdings.never", { account: label(a), count: open.length }),
       detail: reconstructed > 0 ? `${t("reconcile.items.holdings.rebuilt", { count: reconstructed })} ${t("reconcile.items.holdings.detail")}` : t("reconcile.items.holdings.detail"),
       atStake: valueOf(open),
       settlers: [{ guideId: "depository-cas", to: ctx.asOf, why: t("reconcile.items.holdings.why") }],
@@ -569,13 +554,14 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
   }
   for (const [key, h] of [...handValued].sort(([x], [y]) => x.localeCompare(y))) {
     const accountId = key.startsWith("account:") ? key.slice("account:".length) : null;
-    const name = accountId ? label(ctx.accountById.get(accountId) ?? { institution: t("reconcile.items.handValue.unknownInstitution"), name: accountId }) : (ctx.instruments.get(key)?.name ?? key);
+    const account = accountId ? ctx.accountById.get(accountId) : undefined;
+    const name = accountId ? (account ? label(account) : t("reconcile.names.anAccount")) : (ctx.instruments.get(key)?.name ?? t("reconcile.names.aHolding"));
     const units = accountId ? "" : `|${unitsOf(h.positions)}`;
     out.push({
       id: `doubt:stale-value:${key}`,
       basis: `${key}|${h.date}${units}`,
       kind: "doubt",
-      title: t("reconcile.items.handValue.title", { name, date: fmtDay(h.date), count: daysBetween(h.date, ctx.asOf) }),
+      title: t("reconcile.items.handValue.title", { name, date: h.date, count: daysBetween(h.date, ctx.asOf) }),
       detail: t(h.byPrice ? "reconcile.items.handValue.detailPrice" : "reconcile.items.handValue.detail", { days: HAND_VALUE_STALE_DAYS }),
       atStake: valueOf(h.positions),
       settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: t("reconcile.items.why.datedValue") }],
@@ -657,8 +643,8 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
       id: `doubt:adjusted:${a.id}:${row.tradeDate}`,
       basis: row.amount.toFixed(),
       kind: "doubt",
-      title: t("reconcile.items.adjusted.title", { account: label(a), date: fmtDay(row.tradeDate) }),
-      detail: t("reconcile.items.adjusted.detail", { amount: fmtMoney(row.amount, row.currency) }),
+      title: t("reconcile.items.adjusted.title", { account: label(a), date: row.tradeDate }),
+      detail: t("reconcile.items.adjusted.detail", { amount: money(row.amount, row.currency) }),
       atStake: stake(ctx, row.amount.abs(), row.currency, "off"),
       settlers: [{ guideId: statementGuideFor(a), to: row.tradeDate, why: t("reconcile.items.why.movementsUpTo") }],
       accountId: a.id,
@@ -697,7 +683,7 @@ async function leftForReview(db: Db, ctx: Context): Promise<OpenItem[]> {
       basis: listBasis(pairs.map((p) => p.from.amount)),
       kind: "gap",
       title: t("reconcile.items.possibleTransfers.title", { count: pairs.length }),
-      detail: t("reconcile.items.possibleTransfers.detail", { from: fmtDay(dates[0]!), to: fmtDay(dates.at(-1)!) }),
+      detail: t("reconcile.items.possibleTransfers.detail", { from: dates[0]!, to: dates.at(-1)! }),
       atStake: null,
       settlers: [],
       route: "/transfers",
@@ -712,7 +698,7 @@ async function leftForReview(db: Db, ctx: Context): Promise<OpenItem[]> {
       title: t("reconcile.items.doubtedLinks.title", { count: doubtful.length }),
       // each link is a text of its own (its reasons, a list, are the Transfers page's); the list of them is joined
       detail: t("reconcile.items.doubtedLinks.detail", {
-        list: doubtful.map((d) => t("reconcile.items.doubtedLinks.each", { from: d.fromAccount.institution, to: d.toAccount.institution, date: fmtDay(d.out.tradeDate), amount: fmtMoney(d.out.amount, d.out.currency), reasons: d.reasons.join("; ") })).join(". "),
+        list: doubtful.map((d) => t("reconcile.items.doubtedLinks.each", { from: d.fromAccount.institution, to: d.toAccount.institution, date: d.out.tradeDate, amount: money(d.out.amount, d.out.currency), reasons: d.reasons.join("; ") })).join(". "),
       }),
       atStake: null,
       settlers: [],
@@ -734,10 +720,12 @@ async function leftForReview(db: Db, ctx: Context): Promise<OpenItem[]> {
       kind: "gap",
       title: t("reconcile.items.deposits.title", { account: label(a), count: list.length }),
       detail: t("reconcile.items.deposits.detail", {
+        // the section of the Fixed income page, by the name that page gives it
+        section: t("fixedincome.found.title"),
         list: list
           .map((c) => {
-            const values = { reference: c.reference.slice(-6), date: fmtDay(c.startDate), amount: fmtMoney(c.principal, a.currency) };
-            return c.closedDate ? t("reconcile.items.deposits.eachClosed", { ...values, closed: fmtDay(c.closedDate) }) : t("reconcile.items.deposits.each", { ...values });
+            const values = { reference: c.reference.slice(-6), date: c.startDate, amount: money(c.principal, a.currency) };
+            return c.closedDate ? t("reconcile.items.deposits.eachClosed", { ...values, closed: c.closedDate }) : t("reconcile.items.deposits.each", { ...values });
           })
           .join("; "),
       }),
@@ -908,8 +896,8 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
         // the days it spans and what was booked to bridge them
         basis: `${from}|${to}|${unexplained.toFixed()}`,
         kind: "gap",
-        title: t("reconcile.items.hole.title", { account: label(a), from: fmtDay(from), to: fmtDay(to) }),
-        detail: unexplained.gt(0) ? t("reconcile.items.hole.detailBridged", { amount: fmtMoney(unexplained, a.currency) }) : t("reconcile.items.hole.detail"),
+        title: t("reconcile.items.hole.title", { account: label(a), from: from, to: to }),
+        detail: unexplained.gt(0) ? t("reconcile.items.hole.detailBridged", { amount: money(unexplained, a.currency) }) : t("reconcile.items.hole.detail"),
         atStake: unexplained.gt(0) ? stake(ctx, unexplained, a.currency, "unrecorded") : null,
         settlers: [{ guideId: statementGuideFor(a), from, to, why: t("reconcile.items.hole.why") }],
         accountId: a.id,
@@ -948,7 +936,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
         // the last day covered: a statement that moves it on reopens an acceptance, the days passing do not
         basis: end,
         kind: "gap",
-        title: t("reconcile.items.behind.title", { account: label(a), date: fmtDay(end), count: daysBetween(end, ctx.asOf) }),
+        title: t("reconcile.items.behind.title", { account: label(a), date: end, count: daysBetween(end, ctx.asOf) }),
         detail: t("reconcile.items.behind.detail"),
         atStake: null,
         settlers: [{ guideId: statementGuideFor(a), from, to: ctx.asOf, why: t("reconcile.items.behind.why") }],
@@ -972,7 +960,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       basis: listBasis(list.map((m) => m.leg.amount)),
       kind: "gap",
       title: t("reconcile.items.otherSides.title", { account: label(to), count: list.length }),
-      detail: t("reconcile.items.otherSides.detail", { from: fmtDay(dates[0]!), to: fmtDay(dates.at(-1)!) }),
+      detail: t("reconcile.items.otherSides.detail", { from: dates[0]!, to: dates.at(-1)! }),
       atStake: total.gt(0) ? stake(ctx, total, to.currency, "unrecorded") : null,
       settlers: [{ guideId: statementGuideFor(to), from: dates[0]!, to: dates.at(-1)!, why: t("reconcile.items.otherSides.why") }],
       accountId: toId,
@@ -998,8 +986,8 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       id: `gap:unplaced:${key}`,
       basis: listBasis(list.map((u) => u.leg.amount)),
       kind: "gap",
-      title: t("reconcile.items.unplaced.title", { amount: fmtMoney(total, INR), count: list.length, accounts: listOf(names) }),
-      detail: t(out_ === list.length ? "reconcile.items.unplaced.detailAllOut" : "reconcile.items.unplaced.detail", { from: fmtDay(dates[0]!), to: fmtDay(dates.at(-1)!) }),
+      title: t("reconcile.items.unplaced.title", { amount: money(total, INR), count: list.length, accounts: namesInARow(names) }),
+      detail: t(out_ === list.length ? "reconcile.items.unplaced.detailAllOut" : "reconcile.items.unplaced.detail", { from: dates[0]!, to: dates.at(-1)! }),
       atStake: total.gt(0) ? stakeInr(total, "unrecorded") : null,
       settlers: list[0]!.candidates.map((c) => ({ guideId: statementGuideFor(c), from: dates[0]!, to: dates.at(-1)!, why: t("reconcile.items.unplaced.why") })),
       route: "/transfers",
@@ -1024,7 +1012,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       basis: listBasis(rows.map((r) => r.amount)),
       kind: "gap",
       title: t("reconcile.items.income.title", { account: label(a), count: rows.length }),
-      detail: t("reconcile.items.income.detail", { from: fmtDay(dates[0]!), to: fmtDay(dates.at(-1)!) }),
+      detail: t("reconcile.items.income.detail", { from: dates[0]!, to: dates.at(-1)! }),
       atStake: total.gt(0) ? stakeInr(total, "unrecorded") : null,
       settlers: [{ guideId: "account-statement", from: dates[0]!, to: dates.at(-1)!, why: t("reconcile.items.income.why", { institution: a.institution }) }],
       accountId,
@@ -1042,13 +1030,13 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       id: `gap:payout:${raw.fundEvent}`,
       basis: `${raw.untracked ? "untracked" : "credit missing"}|${row.tradeDate}|${row.amount.toFixed()}`,
       kind: "gap",
-      title: t(raw.untracked ? "reconcile.items.payout.titleNoAccount" : "reconcile.items.payout.titleCreditGone", { name, amount: fmtMoney(row.amount, row.currency) }),
-      detail: t(raw.untracked ? "reconcile.items.payout.detailNoAccount" : "reconcile.items.payout.detailCreditGone", { date: fmtDay(row.tradeDate) }),
+      title: t(raw.untracked ? "reconcile.items.payout.titleNoAccount" : "reconcile.items.payout.titleCreditGone", { name, amount: money(row.amount, row.currency) }),
+      detail: t(raw.untracked ? "reconcile.items.payout.detailNoAccount" : "reconcile.items.payout.detailCreditGone", { date: row.tradeDate }),
       atStake: stake(ctx, row.amount, row.currency, "unrecorded"),
       settlers: [{ guideId: "account-statement", from: row.tradeDate, to: addDays(row.tradeDate, 15), why: t("reconcile.items.payout.why") }],
       ...(holding ? { instrumentId: holding.id } : {}),
       route: "/instruments",
-      ...(holding ? { routeSearch: `?events=${holding.id}`, routeLabel: "Events" } : {}),
+      ...(holding ? { routeSearch: `?events=${holding.id}`, routeLabel: t("reconcile.items.eventsButton") } : {}),
     });
   }
 
@@ -1065,8 +1053,8 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
         id: `gap:untracked:${u.source.id}`,
         basis: `${hasAccount ? "account" : "none"}|${u.count}|${u.out.toFixed()}`,
         kind: "gap",
-        title: t(hasAccount ? "reconcile.items.cardPayments.titleAccount" : "reconcile.items.cardPayments.titleNoAccount", { institution: u.source.institution, count: u.count, amount: fmtMoney(u.out, INR) }),
-        detail: t("reconcile.items.cardPayments.detail", { from: fmtDay(u.first), to: fmtDay(u.last) }),
+        title: t(hasAccount ? "reconcile.items.cardPayments.titleAccount" : "reconcile.items.cardPayments.titleNoAccount", { institution: u.source.institution, count: u.count, amount: money(u.out, INR) }),
+        detail: t("reconcile.items.cardPayments.detail", { from: u.first, to: u.last }),
         atStake: null,
         settlers: u.source.guides.map((g) => ({ guideId: g, from: u.first, to: ctx.asOf })),
         sourceId: u.source.id,
@@ -1078,10 +1066,10 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
       id: `gap:untracked:${u.source.id}`,
       basis: `${hasAccount ? "account" : "none"}|${u.count}|${u.out.toFixed()}|${u.back.toFixed()}`,
       kind: "gap",
-      title: t(hasAccount ? "reconcile.items.sent.titleAccount" : "reconcile.items.sent.titleNoAccount", { amount: fmtMoney(u.out, INR), institution: u.source.institution }),
+      title: t(hasAccount ? "reconcile.items.sent.titleAccount" : "reconcile.items.sent.titleNoAccount", { amount: money(u.out, INR), institution: u.source.institution }),
       detail: u.back.gt(0)
-        ? t("reconcile.items.sent.detailBack", { count: u.count, from: fmtDay(u.first), to: fmtDay(u.last), back: fmtMoney(u.back, INR) })
-        : t("reconcile.items.sent.detail", { count: u.count, from: fmtDay(u.first), to: fmtDay(u.last) }),
+        ? t("reconcile.items.sent.detailBack", { count: u.count, from: u.first, to: u.last, back: money(u.back, INR) })
+        : t("reconcile.items.sent.detail", { count: u.count, from: u.first, to: u.last }),
       atStake: stakeInr(u.out, "unrecorded"),
       settlers: u.source.guides.map((g) => ({ guideId: g, from: u.first, to: ctx.asOf })),
       sourceId: u.source.id,
@@ -1157,7 +1145,7 @@ function planItems(known: (s: PlanSource) => SourceState, untracked: Map<string,
       t("reconcile.items.plan.group", { group: planGroupLabel(s.group) }),
       ...(state === "account_only" ? [t("reconcile.items.plan.accountOnly")] : state === "cash_only" ? [t("reconcile.items.plan.cashOnly")] : []),
       ...(s.importOrder === null ? [t("reconcile.items.plan.outsideOrder")] : []),
-      ...(u && u.out.gt(0) ? [t("reconcile.items.plan.seen", { amount: fmtMoney(u.out, INR), count: u.count, from: fmtDay(u.first), to: fmtDay(u.last) })] : []),
+      ...(u && u.out.gt(0) ? [t("reconcile.items.plan.seen", { amount: money(u.out, INR), count: u.count, from: u.first, to: u.last })] : []),
       t("reconcile.items.plan.noAccount"),
     ].join(" ");
     out.push({

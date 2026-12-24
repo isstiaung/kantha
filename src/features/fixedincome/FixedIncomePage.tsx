@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { today, daysBetween } from "@/core/model/dates";
 import { Badge, Button, Dialog, EmptyState, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
-import { fmtDate, fmtMoney, fmtPct, fmtQty } from "@/ui/format";
+import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { FixedIncomeForm, type FixedIncomeFormOutput } from "./FixedIncomeForm";
 import { useCreateFixedIncome, useFixedIncomeHoldings, useUpdateFixedIncome, type FixedIncomeHolding } from "./hooks";
@@ -10,6 +10,7 @@ import { conventionSummary, rateAssumed, renewalSummary } from "./labels";
 import { isAssumed } from "@/core/fixedincome";
 import { fixedIncomeTotals } from "@/core/fixedincome/principal";
 import { t, type StringKey } from "@/strings";
+import { quantity } from "@/strings/format";
 
 /** "(estimated)" after a value no bank figure gave: shown so it can be checked and edited. */
 function Assumed({ show }: { show: boolean }) {
@@ -30,7 +31,7 @@ function NextEventCell({ h }: { h: FixedIncomeHolding }) {
   if (!h.nextEvent) return <span className="text-neutral-400">—</span>;
   const e = h.nextEvent;
   const days = daysBetween(today(), e.date);
-  const date = fmtDate(e.date);
+  const date = e.date;
   const label = e.kind === "maturity" ? t("fixedincome.nextEvent.maturity", { date }) : e.kind === "coupon" ? t("fixedincome.nextEvent.coupon", { date }) : t("fixedincome.nextEvent.interest", { date });
   const amount = e.amountPerUnit.times(h.quantity);
   return (
@@ -127,7 +128,7 @@ export function FixedIncomePage() {
         </div>
       )}
       <DepositsFound />
-      {loadGate([data], t("fixedincome.page.loadingWhat")) ?? (rows.length === 0 ? (
+      {loadGate([data], { failed: t("fixedincome.page.loadingWhat") }) ?? (rows.length === 0 ? (
         <EmptyState
           title={holdings.length === 0 ? t("fixedincome.page.empty") : t("fixedincome.page.noneOpen")}
           hint={t("fixedincome.page.emptyHint")}
@@ -158,7 +159,7 @@ export function FixedIncomePage() {
                   <div className="text-[11px] text-neutral-500">
                     {h.terms?.issuer ?? h.instrument.symbol ?? ""}
                     {h.terms?.platform ? ` · ${h.terms.platform}` : ""}
-                    {h.terms?.kind === "bond" && !h.quantity.isZero() ? ` · ${t("fixedincome.table.units", { count: h.quantity.toNumber(), units: fmtQty(h.quantity, 4) })}` : ""}
+                    {h.terms?.kind === "bond" && !h.quantity.isZero() ? ` · ${t("fixedincome.table.units", { count: h.quantity.toNumber(), units: quantity(h.quantity, 4) })}` : ""}
                   </div>
                 </Td>
                 <Td className="whitespace-nowrap">{KIND_LABELS[h.instrument.kind]}</Td>

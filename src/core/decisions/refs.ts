@@ -35,7 +35,8 @@ import type { AccountType, FundEventKind, InstrumentKind, TransactionType } from
 import { fundEventWords, transactionTypeLabel } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { accountBaseKey, accountTail, dec, instrumentBaseKey, stableKeys, UUID_RE } from "@/core/snapshot/build";
-import { t } from "@/strings";
+import { asWritten, t } from "@/strings";
+import { money } from "@/strings/format";
 
 /** An account: institution and name; type, currency and number tail tell apart accounts that share them. */
 export type AccountRef = {
@@ -221,12 +222,15 @@ export async function resolveInstrument(db: Db, ref: InstrumentRef): Promise<Res
 
 // -- Ledger rows --------------------------------------------------------------------------------------------------------------
 
-/** A transaction as a decision's line names it: its account, day, type in words and amount, then its instrument and narration when it has them. */
-export function describeRow(ref: Pick<LedgerRowRef, "account" | "tradeDate" | "type" | "amount" | "narration"> & { instrument?: LedgerRowRef["instrument"] }): string {
-  const values = { account: describeAccount(ref.account), date: ref.tradeDate, type: transactionTypeLabel(ref.type), amount: ref.amount };
-  if (ref.instrument && ref.narration) return t("core.refs.transaction.ofInstrumentWithNarration", { ...values, instrument: describeInstrument(ref.instrument), narration: ref.narration });
+/**
+ * A transaction as a decision's line names it: its account, day, type in words and amount, then its instrument and narration
+ * when it has them. The amount is in the row's own currency when the line knows it, else its account's.
+ */
+export function describeRow(ref: Pick<LedgerRowRef, "account" | "tradeDate" | "type" | "amount" | "narration"> & { instrument?: LedgerRowRef["instrument"]; currency?: string }): string {
+  const values = { account: describeAccount(ref.account), date: ref.tradeDate, type: transactionTypeLabel(ref.type), amount: money(D(ref.amount), ref.currency ?? ref.account.currency) };
+  if (ref.instrument && ref.narration) return t("core.refs.transaction.ofInstrumentWithNarration", { ...values, instrument: describeInstrument(ref.instrument), narration: asWritten(ref.narration) });
   if (ref.instrument) return t("core.refs.transaction.ofInstrument", { ...values, instrument: describeInstrument(ref.instrument) });
-  if (ref.narration) return t("core.refs.transaction.withNarration", { ...values, narration: ref.narration });
+  if (ref.narration) return t("core.refs.transaction.withNarration", { ...values, narration: asWritten(ref.narration) });
   return t("core.refs.transaction.plain", { ...values });
 }
 
@@ -277,7 +281,7 @@ export async function resolveLedgerRow(db: Db, ref: LedgerRowRef): Promise<Resol
 // -- Imports ------------------------------------------------------------------------------------------------------------------
 
 export function describeImport(ref: ImportRef): string {
-  return ref.account ? t("core.refs.statementInAccount", { file: ref.filename, account: describeAccount(ref.account) }) : ref.filename;
+  return ref.account ? t("core.refs.statementInAccount", { file: asWritten(ref.filename), account: describeAccount(ref.account) }) : ref.filename;
 }
 
 /** `derived`: the batch's sha256 names no file (DERIVED_BATCH_SOURCES). */
@@ -294,7 +298,7 @@ export async function resolveImport(db: Db, ref: ImportRef): Promise<Resolved<Im
     else if (ref.sha256 === null) return account;
   }
   if (same.length > 1) same = same.filter((b) => b.source === ref.source);
-  if (same.length === 0) return { missing: t("core.refs.missing.import", { statement: describeImport(ref) }) };
+  if (same.length === 0) return { missing: t("core.refs.missing.import", { statement: asWritten(describeImport(ref)) }) };
   // the same file imported twice over: the first
   return { found: [...same].sort((x, y) => (x.importedAt < y.importedAt ? -1 : x.importedAt > y.importedAt ? 1 : 0))[0]! };
 }

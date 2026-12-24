@@ -43,8 +43,7 @@
   },
   "note": {
     "file": "{file}: {text}",
-    "row": "Row {row}: {text}",
-    "range": "{from} to {to}"
+    "row": "Row {row}: {text}"
   },
   "reader": {
     "ownLayout": "Your own column layout",
@@ -144,7 +143,7 @@
       "other": "These rows reach back before {count} opening balances recorded from a later statement ({list}). After the import each one is worked out again: removed when the statements join up, otherwise set to the difference."
     },
     "allSkipped": "Every statement chosen is skipped: see above.",
-    "onlyExtras": "No new rows in these statements, but they report holdings, deposit terms or dividends. Importing records those.",
+    "onlyExtras": "No new rows in these statements, but they report holdings, FD or RD terms, or dividends. Importing records those.",
     "allImported": "Every row of this statement is already imported.",
     "earlierImport": "an earlier import",
     "showAlready": {
@@ -177,8 +176,8 @@
       "other": "Added {count} new instruments."
     },
     "terms": {
-      "one": "Replaced the terms of {count} deposit with the ones the bank prints.",
-      "other": "Replaced the terms of {count} deposits with the ones the bank prints."
+      "one": "Replaced the terms of {count} FD or RD with the ones the bank prints.",
+      "other": "Replaced the terms of {count} FDs and RDs with the ones the bank prints."
     },
     "otherSidesReplaced": {
       "one": "Replaced {count} other side the app had created with the statement's own row.",
@@ -199,7 +198,7 @@
     },
     "skipped": "Skipped {file}: {reason}.",
     "decisions": "Your saved decisions",
-    "deposits": "Deposits brought up to date from this statement ({count}):",
+    "deposits": "FDs and RDs brought up to date from this statement ({count}):",
     "redemptions": "Redemptions paid straight to the bank, now linked with their credits ({count}):",
     "holdingsRebuilt": "Holdings rebuilt from the broker's statements ({count}):",
     "openingZero": "Opening balance of {before} on {date} set to zero: the earlier rows reach exactly {shown}, so the statements join up.",
@@ -446,6 +445,7 @@
     "everyRowImported": "every row is already imported"
   },
   "rowLabel": {
+    "row": "{date} {narration} {amount}",
     "dividend": "{date} dividend {name} {amount}",
     "interest": "{date} interest {name} {amount}",
     "sold": "{date} sold {quantity} {name}"
@@ -502,8 +502,8 @@
       "other": "Linked {count} platform purchases to the holdings they bought."
     },
     "depositsAdded": {
-      "one": "Added {count} deposit.",
-      "other": "Added {count} deposits."
+      "one": "Added {count} FD or RD.",
+      "other": "Added {count} FDs and RDs."
     },
     "transfersLeft": {
       "one": "{count} possible transfer left to review on Transfers (listed on To settle).",
