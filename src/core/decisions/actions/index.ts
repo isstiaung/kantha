@@ -10,6 +10,8 @@ import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instrume
 import { payoutAccept, payoutReject } from "./payouts";
 import { decisionSkipFile } from "./setup";
 import { reconcileAdjust, reconcileReconstruct, settleAccept, settleApply, settleReopen } from "./settle";
+import { taxSetting } from "./tax";
+import { taxFmv2018 } from "./taxFmv2018";
 import { txnCreate, txnDelete, txnUpdate } from "./transactions";
 import { transferConfirm, transferDecline, transferKeep, transferMirror, transferReject, transfersAutoConfirm, transfersMirrorAll, transferUnlink } from "./transfers";
 
@@ -69,6 +71,8 @@ export const ACTIONS = {
   "cashflow.credit": cashflowCredit,
   "spending.merchant": spendingMerchant,
   "spending.own": spendingOwn,
+  "tax.setting": taxSetting,
+  "tax.fmv2018": taxFmv2018,
   "preset.save": presetSave,
   "decision.skipFile": decisionSkipFile,
 } as const;

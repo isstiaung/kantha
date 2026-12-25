@@ -150,6 +150,12 @@ export interface CapitalGainsOptions {
   fundKinds?: Readonly<Record<string, FundTaxKind>>;
   /** Fair market value PER UNIT on 31 Jan 2018 (units as they were that day), INR, by `taxKey`. */
   fmv2018?: Readonly<Record<string, Decimal.Value>>;
+  /**
+   * The owner's own value per unit, by `taxKey`, for units that came out of another holding after 31 Jan 2018 (a demerger, a
+   * merger of schemes, a side pocket) or whose cost was apportioned since: per unit as first held in this holding. No public
+   * file gives it, so without it such a lot is listed as needed and keeps its actual cost.
+   */
+  fmv2018Owner?: Readonly<Record<string, Decimal.Value>>;
   /** The owner's marginal slab rate, percent. Absent: slab-rate gains get a taxable amount and no tax. */
   slabRate?: Decimal.Value | null;
   /** Surcharge, percent of tax (default 0); capped where the table caps it. */
@@ -387,12 +393,12 @@ function linesOf(a: AnalyticsContext, sales: readonly RealisedSale[], options: C
         // units that came out of another holding after 31 Jan 2018 (their row is dated later than the day they count as
         // bought), or whose cost was apportioned since: the rules here have none for the value they take
         const restructured = (boughtBy !== undefined && boughtBy.tradeDate > GRANDFATHER_DAY) || lot.changes.some((c) => c.kind === "cost" && c.date > GRANDFATHER_DAY);
-        const perUnit = options.fmv2018?.[key];
+        // such units take a value only from the owner, per unit as first held in this holding
+        const perUnit = restructured ? options.fmv2018Owner?.[key] : options.fmv2018?.[key];
         // a split or consolidation after 31 Jan 2018 changed the units: the value is per unit AS HELD THAT DAY
         const since = lot.changes.filter((c) => c.kind === "units" && c.date > GRANDFATHER_DAY).reduce((f, c) => f.times(c.factor), ONE);
         const unitsThen = since.isZero() ? units : units.div(since);
-        if (restructured) need("fmv_2018_restructured", { units: unitsThen });
-        else if (perUnit === undefined || perUnit === null || perUnit === "") need("fmv_2018", { units: unitsThen });
+        if (perUnit === undefined || perUnit === null || perUnit === "") need(restructured ? "fmv_2018_restructured" : "fmv_2018", { units: unitsThen });
         else {
           // s.55(2)(ac): the higher of the actual cost, and the lower of the 31 Jan 2018 value and the full consideration
           const total = D(perUnit).times(unitsThen);
@@ -519,26 +525,44 @@ function settleYear(fy: number, lines: readonly TaxLine[], opening: readonly Car
   }
 
   // highest-taxed first; a slab-rate gain ranks by the owner's rate, above every flat rate when none is given; at the same
-  // rate the gains outside the yearly exemption first
+  // rate the gains outside the yearly exemption first; the part of the s.112A gains the exemption will cover, last of all
   const rank = (b: Bucket): Dec => percentOf(b.rate, slabRate) ?? D(1000);
   const setOff: SetOffStep[] = [];
+  // What a loss is set against, a slice at a time. The yearly exemption takes the first of what is left of the s.112A gains
+  // (the higher rate first), so that part bears no tax whatever happens: it is the last thing a loss uses up. A loss the law
+  // lets go against a taxed gain is not spent on one that was free anyway; it still must be set off there before it is carried.
+  const yearly = exemptionFor(fy);
+  const slicesFor = (lossTerm: "short" | "long"): { b: Bucket; amount: Dec; rank: Dec }[] => {
+    const open = [...buckets.values()].filter((b) => b.left.gt(0) && (lossTerm === "short" || b.term === "long"));
+    let room = yearly ? D(yearly.limit) : ZERO;
+    const out: { b: Bucket; amount: Dec; rank: Dec }[] = [];
+    for (const b of [...open].sort((x, y) => rank(y).cmp(rank(x)) || x.key.localeCompare(y.key))) {
+      const free = b.pool && b.term === "long" ? Decimal.min(room, b.left) : ZERO;
+      room = room.minus(free);
+      if (b.left.gt(free)) out.push({ b, amount: b.left.minus(free), rank: rank(b) });
+      if (free.gt(0)) out.push({ b, amount: free, rank: D(-1) });
+    }
+    return out.sort((x, y) => y.rank.cmp(x.rank) || Number(x.b.pool) - Number(y.b.pool) || x.b.key.localeCompare(y.b.key));
+  };
   const apply = (amount: Dec, lossTerm: "short" | "long", from: SetOffStep["from"], lossFy: number): Dec => {
     if (!amount.gt(0)) return ZERO;
-    const open = [...buckets.values()]
-      .filter((b) => b.left.gt(0) && (lossTerm === "short" || b.term === "long"))
-      .sort((x, y) => rank(y).cmp(rank(x)) || Number(x.pool) - Number(y.pool) || x.key.localeCompare(y.key));
+    const slices = slicesFor(lossTerm);
     // the order only matters when the loss does not clear every gain it may go against
-    if (open.length > 1 && amount.lt(open.reduce((acc, b) => acc.plus(b.left), ZERO))) reasons.add("set_off_order");
+    if (new Set(slices.map((x) => x.b.key)).size > 1 && amount.lt(slices.reduce((acc, x) => acc.plus(x.amount), ZERO))) reasons.add("set_off_order");
     let left = amount;
-    for (const b of open) {
+    const steps = new Map<string, SetOffStep>();
+    for (const { b, amount: open } of slices) {
       if (!left.gt(0)) break;
-      const take = Decimal.min(left, b.left);
+      const take = Decimal.min(left, open);
       b.left = b.left.minus(take);
       left = left.minus(take);
       if (from === "current") b.setOffCurrent = b.setOffCurrent.plus(take);
       else b.setOffCarried = b.setOffCarried.plus(take);
-      setOff.push({ from, lossFy, lossTerm, bucket: b.key, amount: take });
+      const step = steps.get(b.key);
+      if (step) step.amount = step.amount.plus(take);
+      else steps.set(b.key, { from, lossFy, lossTerm, bucket: b.key, amount: take });
     }
+    setOff.push(...steps.values());
     return left;
   };
 

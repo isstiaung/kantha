@@ -163,12 +163,20 @@
     "transactionNeedsAccount": "A transaction must have an account.",
     "depositAddedByApp": "FD …{number} was added by the app after an import and cannot be taken back: {reason}",
     "termsIncomplete": "The terms must be complete.",
+    "fmv2018NotPositive": "The value on 31 Jan 2018 must be a number above zero.",
     "accountStartsLater": "{account} starts on {date}, from its first statement balance entered here; money that moved before that day is not counted in it.",
     "accountHasTransactions": {
       "one": "Could not delete the account: it has {count} transaction. Delete it first.",
       "other": "Could not delete the account: it has {count} transactions. Delete them first."
     },
     "goalLinkNeedsTarget": "A goal link must have an account or an instrument.",
+    "tax": {
+      "slabRate": "Slab rate must be a percentage from 0 to 100.",
+      "surchargeRate": "Surcharge must be a percentage from 0 to 100.",
+      "fundKind": "How a fund is taxed must be equity, hybrid, debt or other.",
+      "lossYear": "Each loss brought forward must be from a different, earlier financial year.",
+      "lossAmount": "A loss brought forward must be an amount of zero or more."
+    },
     "instrumentInUse": "Could not delete the instrument: it still has {blockers}. Delete them, or move them to another instrument, first.",
     "blockers": {
       "transactions": {
@@ -319,6 +327,21 @@
     "payeeAsAppReads": "Spending: file {payee} as the app reads it",
     "payeeOwn": "Spending: {payee} is your own account or investment elsewhere, not spending",
     "payeeNotOwn": "Spending: {payee} is no longer your own account or investment elsewhere",
+    "taxSlabRate": "Tax: your slab rate is {percent}",
+    "taxSlabRateNone": "Tax: no slab rate",
+    "taxSurcharge": "Tax: your surcharge is {percent}",
+    "taxOneInstalment": "Tax: you pay advance tax in one instalment by 15 March",
+    "taxFourInstalments": "Tax: you pay advance tax in four instalments",
+    "taxFundEquity": "Tax: {fund} is taxed as an equity fund",
+    "taxFundHybrid": "Tax: {fund} is taxed as a hybrid fund",
+    "taxFundDebt": "Tax: {fund} is taxed as a debt fund",
+    "taxFundOther": "Tax: {fund} is taxed as a gold, international or other fund",
+    "taxFundAsAppReads": "Tax: {fund} is taxed as the app reads it",
+    "taxLossesAsFiled": "Tax: losses brought forward into {year} are as you filed them",
+    "taxLossesAsApp": "Tax: losses brought forward into {year} are as the app works them out",
+    "taxSettingOther": "Tax: a setting was changed",
+    "fmv2018Set": "Tax: value of {instrument} on 31 Jan 2018 entered by hand, {price} a unit",
+    "fmv2018Clear": "Tax: remove the value of {instrument} on 31 Jan 2018 entered by hand",
     "presetSave": "Import: save your own column layout \"{name}\""
   },
   "positions": {

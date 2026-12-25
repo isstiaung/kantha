@@ -23,23 +23,54 @@ import { t } from "@/strings";
 export const AMFI_SOURCE_ID = "amfi";
 export const AMFI_MAX_RANGE_DAYS = 90;
 
+/**
+ * The report for one fund house (its AMC code), or for every fund house: that one takes no fund-house parameter at all, and
+ * the address with `mf=0` answers with a web page (seen 25 Dec 2026).
+ */
 export function amfiHistoryUrl(from: IsoDate, to: IsoDate, mf = "0"): string {
-  return `https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?mf=${encodeURIComponent(mf)}&tp=1&frmdt=${formatDdMonYyyy(from)}&todt=${formatDdMonYyyy(to)}`;
+  const house = mf === "0" ? "" : `mf=${encodeURIComponent(mf)}&tp=1&`;
+  return `https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?${house}frmdt=${formatDdMonYyyy(from)}&todt=${formatDdMonYyyy(to)}`;
 }
 
-/** Rows for one ISIN out of the semicolon-separated report. Header/category/AMC lines have fewer than 8 fields and are skipped. */
+interface AmfiColumns {
+  growth: number;
+  reinvest: number;
+  nav: number;
+  date: number;
+}
+
+/** The report as it was before a plan and an option column were added: read so when a report carries no header line. */
+const AMFI_COLUMNS_BEFORE: AmfiColumns = { growth: 2, reinvest: 3, nav: 4, date: 7 };
+
+/** Where the report keeps what is read here, by its own header line: the columns have moved before and may again. */
+function amfiColumns(text: string): AmfiColumns {
+  for (const line of text.split(/\r?\n/, 20)) {
+    const names = line.split(";").map((n) => n.trim().toLowerCase());
+    const nav = names.findIndex((n) => n === "net asset value");
+    if (nav < 0) continue;
+    const growth = names.findIndex((n) => n.includes("isin") && n.includes("growth"));
+    const reinvest = names.findIndex((n) => n.includes("isin") && n.includes("reinvest"));
+    const date = names.findIndex((n) => n === "date");
+    if (growth >= 0 && reinvest >= 0 && date >= 0) return { growth, reinvest, nav, date };
+  }
+  return AMFI_COLUMNS_BEFORE;
+}
+
+/** Rows for one ISIN out of the semicolon-separated report. Header, category and fund-house lines have too few fields and are skipped. */
 export function parseAmfiNavHistory(text: string, isin: string, from: IsoDate, to: IsoDate): DailyPoint[] {
   if (/<html|<!doctype/i.test(text.slice(0, 200))) throw new Error(t("market.sourceError.webPage"));
   const want = isin.trim().toUpperCase();
+  const col = amfiColumns(text);
+  const width = Math.max(col.growth, col.reinvest, col.nav, col.date) + 1;
   const points: DailyPoint[] = [];
   for (const line of text.split(/\r?\n/)) {
     const f = line.split(";");
-    if (f.length < 8) continue;
-    const growthIsin = (f[2] ?? "").trim().toUpperCase();
-    const reinvestIsin = (f[3] ?? "").trim().toUpperCase();
+    if (f.length < width) continue;
+    const growthIsin = (f[col.growth] ?? "").trim().toUpperCase();
+    const reinvestIsin = (f[col.reinvest] ?? "").trim().toUpperCase();
     if (growthIsin !== want && reinvestIsin !== want) continue;
-    const nav = (f[4] ?? "").trim();
-    const date = parseDdMonYyyy(f[7] ?? "");
+    const nav = (f[col.nav] ?? "").trim();
+    const date = parseDdMonYyyy((f[col.date] ?? "").trim());
     if (!date || !/^\d+(\.\d+)?$/.test(nav)) continue;
     const price = D(nav);
     if (price.lte(0)) continue;

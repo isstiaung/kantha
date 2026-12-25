@@ -266,11 +266,27 @@ export function exemptionFor(fy: number): ExemptionRule | null {
 // -- cost inflation index ---------------------------------------------------------------------------------------------------
 
 /**
- * By financial year's starting year. Only the years listed here: 2002-03 to 2015-16 are NOT in it, and a lot first
- * held in one of them is computed without indexation and listed as needing the index (gains.ts).
+ * By financial year's starting year. 2001-02 to 2017-18 as the Gazette prints them: CBDT Notification No. 44/2017, S.O.
+ * 1790(E) of 5 Jun 2017 (https://egazette.gov.in/WriteReadData/2017/176464.pdf), read on 25 Dec 2026. The figures of 2018-19
+ * onward are those notified for each year since. A year
+ * not here is computed without indexation and listed as needing the index (gains.ts).
  */
 export const COST_INFLATION_INDEX: Readonly<Record<number, number>> = {
   2001: 100,
+  2002: 105,
+  2003: 109,
+  2004: 113,
+  2005: 117,
+  2006: 122,
+  2007: 129,
+  2008: 137,
+  2009: 148,
+  2010: 167,
+  2011: 184,
+  2012: 200,
+  2013: 220,
+  2014: 240,
+  2015: 254,
   2016: 264,
   2017: 272,
   2018: 280,

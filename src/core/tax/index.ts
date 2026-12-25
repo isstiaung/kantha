@@ -1,3 +1,10 @@
 export * from "./rules";
 export * from "./classify";
 export * from "./gains";
+export * from "./fmv2018";
+export * from "./schedule112a";
+export * from "./settings";
+export * from "./income";
+export * from "./advance";
+export { WHAT_IF_WAIT_DAYS, whatIfSell, type LossTotals, type WhatIfBucket, type WhatIfFailCode, type WhatIfFailure, type WhatIfGains, type WhatIfInput, type WhatIfLot, type WhatIfNote, type WhatIfOptions, type WhatIfPrice, type WhatIfResult, type WhatIfSale, type WhatIfStepUp, type WhatIfTax, type WhatIfWait } from "./whatIf";
+export { HARVEST_MIN_SHARE_OF_LIMIT, harvest, type GainHarvest, type HarvestCaveat, type HarvestOptions, type HarvestReport, type HarvestSale, type HarvestSkipped, type LossHarvest } from "./harvest";
