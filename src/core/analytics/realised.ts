@@ -28,6 +28,17 @@ import { t } from "@/strings";
 const soldMoreThanHeld = (ctx: ValuationContext, sale: Pick<RealisedSale, "date" | "instrumentId">): string =>
   t("returns.realised.soldMoreThanHeld", { date: sale.date, instrument: noteInstrument(ctx, sale.instrumentId) });
 
+/**
+ * Something that changed an open lot after it was bought, in the order it happened: its units multiplied by `factor` (a split,
+ * a consolidation) or its cost multiplied by `factor` (a demerger's apportionment, a return of capital). The tax module needs
+ * them to carry a per-unit value of an earlier day (31 Jan 2018) to the units as they are sold.
+ */
+export interface LotChange {
+  date: IsoDate;
+  kind: "units" | "cost";
+  factor: Dec;
+}
+
 export interface ConsumedLot {
   acquiredTxnId: string;
   acquiredDate: IsoDate;
@@ -37,6 +48,8 @@ export interface ConsumedLot {
   costInr: Dec | null;
   holdingDays: number;
   longTerm: boolean;
+  /** What changed the lot's units or cost between its purchase and this sale, oldest first; empty when nothing did. */
+  changes: readonly LotChange[];
 }
 
 export interface RealisedSale {
@@ -49,6 +62,11 @@ export interface RealisedSale {
   assetClass: AssetClass;
   currency: string;
   quantity: Dec;
+  /** A sale, a maturity or redemption, or the cost of a purchase that covered units sold before they were held. */
+  event: "sale" | "maturity" | "cover";
+  /** The amount before fees and taxes (the full consideration); its INR is null when there is no rate. */
+  grossNative: Dec;
+  grossInr: Dec | null;
   /** amount - fees - taxes. */
   proceedsNative: Dec;
   costNative: Dec;
@@ -146,6 +164,8 @@ interface Lot {
   costInr: Dec | null;
   /** Bought on an Indian exchange that day (as engine/positions.ts). */
   exchangeDay?: IsoDate;
+  /** Never changed in place: a part taken off a lot shares the list. */
+  changes?: readonly LotChange[];
 }
 
 interface Pos {
@@ -180,7 +200,7 @@ function removeFifo(pos: Pos, qty: Dec, intradayDay: IsoDate | null = null): { c
     } else {
       const partCost = lot.costNative.times(remaining).div(lot.quantity);
       const partInr = lot.costInr === null ? null : lot.costInr.times(remaining).div(lot.quantity);
-      consumed.push({ txnId: lot.txnId, date: lot.date, quantity: remaining, costNative: partCost, costInr: partInr });
+      consumed.push({ txnId: lot.txnId, date: lot.date, quantity: remaining, costNative: partCost, costInr: partInr, ...(lot.changes ? { changes: lot.changes } : {}) });
       lot.quantity = lot.quantity.minus(remaining);
       lot.costNative = lot.costNative.minus(partCost);
       if (lot.costInr !== null && partInr !== null) lot.costInr = lot.costInr.minus(partInr);
@@ -202,7 +222,7 @@ function removeFifo(pos: Pos, qty: Dec, intradayDay: IsoDate | null = null): { c
   return { consumed, oversold: remaining.gt(0) };
 }
 
-function scaleDown(pos: Pos, remove: Dec): void {
+function scaleDown(pos: Pos, remove: Dec, date: IsoDate): void {
   const held = pos.quantity;
   const newHeld = held.minus(remove);
   if (held.lte(0) || newHeld.lte(0)) {
@@ -210,15 +230,16 @@ function scaleDown(pos: Pos, remove: Dec): void {
     pos.quantity = newHeld;
     return;
   }
-  rescale(pos, newHeld);
+  rescale(pos, newHeld, date);
 }
 
 /** Every lot's units scaled so they sum to `newHeld`; cost and acquisition dates unchanged (a split). */
-function rescale(pos: Pos, newHeld: Dec): void {
+function rescale(pos: Pos, newHeld: Dec, date: IsoDate): void {
   const factor = newHeld.div(pos.quantity);
   let acc = ZERO;
   for (const lot of pos.lots) {
     lot.quantity = lot.quantity.times(factor);
+    lot.changes = [...(lot.changes ?? []), { date, kind: "units", factor }];
     acc = acc.plus(lot.quantity);
   }
   const last = pos.lots[pos.lots.length - 1];
@@ -321,15 +342,16 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
           for (const lot of pos.lots) {
             lot.costNative = lot.costNative.times(ONE.minus(moved));
             if (lot.costInr !== null) lot.costInr = lot.costInr.times(ONE.minus(moved));
+            lot.changes = [...(lot.changes ?? []), { date: t.tradeDate, kind: "cost", factor: ONE.minus(moved) }];
           }
           break;
         }
         if (t.instrumentId === null || t.quantity === null || t.quantity.isZero()) break;
         const pos = posOf(t, t.instrumentId);
         // a split keeps every lot's cost and acquisition date (long-term stays long-term); a bonus is a new lot at no cost
-        if (t.type === "SPLIT" && t.quantity.gt(0) && pos.quantity.gt(0) && pos.lots.length > 0) rescale(pos, pos.quantity.plus(t.quantity));
+        if (t.type === "SPLIT" && t.quantity.gt(0) && pos.quantity.gt(0) && pos.lots.length > 0) rescale(pos, pos.quantity.plus(t.quantity), t.tradeDate);
         else if (t.quantity.gt(0)) addLot(t, t.instrumentId, t.quantity, ZERO);
-        else scaleDown(pos, t.quantity.abs());
+        else scaleDown(pos, t.quantity.abs(), t.tradeDate);
         break;
       }
       case "SELL":
@@ -424,7 +446,7 @@ function buildSale(ctx: ValuationContext, t: Transaction, instrumentId: string, 
     } else {
       longInr = null;
     }
-    return { acquiredTxnId: l.txnId, acquiredDate: l.date, quantity: l.quantity, costNative: l.costNative, costInr: l.costInr, holdingDays: daysBetween(l.date, t.tradeDate), longTerm };
+    return { acquiredTxnId: l.txnId, acquiredDate: l.date, quantity: l.quantity, costNative: l.costNative, costInr: l.costInr, holdingDays: daysBetween(l.date, t.tradeDate), longTerm, changes: l.changes ?? [] };
   });
 
   const gainInr = proceedsInr !== null && costInr !== null ? proceedsInr.minus(costInr) : null;
@@ -439,6 +461,9 @@ function buildSale(ctx: ValuationContext, t: Transaction, instrumentId: string, 
     assetClass,
     currency: t.currency,
     quantity: qty,
+    event: t.type === "MATURITY" ? "maturity" : t.type === "SELL" ? "sale" : "cover",
+    grossNative: t.amount,
+    grossInr: rate === null ? null : t.amount.times(rate),
     proceedsNative,
     costNative,
     gainNative: proceedsNative.minus(costNative),
