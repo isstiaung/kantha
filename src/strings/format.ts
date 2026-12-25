@@ -30,7 +30,8 @@ function moneyFormat(currency: string, digits: number): Intl.NumberFormat {
 /** Money with exactly `digits` decimals: a table's column, where figures line up. Rounds for display only. */
 export function moneyFixed(v: Dec | null | undefined, currency = "INR", digits = 2): string {
   if (v === null || v === undefined) return none();
-  const shown = moneyFormat(currency, digits).format(v.toNumber());
+  // an amount that rounds to nothing is nothing: never "-₹0" for a loss of a few paise, or for a zero that was negated
+  const shown = moneyFormat(currency, digits).format(v.toDecimalPlaces(digits).isZero() ? 0 : v.toNumber());
   return KNOWN_CCY.has(currency) ? shown : `${shown} ${currency}`;
 }
 

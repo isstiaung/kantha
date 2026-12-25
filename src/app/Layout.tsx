@@ -9,6 +9,7 @@ const nav: readonly { to: string; label: StringKey }[] = [
   { to: "/returns", label: "app.menu.returns" },
   { to: "/cash-flow", label: "app.menu.cashFlow" },
   { to: "/spending", label: "app.menu.spending" },
+  { to: "/tax", label: "app.menu.tax" },
   { to: "/allocation", label: "app.menu.allocation" },
   { to: "/goals", label: "app.menu.goals" },
   { to: "/transactions", label: "app.menu.transactions" },

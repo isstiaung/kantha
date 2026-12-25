@@ -43,6 +43,15 @@ export interface MaintenanceTask {
   run: (db: Db) => Promise<void>;
 }
 
+/** A bank row imported as a fee that the tax-challan rule of today reads as a payment to the government becomes a withdrawal. */
+async function retypeTaxPayments(db: Db): Promise<void> {
+  const banks = new Set((await repo.listAccounts(db)).filter((a) => a.type === "bank").map((a) => a.id));
+  const rule = BANK_TYPE_RULES.find((r) => r.type === "WITHDRAWAL" && r.direction === "debit");
+  if (!rule) return;
+  const re = new RegExp(rule.pattern, "i");
+  for (const t of await repo.allTransactions(db)) if (banks.has(t.accountId) && t.type === "FEE" && t.instrumentId === null && re.test(t.narration ?? "")) await repo.updateTransaction(db, t.id, { type: "WITHDRAWAL" });
+}
+
 export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
   {
     key: "accrual-anchors",
@@ -173,13 +182,15 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     get what() {
       return t("settings.maintenance.tasks.taxPayments");
     },
-    run: async (db) => {
-      const banks = new Set((await repo.listAccounts(db)).filter((a) => a.type === "bank").map((a) => a.id));
-      const rule = BANK_TYPE_RULES.find((r) => r.type === "WITHDRAWAL" && r.direction === "debit");
-      if (!rule) return;
-      const re = new RegExp(rule.pattern, "i");
-      for (const t of await repo.allTransactions(db)) if (banks.has(t.accountId) && t.type === "FEE" && t.instrumentId === null && re.test(t.narration ?? "")) await repo.updateTransaction(db, t.id, { type: "WITHDRAWAL" });
+    run: retypeTaxPayments,
+  },
+  {
+    key: "retype-tax-payments-cin",
+    // the same, for a GST challan paid by net banking: its line has "GST/" and the challan's identification number, which the rule did not read before
+    get what() {
+      return t("settings.maintenance.tasks.taxPayments");
     },
+    run: retypeTaxPayments,
   },
   {
     key: "retype-payments-typed-as-fees",

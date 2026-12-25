@@ -22,11 +22,12 @@ import returns from "./en/returns.json";
 import settings from "./en/settings.json";
 import sources from "./en/sources.json";
 import spending from "./en/spending.json";
+import tax from "./en/tax.json";
 import terms from "./en/terms.json";
 import transactions from "./en/transactions.json";
 import transfers from "./en/transfers.json";
 
-export const en = { terms, app, accounts, allocation, cashflow, core, dashboard, fixedincome, goals, imports, instruments, market, reconcile, returns, settings, sources, spending, transactions, transfers };
+export const en = { terms, app, accounts, allocation, cashflow, core, dashboard, fixedincome, goals, imports, instruments, market, reconcile, returns, settings, sources, spending, tax, transactions, transfers };
 
 /** A text, or its forms by number. */
 type Forms = { readonly other: string; readonly zero?: string; readonly one?: string; readonly two?: string; readonly few?: string; readonly many?: string };

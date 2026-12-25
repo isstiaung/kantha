@@ -50,9 +50,10 @@ export const BANK_TYPE_RULES: TypeRule[] = [
   // Credits that mention a fee word: keep them as deposits rather than flipping them to FEE.
   { pattern: "\\bREVERS(AL|ED)?\\b|\\bWAIVE[DR]?\\b", type: "DEPOSIT", direction: "credit" },
   // A tax paid to the government (a GST or income-tax challan) is money leaving, not a charge of the account: before the
-  // fee rule, whose "GST" means the GST a bank adds to its own charges
+  // fee rule, whose "GST" means the GST a bank adds to its own charges. A GST challan paid by net banking prints "GST/" and the
+  // challan's identification number (CIN), with no word "payment"
   {
-    pattern: "GST\\s*COLLECTION|GST\\s*PAYMENT|GSTPAYMENT|\\bCPIN\\b|\\bCHALLAN\\b|INCOME\\s*TAX|ADVANCE\\s*TAX|SELF\\s*ASSESSMENT|\\bCBDT\\b|TIN[-\\s]?NSDL|\\bOLTAS\\b|TAX\\s*PAYMENT|E-?PAY\\s*TAX",
+    pattern: "GST\\s*COLLECTION|GST\\s*PAYMENT|GSTPAYMENT|\\bCPIN\\b|\\bGST\\/.*\\bCIN\\b|\\bCHALLAN\\b|INCOME\\s*TAX|ADVANCE\\s*TAX|SELF\\s*ASSESSMENT|\\bCBDT\\b|TIN[-\\s]?NSDL|\\bOLTAS\\b|TAX\\s*PAYMENT|E-?PAY\\s*TAX",
     type: "WITHDRAWAL",
     direction: "debit",
   },

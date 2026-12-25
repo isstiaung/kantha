@@ -1,0 +1,874 @@
+{
+  "page": {
+    "title": "Tax",
+    "subtitle": "Tax on your investments, by financial year. An estimate from your statements, not a tax return",
+    "loadWhat": "Could not load the tax figures",
+    "emptyTitle": "No ledger yet",
+    "emptyHint": "Import your statements to see capital gains, interest and dividends by financial year."
+  },
+  "tabs": {
+    "year": "By year",
+    "schedule": "Schedule 112A",
+    "whatIf": "What if I sell",
+    "harvest": "Harvesting",
+    "advance": "Advance tax",
+    "settings": "Settings"
+  },
+  "whatIf": {
+    "intro": "See what selling units of a holding would add to this financial year's tax before you sell. These are figures from your statements, not advice to sell or to wait.",
+    "units": { "one": "{units} unit", "other": "{units} units" },
+    "form": {
+      "search": "Search your holdings by name",
+      "noHoldings": "You hold nothing today that is taxed as a capital gain.",
+      "noMatch": "No holding found for your search.",
+      "chooseAnother": "Choose another",
+      "inAccount": "{account} · {units}",
+      "units": "Units to sell",
+      "unitsHeld": "You hold {units} today.",
+      "all": "All",
+      "half": "Half",
+      "day": "Day of the sale",
+      "dayHint": "Counted at the latest price the app has on or before this day.",
+      "unitsMust": "Units must be a number above zero.",
+      "start": "Choose a holding and enter the units to sell.",
+      "failed": "Could not work out this sale."
+    },
+    "result": {
+      "title": "Selling {units} of {name} on {day}",
+      "saleValue": "Sale value",
+      "gain": "Gain for tax",
+      "loss": "Loss for tax",
+      "taxAdded": "Tax this sale adds",
+      "taxSaved": "Tax this sale saves",
+      "leaves": "Left after tax",
+      "slabNotCounted": "Tax at your slab rate is not in this figure.",
+      "plainGain": "Sale value less what you paid comes to {plain}. The law takes {forTax}, because it takes a different cost for some of these units."
+    },
+    "price": {
+      "price": "Counted at {price} a unit, the price of {date}.",
+      "priceOld": "Counted at {price} a unit, the price of {date}. That is an old price, so the sale value today may differ.",
+      "valuation": "Counted at {price} a unit, from the value of the holding on {date}.",
+      "valuationOld": "Counted at {price} a unit, from the value of the holding on {date}. That is an old value, so the sale value today may differ.",
+      "given": "Counted at {price} a unit.",
+      "rate": "One {currency} is taken as {rate}, the exchange rate of {date}."
+    },
+    "purchases": {
+      "title": "The units this sale takes",
+      "note": "A sale takes the units you bought first. A lot is the part of the sale that comes from one purchase.",
+      "kind": "How it is taxed",
+      "count": "Lots",
+      "bought": "Bought",
+      "held": "Held for",
+      "term": "Term",
+      "cost": "Cost the law takes",
+      "gain": "Gain for tax",
+      "show": { "one": "Show the lot", "other": "Show the {count} lots" },
+      "hide": "Hide the lots",
+      "noPurchase": "No purchase on record",
+      "fmvUsed": "31 Jan 2018 value used",
+      "fmvMissing": "31 Jan 2018 value missing",
+      "indexed": "Cost raised for inflation",
+      "notSure": "Not sure",
+      "longTermFrom": "Long-term from {date}"
+    },
+    "term": {
+      "long": "Long-term",
+      "short": "Short-term"
+    },
+    "held": {
+      "years": { "one": "{count} year", "other": "{count} years" },
+      "months": { "one": "{count} month", "other": "{count} months" },
+      "days": { "one": "{count} day", "other": "{count} days" }
+    },
+    "rate": {
+      "slab": "your slab rate",
+      "slabSet": "your slab rate ({rate})",
+      "exempt": "no tax"
+    },
+    "bucket": {
+      "long": "Long-term, taxed at {rate}",
+      "short": "Short-term, taxed at {rate}",
+      "exempt": "Not taxed",
+      "section": "Section {section}"
+    },
+    "taxedAs": {
+      "s112A": "Long-term, listed shares and equity funds (section {section}), {rate}",
+      "s111A": "Short-term, listed shares and equity funds (section {section}), {rate}",
+      "s112": "Long-term, other assets (section {section}), {rate}",
+      "normalSection": "Taxed at {rate} however long you held it (section {section})",
+      "normal": "Taxed at {rate}",
+      "rateOnly": "Taxed at {rate}",
+      "exemptSection": "Not taxed (section {section})",
+      "exempt": "Not taxed"
+    },
+    "why": {
+      "title": "Why this much tax",
+      "note": "The year's estimate with this sale in it, less the estimate without it: it goes from {without} to {with}.",
+      "gain": "This sale books a gain of {amount} for tax.",
+      "loss": "This sale books a loss of {amount} for tax.",
+      "noGain": "This sale books neither a gain nor a loss for tax.",
+      "split": "Of that, {short} is short-term and {long} is long-term.",
+      "splitShortGain": "It is a short-term gain of {short} less a long-term loss of {long}.",
+      "splitLongGain": "It is a long-term gain of {long} less a short-term loss of {short}.",
+      "exempt": "{amount} of it is a gain the law does not tax, and it stays out of everything below.",
+      "exemptLoss": "{amount} of the loss is on units whose gain would not have been taxed, so it is set against nothing.",
+      "exemptionMore": "The yearly tax-free limit on long-term gains from listed shares and equity funds covers {amount} of it. With this sale, {used} of the {limit} limit is used.",
+      "exemptionLess": "The loss goes against gains the yearly tax-free limit had covered, so {amount} less of the limit is used: {used} of {limit}.",
+      "exemptionUsedUp": "This year's tax-free limit of {limit} on long-term gains from listed shares and equity funds is already used up, so it covers none of this gain.",
+      "lossMore": {
+        "currentShort": "{amount} more of this year's short-term losses is set against gains.",
+        "currentLong": "{amount} more of this year's long-term losses is set against gains.",
+        "carriedShort": "{amount} more of the short-term losses brought forward from {year} is set against gains.",
+        "carriedLong": "{amount} more of the long-term losses brought forward from {year} is set against gains."
+      },
+      "lossLess": {
+        "currentShort": "{amount} less of this year's short-term losses is set against gains.",
+        "currentLong": "{amount} less of this year's long-term losses is set against gains.",
+        "carriedShort": "{amount} less of the short-term losses brought forward from {year} is set against gains, so it stays for later.",
+        "carriedLong": "{amount} less of the long-term losses brought forward from {year} is set against gains, so it stays for later."
+      },
+      "carriedShortMore": "Short-term losses carried forward to next year go up by {amount}.",
+      "carriedShortLess": "Short-term losses carried forward to next year go down by {amount}.",
+      "carriedLongMore": "Long-term losses carried forward to next year go up by {amount}.",
+      "carriedLongLess": "Long-term losses carried forward to next year go down by {amount}.",
+      "stepUp": { "one": "The 31 Jan 2018 value raised the cost of {count} lot by {amount}, as the law allows for long-term units bought on or before that day.", "other": "The 31 Jan 2018 value raised the cost of {count} lots by {amount}, as the law allows for long-term units bought on or before that day." },
+      "what": "What changes",
+      "taxable": "Amount taxed",
+      "tax": "Tax",
+      "needsSlab": "Needs your slab rate",
+      "surcharge": "Surcharge",
+      "cess": "Health and education cess at {rate}",
+      "cessNone": "Health and education cess",
+      "nothingTaxed": "No taxed amount changes, so this sale adds no tax.",
+      "slabNeeded": "{amount} more is taxed at your slab rate. It is not set, so the tax on that part is not in the figure.",
+      "slabLess": "{amount} less is taxed at your slab rate. It is not set, so the tax saved on that part is not in the figure.",
+      "setSlab": "Set slab rate"
+    },
+    "wait": {
+      "title": "If you wait",
+      "none": { "one": "The app looks {count} day ahead for two things: a lot in this sale turning long-term, and a sale on or after {april} coming under next year's tax-free limit. Neither applies to this sale.", "other": "The app looks {count} days ahead for two things: a lot in this sale turning long-term, and a sale on or after {april} coming under next year's tax-free limit. Neither applies to this sale." },
+      "longTerm": { "one": "From {sellOn}, {away} after the day of the sale, {count} more lot in this sale ({units}) is long-term.", "other": "From {sellOn}, {away} after the day of the sale, {count} more lots in this sale ({units}) are long-term." },
+      "nextYear": "From {sellOn}, {away} after the day of the sale, the sale falls in {year} and {amount} of its gain comes under that year's tax-free limit.",
+      "adds": "Sold then at the same price, the sale would add {tax} of tax.",
+      "takesOff": "Sold then at the same price, the sale would take {tax} off the year's tax.",
+      "less": "That is {difference} less tax than selling on {day}.",
+      "more": "That is {difference} more tax than selling on {day}.",
+      "same": "That is the same tax as selling on {day}.",
+      "slabNotCounted": "Tax at your slab rate is in neither figure, because your slab rate is not set."
+    },
+    "keep": {
+      "title": "Keep in mind",
+      "notSure": "Not sure, and why",
+      "openSchedule": "Open Schedule 112A"
+    },
+    "notes": {
+      "capped_at_holding": "You asked for more than you hold, so the figures are for selling all {units}.",
+      "cut_to_holding_units": "The amount came to a part of a unit finer than this holding is held in, so the units were rounded down.",
+      "price_stale": "The price or the exchange rate used is old, so the sale value today may differ.",
+      "charges_not_estimated": "The sale value is units × price. Brokerage, STT, stamp duty and other charges are not taken off.",
+      "exit_load_not_known": "A fund may charge an exit load on units sold early. The app does not know it, so it is not taken off.",
+      "rows_after_day_left_out": { "one": "You have {count} transaction dated after {day}. It is left out: the figures are as things stood at the end of that day.", "other": "You have {count} transactions dated after {day}. They are left out: the figures are as things stood at the end of that day." },
+      "slab_rate_needed": "Part of this is taxed at your slab rate, which is not set, so the tax shown leaves that part out.",
+      "fmv_2018_missing": "A lot bought on or before 31 Jan 2018 has no value for that day, so its gain is worked out on what you paid. The gain and the tax shown are overstated until the value is in.",
+      "wait_assumes_same_price": "Every comparison under “If you wait” takes the price and the exchange rate of the day of the sale. Nobody knows the later price."
+    },
+    "fail": {
+      "unknown_instrument": "The app could not find this holding. Choose it again from the list.",
+      "nothing_held": "You held none of this in that account on {day}.",
+      "nothing_to_sell": "There is nothing to sell: the units come to zero.",
+      "no_price": "The app has no price for this holding on or before {day}, so it cannot say what a sale would bring. Refresh prices or enter a price for it, then come back.",
+      "no_exchange_rate": "This holding is priced in another currency and the app has no exchange rate for it on or before {day}, so it cannot say what a sale would bring."
+    },
+    "notCapital": {
+      "interest": "This holding does not make a capital gain: what it pays over what you put in is interest, which is taxed at your slab rate.",
+      "retirement": "This is a retirement account (EPF, PPF or NPS). Money taken out of it is not a capital gain, and the app does not work out its tax.",
+      "salary": "What you get from this holding is taxed as pay, not as a capital gain, and the app does not work out its tax.",
+      "cash": "This is cash, which has no gain to tax.",
+      "none": "The app does not take this holding as one that makes a capital gain, so it has no figure for it."
+    }
+  },
+  "harvest": {
+    "intro": {
+      "gains": "Harvesting a gain: long-term gains on listed shares and equity funds are tax-free up to a limit each financial year, so selling units that carry such a gain and buying them back books the gain tax-free and makes today's price your new cost.",
+      "losses": "Harvesting a loss: selling a holding that is below its cost books the loss, which is set against gains you have already booked this year, and whatever is not used is carried forward to later years.",
+      "notAdvice": "These are figures from your statements as of {day}, not a suggestion to sell. A sale has costs (brokerage, STT, stamp duty, sometimes an exit load), and between selling and buying back you can be out of the market for a day or more while the price moves."
+    },
+    "columns": {
+      "sell": "Units to sell",
+      "saleValue": "Sale value",
+      "gain": "Gain booked",
+      "taxNow": "Tax now",
+      "futureTax": "Future tax saved",
+      "loss": "Loss booked",
+      "taxSaved": "Tax saved this year",
+      "carried": "Carried forward"
+    },
+    "nil": "Nil",
+    "notSure": "Not sure",
+    "details": "Details",
+    "hideDetails": "Hide details",
+    "notSureWhy": "Not sure, and why",
+    "limit": {
+      "title": "Yearly tax-free long-term gain, {year}",
+      "limit": "Limit",
+      "used": "Used so far",
+      "left": "Left",
+      "how": "Selling and buying back resets your cost to today's price, so the gain booked now is not taxed again later. A sale always takes the units you bought first, lot by lot (a lot is the part of a sale that comes from one purchase), so every figure here is for the first-bought units of a holding: a lot in front cannot be skipped.",
+      "noLimit": "{year} has no yearly tax-free limit on these gains.",
+      "usedUp": "This year's limit is used up, so no more gain can be booked tax-free.",
+      "nothing": "No holding has a long-term gain on its first-bought units that the limit could cover."
+    },
+    "together": {
+      "title": "The best single combination",
+      "summary": { "one": "Selling the units below of {count} holding brings {proceeds} and books a gain of {gain}. It uses {used} of the limit and leaves {left} of it.", "other": "Selling the units below of {count} holdings together brings {proceeds} and books a gain of {gain}. It uses {used} of the limit and leaves {left} of it." },
+      "noTaxNow": "It adds no tax now, and saves {saved} of tax on a later sale.",
+      "taxNow": "It adds {tax} of tax now, and saves {saved} of tax on a later sale.",
+      "lossesUsedUp": "On the way it uses up {amount} of losses, which are set against the gain before the limit is.",
+      "rule": "How the app chose: the holdings with the most tax-free gain for each rupee sold come first, each taking what is left of the {year} limit. A holding that would use less than {share} of the limit is not added."
+    },
+    "alone": {
+      "title": "Each holding by itself",
+      "note": "Each row is that holding alone against the year as it stands. The rows do not add up: each wants the same limit."
+    },
+    "losses": {
+      "title": "Losses you could book",
+      "note": "Holdings whose first-bought units are below their cost. Each row is that holding alone against the year as it stands.",
+      "none": "No holding is below its cost on its first-bought units.",
+      "byTerm": "Short-term {short}, long-term {long}",
+      "needsSlab": "Tax at your slab rate is not counted.",
+      "savesNothing": "Saves nothing this year",
+      "together": { "one": "The {count} loss booked comes to {loss}: it saves {saved} of tax this year, and carries forward {short} of short-term and {long} of long-term loss.", "other": "All {count} booked together come to a loss of {loss}: they save {saved} of tax this year, and carry forward {short} of short-term and {long} of long-term loss." },
+      "togetherSlab": "Tax at your slab rate is not in that saving, because your slab rate is not set.",
+      "togetherLimit": "Together they put {amount} of the yearly tax-free limit out of use, because a loss is set against gains before the limit is.",
+      "togetherNote": "The saving together is not the sum of the rows: each row counts the same gains."
+    },
+    "detail": {
+      "units": "You hold {held}; the sale takes {units}.",
+      "purchases": { "one": "It takes {count} lot, bought on {from}.", "other": "It takes {count} lots, the first bought on {from}." },
+      "purchasesNoDay": { "one": "It takes {count} lot, with no purchase day on record.", "other": "It takes {count} lots, the first with no purchase day on record." },
+      "covered": "Of the {gain} gain booked, the yearly limit covers {covered}.",
+      "futureTax": "Future tax saved is {rate} of the {covered} the limit covers, {saved}: bought back, the units cost that much more.",
+      "lossesInFront": "Lots at a loss among the first-bought units take {amount} off the gain.",
+      "lossesUsedUp": "The sale uses up {amount} of losses, which are set against the gain before the limit is.",
+      "taxNow": "The sale adds {amount} of tax this year.",
+      "lossByTerm": "The loss is {short} short-term and {long} long-term.",
+      "coveredByLimit": "It saves nothing this year, because the loss only goes against gains the yearly tax-free limit had already covered.",
+      "limitGivenUp": "It puts {amount} of the yearly tax-free limit out of use, because a loss is set against gains before the limit is.",
+      "slabNotCounted": "It takes {amount} off gains taxed at your slab rate. Your slab rate is not set, so the tax saved on that part is not counted."
+    },
+    "stopped": {
+      "limit": "The sale stops where the limit is used up.",
+      "short_term_lot": "The sale stops before the next lot, which is still short-term.",
+      "loss_lot": "The sale stops before lots that would only lower the gain.",
+      "holding_end": "The sale takes everything you hold of it."
+    },
+    "left": {
+      "title": "What was left out",
+      "looked": { "one": "The app looked at {count} holding that can make a capital gain.", "other": "The app looked at {count} holdings that can make a capital gain." },
+      "none": "Nothing was left out.",
+      "rowsAfterDay": { "one": "You have {count} transaction dated after {day}. It is left out.", "other": "You have {count} transactions dated after {day}. They are left out." }
+    },
+    "skipped": {
+      "not_capital": { "one": "{count} holding is not taxed as a capital gain (an FD, an EPF, PPF or NPS account and the like), so there is nothing to harvest in it.", "other": "{count} holdings are not taxed as a capital gain (FDs, EPF, PPF or NPS accounts and the like), so there is nothing to harvest in them." },
+      "loss_sets_off_nothing": { "one": "{count} holding is below its cost, but a gain on it would not be taxed, so its loss saves nothing.", "other": "{count} holdings are below their cost, but a gain on them would not be taxed, so their losses save nothing." },
+      "no_price": { "one": "{count} holding has no price, so the app cannot say what a sale would bring.", "other": "{count} holdings have no price, so the app cannot say what a sale would bring." },
+      "no_priceNamed": { "one": "{count} holding has no price, so the app cannot say what a sale would bring: {names}.", "other": "{count} holdings have no price, so the app cannot say what a sale would bring: {names}." },
+      "no_exchange_rate": { "one": "{count} holding is priced in a currency the app has no exchange rate for, so it cannot say what a sale would bring.", "other": "{count} holdings are priced in a currency the app has no exchange rate for, so it cannot say what a sale would bring." },
+      "no_exchange_rateNamed": { "one": "{count} holding is priced in a currency the app has no exchange rate for, so it cannot say what a sale would bring: {names}.", "other": "{count} holdings are priced in a currency the app has no exchange rate for, so it cannot say what a sale would bring: {names}." }
+    },
+    "keep": {
+      "title": "Keep in mind",
+      "separately": "The two lists are worked out separately, each against the year as it stands, and units bought back are taken at the price they were sold at. Done together the two can cancel: a loss is set against gains before the yearly limit is, so a booked loss can use up gains the limit would have covered for nothing.",
+      "openSchedule": "Open Schedule 112A",
+      "setSlab": "Set slab rate"
+    },
+    "caveats": {
+      "fresh_holding_period": "Units you buy back are short-term again from the day you buy them.",
+      "charges_not_estimated": "Brokerage, STT, stamp duty and other charges, on the sale and on buying back, are in none of these figures.",
+      "exit_load_not_known": "A fund may charge an exit load on units sold early. The app does not know it, so it is in none of these figures.",
+      "price_stale": "The price or the exchange rate used is old, so the figures today may differ.",
+      "fmv_2018_missing": "A lot bought on or before 31 Jan 2018 has no value for that day, so its gain is worked out on what you paid and is overstated until the value is in.",
+      "loss_lots_in_front": "Some of the first-bought units are at a loss. A sale takes them with the rest, and their loss comes off the gain.",
+      "uses_up_losses": "Losses of this year or brought forward are set against the gain before the limit is, so the sale uses them up.",
+      "adds_tax_now": "The sale goes over what the limit covers, so it adds tax this year.",
+      "gain_lots_in_front": "Some of the first-bought units are at a gain. A sale takes them with the rest, and their gain comes off the loss.",
+      "slab_rate_needed": "Part of the saving is on gains taxed at your slab rate, which is not set, so the tax saved leaves that part out."
+    }
+  },
+  "advance": {
+    "scope": {
+      "title": "Income from your investments only",
+      "body": "This estimate covers capital gains, interest and dividends, because that is what your statements show. The app does not know your pay or any business income, so the tax on those comes on top of every figure here. This is never your whole advance tax for the year."
+    },
+    "soFar": {
+      "title": "{year} so far, up to {day}",
+      "what": "Income",
+      "tax": "Tax on it",
+      "gains": "Capital gains that are taxed, after losses and the yearly tax-free limit",
+      "interest": "Interest",
+      "dividends": "Dividends",
+      "before": "Tax so far, before TDS",
+      "tds": "TDS already cut",
+      "after": "Tax after TDS",
+      "needsSlab": "Needs your slab rate",
+      "atLeast": "At least {amount}",
+      "gainsSlab": "Tax on {amount} at your slab rate is not in this.",
+      "slabNote": "Your slab rate is not set. Interest, dividends and some gains are taxed at it, so their amounts are shown and their tax is left out. Until it is set, every tax figure here is a floor, not the answer.",
+      "setSlab": "Set slab rate",
+      "included": "Each tax figure includes the surcharge you have set and cess.",
+      "notBelowZero": "TDS is more than the tax so far, so the tax after TDS is nil; the app does not work out a refund.",
+      "foreignTax": "{amount} of tax was withheld abroad on dividends. It is listed here and not set against the tax."
+    },
+    "tds": {
+      "interest": "{amount} on interest",
+      "dividend": "{amount} on dividends",
+      "otherIncome": "{amount} on other income"
+    },
+    "due": {
+      "met": "Advance tax is due on this income: the tax after TDS is {tax}, and advance tax is due once the year's tax after TDS is {threshold} or more.",
+      "metFloor": "Advance tax is due on this income: even without the tax at your slab rate, the tax after TDS is {tax}, and advance tax is due once the year's tax after TDS is {threshold} or more.",
+      "unknown": "Whether advance tax is due on this income cannot be said until your slab rate is set. The tax counted so far, after TDS, is {tax}, under the {threshold} from which advance tax is due, but the tax on what is taxed at your slab rate is not in it.",
+      "noRule": "The app has no advance-tax rules for {year}, so it shows no instalments."
+    },
+    "next": {
+      "pay": "Next: pay {amount} by {day}",
+      "payAtLeast": "Next: pay at least {amount} by {day}",
+      "nothing": "Next: nothing more to pay by {day}, on what is known today",
+      "nothingFloor": "Next: nothing more to pay by {day} on what is counted so far, which leaves out tax at your slab rate"
+    },
+    "instalments": {
+      "title": "Instalments",
+      "oneInstalment": "You have set advance tax to one instalment (the presumptive scheme), so the whole of it is due on one day.",
+      "due": "Due by",
+      "share": "Share of the year's tax",
+      "ofTax": "of {amount}",
+      "amountDue": "Due by then",
+      "paid": "Paid by then",
+      "short": "Short by",
+      "late": "Late-payment interest (estimate)",
+      "passed": "Passed",
+      "next": "Next",
+      "coming": "Coming",
+      "yearEnd": "Year's end",
+      "yearEndNote": "Tax on income that comes in after the last instalment day is due by the year's end.",
+      "withinMargin": "No interest: enough was paid by the day",
+      "nil": "Nil",
+      "lateTotal": "Late-payment interest on the instalments gone by comes to about {amount}. It is an estimate.",
+      "floor": "The amounts leave out tax at your slab rate, so each is a floor.",
+      "unknown": "The amounts cannot be worked out until your slab rate is set, so only the days and the shares are shown."
+    },
+    "payments": {
+      "title": "Income-tax payments counted",
+      "none": "The app found no income-tax payment in {year} up to {day}.",
+      "total": "Paid so far"
+    },
+    "notes": {
+      "title": "What this estimate takes for granted",
+      "notSure": "Not sure, and why"
+    },
+    "codes": {
+      "slab_rate_not_set": "Your slab rate is not set, so interest, dividends and gains taxed at it have amounts and no tax, and every tax figure here is a floor.",
+      "below_threshold": "On what is counted here, the tax after TDS is {tax}, under the {threshold} from which advance tax is due, so none is due on this income alone.",
+      "other_income_not_counted": "Your other income is not counted. With it the year's tax after TDS may reach {threshold}, and then advance tax is due.",
+      "outside_rules_sheet": "The rules the app follows have no instalments or no cess for {year}, so part of this estimate is missing.",
+      "surcharge_cap_start": "The app capped the surcharge on the tax on dividends at {cap}. It is not certain that the cap had begun by {year}."
+    },
+    "caveats": {
+      "investment_income_only": "Only income from your investments is counted: not pay, business income or any other income. This is never the year's whole tax.",
+      "gains_and_dividends_by_date": "A capital gain or a dividend counts only from the instalment after it came in, so one that comes late in the year does not make an earlier instalment short (section {relief}).",
+      "interest_counts_in_full": "Interest is counted in full at every instalment, also those gone by: the law takes the year's interest as something you could foresee.",
+      "payments_taken_as_advance_tax": "Every income-tax payment dated in the year is taken as advance tax of the year. The app cannot tell a payment made for an earlier year, and refunds are not taken off.",
+      "late_interest_is_estimate": "Interest for paying an instalment late (section {lateInstalments}) is an estimate: the simple figure on these amounts alone, with no rounding and nothing for your other income.",
+      "shortfall_interest_not_estimated": "Interest for paying less than the whole year's tax as advance tax (section {shortfall}) is not worked out.",
+      "senior_citizen_not_checked": "A resident aged 60 or more with no business income owes no advance tax (section {seniorCitizen}). The app does not know your age.",
+      "foreign_tax_not_credited": "Tax withheld abroad is not set against the tax here.",
+      "holidays_not_checked": "A due day that falls on a holiday is shown as it is."
+    },
+    "sections": {
+      "title": "Section numbers, {act}",
+      "act1961": "Income-tax Act, 1961",
+      "act2025": "Income-tax Act, 2025",
+      "liability": "when advance tax is due: {section}",
+      "instalments": "the instalments: {section}",
+      "presumptive": "one instalment under the presumptive scheme: {section}",
+      "paidByYearEnd": "tax paid by the year's end: {section}",
+      "seniorCitizen": "senior citizens: {section}",
+      "lateInstalments": "interest on a late instalment: {section}",
+      "safeMargin": "the margin with no interest: {section}",
+      "presumptiveLate": "interest on the one instalment: {section}",
+      "relief": "gains and dividends counted by date: {section}",
+      "shortfall": "interest on the year's shortfall: {section}"
+    }
+  },
+  "reasons": {
+    "liquid_etf": "The app taxed this liquid or debt ETF as a debt fund, which means your slab rate for units bought from 1 Apr 2023; the law does not name such ETFs, so this is the app's reading of how it defines a debt fund.",
+    "sdi_sale_not_confirmed": "The app taxed the sale of this securitised debt instrument like the sale of a listed bond; no official source says how such a sale is taxed.",
+    "foreign_fund_holding_before_2024": "For a fund listed abroad and sold before 23 Jul 2024 the app took more than 36 months as long-term; the rule for such a fund before that day is not clear.",
+    "fx_conversion_rule": "Amounts in another currency are converted at the app's exchange rates; your return converts them by its own rule, so its figures can differ a little.",
+    "sgb_holding_before_2024": "For a Sovereign Gold Bond sold on an exchange before 23 Jul 2024 the app took more than 12 months as long-term, as the Act says for a listed security; several guides say 36 months.",
+    "exemption_split_2024": "In FY 2024-25 one tax-free limit covers long-term gains taxed at 10% and at 12.5%; the app used it on the 12.5% gains first, and the law does not say which comes first.",
+    "set_off_order": "The law does not say which gain a loss is set against first; the app set losses against the highest-taxed gains first.",
+    "surcharge_cap_start": "The app capped the surcharge on these gains at 15%; it is not certain that the cap had begun by this financial year.",
+    "split_holding_period": "These shares were split or consolidated; the app counted how long you held them from the first purchase, and counting from the split would move them between short-term and long-term.",
+    "outside_rules_sheet": "The rules the app follows do not cover this date or case (for example a sale before 1 Apr 2017, or a loss where a gain would be tax-free), so it used the nearest rule it has.",
+    "fund_mix_not_known": "The fund's name does not say how much it keeps in shares, so the app's choice of how it is taxed is a guess; you can choose how this fund is taxed under Settings.",
+    "fund_of_funds": "This is a fund of funds, and how it is taxed depends on the funds it holds; the app guessed from its name, and you can choose how it is taxed under Settings.",
+    "listing_not_known": "The app has no exchange on record for this share or bond, so whether it is listed is a guess, and that changes the holding period and the rate.",
+    "business_trust_by_isin": "The app took this for a REIT or InvIT unit from its ISIN alone; its name does not say so.",
+    "sgb_issue_not_known": "The app took this Sovereign Gold Bond redemption as tax-free; from 1 Apr 2026 that holds only for a bond held from its first issue to maturity, and your statements do not show that.",
+    "sold_more_than_held": "More units were sold than the app has purchases for, so these units have no cost and no purchase day; importing the earlier statements puts this right.",
+    "held_before_2001": "Bought before 1 Apr 2001: the law lets you take the value on that day as the cost, and the app used what you paid.",
+    "fmv_2018": "The 31 Jan 2018 value is missing for units bought on or before that day, so the app used what you paid as the cost and the gain shown may be too high.",
+    "fmv_2018_restructured": "These units came out of another holding after 31 Jan 2018 (a demerger, a merger or a side pocket); no public file has their 31 Jan 2018 value, so the app used the cost on record until you enter a value.",
+    "cost_inflation_index": "The cost inflation index for a year is not in the app's table, so the cost was not raised for inflation.",
+    "exchange_rate": "The app has no exchange rate for a day it needed one, so these amounts are left out of every total.",
+    "resident_individual": "The rules used are those for an individual who is resident in India.",
+    "stt_paid_assumed": "Listed shares and equity fund units are taken as bought and sold with securities transaction tax (STT) paid.",
+    "charges_in_cost": "Brokerage, STT and other charges are in the cost and off the sale value as your statements have them; the law does not let STT be taken off.",
+    "buybacks_not_told_apart": "A share buyback is taken as an ordinary sale, because statements do not mark one.",
+    "bonus_stripping_not_applied": "The rule that disallows a loss made by selling soon after a bonus issue is not applied.",
+    "loss_return_filed_on_time": "Losses are carried forward as if every return was filed by its due date.",
+    "no_basic_exemption_shortfall": "Any unused part of your basic exemption is not taken off these gains.",
+    "no_rebate": "The rebate for lower incomes (section 87A) is not worked out.",
+    "esop_cost_as_recorded": "An employer's share costs what your statements say; the law takes the value you were taxed on when you got it.",
+    "interest_booked_as_received": "The app entered this interest from the holding's own terms, so it is the amount that reached you; if TDS was taken first, the amount before TDS and the TDS itself are not known.",
+    "fd_interest_at_maturity": "An FD's or RD's interest paid at maturity is counted whole in the year it was paid; a return may spread it over the years it built up.",
+    "retirement_interest_apart": "Interest inside EPF, PPF or NPS is shown apart and is not in the total.",
+    "dividends_exempt_before_2020": "Dividends of Indian companies and funds received before 1 Apr 2020 are shown apart: they were tax-free in your hands then, because the company or fund paid the tax.",
+    "dividends_over_10_lakh_before_2020": "More than ₹10 lakh of such dividends came in this year; tax at 10% was due on the part above that, and the app does not work it out.",
+    "rewards_apart": "Rewards (units or cashback given to you) are shown apart and are in no total: the rules the app follows have no entry for them.",
+    "tds_not_valued": "Some TDS has no rupee amount on record, so it is not in the TDS total.",
+    "tax_payment_year_not_known": "A tax payment is listed in the year it was paid; your statements do not say which year it was for.",
+    "income_on_day_received": "Interest and dividends are counted on the day the money reached you, not the day they were declared or built up.",
+    "no_deductions": "Nothing is taken off: not the deduction for savings interest, nor interest you paid to earn a dividend.",
+    "bank_tds_taken_as_interest": "A bank's own TDS line is taken as tax on the interest that bank paid.",
+    "foreign_tax_not_credited": "Tax withheld abroad is listed, and is not set against any tax in India.",
+    "exchanges_differ": "The two exchanges had different highest prices that day; the app took the higher, and the law does not say which exchange counts.",
+    "other_exchange_not_read": "One exchange's file could not be read, so this is the other exchange's highest price alone; fetching again may change it.",
+    "owner_only": "These units came out of another holding after 31 Jan 2018 (a demerger, a merger or a side pocket); no public file has a value for them, so only you can enter one.",
+    "no_isin": "The app has no ISIN for this instrument, so it cannot look it up in the public files; you can enter the value yourself.",
+    "not_in_exchange_files": "Not found in either exchange's file for 31 Jan 2018 or the days read before it: it was not listed then, or traded under another ISIN; you can enter the value yourself.",
+    "no_nav_on_day": "AMFI's report has no NAV for this fund on 31 Jan 2018; you can enter the value yourself.",
+    "source_failed": "A file could not be downloaded, so the app could not look for this value; fetching again may find it.",
+    "network": "The request did not go through: the computer may be offline, or the site blocked it.",
+    "http": "The site answered with an error.",
+    "no_bytes": "The download came back in a form the app could not open.",
+    "not_a_zip": "What came back was not the file the app asked for.",
+    "layout": "The file does not have the columns the app reads.",
+    "after2018_scripwise_not_in_help": "The return utility's help describes only one combined row for purchases after 31 Jan 2018; one row per ISIN is your choice, and the app cannot confirm the utility takes it.",
+    "isin_split_into_rows": "An ISIN has more than one row: the law compares cost, the 31 Jan 2018 value and the sale value purchase by purchase, and one combined row would state a cost the law does not give.",
+    "negative_expense_dropped": "A sale's fees and taxes came to less than zero; the schedule cannot hold a negative expense, so the app wrote 0 there.",
+    "no_rows": "Nothing was sold as a long-term gain under section 112A in this year.",
+    "ok": "The file is in this year's own layout.",
+    "form_not_published": "The return form for this year is not out yet; the file is written in the latest layout the app has and may need changes when the form comes out.",
+    "extra_field_not_confirmed": "The FY 2024-25 form had one more field (sold before, or on or after, 23 Jul 2024) and the return utility does not show where its file takes it, so the app writes no file for this year; the rows are here to enter by hand.",
+    "layout_not_checked": "The app has not checked the return utility's file layout for this year, so it writes no file; the rows are here to enter by hand.",
+    "before_section_112a": "There was no section 112A and no such schedule before 1 Apr 2018, so there is no file."
+  },
+  "year": {
+    "pick": "Financial year",
+    "estimateBadge": "Estimate",
+    "notSure": "Not sure",
+    "unknownHolding": "A holding no longer in the app",
+    "unknownAccount": "An account no longer in the app",
+    "none": {
+      "title": "Nothing to show yet",
+      "hint": "Your statements have no sales, interest, dividends or tax payments yet."
+    },
+    "term": {
+      "short": "Short-term",
+      "long": "Long-term",
+      "none": "Any holding period"
+    },
+    "class": {
+      "listed_equity": "Listed shares",
+      "equity_fund": "Equity funds",
+      "business_trust": "REIT and InvIT units",
+      "debt_fund": "Debt funds",
+      "hybrid_fund": "Hybrid funds",
+      "other_fund": "Gold, silver, international and other funds",
+      "physical_gold": "Gold, silver and jewellery",
+      "sgb": "Sovereign Gold Bonds",
+      "listed_bond": "Listed bonds",
+      "unlisted_bond": "Unlisted bonds",
+      "mld": "Market-linked debentures",
+      "sdi": "Securitised debt instruments",
+      "foreign_share": "Shares listed abroad",
+      "foreign_fund": "Funds listed abroad",
+      "unlisted_share": "Unlisted shares",
+      "property": "Land and buildings"
+    },
+    "bucket": {
+      "short111A": "Short-term, listed shares and equity funds (section {section}), {rate}",
+      "long112A": "Long-term, listed shares and equity funds (section {section}), {rate}",
+      "long112": "Long-term, other assets (section {section}), {rate}",
+      "shortSlab": "Short-term, taxed at your slab rate",
+      "longSlab": "Long-term, taxed at your slab rate",
+      "exempt": "Not taxed",
+      "other": "{term}, {rate}"
+    },
+    "rule": {
+      "exempt": "Not taxed",
+      "exemptSection": "Not taxed (section {section})",
+      "slab": "Your slab rate",
+      "slabSection": "Your slab rate (section {section})",
+      "flat": "{rate}",
+      "flatSection": "{rate} (section {section})"
+    },
+    "gains": {
+      "title": "Capital gains",
+      "note": "By the kind of gain the law taxes together, from your statements. Gains and losses here are as the law counts them, which can differ from Returns.",
+      "empty": "Nothing was sold in this financial year.",
+      "kind": "Kind of gain",
+      "gains": "Gains",
+      "losses": "Losses",
+      "setOff": "This year's losses set against it",
+      "broughtForward": "Losses brought forward set against it",
+      "exemption": "Yearly tax-free limit used",
+      "taxable": "Taxable",
+      "tax": "Tax",
+      "needsSlab": "Needs your slab rate",
+      "taxFree": "Gains the law does not tax came to {amount}. No loss is set against them and they are in no total above.",
+      "unitFees": { "one": "{count} fee was paid in units, costing {amount}. It is kept out of these figures.", "other": "{count} fees were paid in units, costing {amount}. They are kept out of these figures." }
+    },
+    "byClass": {
+      "title": "By kind of asset",
+      "asset": "Kind of asset",
+      "term": "Term",
+      "lots": "Lots sold",
+      "saleValue": "Sale value",
+      "cost": "Cost",
+      "gain": "Gain",
+      "gainForTax": "Gain for tax"
+    },
+    "estimate": {
+      "title": "Estimated tax on these gains",
+      "note": "An estimate at the flat rates and at the slab rate you gave. The app does not work out your slabs, deductions or rebate.",
+      "flat": "Tax at the flat rates",
+      "slabTaxable": "Gains taxed at your slab rate",
+      "slabTax": "Tax on those gains at {rate}",
+      "slabMissing": "Tax on those gains needs your slab rate",
+      "setSlab": "Set slab rate",
+      "surcharge": "Surcharge at {rate} of tax, capped where the law caps it",
+      "surchargeNone": "Surcharge (none set)",
+      "cess": "Health and education cess at {rate}",
+      "cessNone": "Cess (the app has no rate for this year)",
+      "total": "Estimated tax",
+      "totalIncomplete": "Estimated tax, without the gains taxed at your slab rate"
+    },
+    "setOff": {
+      "title": "Losses set against gains, and the yearly tax-free limit",
+      "none": "No loss was set against a gain in this year.",
+      "currentShort": "{amount} of this year's short-term losses was set against these gains: {gains}.",
+      "currentLong": "{amount} of this year's long-term losses was set against these gains: {gains}.",
+      "carriedShort": "{amount} of the short-term loss brought forward from {year} was set against these gains: {gains}.",
+      "carriedLong": "{amount} of the long-term loss brought forward from {year} was set against these gains: {gains}."
+    },
+    "exemption": {
+      "none": "This financial year had no yearly tax-free limit on long-term gains from listed shares and equity funds.",
+      "used": "Yearly tax-free limit on long-term gains from listed shares and equity funds (section {section}): {used} used of {limit}, {left} left.",
+      "part": "{amount} of it went to: {gains}."
+    },
+    "losses": {
+      "title": "Losses carried between years",
+      "none": "No loss was brought forward into this year, and none is carried forward from it.",
+      "of": "Loss of",
+      "broughtIn": "Brought forward",
+      "used": "Set against gains this year",
+      "lapsed": "Lapsed",
+      "arose": "Arose this year",
+      "carriedOut": "Carried forward",
+      "asFiled": "The losses brought forward are the ones you entered from your return.",
+      "asWorkedOut": "The losses brought forward are the app's own working. If your return carried other figures, enter them.",
+      "enter": "Losses as filed…"
+    },
+    "holdings": {
+      "title": "Gains by holding",
+      "note": "Choose a holding to see its lots. A lot is the part of a sale that came from one purchase.",
+      "gain": "Gain as in Returns",
+      "notSure": {
+        "one": "{count} lot not sure",
+        "other": "{count} lots not sure"
+      },
+      "taxFree": "{amount} not taxed"
+    },
+    "line": {
+      "sold": "Sold",
+      "bought": "Bought",
+      "costForTax": "Cost the law takes",
+      "rule": "Taxed at",
+      "noPurchase": "No purchase on record",
+      "costFmv": "31 Jan 2018 value",
+      "costIndexed": "Raised by the cost inflation index",
+      "notSure": "Not sure: {why}"
+    },
+    "notCapital": {
+      "title": "Not capital gains",
+      "note": "Sales that Returns counts in its realised gain and the law does not tax as capital gains.",
+      "none": "Every sale in this year is a capital gain.",
+      "what": "What it is",
+      "sales": "Sales",
+      "kind": {
+        "interest": "FDs and RDs: what maturity paid over what you put in is interest, and is listed under Interest",
+        "retirement": "EPF, PPF and NPS: money taken out is not a capital gain under the rules the app follows",
+        "salary": "Employee stock options: taxed as part of your pay",
+        "cash": "Cash",
+        "none": "Not something that is sold as an asset"
+      }
+    },
+    "reconcile": {
+      "agree": "The gains on the lots above ({lines}) and these amounts ({other}) add up to {realised}, the realised gain Returns shows for {year}.",
+      "differ": "The gains on the lots above ({lines}) and these amounts ({other}) differ by {difference} from the realised gain Returns shows for {year} ({realised})."
+    },
+    "income": {
+      "none": "No interest, dividends, TDS or tax payments in this year."
+    },
+    "interest": {
+      "title": "Interest",
+      "note": "By who paid it, before TDS where your statements show the TDS.",
+      "none": "No interest in this year.",
+      "payer": "Paid by",
+      "amount": "Interest",
+      "tds": "TDS",
+      "asReceivedAll": "Booked as received",
+      "asReceivedPart": "{amount} booked as received",
+      "atMaturityAll": "Paid at maturity",
+      "atMaturityPart": "{amount} paid at maturity",
+      "foreign": "In another currency",
+      "asReceivedNote": "{amount} of this interest is booked as received: it is the amount that reached you, and any TDS taken before that is not known.",
+      "retirement": "Interest inside EPF, PPF or NPS came to {amount}. It is not in the total."
+    },
+    "dividends": {
+      "title": "Dividends",
+      "note": "By the five periods the return asks for, on the day the money reached you.",
+      "none": "No dividends in this year.",
+      "indian": "From India",
+      "foreign": "From abroad",
+      "foreignTax": "Tax withheld abroad on these dividends: {amount}.",
+      "exempt": "Dividends received before 1 Apr 2020, tax-free in your hands then, came to {amount}. They are not in the totals."
+    },
+    "tds": {
+      "title": "TDS",
+      "note": "Tax taken off before the money reached you, as your statements show it. Check it against Form 26AS.",
+      "none": "No TDS on record in this year.",
+      "on": "Taken on",
+      "by": "Taken by",
+      "kind": {
+        "interest": "Interest",
+        "dividend": "Dividends",
+        "other": "Other"
+      },
+      "kindTotal": "{what}, total",
+      "unvalued": {
+        "one": "{count} TDS entry has no rupee amount and is not in the total.",
+        "other": "{count} TDS entries have no rupee amount and are not in the total."
+      }
+    },
+    "taxPaid": {
+      "title": "Income tax paid",
+      "note": "Advance tax and self-assessment tax paid from your bank accounts, listed in the year they were paid.",
+      "none": "No income tax payment or refund in this year.",
+      "paid": "Income tax paid",
+      "refunds": "Refunds received",
+      "gst": "GST paid less GST refunded (not income tax)"
+    },
+    "rewards": {
+      "one": "{count} reward (units or cashback given to you) came to {amount}. It is in no total.",
+      "other": "{count} rewards (units or cashback given to you) came to {amount}. They are in no total."
+    },
+    "unsure": {
+      "title": "Not sure, and why",
+      "note": "Where the law or your statements leave room, this is what the app did.",
+      "none": "Nothing in this year is marked not sure.",
+      "lots": {
+        "one": "{count} lot",
+        "other": "{count} lots"
+      },
+      "wholeYear": "The year"
+    },
+    "needed": {
+      "title": "Needed",
+      "indexYears": "Missing for {years}.",
+      "fixSchedule": "Give its 31 Jan 2018 value",
+      "fixSettings": "Choose how it is taxed"
+    },
+    "assumptions": {
+      "title": "What these figures take for granted"
+    }
+  },
+  "schedule": {
+    "intro": "Schedule 112A is the part of the income-tax return that lists long-term gains on listed shares and equity funds, the gains section 112A taxes. The return utility takes it as a file, so the rows need not be typed in.",
+    "pick": "Financial year",
+    "none": {
+      "title": "No Schedule 112A yet",
+      "hint": "No financial year has a long-term sale of listed shares or equity funds."
+    },
+    "after2018": {
+      "label": "Purchases after 31 Jan 2018:",
+      "consolidated": "One combined row",
+      "scripwise": "One row for each ISIN",
+      "note": "Purchases on or before 31 Jan 2018 are always listed ISIN by ISIN. For later purchases the return utility's help describes one combined row; a row for each ISIN shows more detail and the same totals."
+    },
+    "rows": {
+      "title": "The rows for {year}",
+      "note": "Column by column as the return utility numbers them, rounded as it rounds.",
+      "allMissing": "No row can be written yet: every lot sold in this year lacks its 31 Jan 2018 value."
+    },
+    "colNumber": "Col {n}",
+    "col": {
+      "c1a": "Bought",
+      "c2": "ISIN",
+      "c3": "Name",
+      "c4": "Units",
+      "c5": "Sale price a unit",
+      "c6": "Sale value",
+      "c7": "Cost the law takes",
+      "c8": "Cost",
+      "c9": "Lower of sale value and 31 Jan 2018 value",
+      "c10": "31 Jan 2018 value a unit",
+      "c11": "31 Jan 2018 value",
+      "c12": "Expenses on the sale",
+      "c13": "Cost and expenses",
+      "c14": "Balance"
+    },
+    "acquired": {
+      "BE": "On or before 31 Jan 2018",
+      "AE": "After 31 Jan 2018"
+    },
+    "combinedRow": "All later purchases, combined",
+    "crossCheck": {
+      "matches": "Cross-check: the schedule's balance, {schedule}, matches the long-term gain under this section that By year shows, {foundation}, but for the schedule's rounding to whole rupees.",
+      "matchesLeftOut": "Cross-check: the schedule's balance, {schedule}, and the gain on the lots left out, {leftOut}, together match the long-term gain under this section that By year shows, {foundation}, but for the schedule's rounding to whole rupees.",
+      "differs": "Cross-check: the schedule's balance, {schedule}, with the gain on the lots left out, {leftOut}, differs by {difference} from the long-term gain under this section that By year shows, {foundation}. Do not use the file until you know why."
+    },
+    "download": {
+      "title": "File for the return utility",
+      "note": "A CSV file in the layout the income-tax department's return utility takes for this schedule, for ITR-2 or for ITR-3.",
+      "button": "Download for {form}",
+      "saving": "Saving…",
+      "what": "Schedule 112A for {form}, {year}",
+      "incomplete": "Not complete: these lots have no 31 Jan 2018 value, so they are left out of the file. Give their values below before you use the file.",
+      "missingItem": {
+        "one": "{name}: {count} lot, {units} units, a gain of {gain} on what you paid.",
+        "other": "{name}: {count} lots, {units} units, a gain of {gain} on what you paid."
+      }
+    },
+    "fmv": {
+      "title": "31 Jan 2018 values",
+      "note": "For listed shares and equity funds bought on or before 31 Jan 2018, the law takes the value on that day as the cost where it is more than you paid, up to the sale value. For a listed share it is the highest price on the exchange that day; for a fund, its NAV.",
+      "none": "Nothing you hold or sold takes a 31 Jan 2018 value.",
+      "fetch": "Fetch 31 Jan 2018 values",
+      "fetchAgain": "Look again for those not found",
+      "fetching": "Fetching…",
+      "fetchNote": "Reads public files of BSE, NSE and AMFI for that day. Each request names the day only, never what you hold.",
+      "nothingToFetch": "Every value the public files can give is here.",
+      "fetchedAt": "Last fetched {when}.",
+      "lots": "Lots",
+      "lotCounts": "{sold} sold, {held} held",
+      "value": "Value in use, a unit",
+      "noValue": "No value",
+      "source": "Where it came from",
+      "own": "Your own value, a unit",
+      "ownFor": "Your own 31 Jan 2018 value of {name}, a unit",
+      "ownPlaceholder": "Rupees",
+      "fromNav": "AMFI's NAV of {day}",
+      "fromBoth": "The higher of the two exchanges' highest prices on {day}: BSE {bse}, NSE {nse}",
+      "fromBse": "The highest price on BSE on {day}",
+      "fromNse": "The highest price on NSE on {day}",
+      "fromOwner": "Your own value",
+      "fetchedNotUsed": "The public files gave {amount}; your own value is used in its place.",
+      "notFetchedYet": "Not fetched yet.",
+      "notSure": "Not sure: {why}",
+      "someNeedOwner": "Some of these lots came out of another holding after 31 Jan 2018 (a demerger, a merger or a side pocket): they take only a value you enter.",
+      "ownerOnly": "Only you can give this value"
+    },
+    "fetch": {
+      "day": {
+        "one": "Reading the exchanges' files of {day}: {count} instrument still without a value…",
+        "other": "Reading the exchanges' files of {day}: {count} instruments still without a value…"
+      },
+      "found": {
+        "zero": "No value found.",
+        "one": "{count} value found.",
+        "other": "{count} values found."
+      },
+      "notFound": {
+        "one": "{count} instrument has no value in the files.",
+        "other": "{count} instruments have no value in the files."
+      },
+      "said": "The site said: {said}"
+    },
+    "fetchError": {
+      "network": "Could not reach {source} for its file of {day}: the computer may be offline, or the site blocked the request.",
+      "http": "{source} answered with an error ({status}) when asked for its file of {day}.",
+      "no_bytes": "The file of {day} from {source} came back in a form the app could not open.",
+      "not_a_zip": "What {source} sent for {day} was not the file the app asked for.",
+      "layout": "The file of {day} from {source} does not have the columns the app reads."
+    },
+    "source": {
+      "bse": "BSE",
+      "nse": "NSE",
+      "amfi": "AMFI"
+    }
+  },
+  "settings": {
+    "rates": {
+      "title": "Your rates",
+      "note": "Your top slab rate: the rate the last rupee of your income is taxed at. It is used only on gains, interest and dividends that are taxed at slab rates. The app does not work out your slabs."
+    },
+    "slab": {
+      "label": "Slab rate, percent",
+      "unset": "Not set: gains taxed at the slab rate show an amount and no tax.",
+      "set": "Now {rate}."
+    },
+    "surcharge": {
+      "label": "Surcharge, percent of tax",
+      "unset": "None: no surcharge is added to any estimate.",
+      "set": "Now {rate}, capped where the law caps it."
+    },
+    "advance": {
+      "title": "Advance tax",
+      "note": "Changes only the dates and shares on the Advance tax tab.",
+      "oneInstalment": "I pay advance tax in one instalment, by 15 March"
+    },
+    "funds": {
+      "title": "How a fund is taxed",
+      "note": "A fund is taxed by how much it keeps in Indian shares and in debt. Listed here are the funds whose name does not tell the app that, and the funds you have chosen for. Your choice is used on every tab.",
+      "none": "The app could tell how every fund you have is taxed.",
+      "fund": "Fund",
+      "appReads": "The app reads it as",
+      "taxedAs": "Taxed as",
+      "taxedAsFor": "How {name} is taxed",
+      "notInApp": "No fund in the app has this choice any more.",
+      "appDecides": "Let the app decide",
+      "kindName": {
+        "equity": "Equity fund",
+        "hybrid": "Hybrid fund",
+        "debt": "Debt fund",
+        "other": "Other fund"
+      },
+      "kind": {
+        "equity": "Equity fund: 65% or more in listed Indian shares",
+        "hybrid": "Hybrid fund: more than 35% and less than 65% in Indian shares",
+        "debt": "Debt fund: more than 65% in debt",
+        "other": "Other fund: 35% or less in Indian shares and 65% or less in debt (gold, silver, international)"
+      }
+    },
+    "losses": {
+      "title": "Losses brought forward, as filed",
+      "note": "Without these the app carries forward the losses it worked out itself from your statements. Where your return carried other figures into a year, enter them for that year: they take the place of the app's own.",
+      "none": "None entered: the app's own working is used for every year.",
+      "into": "Brought forward into {year}",
+      "edit": "Edit",
+      "noneInto": "Entered as no loss brought forward.",
+      "of": "Loss of",
+      "shortTerm": "Short-term loss",
+      "longTerm": "Long-term loss",
+      "add": "+ Losses as filed",
+      "intoLabel": "Brought forward into",
+      "intoHint": "The year these losses open. The form starts from the app's own working for that year.",
+      "addYear": "+ Loss of another year",
+      "emptyMeans": "With no line, no loss is brought forward into {year}."
+    }
+  }
+}
