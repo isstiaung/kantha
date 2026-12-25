@@ -2,7 +2,8 @@
 # Write a statement PDF's text layout, with personal details masked, to ~/Documents/statements/dumps/, so a parser can be
 # fitted to a real layout while the PDF's password stays in this terminal (it is read without echo and never stored).
 # Usage: zsh scripts/statement-dump.sh <file.pdf>
-#        zsh scripts/statement-dump.sh <folder>    every PDF under it; type each password the files use, one at a time
+#        zsh scripts/statement-dump.sh <folder>    every PDF under it; type each password the files use, one at a time.
+#                                                  A filed return's .json or .xml under it is written too, masked the same way.
 target="${1:?usage: zsh scripts/statement-dump.sh <file.pdf or folder>}"
 [[ -e "$target" ]] || { echo "No such file or folder: $target"; exit 1; }
 target="${target:A}"
@@ -42,7 +43,7 @@ if [[ -d "$target" ]]; then
   done
   unset pw
   rm -f "$out/summary.txt"
-  echo "Reading every PDF under $target. This can take a few minutes."
+  echo "Reading every PDF, JSON and XML file under $target. This can take a few minutes."
   STATEMENT_DIR="$target" STATEMENT_PASSWORDS="$pws" DUMP_DIR="$out" npx vitest run src/dev/casDump.test.ts >/dev/null 2>&1
   unset pws
   if [[ -s "$out/summary.txt" ]]; then

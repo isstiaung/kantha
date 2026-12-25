@@ -5,6 +5,9 @@
 //   STATEMENT_FILE=… STATEMENT_PASSWORD=… DUMP_OUT=/path/out.txt npx vitest run src/dev/casDump.test.ts
 // A whole folder at once, each PDF tried with no password and then with each one given (one per line):
 //   STATEMENT_DIR=… STATEMENT_PASSWORDS=… DUMP_DIR=/path/out npx vitest run src/dev/casDump.test.ts
+// A folder's data files (a filed return's .json or .xml) are written too, as `<name>.masked.json` / `.masked.xml`: the structure
+// and the figures, with names, addresses and identifiers reduced to their shape (maskData.ts). Every file written is named
+// without a PAN, an e-mail address or a long number that the statement's own name carried.
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,6 +16,7 @@ import { detectAll } from "@/core/importers/bespoke/registry";
 import { isUnreadNote } from "@/core/importers/folder";
 import { loadGrid } from "@/core/importers/loadGrid";
 import { headerSignatures } from "@/core/importers/presets";
+import { maskFileName, maskJson, maskXml } from "./maskData";
 
 const file = process.env.STATEMENT_FILE;
 const out = process.env.DUMP_OUT;
@@ -48,26 +52,57 @@ export function maskText(s: string): string {
 /** One piece of text of a line, masked: on a line that labels a personal detail only figures and other details' labels stay. */
 export const maskPiece = (str: string, personalLine: boolean): string => (personalLine && !keptOnPersonalLine(str) ? "[masked]" : maskText(str));
 
+// A table's heading row that names personal details with no colon ("PAN | Aadhaar Number | Name of Assessee", "Date of Birth |
+// Mobile Number | E-mail Address | Address"): the details themselves are on the lines under it.
+const HEADING_LABEL = /\b(?:PAN|Aadhaar|Name|Date\s+of\s+Birth|DOB|Mobile|E-?mail|Address)\b/gi;
+const BIRTH = /\bDate\s+of\s+Birth\b|\bDOB\b/i;
+const A_DAY = /\b\d{1,2}[\s/.\-]+(?:\d{1,2}|[A-Za-z]{3,9})[\s/.\-,]+\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/;
+const isHeading = (text: string): boolean => (text.match(HEADING_LABEL) ?? []).length >= 2 && !PERSONAL.test(text);
+const LINES_UNDER_A_HEADING = 2;
+
+/**
+ * How each line of a page is masked: "personal" for a line that labels a personal detail or sits just under a heading row of
+ * such details, "birth" for one under a heading that names a date of birth (a day on it goes too, where a statement's own
+ * dates otherwise stay).
+ */
+export function lineModes(lines: readonly { text: string }[]): ("" | "personal" | "birth")[] {
+  const modes: ("" | "personal" | "birth")[] = lines.map((l) => (PERSONAL.test(l.text) ? "personal" : ""));
+  lines.forEach((l, i) => {
+    if (!isHeading(l.text)) return;
+    const mode = BIRTH.test(l.text) ? "birth" : "personal";
+    for (let j = i + 1; j <= i + LINES_UNDER_A_HEADING && j < lines.length && !isHeading(lines[j]!.text); j++) if (modes[j] !== "birth") modes[j] = mode;
+  });
+  return modes;
+}
+
+const maskByMode = (str: string, mode: "" | "personal" | "birth"): string => (mode === "birth" && A_DAY.test(str) ? "[masked]" : maskPiece(str, mode !== ""));
+
 /** Writes one PDF's masked lines to `to`, and the table the import reads beside it. Throws when the PDF does not open. */
 async function dump(path: string, to: string, password: string | undefined): Promise<number> {
   const bytes = new Uint8Array(readFileSync(path));
   const pw = password ? { password } : {};
   const pages = await pdfPagesFor({ filename: path, bytes, ...pw });
+  // each page's lines with how they are masked; a heading row's reach stops at the page's end
+  const byPage = pages.map((page) => {
+    const pl = pageLines(page);
+    return { page, lines: pl, modes: lineModes(pl) };
+  });
   const lines = allLines(pages);
   const text: string[] = [`pages ${pages.length}, lines ${lines.length}`];
-  for (const l of lines) {
-    const personal = PERSONAL.test(l.text);
-    const items = l.items.map((it) => `${Math.round(it.x)}:${maskPiece(it.str, personal)}`).join(" | ");
-    text.push(`p${l.page} y=${Math.round(l.y)} ${items}`);
+  for (const { lines: pl, modes } of byPage) {
+    pl.forEach((l, i) => {
+      const items = l.items.map((it) => `${Math.round(it.x)}:${maskByMode(it.str, modes[i]!)}`).join(" | ");
+      text.push(`p${l.page} y=${Math.round(l.y)} ${items}`);
+    });
   }
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to, text.join("\n") + "\n");
   // The same pieces with their exact places, masked the same way: a reader runs on these as it would on the file itself
   // (src/dev/dumpInput.ts), so its sums can be checked against every real statement without its password.
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  const masked = pages.map((page) => {
-    const personal = new Set(pageLines(page).filter((l) => PERSONAL.test(l.text)).flatMap((l) => l.items));
-    return { pageNumber: page.pageNumber, width: r2(page.width), height: r2(page.height), items: page.items.map((it) => ({ str: maskPiece(it.str, personal.has(it)), x: r2(it.x), y: r2(it.y), width: r2(it.width), fontSize: r2(it.fontSize) })) };
+  const masked = byPage.map(({ page, lines: pl, modes }) => {
+    const modeOf = new Map(pl.flatMap((l, i) => l.items.map((it) => [it, modes[i]!] as const)));
+    return { pageNumber: page.pageNumber, width: r2(page.width), height: r2(page.height), items: page.items.map((it) => ({ str: maskByMode(it.str, modeOf.get(it) ?? ""), x: r2(it.x), y: r2(it.y), width: r2(it.width), fontSize: r2(it.fontSize) })) };
   });
   writeFileSync(to.replace(/\.txt$/, "") + ".pages.json", JSON.stringify(masked));
   // The table as the import reads it (same call as the folder import), masked the same way, beside the lines: lets a
@@ -83,14 +118,44 @@ async function dump(path: string, to: string, password: string | undefined): Pro
   return lines.length;
 }
 
-function pdfsUnder(root: string): string[] {
+function filesUnder(root: string, kind: RegExp): string[] {
   const found: string[] = [];
   for (const name of readdirSync(root).sort()) {
     const path = join(root, name);
-    if (statSync(path).isDirectory()) found.push(...pdfsUnder(path));
-    else if (/\.pdf$/i.test(name)) found.push(path);
+    if (statSync(path).isDirectory()) found.push(...filesUnder(path, kind));
+    else if (kind.test(name)) found.push(path);
   }
   return found;
+}
+
+/** Where a file's dump goes: its own place under the folder, each part of the name masked, numbered when two names mask to one. */
+function namer(): (rel: string) => string {
+  const used = new Map<string, number>();
+  return (rel) => {
+    const masked = rel.replace(/\.[A-Za-z0-9]+$/, "").split("/").map(maskFileName).join("/");
+    const n = (used.get(masked) ?? 0) + 1;
+    used.set(masked, n);
+    return n === 1 ? masked : `${masked} (${n})`;
+  };
+}
+
+/** Writes a data file's masked copy; false when it is neither JSON nor XML inside. */
+function dumpData(path: string, to: string): boolean {
+  const text = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+  let outText: string;
+  if (/\.json$/i.test(path)) {
+    try {
+      outText = JSON.stringify(maskJson(JSON.parse(text)), null, 1) + "\n";
+    } catch {
+      return false;
+    }
+  } else {
+    if (!/^\s*</.test(text)) return false;
+    outText = maskXml(text);
+  }
+  mkdirSync(dirname(to), { recursive: true });
+  writeFileSync(to, outText);
+  return true;
 }
 
 describe.skipIf(!file || !out)("statement dump (masked)", () => {
@@ -102,16 +167,21 @@ describe.skipIf(!file || !out)("statement dump (masked)", () => {
 describe.skipIf(!dir || !outDir)("statement dump of a folder (masked)", () => {
   it("writes each PDF's lines and a summary", async () => {
     const passwords = [undefined, ...(process.env.STATEMENT_PASSWORDS ?? "").split("\n").filter((p) => p !== "")];
-    const byFolder = new Map<string, { read: number; unread: string[]; readers: Map<string, { files: number; held: string[] }> }>();
-    for (const path of pdfsUnder(dir!)) {
-      const rel = relative(dir!, path);
+    const byFolder = new Map<string, { read: number; unread: string[]; data: number; dataUnread: string[]; readers: Map<string, { files: number; held: string[] }> }>();
+    const folderOf = (rel: string) => {
       const folder = dirname(rel);
-      if (!byFolder.has(folder)) byFolder.set(folder, { read: 0, unread: [], readers: new Map() });
-      const here = byFolder.get(folder)!;
+      if (!byFolder.has(folder)) byFolder.set(folder, { read: 0, unread: [], data: 0, dataUnread: [], readers: new Map() });
+      return byFolder.get(folder)!;
+    };
+    const pdfName = namer();
+    for (const path of filesUnder(dir!, /\.pdf$/i)) {
+      const rel = relative(dir!, path);
+      const here = folderOf(rel);
+      const to = join(outDir!, pdfName(rel) + ".txt");
       let opened = false;
       for (const password of passwords) {
         try {
-          await dump(path, join(outDir!, rel.replace(/\.pdf$/i, "") + ".txt"), password);
+          await dump(path, to, password);
           opened = true;
           // which of the app's own readers takes the file, and whether what it read reaches the statement's own totals
           let reader = "no reader of its own";
@@ -128,7 +198,7 @@ describe.skipIf(!dir || !outDir)("statement dump of a folder (masked)", () => {
           }
           const r = here.readers.get(reader) ?? { files: 0, held: [] };
           r.files += 1;
-          if (held) r.held.push(maskText(rel));
+          if (held) r.held.push(maskFileName(maskText(rel)));
           here.readers.set(reader, r);
           break;
         } catch {
@@ -136,11 +206,20 @@ describe.skipIf(!dir || !outDir)("statement dump of a folder (masked)", () => {
         }
       }
       if (opened) here.read += 1;
-      else here.unread.push(maskText(rel));
+      else here.unread.push(maskFileName(maskText(rel)));
+    }
+    const dataName = namer();
+    for (const path of filesUnder(dir!, /\.(?:json|xml)$/i)) {
+      const rel = relative(dir!, path);
+      const here = folderOf(rel);
+      const to = join(outDir!, dataName(rel) + (/\.json$/i.test(path) ? ".masked.json" : ".masked.xml"));
+      if (dumpData(path, to)) here.data += 1;
+      else here.dataUnread.push(maskFileName(maskText(rel)));
     }
     const summary = [...byFolder].flatMap(([folder, s]) => [
-      `${folder}: read ${s.read}, could not open ${s.unread.length}`,
+      `${folder}: PDFs read ${s.read}, could not open ${s.unread.length}${s.data + s.dataUnread.length > 0 ? `; JSON and XML files written ${s.data}, not read ${s.dataUnread.length}` : ""}`,
       ...s.unread.map((u) => `    ${u}`),
+      ...s.dataUnread.map((u) => `    ${u}`),
       ...[...s.readers].flatMap(([id, r]) => [`    ${id}: ${r.files}${id === "no reader of its own" ? "" : `, adding up ${r.files - r.held.length}, not adding up ${r.held.length}`}`, ...(id === "no reader of its own" ? [] : r.held.map((h) => `        ${h}`))]),
     ]);
     mkdirSync(outDir!, { recursive: true });
