@@ -5,6 +5,8 @@ import { ZERO, type Dec } from "@/core/model/decimal";
 import type { AccountType, TransactionType } from "@/core/model/enums";
 import type { CanonicalRow, Grid } from "../types";
 import { inferDateFormat, parseAmount, parseAmountDetailed, parseDate, type DateFormat } from "./parse";
+import { quantity as showUnits } from "@/strings/format";
+import { paidToSomebody } from "@/core/spending/party";
 
 export type AmountMapping =
   /** Separate debit and credit columns (HDFC, Canara, BOI…). */
@@ -136,7 +138,7 @@ function resolveAmount(cells: readonly string[], m: AmountMapping, cols: Record<
       const c = cp?.value ?? null;
       if (d === null && c === null) return { ok: false };
       if (d !== null && c !== null && !d.isZero() && !c.isZero()) {
-        return { ok: false, error: `Both debit (${d.toFixed()}) and credit (${c.toFixed()}) present` };
+        return { ok: false, error: `Both debit (${showUnits(d)}) and credit (${showUnits(c)}) present` };
       }
       // A cell that prints its own side ("2,000.00 Dr", "5,000.00 Cr") is that side, whichever column it is in.
       // An unmarked negative figure flips the column's meaning: HDFC prints a reversed card charge or failed ATM
@@ -261,8 +263,12 @@ export function applyMapping(grid: Grid, mapping: ColumnMapping, ctx: { accountT
     }
 
     let type: TransactionType | undefined;
+    // a bank's transfer line that names the other side is a payment to them: "charge" or "fees" in it is what the payer
+    // typed, never the bank's word, so no rule makes it the bank's own fee
+    const toSomebody = ctx.accountType === "bank" && amount.direction === "debit" && paidToSomebody(narration ?? null);
     for (const r of rules) {
       if (r.direction !== undefined && amount.ok && r.direction !== amount.direction) continue;
+      if (r.type === "FEE" && toSomebody) continue;
       if (r.re.test(narration ?? "")) {
         type = r.type;
         break;

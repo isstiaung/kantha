@@ -13,6 +13,7 @@ import { gridFromCells } from "../generic/parseFile";
 import { isPdf } from "../loadGrid";
 import { extractPdfPages } from "../pdf/extract";
 import { pdfPageLines, pdfPagesToCells } from "../pdf/table";
+import { money as showMoney, percent } from "@/strings/format";
 
 const SIGNATURE = ["Account No", "Principal Amount", "Maturity Amount", "Maturity Date", "Rate of Interest", "Deposit Start Date"];
 
@@ -83,7 +84,7 @@ export const hdfcFdSummary: BespokeParser = {
       const gap = maturityGap(terms);
       const tail = reference.slice(-5);
       if (gap && !gap.isZero()) {
-        warnings.push(`Deposit …${tail}: the bank prints ${maturityValue.toFixed(2)} at maturity, but ${rate.toFixed()}% from ${startDate} to ${maturityDate} gives ${modelMaturity(terms).toFixed(2)} under every convention the app knows; the printed terms are kept and the difference is shown on the deposit`);
+        warnings.push(`Deposit …${tail}: the bank prints ${showMoney(maturityValue, currency)} at maturity, but ${percent(rate, rate.decimalPlaces())} from ${startDate} to ${maturityDate} gives ${showMoney(modelMaturity(terms), currency)} under every convention the app knows; the printed terms are kept and the difference is shown on the deposit`);
       }
       instrumentsSeen.push({ symbol: `FD-${tail}`, name: `FD ${tail} · HDFC Bank`, kind: "fd", currency, terms: serialiseTerms(terms) });
     });

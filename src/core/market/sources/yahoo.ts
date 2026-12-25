@@ -7,6 +7,7 @@ import { addDays, type IsoDate } from "@/core/model/dates";
 import { HttpError, getJson, type HttpGet } from "../http";
 import type { CorporateAction, DailyPoint, FetchResult, PriceSource } from "../types";
 import { dedupeByDate, isoFromUnix, normalizePrice, unixSeconds } from "../util";
+import { asWritten, t } from "@/strings";
 
 export const YAHOO_SOURCE_ID = "yahoo";
 
@@ -81,10 +82,15 @@ export function minorUnit(code: string | undefined): { currency: string; divisor
 /** Parse a chart response into daily closes (nulls skipped) plus split/dividend events, limited to [from, to]. */
 export function parseYahooChart(raw: unknown, from: IsoDate, to: IsoDate): FetchResult {
   const chart = (raw as YahooChart | null)?.chart;
-  if (!chart) throw new Error("Yahoo: unexpected response shape");
-  if (chart.error) throw new Error(`Yahoo: ${chart.error.code ?? "error"}: ${chart.error.description ?? ""}`.trim());
+  if (!chart) throw new Error(t("market.sourceError.unexpected"));
+  // what Yahoo says is wrong, in its own words
+  if (chart.error) {
+    const code = asWritten(chart.error.code ?? "error");
+    const description = chart.error.description?.trim();
+    throw new Error(description ? t("market.sourceError.remote", { code, description: asWritten(description) }) : t("market.sourceError.remoteCode", { code }));
+  }
   const result = chart.result?.[0];
-  if (!result) throw new Error("Yahoo: empty result");
+  if (!result) throw new Error(t("market.sourceError.empty"));
 
   // a minor unit (pence, cents) is mapped before upper-casing: "GBp" upper-cased would read as pounds
   const unit = minorUnit(result.meta?.currency);
@@ -92,7 +98,7 @@ export function parseYahooChart(raw: unknown, from: IsoDate, to: IsoDate): Fetch
   const offset = result.meta?.gmtoffset ?? 0;
   const timestamps = result.timestamp ?? [];
   const closes = result.indicators?.quote?.[0]?.close ?? [];
-  if (!currency && timestamps.length > 0) throw new Error("Yahoo: response has no currency");
+  if (!currency && timestamps.length > 0) throw new Error(t("market.sourceError.noCurrency"));
 
   const points: DailyPoint[] = [];
   for (let i = 0; i < timestamps.length; i++) {
@@ -151,7 +157,7 @@ export const yahooSource: PriceSource = {
   supports: (instr) => yahooSymbolFor(instr) !== null,
   async fetchDaily(instr, from, to, http) {
     const symbol = yahooSymbolFor(instr);
-    if (!symbol) throw new Error(`No Yahoo symbol for ${instr.name}`);
+    if (!symbol) throw new Error(t("market.sourceError.noSymbol"));
     try {
       return await fetchYahooDaily(symbol, from, to, http);
     } catch (e) {

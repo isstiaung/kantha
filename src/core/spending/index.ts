@@ -12,19 +12,28 @@
 //     between two statements
 //   - a payment on a card that no account here made (someone else paid it, or its bank debit was never paired) is its
 //     own line, never set against a shop
-//   - a statement's own fees, interest and the tax on them are one party per institution
+//   - a statement's own fees are a party per institution and kind of charge, by the line's own words (fees.ts): annual
+//     and membership fees, which are a category of their own, forex markup, interest and penal charges, other charges, and
+//     the GST no fee is shown for; a fee waived or reversed comes off the kind its words name
 //
 // The owner files a party under another category once (marks.ts); every row of that party follows, on a replay too.
+//
+// The owner may also say a party is no spending at all: their own account or investment that is not in the app. That
+// is Cash flow's mark of an own account (cashflow/payers.ts), kept once for both pages. Cash flow asks this reading which rows
+// are a marked party's (`payers`), counts them as not counted, and its entries for them name the mark (`ownBy`). Such rows
+// are read like any other, so a party is one party whether marked or not, and are returned apart as `aside`, never among
+// the items: the items still add up to Cash flow's Spending.
 
 import type { Account, Transaction, TransferLink } from "@/core/db/schema";
 import type { CashFlowEntry } from "@/core/cashflow";
-import { groupKeys, payerKey } from "@/core/cashflow/payers";
+import { groupKeys, ownForms, payerKey, type PayerMarks } from "@/core/cashflow/payers";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import { isBalancePlug } from "@/core/credits";
 import { isCardBillPaid } from "@/core/transfers/match";
-import { t } from "@/strings";
+import { t, type StringKey } from "@/strings";
 import { categoryOf, type SpendCategory } from "./categories";
+import { feeKinds, type FeeKind } from "./fees";
 import type { MerchantMarks } from "./marks";
 import { partyOf, type Party } from "./party";
 
@@ -51,11 +60,20 @@ export interface SpendParty {
   marked: boolean;
   /** A line of the statement itself (fees, a bill, a payment), not somebody paid: it cannot be filed elsewhere. */
   fixed: boolean;
+  /** The marked names its rows are set aside by as an own account not in the app: what Undo takes back. Empty when none are. */
+  ownBy: string[];
+}
+
+/** A row that is no spending: its party is the owner's own account or investment that is not in the app. Positive is money put there, negative is money that came back. */
+export interface AsideItem extends SpendItem {
+  ownBy: readonly string[];
 }
 
 export interface Spending {
   items: SpendItem[];
   parties: Map<string, SpendParty>;
+  /** The rows of parties marked as an own account: no part of the items or of any total of them. */
+  aside: AsideItem[];
 }
 
 export interface SpendingInput {
@@ -65,6 +83,8 @@ export interface SpendingInput {
   /** Cash flow's entries for the same ledger. */
   entries: readonly CashFlowEntry[];
   marks: MerchantMarks;
+  /** Cash flow's marks on names, given by Cash flow alone when it asks which rows are a marked party's. A page gives Cash flow's entries, which say so themselves. */
+  payers?: PayerMarks;
 }
 
 const mirrored = (t: Transaction): boolean => ((t.raw as Record<string, unknown> | null) ?? {}).mirrorOf !== undefined;
@@ -73,6 +93,14 @@ const GIVEN = /CASH\s*BACK|\bREWARDS?\b|CREDIT\s+ADJUSTMENT/i;
 /** "SBI Card" is a card already; "HDFC" is "the HDFC card". */
 const cardOf = (a: Account): string => (/\bcards?\b/i.test(a.institution) ? a.institution : t("spending.parties.card", { institution: a.institution }));
 
+const FEE_NAME: Record<FeeKind, StringKey> = {
+  membership: "spending.parties.fees.membership",
+  forex: "spending.parties.fees.forex",
+  interest: "spending.parties.fees.interest",
+  tax: "spending.parties.fees.tax",
+  other: "spending.parties.fees.otherCharges",
+};
+
 /** The names of the lines that are a statement's own, not somebody paid: shown, never stored (a fixed party cannot be filed). */
 const NAMES = {
   cardBill: (a: Account): string => t("spending.parties.cardBill", { card: cardOf(a) }),
@@ -80,7 +108,7 @@ const NAMES = {
   transferCharges: (): string => t("spending.parties.transferCharges"),
   paidBackBy: (payer: string): string => t("spending.parties.paidBackBy", { payer }),
   cardUnseen: (a: Account): string => t("spending.parties.cardUnseen", { card: cardOf(a) }),
-  fees: (a: Account): string => t("spending.parties.fees", { institution: a.institution }),
+  fees: (a: Account, kind: FeeKind): string => t(FEE_NAME[kind], { institution: a.institution }),
   cashback: (a: Account): string => t("spending.parties.cashback", { institution: a.institution }),
   cardPayments: (a: Account): string => t("spending.parties.cardPayments", { card: cardOf(a) }),
 };
@@ -107,9 +135,23 @@ export function spending(input: SpendingInput): Spending {
     brand: string | null;
     category: SpendCategory | null;
   }
+  // a statement's own fee lines by kind of charge: every fee row and every fee a card waived, so that a tax line
+  // finds the fee it is on whether or not both are among the entries
+  const feeKind = feeKinds(
+    input.transactions.flatMap((t) => {
+      const waived = t.type !== "FEE";
+      if (waived && !(accountById.get(t.accountId)?.type === "credit_card" && WAIVED.test(t.narration ?? ""))) return [];
+      return [{ id: t.id, accountId: t.accountId, date: t.tradeDate, amount: t.amount.abs(), credit: waived, narration: t.narration }];
+    }),
+  );
+  const fee = (fix: (key: string, name: string, category: SpendCategory) => Draft, account: Account, t: Transaction): Draft => {
+    const kind = feeKind.get(t.id) ?? "other";
+    return fix(`FEES:${account.institution}:${kind}`, NAMES.fees(account, kind), kind === "membership" ? "membership" : "fees");
+  };
   const drafts: Draft[] = [];
   for (const e of input.entries) {
-    if (e.kind !== "out" && e.kind !== "otherIn") continue;
+    // a row Cash flow did not count because its other side is an own account is read like the others, and set aside below
+    if (e.kind !== "out" && e.kind !== "otherIn" && e.ownBy === undefined) continue;
     const t = txnById.get(e.txnId);
     const account = t ? accountById.get(t.accountId) : undefined;
     if (!t || !account) continue;
@@ -136,13 +178,13 @@ export function spending(input: SpendingInput): Spending {
       continue;
     }
     if (t.type === "FEE") {
-      drafts.push(fix(`FEES:${account.institution}`, NAMES.fees(account), "fees"));
+      drafts.push(fee(fix, account, t));
       continue;
     }
     if (account.type === "credit_card" && inr.lt(0)) {
       const n = t.narration ?? "";
       if (WAIVED.test(n)) {
-        drafts.push(fix(`FEES:${account.institution}`, NAMES.fees(account), "fees"));
+        drafts.push(fee(fix, account, t));
         continue;
       }
       if (GIVEN.test(n)) {
@@ -156,7 +198,8 @@ export function spending(input: SpendingInput): Spending {
     }
     const read = partyOf(t, account);
     // what was typed with a payment says what it was for only when the owner typed it: on money sent, not on money received
-    const named = categoryOf(read.name, inr.lt(0) && account.type !== "credit_card" ? "" : read.said, read.code);
+    // the handle the money went to or came from is the other side's own, typed by nobody: it counts both ways
+    const named = categoryOf(read.name, inr.lt(0) && account.type !== "credit_card" ? "" : read.said, read.code, read.handle);
     drafts.push({ e, t, inr, fixed: null, read, brand: named.brand, category: named.category });
   }
 
@@ -169,7 +212,7 @@ export function spending(input: SpendingInput): Spending {
     const key = d.fixed || d.brand ? own : (top.get(own) ?? own);
     const name = d.fixed ? d.fixed.name : (d.brand ?? d.read!.name);
     let p = parties.get(key);
-    if (!p) parties.set(key, (p = { key, keys: [], name, marked: false, fixed: d.fixed !== null, names: new Map(), shop: false }));
+    if (!p) parties.set(key, (p = { key, keys: [], name, marked: false, fixed: d.fixed !== null, ownBy: [], names: new Map(), shop: false }));
     if (d.read?.kind === "merchant") p.shop = true;
     if (!p.keys.includes(own)) p.keys.push(own);
     p.names.set(name, (p.names.get(name) ?? 0) + 1);
@@ -192,8 +235,21 @@ export function spending(input: SpendingInput): Spending {
     p.marked = true;
     for (const it of items) if (it.party === p.key) it.category = input.marks[marked]!;
   }
-  items.sort((a, b) => a.date.localeCompare(b.date) || a.txnId.localeCompare(b.txnId));
-  return { items, parties: new Map([...parties].map(([k, { names: _names, shop: _shop, ...p }]) => [k, p])) };
+  // no spending: a row Cash flow read as an own account's, and every row of a party marked as one
+  const aside: AsideItem[] = [];
+  const said = new Map<string, string[]>();
+  if (input.payers) for (const p of parties.values()) if (!p.fixed) said.set(p.key, ownForms(p.keys, input.payers));
+  const spent = items.filter((it, i) => {
+    const p = parties.get(it.party)!;
+    const read = drafts[i]!.e.ownBy;
+    const by = read ?? said.get(p.key) ?? [];
+    if (read === undefined && by.length === 0) return true;
+    aside.push({ ...it, ownBy: by });
+    p.ownBy = [...new Set([...p.ownBy, ...by])].sort();
+    return false;
+  });
+  const byDay = (a: SpendItem, b: SpendItem) => a.date.localeCompare(b.date) || a.txnId.localeCompare(b.txnId);
+  return { items: spent.sort(byDay), aside: aside.sort(byDay), parties: new Map([...parties].map(([k, { names: _names, shop: _shop, ...p }]) => [k, p])) };
 }
 
 const within = (items: readonly SpendItem[], from: IsoDate, to: IsoDate) => items.filter((i) => i.date >= from && i.date <= to);

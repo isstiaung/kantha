@@ -10,9 +10,56 @@ import type { Transaction } from "@/core/db/schema";
 import { Decimal, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { TransactionType } from "@/core/model/enums";
-import { transactionTypeLabel } from "@/core/model/labels";
-import { t } from "@/strings";
-import { day, quantity } from "@/strings/format";
+
+/**
+ * What the book noticed in one transaction (an oversell, units with no instrument): what kind of thing (`code`) and the
+ * values it is about, as data. Never a sentence: a reader asks for the code, and the words are the catalog's, put together
+ * where the warning is shown with the names of the account and the holding (`describeLedgerWarning`,
+ * src/core/reconcile/index.ts).
+ */
+export type LedgerWarning = LedgerWarningOf & LedgerWarningWhat;
+/** The transaction a warning was noticed in: its id, account, day and type. */
+interface LedgerWarningOf {
+  txnId: string;
+  accountId: string;
+  date: IsoDate;
+  type: TransactionType;
+}
+/** What was noticed, by its code, with the values that kind is about. */
+export type LedgerWarningWhat =
+  | {
+      /** More units left than the holding had: `units` is how many more; the quantity goes negative. */
+      code: "oversold";
+      instrumentId: string | null;
+      units: Dec;
+    }
+  | {
+      /** A purchase first covered `units` sold short earlier; their `cost`, in `currency`, is booked as realised. */
+      code: "coveredShort";
+      instrumentId: string;
+      units: Dec;
+      cost: Dec;
+      currency: string;
+    }
+  | {
+      /** A cancellation of `units` where only `held` are held. */
+      code: "removesMoreThanHeld";
+      instrumentId: string | null;
+      units: Dec;
+      held: Dec;
+    }
+  | {
+      /** Units moved between two accounts whose cost could not go with them: `otherAccountId` is the other side's account. */
+      code: "lotsNotCarriedHere" | "lotsNotCarriedThere";
+      otherAccountId: string;
+    }
+  | {
+      /** A row paid in `currency` in a holding kept in `holdingCurrency`. */
+      code: "currencyDiffers" | "costNotConverted";
+      currency: string;
+      holdingCurrency: string;
+    }
+  | { code: "notHandled" | "vestIgnored" | "vestNoStrike" | "noInstrumentMoneyOnly" | "noQuantityNothingHeld" | "noInstrumentAsCash" | "noInstrumentIgnored" };
 
 export interface Lot {
   txnId: string;
@@ -406,7 +453,7 @@ export class PositionBook {
   private moves = new InKindMoves<Lot>();
   /** Each grant's strike, by grant (`grantKeys`). */
   private grants = new Map<string, Dec>();
-  readonly warnings: string[] = [];
+  readonly warnings: LedgerWarning[] = [];
 
   get size(): number {
     return this.book.size;
@@ -469,7 +516,7 @@ export class PositionBook {
       case "EXERCISE":
       case "EXPIRE":
         // not built: the options would leave the book, the shares and the money paid arrive (the transaction form does not offer these types)
-        if (txn.instrumentId !== null) this.warn(txn, t("core.positions.notHandled", { type: transactionTypeLabel(txn.type) }));
+        if (txn.instrumentId !== null) this.warn(txn, { code: "notHandled" });
         return;
     }
   }
@@ -485,11 +532,11 @@ export class PositionBook {
   /** Vested options arrive as units at no cost, each lot with its strike (the row's price, else its grant's). */
   private applyVest(txn: Transaction): void {
     if (txn.instrumentId === null || txn.quantity === null || !txn.quantity.gt(0)) {
-      this.warn(txn, t("core.positions.vestIgnored", { type: transactionTypeLabel(txn.type) }));
+      this.warn(txn, { code: "vestIgnored" });
       return;
     }
     const strike = txn.price ?? this.grants.get(grantKeys(txn)[0]!) ?? this.grants.get(grantKeys(txn)[1]!) ?? null;
-    if (strike === null) this.warn(txn, t("core.positions.vestNoStrike"));
+    if (strike === null) this.warn(txn, { code: "vestNoStrike" });
     this.addLot(txn, txn.instrumentId, txn.quantity, ZERO, { strike });
   }
 
@@ -499,7 +546,7 @@ export class PositionBook {
     const cost = txn.amount.plus(txn.fees).plus(txn.taxes);
     this.cash(txn, cost.neg());
     if (txn.instrumentId === null) {
-      this.warn(txn, t("core.positions.noInstrumentMoneyOnly", { type: transactionTypeLabel(txn.type) }));
+      this.warn(txn, { code: "noInstrumentMoneyOnly" });
       return;
     }
     this.addLot(txn, txn.instrumentId, unitQuantity(txn), cost);
@@ -511,7 +558,7 @@ export class PositionBook {
     this.cash(txn, net);
     if (returnsCapital(txn)) return; // a return of capital: its cost already left the lots
     if (txn.instrumentId === null) {
-      this.warn(txn, t("core.positions.noInstrumentMoneyOnly", { type: transactionTypeLabel(txn.type) }));
+      this.warn(txn, { code: "noInstrumentMoneyOnly" });
       return;
     }
     const pos = this.instrumentPosition(txn.accountId, txn.instrumentId, txn.currency);
@@ -519,7 +566,7 @@ export class PositionBook {
     if (txn.quantity !== null) qty = txn.quantity.abs();
     else if (pos.quantity.gt(0)) qty = pos.quantity;
     else {
-      this.warn(txn, t("core.positions.noQuantityNothingHeld", { type: transactionTypeLabel(txn.type) }));
+      this.warn(txn, { code: "noQuantityNothingHeld" });
       qty = ZERO;
     }
     const removed = this.removeFifo(txn, pos, qty, exchangeTradeDay(txn));
@@ -528,7 +575,7 @@ export class PositionBook {
 
   private applyReward(txn: Transaction): void {
     if (txn.instrumentId === null) {
-      this.warn(txn, t("core.positions.noInstrumentAsCash", { type: transactionTypeLabel(txn.type) }));
+      this.warn(txn, { code: "noInstrumentAsCash" });
       this.cash(txn, txn.amount);
       return;
     }
@@ -544,8 +591,7 @@ export class PositionBook {
       if (from) {
         const into = this.book.get(instrumentKey(txn.accountId, txn.instrumentId))!;
         if (carryLots(into.lots, { accountId: txn.accountId, txnId: txn.id, quantity: txn.quantity.abs() }, from.lots)) this.recomputeCost(into);
-        // the account by its id: the page that shows the warning puts its name there (describeLedgerWarning)
-        else this.warn(txn, t("core.positions.lotsNotCarriedHere", { account: from.accountId }));
+        else this.warn(txn, { code: "lotsNotCarriedHere", otherAccountId: from.accountId });
       }
     } else this.cash(txn, txn.amount);
   }
@@ -559,7 +605,7 @@ export class PositionBook {
       if (arrival) {
         const into = this.book.get(instrumentKey(arrival.accountId, txn.instrumentId));
         if (into && carryLots(into.lots, arrival, taken)) this.recomputeCost(into);
-        else this.warn(txn, t("core.positions.lotsNotCarriedThere", { account: arrival.accountId }));
+        else this.warn(txn, { code: "lotsNotCarriedThere", otherAccountId: arrival.accountId });
       }
     } else {
       this.cash(txn, txn.amount.plus(txn.fees).neg());
@@ -568,7 +614,7 @@ export class PositionBook {
 
   private applyCorporateAction(txn: Transaction): void {
     if (txn.instrumentId === null) {
-      this.warn(txn, t("core.positions.noInstrumentIgnored", { type: transactionTypeLabel(txn.type) }));
+      this.warn(txn, { code: "noInstrumentIgnored" });
       return;
     }
     const fraction = costMovedOut(txn);
@@ -645,7 +691,7 @@ export class PositionBook {
     if (pos.currency !== txn.currency && !costNative.isZero()) {
       // the position's money is that of what it cost: units that came at no cost (a reward, a bonus) set none
       if (pos.lots.every((l) => l.costNative.isZero()) && pos.realizedNative.isZero()) pos.currency = txn.currency;
-      else this.warn(txn, t("core.positions.currencyDiffers", { currency: txn.currency, holdingCurrency: pos.currency }));
+      else this.warn(txn, { code: "currencyDiffers", currency: txn.currency, holdingCurrency: pos.currency });
     }
     let lotQty = quantity;
     let lotCost = costNative;
@@ -658,8 +704,7 @@ export class PositionBook {
       pos.quantity = pos.quantity.plus(cover);
       lotQty = quantity.minus(cover);
       lotCost = costNative.minus(coverCost);
-      // read by its words (describeLedgerWarning, src/core/reconcile/index.ts): kept here, as written
-      this.warn(txn, `covers ${cover.toFixed()} units sold short earlier; cost ${coverCost.toFixed()} booked as realised`);
+      this.warn(txn, { code: "coveredShort", instrumentId, units: cover, cost: coverCost, currency: txn.currency });
       if (lotQty.isZero()) {
         this.recomputeCost(pos);
         return;
@@ -701,7 +746,7 @@ export class PositionBook {
     // what leaves, in the position's currency (a lot paid in another at its day's rate)
     const inPosition = (piece: Lot): Dec => {
       const c = lotCostIn(pos.currency, piece, this.fx);
-      if (c === null) this.warn(txn, t("core.positions.costNotConverted", { currency: piece.currency, holdingCurrency: pos.currency }));
+      if (c === null) this.warn(txn, { code: "costNotConverted", currency: piece.currency, holdingCurrency: pos.currency });
       return c ?? ZERO;
     };
     const take = (i: number): void => {
@@ -737,8 +782,7 @@ export class PositionBook {
     }
     while (remaining.gt(0) && lots.length > 0) take(0);
     if (remaining.gt(0)) {
-      // read by its words (describeLedgerWarning, src/core/reconcile/index.ts): kept here, as written
-      this.warn(txn, `removes ${remaining.toFixed()} more of ${pos.instrumentId} than held; quantity goes negative`);
+      this.warn(txn, { code: "oversold", instrumentId: pos.instrumentId, units: remaining });
     }
     pos.quantity = pos.quantity.minus(qty);
     this.recomputeCost(pos);
@@ -750,7 +794,7 @@ export class PositionBook {
     const held = pos.quantity;
     const newHeld = held.minus(remove);
     if (held.lte(0) || newHeld.lte(0)) {
-      if (newHeld.lt(0)) this.warn(txn, t("core.positions.removesMoreThanHeld", { units: quantity(remove), instrument: pos.instrumentId ?? "", held: quantity(held) }));
+      if (newHeld.lt(0)) this.warn(txn, { code: "removesMoreThanHeld", instrumentId: pos.instrumentId, units: remove, held });
       pos.lots.length = 0;
       pos.quantity = newHeld;
       this.recomputeCost(pos);
@@ -789,12 +833,9 @@ export class PositionBook {
     else delete pos.costMixed;
   }
 
-  /**
-   * A warning's line: the row's day as the app writes a day, its type in words, then its id and its account's, which the page
-   * that shows the warning turns into names (describeLedgerWarning, src/core/reconcile/index.ts), and what is wrong.
-   */
-  private warn(txn: Transaction, msg: string): void {
-    this.warnings.push(`${day(txn.tradeDate)} ${transactionTypeLabel(txn.type)} ${txn.id} [${txn.accountId}]: ${msg}`);
+  /** Keeps what was noticed with the transaction it was noticed in; the page that shows it words it (describeLedgerWarning). */
+  private warn(txn: Transaction, noticed: LedgerWarningWhat): void {
+    this.warnings.push({ txnId: txn.id, accountId: txn.accountId, date: txn.tradeDate, type: txn.type, ...noticed });
   }
 }
 

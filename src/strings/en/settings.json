@@ -43,6 +43,7 @@
       "remittances": "Counting the charge on a bank's outward remittance as a fee, and tidying a deposit an earlier version of the app made from a remittance: it becomes the other side you chose if you linked it, and is removed otherwise",
       "closeAccounts": "Closing each account whose closing date has passed and writing off the balance still in it the next day",
       "taxPayments": "Changing a GST or income-tax payment from a bank account that was imported as a fee into a withdrawal: money leaving, not a charge of the account",
+      "paymentsTypedAsFees": "Changing a UPI, IMPS or NEFT payment to somebody that was imported as a bank fee, because “charge” or “fees” was typed with it, into a payment to them",
       "reportedIncome": "Linking reported dividends and interest to the bank credits that paid them, by the rules the app follows now",
       "savedTerms": "Taking the “assumed” marks off the terms of each FD or bond you have saved through its form",
       "depositsBeforeTerm": "Valuing each FD known only by its current term for the days before that term began",
@@ -59,7 +60,8 @@
       "pensionStatementYear": "Recording the financial year each NPS statement covers, so that the months between contributions are not shown as gaps",
       "platformPurchases": "Linking bank payments to the FDs and bonds they paid for, unless linking after an import is turned off",
       "assetClassFromName": "Giving gold, silver, liquid and debt funds, and each NPS scheme, the asset class their names say, where the app had taken them for shares; an asset class you set stays",
-      "statementCoverage": "Reading the copy the app kept of each imported statement and recording the days it covers, so that a statement is not shown as a gap"
+      "statementCoverage": "Reading the copy the app kept of each imported statement and recording the days it covers, so that a statement is not shown as a gap",
+      "bondFaceValuePrints": "Valuing each bond again where a demat statement shows only its face value, which is not a market value"
     }
   },
   "decisions": {

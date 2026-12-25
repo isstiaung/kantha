@@ -70,7 +70,7 @@ import { afterStatements, changedLedger, closingOf, commitStatement, coversRecor
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
 import { t, type StringKey } from "@/strings";
-import { financialYear, money } from "@/strings/format";
+import { financialYear, money, withDays } from "@/strings/format";
 
 /** Below this, a parser's claim is ignored, as on the Import page. */
 const MIN_CONFIDENCE = 0.5;
@@ -240,7 +240,7 @@ const listed = (items: readonly string[]) => (items.length > NOTES_SHOWN ? t("im
  * entry each.
  */
 function mappingUnread(mapped: ReturnType<typeof applyMapping>, type: AccountType | null): string[] {
-  const out = mapped.errors.map((e) => (e.rowIndex >= 0 ? t("imports.note.row", { row: e.rowIndex + 1, text: e.message }) : e.message));
+  const out = mapped.errors.map((e) => (e.rowIndex >= 0 ? t("imports.note.row", { row: e.rowIndex + 1, text: withDays(e.message) }) : withDays(e.message)));
   const c = balanceContinuity(mapped.rows, type ? { liability: LIABILITY_ACCOUNT_TYPES.has(type) } : {});
   for (const b of c.breaks) {
     const currency = mapped.rows.find((r) => r.rowIndex === b.rowIndex)?.currency ?? "INR";
@@ -380,8 +380,9 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
       base.period = parsed.period ?? spanOf(parsed.rows, parsed.checkpoints.map((c) => c.date));
       base.printed = parsed.period ?? null;
       base.rowsKey = await rowsKeyOf(parsed.rows);
-      base.notes = parserNotes(parsed.warnings.filter((w) => !isUnreadNote(w)));
-      base.unread = parsed.warnings.filter(isUnreadNote);
+      // a reader writes a day as the app keeps it; on the plan a day is shown as a day (which note is which is read first)
+      base.notes = parserNotes(parsed.warnings.filter((w) => !isUnreadNote(w)).map(withDays));
+      base.unread = parsed.warnings.filter(isUnreadNote).map(withDays);
       if (parsed.period) base.dated = datedLinesOf(parsed);
       const card = cardFactOf(parsed);
       if (card) base.card = card;
@@ -671,7 +672,7 @@ async function statusFor(db: Db, read: ReadFile, target: Target, batches: readon
   if (version && version.replaces.length > 0) return { status: "new", detail: t("imports.detail.replacesImportOf", { files: version.replaces.map((b) => t("imports.detail.fileOfDay", { file: b.filename, day: String(b.params.fileDay ?? b.importedAt.slice(0, 10)) })).join(", ") }) };
   const conflict = await periodConflict(db, r, account.id);
   if (conflict?.choose && r.parsed?.period) return { status: "choose", detail: conflict.skip ?? "", choice: { period: r.parsed.period, downloads: conflict.choose } };
-  if (conflict?.skip) return { status: conflict.nothingNew ? "nothing_new" : conflict.skip.startsWith("already imported") ? "imported" : "overlap", detail: conflict.skip };
+  if (conflict?.skip) return { status: conflict.nothingNew ? "nothing_new" : conflict.imported ? "imported" : "overlap", detail: conflict.skip };
   // a report's period sums (`isPeriodSum`) differ between two downloads of its period: only its dated rows are new or not
   const fresh = (await freshRows(db, r, account.id)).filter((row) => !isPeriodSum(row));
   const holdings = (r.parsed?.checkpoints ?? []).some((c) => c.kind === "holding");

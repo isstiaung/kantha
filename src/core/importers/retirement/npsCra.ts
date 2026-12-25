@@ -26,6 +26,7 @@ import type { CanonicalRow } from "@/core/importers/types";
 import type { BespokeParser, InstrumentSeen, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "@/core/importers/bespoke/types";
 import { groupIdFor } from "../readerKit";
 import { npsSchemeSymbol } from "./nps";
+import { money as showMoney, quantity as showUnits } from "@/strings/format";
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const DATE_RE = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/;
@@ -163,7 +164,7 @@ export const npsCraStatement: BespokeParser = {
       if (/^closing balance$/i.test(description)) {
         if (!units) return void warnings.push(`Line ${i + 1}: ${symbol}'s closing balance has no units; skipped`);
         const read = (opening.get(symbol) ?? ZERO).plus(running.get(symbol) ?? ZERO);
-        if (!read.eq(units)) warnings.push(`${symbol}: the lines read give ${read.toFixed(4)} units and the statement closes at ${units.toFixed(4)}: a line was not read`);
+        if (!read.eq(units)) warnings.push(`${symbol}: the lines read give ${showUnits(read, 4)} units and the statement closes at ${showUnits(units, 4)}: a line was not read`);
         const s = summary.get(symbol);
         checkpoints.push({ date, kind: "holding", instrumentRef: scheme, quantity: units, ...(s && s.units.eq(units) ? { value: s.value } : {}), currency });
         if (!covers.to || date > covers.to) covers.to = date;
@@ -186,7 +187,7 @@ export const npsCraStatement: BespokeParser = {
         rows.push({ ...base, type: "FEE", amount: money, groupId, narration: `${description} · ${scheme.name} (charge)`, raw });
         return;
       }
-      if (!SWITCH_RE.test(description)) warnings.push(`Line ${i + 1}: "${description}" takes ${quantity.toFixed(4)} units out of ${symbol} for a reason this reader has not met: booked as a sale, its ${money.toFixed(2)} left in the account`);
+      if (!SWITCH_RE.test(description)) warnings.push(`Line ${i + 1}: "${description}" takes ${showUnits(quantity, 4)} units out of ${symbol} for a reason this reader has not met: booked as a sale, its ${showMoney(money, currency)} left in the account`);
       rows.push({ ...trade, type: "SELL", raw });
     });
 
@@ -195,10 +196,10 @@ export const npsCraStatement: BespokeParser = {
       const said = paidIn.get(date);
       if (said === undefined) {
         rows.push({ tradeDate: date, type: "DEPOSIT", amount: total, fees: ZERO, taxes: ZERO, currency, narration: "By Contribution", rowIndex: cells.length, raw: { source: "nps_cra", from: "scheme lines" } });
-        warnings.push(`${date}: the schemes took in ${total.toFixed(2)} that the contributions table does not list: booked as money paid in`);
-      } else if (!said.eq(total)) warnings.push(`${date}: the contributions table says ${said.toFixed(2)} was paid in and the schemes took in ${total.toFixed(2)}`);
+        warnings.push(`${date}: the schemes took in ${showMoney(total, currency)} that the contributions table does not list: booked as money paid in`);
+      } else if (!said.eq(total)) warnings.push(`${date}: the contributions table says ${showMoney(said, currency)} was paid in and the schemes took in ${showMoney(total, currency)}`);
     }
-    for (const [date, said] of paidIn) if (!bought.has(date)) warnings.push(`${date}: ${said.toFixed(2)} was paid in and no scheme shows units bought with it`);
+    for (const [date, said] of paidIn) if (!bought.has(date)) warnings.push(`${date}: ${showMoney(said, currency)} was paid in and no scheme shows units bought with it`);
     if (seen.size === 0) warnings.push("No scheme sections found");
 
     rows.sort((a, b) => (a.tradeDate < b.tradeDate ? -1 : a.tradeDate > b.tradeDate ? 1 : (a.rowIndex ?? 0) - (b.rowIndex ?? 0)));

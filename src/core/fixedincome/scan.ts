@@ -14,10 +14,14 @@ import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, today as todayIso, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { addMonths, impliedRate, maturityValue, rdInstalmentDates, settleRate, yearFraction } from "./accrual";
-import { closureOf, rebuildAccrualPrices, reproducesEvidence } from "./book";
+import { closureOf, rateText, rebuildAccrualPrices, reproducesEvidence, withNote } from "./book";
 import { handInstalmentsTaken } from "./rdBooking";
-import { t } from "@/strings";
+import { asWritten, t } from "@/strings";
 import { money } from "@/strings/format";
+
+// worded here: where it is written `t` is a deposit's terms
+const rateSetNote = (rate: Dec, paid: Dec, currency: string, on: IsoDate): string =>
+  t("fixedincome.note.rateSet", { rate: rateText(rate.toDecimalPlaces(4)), amount: money(paid, currency), date: on });
 import { deriveBondTerms, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, isEvidenceDerived } from "./bondEvidence";
 import { depositTerm, isFixedIncomeKind, markAssumed, monthsBetween, parseTerms, referenceMatches, rolledMaturity, serialiseTerms, termsOf, withTerms, type AssumableKey, type FixedIncomeTerms } from "./terms";
 
@@ -872,7 +876,7 @@ export async function adoptDeposit(db: Db, c: DepositCandidate, opts: AdoptOptio
         ...(opts.name ? { name: opts.name } : {}),
         // keep the printed (masked) number unless the statement's own number agrees with it digit for digit
         identifiers: withTerms(existing.identifiers, { ...terms, reference: referenceMatches(c.reference, c.known!.reference) ? c.reference : c.known!.reference, unit: rupeeUnits ? "rupee" : "deposit" }),
-        notes: c.known?.entered ? `${existing.notes ? `${existing.notes} ` : ""}Booked from the bank statement (booking reference ${c.reference}); the opening balance entered by hand gave way to it.` : `Terms from the bank's deposit summary; rows linked from the bank statement (booking reference ${c.reference}).`,
+        notes: c.known?.entered ? withNote(existing.notes, t("fixedincome.note.addedFromStatement", { reference: asWritten(c.reference) })) : t("fixedincome.note.summaryTermsLinked", { reference: asWritten(c.reference) }),
       })
     : await repo.createInstrument(db, {
     kind: "fd",
@@ -1036,7 +1040,7 @@ async function bookRenewedTerms(db: Db, c: DepositCandidate, first: Instrument, 
       identifiers: serialiseTerms({ ...terms, unit: parts ? "rupee" : "deposit" }),
       priceSource: "accrual",
       manualValued: true,
-      notes: `Term ${i + 2} of deposit ${c.reference}: renewed on ${r.date}, when the previous term's ${r.interest.toFixed()} interest was paid out.`,
+      notes: t("fixedincome.note.renewedTerm", { number: i + 2, reference: asWritten(c.reference), date: r.date, interest: money(r.interest, currency) }),
     });
     await repo.createTransaction(db, {
       accountId: c.accountId,
@@ -1101,7 +1105,7 @@ export async function splitRenewedDeposit(db: Db, c: DepositCandidate): Promise<
   if (settled) terms = { ...settled, maturityAmount: c.principal.plus(renewal.interest) };
   const updated = await repo.updateInstrument(db, owner.id, {
     identifiers: withTerms(owner.identifiers, terms),
-    notes: `${owner.notes ? `${owner.notes} ` : ""}Term 1 of ${c.renewals!.length + 1}: interest paid out on ${renewal.date} and the principal renewed under the same number.`,
+    notes: withNote(owner.notes, t("fixedincome.note.firstTerm", { terms: c.renewals!.length + 1, date: renewal.date })),
   });
   const partnerResult = await bookRenewedTerms(db, c, updated, terms, t0.issuer ? { issuer: t0.issuer } : {});
   const priceRows = await rebuildAccrualPrices(db, updated);
@@ -1146,7 +1150,7 @@ export async function adoptClosure(db: Db, o: OrphanClosure, instrumentId: strin
       delete next.autoRenew;
       instrument = await repo.updateInstrument(db, instrument.id, {
         identifiers: withTerms(instrument.identifiers, next),
-        notes: `${instrument.notes ? `${instrument.notes} ` : ""}The ${reopened} credit was a part withdrawn: the rest came back on ${last}.`,
+        notes: withNote(instrument.notes, t("fixedincome.note.partWithdrawn", { credit: reopened, date: last })),
       });
       terms = next;
     }
@@ -1203,7 +1207,7 @@ export async function settleClosedRate(db: Db, instrument: Instrument, opts: { f
   delete next.autoRenew;
   await repo.updateInstrument(db, instrument.id, {
     identifiers: withTerms(instrument.identifiers, next),
-    notes: `${instrument.notes ? `${instrument.notes} ` : ""}Rate set to ${rate.toDecimalPlaces(4).toFixed()}%, the rate at which these terms pay what the bank paid (${closure.proceeds.toFixed()}) by ${closure.date}.`,
+    notes: withNote(instrument.notes, rateSetNote(rate, closure.proceeds, instrument.currency, closure.date)),
   });
   return true;
 }
@@ -1310,7 +1314,7 @@ export async function priceBondsFromEvidence(db: Db): Promise<string[]> {
     const updated = await repo.updateInstrument(db, i.id, {
       identifiers,
       ...(i.priceSource ? {} : { priceSource: "accrual" }),
-      ...(before ? {} : { notes: `${i.notes ? `${i.notes} ` : ""}Terms read from the evidence, and read again as more arrives: ${derived.basis}.` }),
+      ...(before ? {} : { notes: withNote(i.notes, t("fixedincome.note.evidenceTerms", { basis: derived.basis })) }),
     });
     await rebuildAccrualPrices(db, updated);
     out.push(i.name);

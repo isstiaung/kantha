@@ -77,7 +77,10 @@
       "narration": "narration",
       "notes": "notes",
       "flowClass": "what it counts as",
-      "raw": "other details"
+      "raw": "other details",
+      "importBatchId": "the import it came from",
+      "sourceRowHash": "the statement row it came from",
+      "groupId": "the group of transactions it belongs to"
     },
     "settings": {
       "baseCurrency": "base currency",
@@ -314,6 +317,8 @@
     "creditBack": "Cash flow: {amount} from {payer} on {date} counts as a reimbursement",
     "payeeFiled": "Spending: file {payee} under {category}",
     "payeeAsAppReads": "Spending: file {payee} as the app reads it",
+    "payeeOwn": "Spending: {payee} is your own account or investment elsewhere, not spending",
+    "payeeNotOwn": "Spending: {payee} is no longer your own account or investment elsewhere",
     "presetSave": "Import: save your own column layout \"{name}\""
   },
   "positions": {
@@ -328,7 +333,16 @@
     "lotsNotCarriedThere": "its units arrived in {account}, but what they cost could not be carried there; that side keeps its own amount as cost",
     "currencyDiffers": "its currency {currency} differs from the holding's {holdingCurrency}; its cost counts in {holdingCurrency} at the exchange rate of its day",
     "costNotConverted": "the cost of units paid for in {currency} could not be put in {holdingCurrency}; it is left out of the realised gain",
-    "removesMoreThanHeld": "removes {units} of {instrument} but only {held} held"
+    "removesMoreThanHeld": "removes {units} of {instrument} but only {held} held",
+    "oversold": "removes {units} more of {instrument} than held; quantity goes negative",
+    "coveredShort": {
+      "one": "covers {units} unit sold short earlier; cost {cost} booked as realised",
+      "other": "covers {units} units sold short earlier; cost {cost} booked as realised"
+    },
+    "line": "{date} {type} [{account}]: {what}",
+    "lineNoAccount": "{date} {type}: {what}",
+    "aHolding": "a holding",
+    "anotherAccount": "another account"
   },
   "holdings": {
     "aFund": "A fund",

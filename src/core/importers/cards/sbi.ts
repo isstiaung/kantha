@@ -23,6 +23,7 @@ import { addMonths, allLines, isPdfInput, pdfPagesFor, type TextLine } from "../
 import { identifiersOf, last4Of } from "../accountHints";
 import { parseAmount } from "../generic/parse";
 import { cardRows, type CardLine, type CardSummary } from "./statement";
+import { money as showMoney } from "@/strings/format";
 
 export const SBI_CARD_INSTITUTION = "SBI Card";
 
@@ -239,7 +240,7 @@ export const sbiCardStatement: BespokeParser = {
     }
     const s = head.summary;
     if (!s.closing.minus(s.printed).abs().lt(1)) {
-      base.warnings.push(`The statement's summary could not be read: previous ${s.previous.toFixed(2)} less credits ${s.credits.toFixed(2)} plus debits and charges ${s.debits.toFixed(2)} is not its total outstanding ${s.printed.toFixed(2)}`);
+      base.warnings.push(`The statement's summary could not be read: previous ${showMoney(s.previous, currency)} less credits ${showMoney(s.credits, currency)} plus debits and charges ${showMoney(s.debits, currency)} is not its total outstanding ${showMoney(s.printed, currency)}`);
       return base;
     }
     const { read, warnings } = readLines(lines);
@@ -249,7 +250,7 @@ export const sbiCardStatement: BespokeParser = {
     // every line is in: the statement also says how much of its debits are the issuer's charges
     const charges = read.reduce((a, line) => (line.fee ? a.plus(line.amount) : a), ZERO);
     if (warnings.length === 0 && sums.length === 0 && !charges.eq(s.charges)) {
-      base.warnings.push(`The statement's fees, taxes and interest come to ${s.charges.toFixed(2)}, the lines taken as the issuer's charges add up to ${charges.toFixed(2)}: a charge may be booked as a purchase, or a purchase as a charge`);
+      base.warnings.push(`The statement's fees, taxes and interest come to ${showMoney(s.charges, currency)}, the lines taken as the issuer's charges add up to ${showMoney(charges, currency)}: a charge may be booked as a purchase, or a purchase as a charge`);
     }
     // what is owed on the statement's own day, whatever day its last line is
     base.checkpoints.push({ date: head.date, kind: "balance", value: s.closing, currency });

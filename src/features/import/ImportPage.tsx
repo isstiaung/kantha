@@ -746,7 +746,7 @@ export function ImportPage() {
           <div className="grid max-w-2xl grid-cols-2 gap-4">
             <Field label={t("imports.choose.intoAccount")}>
               <Select value={accountId} onChange={(e) => { setAccountId(e.target.value); setPresetId(""); }}>
-                <option value="">—</option>
+                <option value="">{t("terms.format.none")}</option>
                 {(accounts.data ?? []).map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.institution} · {a.name}
@@ -978,7 +978,7 @@ export function ImportPage() {
             {allErrors.length > 0 && (
               <ul className="mt-2 max-h-32 overflow-auto text-xs text-amber-800 dark:text-amber-300">
                 {allErrors.slice(0, 20).map((e, i) => {
-                  const text = e.rowIndex >= 0 ? t("imports.note.row", { row: e.rowIndex + 1, text: e.message }) : e.message;
+                  const text = e.rowIndex >= 0 ? t("imports.note.row", { row: e.rowIndex + 1, text: withDays(e.message) }) : withDays(e.message);
                   return <li key={i}>{files.length > 1 ? t("imports.note.file", { file: e.file, text }) : text}</li>;
                 })}
               </ul>

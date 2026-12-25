@@ -27,6 +27,7 @@ import { addMonths, allLines, isPdfInput, pageLines, pdfPagesFor, type TextLine 
 import { identifiersOf, last4Of } from "../accountHints";
 import { parseAmount } from "../generic/parse";
 import { cardRows, type CardLine, type CardSummary } from "./statement";
+import { money as showMoney } from "@/strings/format";
 
 export const ICICI_INSTITUTION = "ICICI Bank";
 
@@ -82,7 +83,7 @@ interface Head {
   /** previous + purchases + cash advances − payments = total due, each as printed. */
   summary: CardSummary | null;
   /** Set when the five figures were read and do not add up. */
-  unbalanced?: string;
+  unbalanced?: { previous: Dec; purchases: Dec; cash: Dec; credits: Dec; due: Dec };
 }
 
 function readSummary(lines: readonly TextLine[], head: Head): void {
@@ -97,7 +98,7 @@ function readSummary(lines: readonly TextLine[], head: Head): void {
     const debits = purchases.plus(cash);
     const credits = payments.abs();
     if (!previous.plus(debits).minus(credits).eq(due)) {
-      head.unbalanced = `previous ${previous.toFixed(2)} plus purchases ${purchases.toFixed(2)} and cash advances ${cash.toFixed(2)} less payments ${credits.toFixed(2)} is not its total amount due ${due.toFixed(2)}`;
+      head.unbalanced = { previous, purchases, cash, credits, due };
       return;
     }
     head.summary = { previous, closing: due, credits, debits };
@@ -315,7 +316,8 @@ export const iciciCardStatement: BespokeParser = {
     const ids = identifiersOf(hint);
     const base: ParseResult = { rows: [], warnings: [], checkpoints: [], instrumentsSeen: [], accountHints: [hint], ...(Object.keys(ids).length > 0 ? { accountIdentifiers: ids } : {}), ...(head.period ? { covers: head.period } : {}) };
     if (head.unbalanced) {
-      base.warnings.push(`The statement's summary could not be read: ${head.unbalanced}`);
+      const u = head.unbalanced;
+      base.warnings.push(`The statement's summary could not be read: previous ${showMoney(u.previous, currency)} plus purchases ${showMoney(u.purchases, currency)} and cash advances ${showMoney(u.cash, currency)} less payments ${showMoney(u.credits, currency)} is not its total amount due ${showMoney(u.due, currency)}`);
       return base;
     }
     if (!head.period || !head.summary) {

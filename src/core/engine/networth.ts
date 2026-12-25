@@ -4,7 +4,7 @@
 import type { Transaction } from "@/core/db/schema";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
-import { PositionBook, buildPositionBook, sortTransactions } from "./positions";
+import { PositionBook, buildPositionBook, sortTransactions, type LedgerWarning } from "./positions";
 import { ValuationMemo, buildValuationContext, valuePositions, type EngineInput, type ValuedPosition } from "./valuation";
 
 export type NetWorthInput = EngineInput;
@@ -118,7 +118,7 @@ export function netWorthSeries(input: NetWorthInput, dates: readonly IsoDate[]):
 export function netWorthAt(
   input: NetWorthInput,
   date: IsoDate,
-): { point: NetWorthPoint; valued: ValuedPosition[]; warnings: string[] } {
+): { point: NetWorthPoint; valued: ValuedPosition[]; warnings: LedgerWarning[] } {
   const ctx = buildValuationContext(input);
   const book = buildPositionBook(input.transactions, date, ctx.fx);
   const valued = valuePositions(book.positions(), date, ctx);

@@ -352,5 +352,48 @@
     "notAddedYet": "Could not link the instalments: FD or RD {reference} has not been added yet.",
     "oneUnit": "Could not link the instalments: {name} is held as one unit, so a further payment into it cannot be added.",
     "alreadyMatured": "Could not link the instalments: {name} has already matured, so a payment after that is not its instalment."
+  },
+  "note": {
+    "platformTerms": "Terms from the platform's statement (interest rate {rate}, matures {date}).",
+    "closedPrinted": "Closed on {date} with {amount}; the bank's printed terms (interest rate {rate}, matures {matures}) give its convention, and the interest rate is the one that pays that amount.",
+    "printedTerms": "Terms replaced by the bank's printed FD summary (interest rate {rate}, matures {date}).",
+    "printedTermsWithAmount": "Terms replaced by the bank's printed FD summary (interest rate {rate}, matures {date}, {amount} at maturity).",
+    "addedFromStatement": "Added from the bank statement (booking reference {reference}); the opening balance entered by hand gave way to it.",
+    "summaryTermsLinked": "Terms from the bank's FD summary; transactions linked from the bank statement (booking reference {reference}).",
+    "renewedTerm": "Term {number} of FD {reference}: renewed on {date}, when the previous term's interest of {interest} was paid out.",
+    "firstTerm": "Term 1 of {terms}: interest paid out on {date} and the principal renewed under the same number.",
+    "partWithdrawn": "The credit of {credit} was a part withdrawn: the rest came back on {date}.",
+    "rateSet": "Interest rate set to {rate}, the rate at which these terms pay what the bank paid ({amount}) by {date}.",
+    "evidenceTerms": "Terms read from the bond's own transactions, and read again as more arrive: {basis}.",
+    "suggestionApplied": "Terms applied from the suggestion on Reconcile: {basis}."
+  },
+  "evidence": {
+    "face": {
+      "one": "face value {face} from the price the {units} unit was acquired at",
+      "other": "face value {face} from the price the {units} units were acquired at"
+    },
+    "coupon": "{rate} coupon from the symbol",
+    "frequency": {
+      "monthly": "monthly",
+      "quarterly": "quarterly",
+      "half_yearly": "half-yearly",
+      "yearly": "yearly",
+      "at_maturity": "at-maturity"
+    },
+    "paymentsAssumed": "{frequency} payments assumed (too few coupons yet)",
+    "paymentsSeen": {
+      "one": "{frequency} payments from {count} coupon paid",
+      "other": "{frequency} payments from {count} coupons paid"
+    },
+    "maturityRedeemed": "maturity {date}, the day the principal came back",
+    "maturityAssumed": "maturity {date}, assumed from the symbol's year",
+    "repaid": {
+      "one": "{units} unit at face value on {date}",
+      "other": "{units} units at face value on {date}"
+    },
+    "partRedeemed": {
+      "one": "part-redeemed ({repaid}), so {left} of {units} unit remain at face value {face} each, and the maturity is the symbol's year until the last principal comes back",
+      "other": "part-redeemed ({repaid}), so {left} of {units} units remain at face value {face} each, and the maturity is the symbol's year until the last principal comes back"
+    }
   }
 }

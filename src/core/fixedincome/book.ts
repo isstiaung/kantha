@@ -12,7 +12,16 @@ import * as repo from "@/core/repo";
 import { depositValueOn, unitValueOn, accrualPriceSeriesFor, priceDecimals, fitConvention, maturityGap, maturityValue, monthsPerPeriod, periodEnds, rdInstalmentDates, settleRate, yearFractionBy } from "./accrual";
 import { buildPositionBook } from "@/core/engine/positions";
 import { t } from "@/strings";
-import { money, quantity } from "@/strings/format";
+import { money, percent, quantity } from "@/strings/format";
+
+/**
+ * A note the app writes on an instrument when it changes its terms: added after whatever the notes already say. It is kept
+ * as written, in the words and the formats of the day it was written (money with its sign, a day as a day): the notes are the
+ * reader's own field, nothing reads a note back, and it cannot be worded again later.
+ */
+export const withNote = (notes: string | null | undefined, note: string): string => (notes ? `${notes} ${note}` : note);
+/** An interest rate to every decimal it has: "7.25%". */
+export const rateText = (rate: Dec): string => percent(rate, rate.decimalPlaces());
 
 // The check lines, worded here: inside the checks `t` is a deposit's terms. Amounts are in the deposit's currency.
 const maturityDiffers = (printed: Dec, gap: Dec, currency: string): string => {
@@ -88,7 +97,7 @@ export async function applyPrintedTerms(db: Db, instrument: Instrument, printed:
       identifiers: withTerms(instrument.identifiers, next),
       // valued from its terms from now on, as a bond the platform's file creates is (fixedIncomeDefaults)
       ...(instrument.priceSource ? {} : { priceSource: "accrual", manualValued: true }),
-      notes: `${instrument.notes ? `${instrument.notes} ` : ""}Terms from the platform's statement (rate ${next.rate.toFixed()}%, matures ${next.maturityDate}).`,
+      notes: withNote(instrument.notes, t("fixedincome.note.platformTerms", { rate: rateText(next.rate), date: next.maturityDate })),
     });
     await rebuildAccrualPrices(db, updated);
     return true;
@@ -112,11 +121,14 @@ export async function applyPrintedTerms(db: Db, instrument: Instrument, printed:
   if (sameTerms(current, merged)) return false;
   const updated = await repo.updateInstrument(db, instrument.id, {
     identifiers: withTerms(instrument.identifiers, merged),
-    notes: `${instrument.notes ? `${instrument.notes} ` : ""}${
+    notes: withNote(
+      instrument.notes,
       closure && merged.rate !== next.rate
-        ? `Closed ${closure.date} with ${closure.proceeds.toFixed()}; the bank's printed terms (rate ${next.rate.toFixed()}%, matures ${next.maturityDate}) give its convention, the rate is the one that pays that amount.`
-        : `Terms replaced by the bank's printed deposit summary (rate ${next.rate.toFixed()}%, matures ${next.maturityDate}${next.maturityAmount ? `, ${next.maturityAmount.toFixed()} at maturity` : ""}).`
-    }`,
+        ? t("fixedincome.note.closedPrinted", { date: closure.date, amount: money(closure.proceeds, instrument.currency), rate: rateText(next.rate), matures: next.maturityDate })
+        : next.maturityAmount
+          ? t("fixedincome.note.printedTermsWithAmount", { rate: rateText(next.rate), date: next.maturityDate, amount: money(next.maturityAmount, instrument.currency) })
+          : t("fixedincome.note.printedTerms", { rate: rateText(next.rate), date: next.maturityDate }),
+    ),
   });
   await rebuildAccrualPrices(db, updated);
   return true;
@@ -341,9 +353,11 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
       const pos = buildPositionBook(own, c.date).positions().find((p) => p.instrumentId === instrument.id);
       return { date: c.date, value: c.value!, ...(pos && pos.quantity.gt(0) ? { units: pos.quantity } : {}) };
     });
-    // a bond's printed value is a market figure, taken as is; a deposit's may be a balance that only steps at its credit dates
-    rows = anchorAccrualSeries(terms, rows, terms.kind === "bond" ? anchors : accruedAnchors(terms, anchors));
-    if (terms.kind === "bond") firstPrinted = anchors.reduce<IsoDate | null>((m, a) => (m === null || a.date < m ? a.date : m), null);
+    // a bond's printed value is a market figure, taken as is, unless it is only the bond's face value (no figure of the
+    // market's at all); a deposit's may be a balance that only steps at its credit dates
+    const market = terms.kind === "bond" ? anchors.filter((a, i) => !printsFaceValue(terms, a.value, [printed[i]!.quantity, a.units])) : anchors;
+    rows = anchorAccrualSeries(terms, rows, terms.kind === "bond" ? market : accruedAnchors(terms, anchors));
+    if (terms.kind === "bond") firstPrinted = market.reduce<IsoDate | null>((m, a) => (m === null || a.date < m ? a.date : m), null);
   }
   if (terms.kind === "bond") {
     // units bought above or below the series' figure are worth what was paid, growing at the yield it bought,
@@ -360,6 +374,22 @@ export async function rebuildAccrualPrices(db: Db, instrument: Instrument, asOf:
   await repo.deletePricesBySource(db, instrument.id, "accrual");
   if (rows.length > 0) await repo.upsertPrices(db, rows);
   return rows.length;
+}
+
+/**
+ * Whether a value a statement prints for a bond is only its face value. A depository values a debenture that has no
+ * market price (unlisted, or not traded) at its face: the face value times the units, to the paisa, whatever was paid for it
+ * and whatever interest it has earned since. That is no figure of the market's, and the bond is not valued by it. `units` are
+ * the counts the print may have multiplied: the statement's own, and the ledger's that day (a bond that repaid part of its
+ * principal is counted whole by the depository at a smaller face, and by the ledger as fewer units at the face it was issued
+ * at: the same figure). The face is the terms' own, or, where the terms state none, what they repay a unit at maturity
+ * (the principal), which is the face the series itself is built on. A bond that really trades at exactly its face is read the
+ * same way and loses nothing by it: it carries on at the yield it was bought at.
+ */
+export function printsFaceValue(t: Pick<FixedIncomeTerms, "kind" | "faceValue" | "principal">, value: Dec, units: readonly (Dec | null | undefined)[]): boolean {
+  if (t.kind !== "bond") return false;
+  const face = t.faceValue ?? t.principal;
+  return units.some((u) => u !== null && u !== undefined && u.gt(0) && value.eq(face.times(u)));
 }
 
 /**

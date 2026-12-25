@@ -14,6 +14,7 @@ import type { CanonicalRow, Grid } from "@/core/importers/types";
 import { parseDate } from "@/core/importers/generic/parse";
 import type { BespokeParser, InstrumentSeen, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "@/core/importers/bespoke/types";
 import { cell, findHeader, groupIdFor, gridFor, isBlankRow, magnitude, rawOf, safeGrid, signed } from "../readerKit";
+import { quantity as showUnits } from "@/strings/format";
 
 const H = {
   date: ["Date", "Transaction Date", "Txn Date", "Value Date"],
@@ -162,7 +163,7 @@ export const npsStatement: BespokeParser = {
 
     for (const [symbol, closing] of closingUnits) {
       const computed = runningUnits.get(symbol) ?? ZERO;
-      if (!computed.eq(closing)) warnings.push(`${symbol}: statement closing units ${closing.toFixed()} differ from the sum of rows ${computed.toFixed()}; earlier statements or an opening balance are needed`);
+      if (!computed.eq(closing)) warnings.push(`${symbol}: statement closing units ${showUnits(closing)} differ from the sum of rows ${showUnits(computed)}; earlier statements or an opening balance are needed`);
     }
     return { rows, warnings, checkpoints, instrumentsSeen: [...seen.values()] };
   },

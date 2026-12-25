@@ -23,7 +23,7 @@ function ColumnSelect({
   return (
     <Select value={held ? value : ""} onChange={(e) => onChange(e.target.value || undefined)}>
       {allowNone ? (
-        <option value="">—</option>
+        <option value="">{t("terms.format.none")}</option>
       ) : (
         !held && (
           <option value="" disabled>

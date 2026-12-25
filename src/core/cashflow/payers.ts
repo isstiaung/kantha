@@ -18,6 +18,10 @@
 // or more calendar months, or a whole number of times it) and any credit that says it is pay are pay, and its other amounts are
 // money paid back; or of one
 // credit, which decides over everything else.
+//
+// An own account not in the app: the mark "own" is said of a payer here, or of anyone paid on Spending, and is one
+// mark for both. This file reads it for a payer's credits and for a debit to a name the transfer layouts above print; the
+// rows of a party only Spending can name are found by Spending's reading (index.ts).
 
 import type { Transaction } from "@/core/db/schema";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -156,9 +160,10 @@ export interface Payer {
 
 export interface PayerReading {
   payers: Payer[];
-  /** Credits that are income, and credits from an own account not in the app, by row id. */
+  /** Credits that are income, by row id. */
   income: Set<string>;
-  own: Set<string>;
+  /** Credits from an own account not in the app: row id to the marked forms of the payer's name that say so. */
+  own: Map<string, string[]>;
   /** Credits that are money paid back: row id to the payer's name. */
   back: Map<string, string>;
 }
@@ -198,13 +203,29 @@ export function groupKeys(keys: readonly string[]): Map<string, string> {
   return out;
 }
 
-/** Whether the owner marked the one a debit was paid to as an own account: by its name, or a cut form of it. */
-export function paidToOwn(narration: string | null, marks: PayerMarks): boolean {
+/**
+ * The marked names that make the one a debit was paid to an own account of the owner's: its name, or the longer names a cut
+ * form of it begins when every one of them is marked so. None when it is not one.
+ */
+export function paidToOwnBy(narration: string | null, marks: PayerMarks): string[] {
   const { key } = payerOf(narration);
-  if (key === null) return false;
-  if (marks[key] !== undefined) return marks[key] === "own";
+  if (key === null) return [];
+  if (marks[key] !== undefined) return marks[key] === "own" ? [key] : [];
   const longer = key.length >= MIN_CUT ? Object.keys(marks).filter((k) => k.startsWith(key)) : [];
-  return longer.length > 0 && longer.every((k) => marks[k] === "own");
+  return longer.every((k) => marks[k] === "own") ? longer.sort() : [];
+}
+
+/** Whether the owner marked the one a debit was paid to as an own account: by its name, or a cut form of it. */
+export const paidToOwn = (narration: string | null, marks: PayerMarks): boolean => paidToOwnBy(narration, marks).length > 0;
+
+/**
+ * Of the forms one name was met in (a payer's, or a party's on Spending), the marked ones that make it an own account of the
+ * owner's that is not in the app; none when it is not one. The longest marked form decides, so the answer does not
+ * hang on the order marks were made in. These are what Undo takes back.
+ */
+export function ownForms(keys: readonly string[], marks: PayerMarks): string[] {
+  const marked = [...keys].sort((a, b) => b.length - a.length || a.localeCompare(b)).filter((k) => marks[k] !== undefined);
+  return marked.length > 0 && marks[marked[0]!] === "own" ? marked.filter((k) => marks[k] === "own").sort() : [];
 }
 
 /** Reads the payers of `credits` (bank deposits from outside) and which are income. `institutions`: where the owner keeps accounts that pay money back. */
@@ -224,7 +245,7 @@ export function readPayers(credits: readonly { t: Transaction; inr: Dec }[], ins
     else groups.set(k, [r]);
   }
   const income = new Set<string>();
-  const fromOwn = new Set<string>();
+  const fromOwn = new Map<string, string[]>();
   const paidBack = new Map<string, string>();
   const payers: Payer[] = [];
   for (const [key, rows] of groups) {
@@ -265,7 +286,7 @@ export function readPayers(credits: readonly { t: Transaction; inr: Dec }[], ins
       else if (said === "pay" || (countsAsIncome(payer.counts) && (!r.p.upi || why === "marked"))) {
         income.add(r.t.id);
         payer.pay.push(r.t.id);
-      } else if (payer.counts === "own") fromOwn.add(r.t.id);
+      } else if (payer.counts === "own") fromOwn.set(r.t.id, ownForms(keys, marks));
     }
   }
   payers.sort((a, b) => a.key.localeCompare(b.key));

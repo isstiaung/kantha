@@ -14,6 +14,7 @@ import type { CanonicalRow, Grid } from "@/core/importers/types";
 import { parseDate } from "@/core/importers/generic/parse";
 import type { BespokeParser, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "@/core/importers/bespoke/types";
 import { cell, findHeader, findHeaderRe, gridFor, isBlankRow, magnitude, rawOf, safeGrid } from "../readerKit";
+import { money as showMoney } from "@/strings/format";
 
 const H = {
   wageMonth: ["Wage Month", "Month"],
@@ -149,7 +150,7 @@ export const epfoPassbook: BespokeParser = {
         return;
       }
       if (pension.gt(0)) {
-        warnings.push(`Row ${i + 1}: pension-only row (${pension.toFixed()}) kept in raw, not booked`);
+        warnings.push(`Row ${i + 1}: pension-only row (${showMoney(pension, currency)}) kept in raw, not booked`);
       }
     });
 
@@ -160,10 +161,10 @@ export const epfoPassbook: BespokeParser = {
       const date = cb.date || last?.tradeDate;
       if (date) {
         checkpoints.push({ date, kind: "balance", value: cb.value, currency });
-        if (!running.eq(cb.value)) warnings.push(`Passbook closing balance ${cb.value.toFixed()} differs from the sum of rows ${running.toFixed()}; a row may be missing or misread`);
+        if (!running.eq(cb.value)) warnings.push(`Passbook closing balance ${showMoney(cb.value, currency)} differs from the sum of rows ${showMoney(running, currency)}; a row may be missing or misread`);
       }
     } else {
-      warnings.push(`No closing balance row; computed balance is ${running.toFixed()} (not recorded as a checkpoint)`);
+      warnings.push(`No closing balance row; computed balance is ${showMoney(running, currency)} (not recorded as a checkpoint)`);
     }
     return { rows, warnings, checkpoints, instrumentsSeen: [] };
   },

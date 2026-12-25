@@ -18,6 +18,16 @@ import type { Price } from "@/core/db/schema";
 import { addMonths, bondValueOn, monthsPerPeriod, periodEnds, yearFraction } from "./accrual";
 import { markAssumed, termsOf, type CouponFrequency, type FixedIncomeTerms } from "./terms";
 import { isPayoutRow } from "./paidToBank";
+import { t, type StringKey } from "@/strings";
+import { money, percent, quantity } from "@/strings/format";
+
+const FREQUENCY_TEXT: Record<CouponFrequency, StringKey> = {
+  monthly: "fixedincome.evidence.frequency.monthly",
+  quarterly: "fixedincome.evidence.frequency.quarterly",
+  half_yearly: "fixedincome.evidence.frequency.half_yearly",
+  yearly: "fixedincome.evidence.frequency.yearly",
+  at_maturity: "fixedincome.evidence.frequency.at_maturity",
+};
 
 /** Face values bonds are issued at in India. */
 const ISSUE_FACES = [100, 1000, 5000, 10000, 100000, 1000000].map((n) => D(n));
@@ -152,7 +162,15 @@ export function deriveBondTerms(instrument: Pick<Instrument, "kind" | "symbol" |
   };
   if (assumedMaturity) terms = markAssumed(terms, "maturityDate", true);
   if (frequencyAssumed) terms = markAssumed(terms, "couponFrequency", true);
-  const basis = `face ${face.toFixed()} from the price the ${units.toFixed()} units were acquired at; ${couponRate.toFixed()}% coupon from the symbol; ${couponFrequency.replace("_", "-")} payments ${frequencyAssumed ? "assumed (too few coupons yet)" : `from ${coupons.length} coupons paid`}; maturity ${redeemed ? `${redeemed}, the day the principal came back` : `${maturityDate}, assumed from the symbol's year`}`;
+  // how each term was read, a fact a clause, in the words and the formats of the moment it is read: shown on Reconcile
+  // beside the terms it suggests and kept in the instrument's notes; nothing reads it back (`seen` is what is compared)
+  const frequency = t(FREQUENCY_TEXT[couponFrequency]);
+  const basis = [
+    t("fixedincome.evidence.face", { count: units.toNumber(), face: money(face, acquisitions[0]!.currency), units: quantity(units) }),
+    t("fixedincome.evidence.coupon", { rate: percent(couponRate, couponRate.decimalPlaces()) }),
+    frequencyAssumed ? t("fixedincome.evidence.paymentsAssumed", { frequency }) : t("fixedincome.evidence.paymentsSeen", { frequency, count: coupons.length }),
+    redeemed ? t("fixedincome.evidence.maturityRedeemed", { date: redeemed }) : t("fixedincome.evidence.maturityAssumed", { date: maturityDate }),
+  ].join("; ");
   const seen = [units.toFixed(), coupons.length, coupons[coupons.length - 1] ?? "", couponRows.reduce((s, t) => s.plus(t.amount), ZERO).toFixed(), redeemed ?? ""].join("|");
   return { terms, basis, seen };
 }
@@ -185,11 +203,11 @@ export function suggestBondTerms(instrument: Pick<Instrument, "kind" | "symbol" 
   const left = units.minus(redeemed);
   const repaid = parts
     .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))
-    .map((t) => `${t.quantity!.toFixed()} unit${t.quantity!.eq(1) ? "" : "s"} at face on ${t.tradeDate}`)
+    .map((x) => t("fixedincome.evidence.repaid", { count: x.quantity!.toNumber(), units: quantity(x.quantity!), date: x.tradeDate }))
     .join(", ");
   return {
     terms: read.terms,
-    basis: `${read.basis}; part-redeemed (${repaid}), so ${left.toFixed()} of ${units.toFixed()} unit${units.eq(1) ? "" : "s"} remain at face ${face.toFixed()} each, and the maturity is the symbol's year until the last principal comes back`,
+    basis: `${read.basis}; ${t("fixedincome.evidence.partRedeemed", { count: units.toNumber(), repaid, left: quantity(left), units: quantity(units), face: money(face, acquisitions[0]!.currency) })}`,
     seen: read.seen,
   };
 }

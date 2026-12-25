@@ -23,6 +23,7 @@ import { extractPdfPages, type PdfPage } from "../pdf/extract";
 import { pdfPageLines, pdfPagesToCells } from "../pdf/table";
 import { BANK_SKIP_ROW, BANK_TYPE_RULES, BUILTIN_PRESETS, matchBuiltinPreset, toColumnMapping, type BuiltinPreset } from "../presets/builtin";
 import type { CanonicalRow, Grid } from "../types";
+import { percent } from "@/strings/format";
 
 const PERIOD_RE = /Relationship Statement for the period from:?\s*(\d{2}-\d{2}-\d{4})\s+to\s+(\d{2}-\d{2}-\d{4})/i;
 /** "Prime CRN : EUR" or, in an earlier layout, "Primary CRN : EUR": the card's own currency. */
@@ -175,7 +176,8 @@ function depositHoldings(lines: readonly string[], periodEnd: IsoDate | null, wa
         instrumentRef: { symbol, name },
         value: d.outstanding,
         currency: "INR",
-        note: `Axis deposit summary: ${d.typeCode} at ${d.ratePct.toFixed()}% to ${d.endDate} (${d.months}m ${d.days}d)`,
+        // kept with the statement balance as written here (the day as the app keeps a day); where it is shown its day is shown as a day
+        note: `Axis deposit summary: ${d.typeCode} at ${percent(d.ratePct, d.ratePct.decimalPlaces())} to ${d.endDate} (${d.months}m ${d.days}d)`,
       });
     } else {
       warnings.push(`Deposit ${d.reference}: no statement period found, so no month-end value was recorded`);

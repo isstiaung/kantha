@@ -97,7 +97,8 @@ export async function applySuggestion(db: Db, s: Suggestion): Promise<string> {
   if (a.type === "bond_terms") {
     const inst = await repo.getInstrument(db, a.instrumentId);
     if (!inst) throw new Error(t("reconcile.items.errors.instrumentGone"));
-    const note = `Terms applied from the suggestion on Reconcile: ${s.basis}.`;
+    // kept in the instrument's notes as written today; nothing reads it back
+    const note = t("fixedincome.note.suggestionApplied", { basis: s.basis });
     if (!inst.priceSource) await repo.updateInstrument(db, inst.id, { priceSource: "accrual" });
     const { priceRows } = await updateFixedIncomeHolding(db, inst.id, { terms: a.terms, notes: inst.notes ? `${inst.notes} ${note}` : note });
     return t("reconcile.items.termsSaved", { name: inst.name, count: priceRows });

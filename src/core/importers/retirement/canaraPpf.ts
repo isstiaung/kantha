@@ -25,6 +25,7 @@ import { extractPdfPages, PdfPasswordError } from "../pdf/extract";
 import { pdfPageLines, pdfPagesToCells } from "../pdf/table";
 import { balanceContinuity } from "../toTransactions";
 import type { CanonicalRow } from "../types";
+import { money as showMoney } from "@/strings/format";
 
 /** The words of the table's header the reader needs, as the table reader names the columns once it joins the header's two lines. */
 const SIGNATURE = ["Narration", "DR or CR", "Balance"];
@@ -188,7 +189,7 @@ export const canaraPpfStatement: BespokeParser = {
 
     // every line's printed balance follows from the one before it, or a line is missing or misread
     for (const b of balanceContinuity(rows).breaks) {
-      warnings.push(`Line ${b.rowIndex + 1} (${b.tradeDate}, ${b.narration}): the statement prints a balance of ${b.statement.toFixed(2)}, the lines before it add up to ${b.computed.toFixed(2)}; a line may be missing or misread`);
+      warnings.push(`Line ${b.rowIndex + 1} (${b.tradeDate}, ${b.narration}): the statement prints a balance of ${showMoney(b.statement, currency)}, the lines before it add up to ${showMoney(b.computed, currency)}; a line may be missing or misread`);
     }
     base.rows = rows;
     return base;

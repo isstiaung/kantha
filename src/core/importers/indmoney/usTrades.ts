@@ -20,6 +20,7 @@ import { ZERO } from "@/core/model/decimal";
 import { parseDate } from "../generic/parse";
 import { cellAt, dec, emptyResult, finishResult, findColumn, gridFor, isBlankRow, isPdfInput, normHeader, rawOf } from "../bespoke/helpers";
 import type { BespokeParser, ParseInput } from "../bespoke/types";
+import { money as showMoney, quantity as showUnits } from "@/strings/format";
 
 interface Cols {
   date: number;
@@ -137,9 +138,9 @@ function agrees(s: Summary, t: Tally): boolean {
   const near = (a: Dec | null, b: Dec) => a === null || a.minus(b).abs().lt(CENT);
   return (s.count === null || s.count.eq(t.count)) && near(s.buy, t.buy) && near(s.sell, t.sell) && near(s.commission, t.commission);
 }
-const tallyText = (t: Tally) => `${t.count} trades, buys ${t.buy.toFixed()}, sells ${t.sell.toFixed()}, commission ${t.commission.toFixed()} USD`;
+const tallyText = (t: Tally) => `${t.count} trades, buys ${showMoney(t.buy, "USD")}, sells ${showMoney(t.sell, "USD")}, commission ${showMoney(t.commission, "USD")}`;
 const printed = (s: Summary) =>
-  `${s.count?.toFixed() ?? "?"} trades, buys ${s.buy?.toFixed() ?? "?"}, sells ${s.sell?.toFixed() ?? "?"}, commission ${s.commission?.toFixed() ?? "?"} USD`;
+  `${s.count?.toFixed() ?? "?"} trades, buys ${s.buy ? showMoney(s.buy, "USD") : "?"}, sells ${s.sell ? showMoney(s.sell, "USD") : "?"}, commission ${s.commission ? showMoney(s.commission, "USD") : "?"}`;
 
 export const indmoneyUsTrades: BespokeParser = {
   id: "indmoney_us_trades",
@@ -200,7 +201,7 @@ export const indmoneyUsTrades: BespokeParser = {
       // a file without a Status column lists what was traded; with one, only FILLED is a trade
       if (c.status >= 0 && !FILLED.test(status)) {
         // the wording the folder import knows as a line read and deliberately not booked (isUnreadNote)
-        if (NOT_EXECUTED.test(status)) result.warnings.push(`Row ${sheetRow}: status "${status}"; skipped (${side} ${quantity.toFixed()} ${ticker} on ${date} was not executed)`);
+        if (NOT_EXECUTED.test(status)) result.warnings.push(`Row ${sheetRow}: status "${status}"; skipped (${side} ${showUnits(quantity)} ${ticker} on ${date} was not executed)`);
         else result.warnings.push(`Row ${sheetRow}: status "${status}" not understood; skipped`);
         return;
       }

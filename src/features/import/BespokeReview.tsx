@@ -199,7 +199,7 @@ export function BespokeReview({
               <li key={i} className="flex justify-between gap-3">
                 <span className="truncate">
                   {fmtDate(c.date)} · {c.kind === "balance" ? t("terms.balance") : refLabel(c.instrumentRef ?? {})}
-                  {c.note ? ` · ${c.note}` : ""}
+                  {c.note ? ` · ${withDays(c.note)}` : ""}
                 </span>
                 <span className="num whitespace-nowrap text-neutral-500">
                   {c.quantity ? t("imports.review.units", { quantity: quantity(c.quantity) }) : ""}

@@ -124,6 +124,26 @@
     "instrumentGone": "Could not add the price: the instrument has been deleted. Nothing was changed.",
     "refreshDropped": "Could not refresh prices: the data was replaced while the refresh waited."
   },
+  "sourceError": {
+    "unexpected": "the answer was not in the form expected",
+    "notJson": "the answer from {host} was not in the form expected: {start}",
+    "empty": "the answer was empty",
+    "noCurrency": "the answer names no currency",
+    "remote": "{code}: {description}",
+    "remoteCode": "{code}",
+    "status": "the answer was \"{status}\"",
+    "http": "HTTP {status} from {host}",
+    "httpSaid": "HTTP {status} from {host}: {body}",
+    "httpStatus": "HTTP {status}",
+    "webPage": "a web page came back in place of the report (the period asked for is too long, or the portal is down)",
+    "navListWebPage": "a web page came back in place of the list of NAVs",
+    "noIsin": "it has no ISIN",
+    "noSymbol": "it has no symbol to ask by",
+    "noSchemeCode": "it has no AMFI scheme code",
+    "goldPurity": "its purity is neither 24 carat nor 22 carat",
+    "goldNotUsd": "the international price came in {currency}, not in US dollars",
+    "noUsdInr": "there is no USD/INR exchange rate yet: refresh the exchange rates first"
+  },
   "refresh": {
     "codesFound": {
       "one": "Found the AMFI scheme code of {count} fund from its ISIN: {list}",

@@ -19,6 +19,7 @@ import { parseTimestamp } from "../readerKit";
 import type { CanonicalRow } from "../types";
 import { allLines, dec, emptyResult, finishResult, isPdfInput, pdfPagesFor, type TextLine } from "../bespoke/helpers";
 import type { BespokeParser, ParseInput } from "../bespoke/types";
+import { money as showMoney, quantity as showUnits } from "@/strings/format";
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
@@ -177,7 +178,7 @@ function reportFromPdf(lines: readonly TextLine[]): Report {
     if (totals && totals.length >= 2) {
       const units = out.buys.reduce((a, b) => a.plus(dec(b.units) ?? ZERO), ZERO as Dec);
       const invested = out.buys.reduce((a, b) => a.plus(dec(b.invested) ?? ZERO), ZERO as Dec);
-      if (!units.eq(dec(totals[0]) ?? ZERO) || !invested.eq(dec(totals[1]) ?? ZERO)) out.warnings.push(`The buys read (${units.toFixed()} units, ${invested.toFixed(2)} invested) are not the report's own total (${totals[0]} units, ${totals[1]}): a row was not read`);
+      if (!units.eq(dec(totals[0]) ?? ZERO) || !invested.eq(dec(totals[1]) ?? ZERO)) out.warnings.push(`The buys read (${showUnits(units)} units, ${showMoney(invested)} invested) are not the report's own total (${totals[0]} units, ${totals[1]}): a row was not read`);
     }
   }
   if (sellHead >= 0) {
@@ -301,7 +302,7 @@ export const stableBondsReport: BespokeParser = {
 
     if (report.payouts) {
       result.warnings.push(`${report.payouts.count} coupon payouts left to the broker's own reports and the bank statement: the bonds sit in a demat, whose broker reports each coupon`);
-      if (report.payouts.repaid.gt(0)) result.warnings.push(`Principal repaid in the payouts (${report.payouts.repaid.toFixed(2)}) is booked from the bank credits, as for any bond held here`);
+      if (report.payouts.repaid.gt(0)) result.warnings.push(`Principal repaid in the payouts (${showMoney(report.payouts.repaid, currency)}) is booked from the bank credits, as for any bond held here`);
     }
 
     if (demats.size === 1) result.accountIdentifiers = { demat: [...demats][0]! };

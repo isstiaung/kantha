@@ -35,6 +35,20 @@
 // own account). Units arriving or leaving in kind with no cash are not money saved; they show in the change in net worth.
 //
 //   change in net worth = saved + not counted + gains        (gains is that remainder: prices, exchange rates, units in kind)
+//
+// An own account that is not in the app: money the owner keeps where no statement comes from (a payment app's deposit,
+// an account abroad, a chit, money parked with family) is neither spent when it goes nor earned when it comes back. The owner
+// says so of a name, once, from either page: of a payer on Cash flow's "Who pays you", or of anyone paid on Spending. Both
+// keep the one mark ("own", marks.ts) under the name as statements print it, and it is read three ways, each a not counted
+// entry that names the marked forms it was read by (`ownBy`):
+//   1. a bank credit whose payer is marked (payers.ts: readPayers), whatever the app would have read it as
+//   2. a debit paid to a marked name as the bank's transfer layouts print it (payers.ts: paidToOwnBy)
+//   3. every row Spending shows under a party that is marked, money out and money back alike. Spending names the other side
+//      of more rows than a payer's layouts do (a card's merchant, a company known under several names, a bank that prints
+//      only a handle), so this reading is Spending's own, run here over the entries above: the rows that leave are exactly
+//      those the owner saw under that party, a cut name joined to its longer one with them. What is left is what Spending
+//      adds up, so the two pages agree to the paisa with any marks.
+// Saved goes up by what such rows had spent and not counted comes down by the same, so the line above still holds.
 
 import type { Account, Transaction, TransferLink } from "@/core/db/schema";
 import { cashEffect, isBalancePlug } from "@/core/credits";
@@ -42,7 +56,8 @@ import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import { PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
 import { addYears, fyLabel, indianFy } from "@/core/analytics/periods";
-import { paidToOwn, readPayers, type CreditMarks, type Payer, type PayerMarks } from "./payers";
+import { paidToOwnBy, readPayers, type CreditMarks, type Payer, type PayerMarks } from "./payers";
+import { spending } from "@/core/spending";
 import { cardMerchant } from "@/core/spending/party";
 import { isEpfMoved, isInvestmentHouse, isTaxPayee, isTaxText } from "./text";
 
@@ -59,6 +74,8 @@ export interface CashFlowEntry {
   txnId: string;
   /** On money in that a payer of income paid back: the payer's name. */
   paidBackBy?: string;
+  /** On a row not counted because its other side is an own account not in the app: the marked forms of the name that say so. */
+  ownBy?: readonly string[];
 }
 
 export interface CashFlowInput {
@@ -124,8 +141,8 @@ export function cashFlow(input: CashFlowInput): CashFlow {
     if (rate === null) unconverted.add(t.id);
     return rate === null ? null : native.times(rate);
   };
-  const add = (t: Transaction, kind: FlowKind, inr: Dec) => {
-    if (!inr.isZero()) entries.push({ date: t.tradeDate, kind, inr, txnId: t.id });
+  const add = (t: Transaction, kind: FlowKind, inr: Dec, ownBy?: readonly string[]) => {
+    if (!inr.isZero()) entries.push({ date: t.tradeDate, kind, inr, txnId: t.id, ...(ownBy ? { ownBy } : {}) });
   };
 
   // A card's rows that are only the app's counterpart of a bank's row (no statement shows them), walked in day order with
@@ -271,9 +288,12 @@ export function cashFlow(input: CashFlowInput): CashFlow {
           // tax paid by card is tax all the same: the card prints the payee with its town glued on
           add(t, "tax", inr.neg());
           break;
-        } else if (inr.lt(0) && paidToOwn(t.narration, input.marks)) {
-          add(t, "notCounted", inr);
-          break;
+        } else {
+          const ownBy = inr.lt(0) ? paidToOwnBy(t.narration, input.marks) : [];
+          if (ownBy.length > 0) {
+            add(t, "notCounted", inr, ownBy);
+            break;
+          }
         }
         if (inr.lt(0)) add(t, ofInvestment(t, inr) ? "invested" : "out", inr.neg());
         else if (typeOf(t) === "epf") add(t, "pay", inr);
@@ -288,10 +308,20 @@ export function cashFlow(input: CashFlowInput): CashFlow {
     const backBy = reading.back.get(t.id);
     // paid back for what the owner spent for the payer: it comes off spending, as those purchases went on
     if (backBy !== undefined) entries.push({ date: t.tradeDate, kind: "otherIn", inr, txnId: t.id, paidBackBy: backBy });
-    else if (reading.own.has(t.id)) add(t, "notCounted", inr);
+    else if (reading.own.has(t.id)) add(t, "notCounted", inr, reading.own.get(t.id));
     else if (reading.income.has(t.id) || t.flowClass === "income") add(t, "pay", inr);
     else if (!marked.has(t.id) && ofInvestment(t, inr)) add(t, "invested", inr.neg());
     else add(t, "otherIn", inr);
+  }
+  // The rows Spending shows under a party the owner marked as an own account: neither spent nor paid back. Somebody
+  // paid has one money out or money back entry a row (a row with more is a statement's own line, which cannot be marked).
+  if (Object.values(input.marks).includes("own")) {
+    const aside = spending({ accounts: input.accounts, transactions: input.transactions, links: input.links, entries, marks: {}, payers: input.marks }).aside;
+    const ownBy = new Map(aside.map((i) => [i.txnId, i.ownBy]));
+    entries.forEach((e, i) => {
+      const by = e.kind === "out" || e.kind === "otherIn" ? ownBy.get(e.txnId) : undefined;
+      if (by !== undefined) entries[i] = { date: e.date, kind: "notCounted", inr: e.kind === "out" ? e.inr.neg() : e.inr, txnId: e.txnId, ownBy: by };
+    });
   }
   entries.sort((a, b) => a.date.localeCompare(b.date) || a.txnId.localeCompare(b.txnId) || a.kind.localeCompare(b.kind));
   return { entries, payers: reading.payers, unconverted: [...unconverted] };

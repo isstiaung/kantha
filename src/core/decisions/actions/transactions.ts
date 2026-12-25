@@ -85,13 +85,19 @@ const TRANSACTION_FIELD: Record<string, StringKey> = {
   flowClass: "core.fields.transaction.flowClass",
   raw: "core.fields.transaction.raw",
 };
+/** The fields only an import sets, as an error names them: never by the name the code has for them. */
+const IMPORT_FIELD: Record<(typeof NOT_BY_HAND)[number], StringKey> = {
+  importBatchId: "core.fields.transaction.importBatchId",
+  sourceRowHash: "core.fields.transaction.sourceRowHash",
+  groupId: "core.fields.transaction.groupId",
+};
 
 const decOrNull = (d: Dec | null | undefined): string | null => (d === null || d === undefined ? null : dec(d));
 
 /** Input fields (ids, Decimals) as the journal keeps them; only those present. */
 async function toFields(db: Db, input: Partial<repo.TransactionInput>): Promise<Partial<RowFields>> {
   const out: Record<string, unknown> = {};
-  for (const k of NOT_BY_HAND) if (input[k] !== undefined && input[k] !== null) throw new Error(t("core.errors.setOnlyByImport", { field: k }));
+  for (const k of NOT_BY_HAND) if (input[k] !== undefined && input[k] !== null) throw new Error(t("core.errors.setOnlyByImport", { field: t(IMPORT_FIELD[k]) }));
   if (input.accountId !== undefined) out.account = await accountRefOf(db, input.accountId);
   if (input.instrumentId !== undefined) out.instrument = input.instrumentId === null ? null : await instrumentRefOf(db, input.instrumentId);
   for (const k of DECIMALS) if (input[k] !== undefined) out[k] = decOrNull(input[k]);

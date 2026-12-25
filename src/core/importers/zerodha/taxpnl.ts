@@ -36,6 +36,7 @@ import { dec, emptyResult, finishResult, isPdfInput } from "../bespoke/helpers";
 import type { BespokeParser, ParseInput, ReportedIncome, ReportedLot } from "../bespoke/types";
 import { withHints, zerodhaHints } from "../accountHints";
 import { ZERODHA_ACCOUNT_LINES } from "../hash";
+import { money as showMoney } from "@/strings/format";
 
 const SEGMENT_SHEETS: { name: RegExp; label: string }[] = [
   { name: /^equity( and non equity)?$/i, label: "Equity" },
@@ -212,7 +213,7 @@ export const zerodhaTaxPnl: BespokeParser = {
         if (value === null) continue;
         const isMain = /^zerodha$/i.test(entity) || /broking/i.test(entity);
         if (!isMain) {
-          if (!value.isZero()) result.warnings.push(`${entity}: ${a.toLowerCase()} of ${value.toFixed()} — that ledger (commodities) is not part of this account`);
+          if (!value.isZero()) result.warnings.push(`${entity}: ${a.toLowerCase()} of ${showMoney(value, currency)} — that ledger (commodities) is not part of this account`);
           continue;
         }
         if (/^opening/i.test(a)) result.checkpoints.push({ date: addDays(period.from, -1), kind: "balance", value, currency, note: `Zerodha ledger opening balance for ${period.from} to ${period.to}` });
@@ -262,7 +263,7 @@ export const zerodhaTaxPnl: BespokeParser = {
       }
       for (const kind of ["DIVIDEND", "INTEREST"] as const) {
         const t = totals[kind];
-        if (t && !t.minus(sums[kind]).abs().lt("0.01")) result.warnings.push(`Dividends & Interest: ${kind.toLowerCase()} lines add up to ${sums[kind].toFixed()} but the sheet's total is ${t.toFixed()}`);
+        if (t && !t.minus(sums[kind]).abs().lt("0.01")) result.warnings.push(`Dividends & Interest: ${kind.toLowerCase()} lines add up to ${showMoney(sums[kind], currency)} but the sheet's total is ${showMoney(t, currency)}`);
       }
     }
     if (income.length) result.reportedIncome = income;

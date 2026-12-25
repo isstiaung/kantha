@@ -1,4 +1,8 @@
 // The owner's marks on payers: income or not, kept under the payer's name as the bank prints it, so they hold on a replay.
+//
+// "own" is said of anyone, not of payers alone: an own account or investment that is not in the app. Spending writes
+// it for a party under the forms of the name it reads (spending/marks.ts: a card's merchant, "=Brand" for a company known
+// under several names, "@handle" where a bank prints only that); a payer's own key is letters and digits, so the kinds never mix.
 
 import type { Db } from "@/core/db/drizzle";
 import { getSetting, setSetting } from "@/core/repo/settings";

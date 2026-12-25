@@ -7,7 +7,7 @@ import { allTransferLinks } from "@/core/credits";
 import { perform } from "@/core/decisions";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
-import { biggest, byCategory, byMonth, byParty, categoryLabel, MARKABLE, spending, spendTotal, type PartyLine, type SpendCategory, type Spending } from "@/core/spending";
+import { biggest, byCategory, byMonth, byParty, categoryLabel, MARKABLE, spending, spendTotal, type PartyLine, type SpendCategory, type Spending, type SpendParty } from "@/core/spending";
 import { merchantMarks } from "@/core/spending/marks";
 import { useDb } from "@/app/DbProvider";
 import { useDbMutation } from "@/app/queries";
@@ -27,6 +27,10 @@ const BIGGEST_SHOWN = 20;
 const CHART_MONTHS = 24;
 
 type Filed = { merchant: string; keys: string[]; category: SpendCategory | null };
+/** A payee that is no spending: your own account or investment that the app does not have. */
+type Own = { payee: string; keys: string[]; own: boolean };
+/** The choice in a payee's category list that says so; no category has this name. */
+const NOT_SPENDING = "notSpending";
 type Open = (ids: string[], label: string) => void;
 
 /** Every calendar month from one day's to another's, oldest first. */
@@ -61,6 +65,7 @@ export function SpendingPage() {
   const credits = useQuery({ queryKey: ["cashflow", "credits"] as const, queryFn: () => creditMarks(db) });
   const marks = useQuery({ queryKey: ["spending", "merchants"] as const, queryFn: () => merchantMarks(db) });
   const file = useDbMutation((d, p: Filed) => perform(d, "spending.merchant", p));
+  const own = useDbMutation((d, p: Own) => perform(d, "spending.own", p));
   const [step, setStep] = useState<CashFlowStep>("fy");
   /** A period's key, ALL, or null for the period today falls in. */
   const [picked, setPicked] = useState<string | null>(null);
@@ -98,6 +103,14 @@ export function SpendingPage() {
     const categories = byCategory(spent.items, from, to);
     const before = range.before ? new Map(byCategory(spent.items, range.before.from, range.before.to).map((c) => [c.category, c.inr])) : null;
     const totalBefore = range.before ? spendTotal(spent.items, range.before.from, range.before.to) : null;
+    // payees that are no spending: every one of them, whenever its transactions were, with what falls in these days
+    const asideNow = new Map(byParty({ ...spent, items: spent.aside }, from, to).map((l) => [l.party.key, l]));
+    const notSpending = [...new Set(spent.aside.map((i) => i.party))]
+      .flatMap((key): { party: SpendParty; line: PartyLine | null }[] => {
+        const party = spent.parties.get(key);
+        return party ? [{ party, line: asideNow.get(key) ?? null }] : [];
+      })
+      .sort((a, b) => (b.line?.inr ?? ZERO).cmp(a.line?.inr ?? ZERO) || Number(b.line !== null) - Number(a.line !== null) || a.party.name.localeCompare(b.party.name));
     return {
       total,
       perMonth: total.div((daysBetween(from, to) + 1) / (365.25 / 12)),
@@ -107,6 +120,7 @@ export function SpendingPage() {
       before,
       totalBefore,
       parties: byParty(spent, from, to),
+      notSpending,
       inCategory: openCategory ? byParty(spent, from, to, openCategory) : [],
       biggest: biggest(spent.items, from, to, BIGGEST_SHOWN),
     };
@@ -116,7 +130,7 @@ export function SpendingPage() {
   const waiting = loadGate([links, payers, credits, marks], { failed: t("spending.page.loadWhat") });
   if (waiting) return waiting;
   if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
-  if (!spent || !range || !view || !first || spent.items.length === 0) {
+  if (!spent || !range || !view || !first || (spent.items.length === 0 && spent.aside.length === 0)) {
     return (
       <>
         <PageHeader title={t("terms.spending")} />
@@ -131,6 +145,7 @@ export function SpendingPage() {
   const shownParties = allParties ? view.parties : view.parties.slice(0, PARTIES_SHOWN);
   const shownInCategory = allInCategory ? view.inCategory : view.inCategory.slice(0, IN_CATEGORY_SHOWN);
   const onFile = (l: PartyLine, category: SpendCategory | null) => file.mutate({ merchant: l.party.name, keys: l.party.keys, category });
+  const busy = file.isPending || own.isPending;
   const pick = (key: string | null) => {
     setPicked(key);
     setOpenCategory(null);
@@ -293,7 +308,8 @@ export function SpendingPage() {
 
       <section className="mt-8">
         <h2 className="text-sm font-semibold">{t("spending.who.title")}</h2>
-        <p className="mb-2 text-xs text-neutral-500">{t("spending.who.intro")}</p>
+        <p className="mb-1 text-xs text-neutral-500">{t("spending.who.intro")}</p>
+        <p className="mb-2 text-xs text-neutral-500">{t("spending.who.notSpendingHint", { option: t("spending.who.notSpending") })}</p>
         <Table>
           <thead>
             <tr>
@@ -316,16 +332,23 @@ export function SpendingPage() {
                     <span className="text-neutral-500">{categoryLabel(l.category)}</span>
                   ) : (
                     <>
-                      <Select aria-label={t("spending.who.filedUnderLabel", { payee: l.party.name })} className="w-64" disabled={file.isPending} value={l.category} onChange={(e) => onFile(l, e.target.value as SpendCategory)}>
+                      <Select
+                        aria-label={t("spending.who.filedUnderLabel", { payee: l.party.name })}
+                        className="w-64"
+                        disabled={busy}
+                        value={l.category}
+                        onChange={(e) => (e.target.value === NOT_SPENDING ? own.mutate({ payee: l.party.name, keys: l.party.keys, own: true }) : onFile(l, e.target.value as SpendCategory))}
+                      >
                         {!MARKABLE.includes(l.category) && <option value={l.category}>{categoryLabel(l.category)}</option>}
                         {MARKABLE.map((c) => (
                           <option key={c} value={c}>
                             {categoryLabel(c)}
                           </option>
                         ))}
+                        <option value={NOT_SPENDING}>{t("spending.who.notSpending")}</option>
                       </Select>
                       {l.party.marked && (
-                        <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" disabled={file.isPending} onClick={() => onFile(l, null)}>
+                        <button type="button" className="ml-2 text-xs text-neutral-500 underline underline-offset-2" disabled={busy} onClick={() => onFile(l, null)}>
                           {t("terms.actions.undo")}
                         </button>
                       )}
@@ -348,7 +371,57 @@ export function SpendingPage() {
           </Button>
         )}
         <ErrorText error={file.error} />
+        <ErrorText error={own.error} />
       </section>
+
+      {view.notSpending.length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-sm font-semibold">{t("spending.own.title")}</h2>
+          <p className="mb-2 text-xs text-neutral-500">{t("spending.own.intro", { notCounted: t("cashflow.breakdown.notCounted") })}</p>
+          <Table>
+            <thead>
+              <tr>
+                <Th>{t("terms.payee")}</Th>
+                <Th right>{t("terms.transactions")}</Th>
+                <Th>{t("cashflow.payers.firstPayment")}</Th>
+                <Th>{t("cashflow.payers.lastPayment")}</Th>
+                <Th right>{t("terms.total")}</Th>
+                <Th />
+              </tr>
+            </thead>
+            <tbody>
+              {view.notSpending.map(({ party, line }) => (
+                <tr key={party.key} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+                  <Td>
+                    <span className="font-medium">{party.name}</span>
+                  </Td>
+                  <Td right>{line?.count ?? 0}</Td>
+                  <Td>{line ? fmtDate(line.first) : "—"}</Td>
+                  <Td>{line ? fmtDate(line.last) : "—"}</Td>
+                  <Td right>
+                    {line ? (
+                      <Amount value={line.inr} onClick={() => open(line.txnIds, t("spending.labels.payeeNotSpendingPeriod", { payee: party.name, period: range.label }))} />
+                    ) : (
+                      <span className="num text-neutral-400">{fmtMoney(ZERO, "INR", 0)}</span>
+                    )}
+                  </Td>
+                  <Td>
+                    <button
+                      type="button"
+                      className="text-xs text-neutral-500 underline underline-offset-2"
+                      aria-label={t("spending.own.undoLabel", { payee: party.name })}
+                      disabled={busy}
+                      onClick={() => own.mutate({ payee: party.name, keys: party.ownBy, own: false })}
+                    >
+                      {t("terms.actions.undo")}
+                    </button>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </section>
+      )}
 
       {view.biggest.length > 0 && (
         <section className="mt-8">

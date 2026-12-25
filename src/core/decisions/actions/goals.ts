@@ -4,7 +4,7 @@ import type { Db } from "@/core/db/drizzle";
 import { setCreditMark, setPayerMark } from "@/core/cashflow/marks";
 import type { CreditMark, PayerMark } from "@/core/cashflow/payers";
 import { CATEGORY_LABEL, type SpendCategory } from "@/core/spending/categories";
-import { setMerchantMark } from "@/core/spending/marks";
+import { setMerchantMark, setOwnParty } from "@/core/spending/marks";
 import type { Goal, Instrument } from "@/core/db/schema";
 import { rebuildAccrualPrices } from "@/core/fixedincome/book";
 import { isFixedIncomeKind } from "@/core/fixedincome/terms";
@@ -250,6 +250,21 @@ export const spendingMerchant = defineAction({
   retry: true,
   apply: (db, p: MerchantFiled) => setMerchantMark(db, p.keys, p.category),
   describe: (p) => (p.category === null ? t("core.decisions.payeeAsAppReads", { payee: p.merchant }) : t("core.decisions.payeeFiled", { payee: p.merchant, category: CATEGORY_LABEL[p.category] ?? p.category })),
+});
+
+type OwnParty = { payee: string; keys: string[]; own: boolean };
+
+/**
+ * Spending: a party that is no spending, the owner's own account or investment that is not in the app, kept under the
+ * party's name as statements print it. It is Cash flow's mark of an own account, so a later `cashflow.payer` on the same name
+ * decides over it and this over an earlier one.
+ */
+export const spendingOwn = defineAction({
+  kind: "spending.own",
+  accounts: noAccounts,
+  retry: true,
+  apply: (db, p: OwnParty) => setOwnParty(db, p.keys, p.own),
+  describe: (p) => t(p.own ? "core.decisions.payeeOwn" : "core.decisions.payeeNotOwn", { payee: p.payee }),
 });
 
 type Preset = { preset: PresetRef | null; name: string; account: AccountRef | null; mapping: { [k: string]: Json } };

@@ -10,6 +10,7 @@ import type { Instrument } from "@/core/db/schema";
 import { reclass } from "@/core/importers/reclass";
 import * as repo from "@/core/repo";
 import { getText, type HttpGet } from "../http";
+import { t } from "@/strings";
 
 /** amfiindia.com redirects here; the portal host is the one the app may reach. */
 export const AMFI_NAVALL_URL = "https://portal.amfiindia.com/spages/NAVAll.txt";
@@ -23,7 +24,7 @@ export interface AmfiScheme {
 
 /** ISIN (growth / payout and reinvestment alike) → scheme. Heading lines have fewer than six fields and are skipped. */
 export function parseNavAll(text: string): Map<string, AmfiScheme> {
-  if (/<html|<!doctype/i.test(text.slice(0, 200))) throw new Error("AMFI: NAVAll.txt came back as an HTML page");
+  if (/<html|<!doctype/i.test(text.slice(0, 200))) throw new Error(t("market.sourceError.navListWebPage"));
   const out = new Map<string, AmfiScheme>();
   for (const line of text.split(/\r?\n/)) {
     const f = line.split(";");

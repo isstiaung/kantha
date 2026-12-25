@@ -2,6 +2,8 @@
 // (Tauri HTTP plugin in the app, window.fetch in the browser preview, a fake in tests).
 // Pure TS: no Tauri, no DOM.
 
+import { asWritten, t } from "@/strings";
+
 export interface HttpResponse {
   status: number;
   text(): Promise<string>;
@@ -17,10 +19,15 @@ export class HttpError extends Error {
     readonly status: number,
     body?: string,
   ) {
-    const snippet = body ? `: ${body.replace(/\s+/g, " ").slice(0, 160)}` : "";
-    super(`HTTP ${status} from ${new URL(url).host}${snippet}`);
+    const said = body ? body.replace(/\s+/g, " ").slice(0, 160) : "";
+    const host = asWritten(new URL(url).host);
+    // the status and what the server said are kept as they came; the price source is named by whoever reports this
+    super(said ? t("market.sourceError.httpSaid", { status, host, body: asWritten(said) }) : t("market.sourceError.http", { status, host }));
     this.name = "HttpError";
+    this.said = said;
   }
+  /** The start of what the server answered, as it came: a reader looks here (a feed's own error code), never in the message. */
+  readonly said: string;
 }
 
 /** The feed does not list what was asked: an HTTP 404. Asking again gets the same answer. */
@@ -89,6 +96,6 @@ export async function getJson(http: HttpGet, url: string, headers?: Record<strin
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new Error(`Expected JSON from ${new URL(url).host}, got: ${text.replace(/\s+/g, " ").slice(0, 120)}`);
+    throw new Error(t("market.sourceError.notJson", { host: asWritten(new URL(url).host), start: asWritten(text.replace(/\s+/g, " ").slice(0, 120)) }));
   }
 }

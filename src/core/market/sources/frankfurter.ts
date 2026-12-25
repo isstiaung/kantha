@@ -7,6 +7,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { getJson, type HttpGet } from "../http";
 import type { FxPoint, FxSource } from "../types";
 import { chunkRange } from "../util";
+import { t } from "@/strings";
 
 export const FRANKFURTER_SOURCE_ID = "frankfurter";
 
@@ -30,7 +31,7 @@ interface FrankfurterResponse {
 
 export function parseFrankfurter(raw: unknown, quote: string, from: IsoDate, to: IsoDate): FxPoint[] {
   const res = raw as FrankfurterResponse | null;
-  if (!res || typeof res !== "object") throw new Error("Frankfurter: unexpected response shape");
+  if (!res || typeof res !== "object") throw new Error(t("market.sourceError.unexpected"));
   const out: FxPoint[] = [];
   for (const [date, rates] of Object.entries(res.rates ?? {})) {
     const rate = rates?.[quote];

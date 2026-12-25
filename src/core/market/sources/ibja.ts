@@ -168,7 +168,7 @@ const linesOfPdf = async (bytes: Uint8Array): Promise<string[]> => pdfPageLines(
 /** Every rate IBJA's site carries now: the 30-day PDF, with the home page filling any day it lacks. Rows that could not be read are listed in `skipped`. */
 export async function fetchIbjaRates(http: HttpGet, today: IsoDate, pdfLines: (bytes: Uint8Array) => Promise<string[]> = linesOfPdf): Promise<IbjaRates> {
   const home = await http(IBJA_HOME);
-  if (home.status < 200 || home.status >= 300) throw new Error(`IBJA: HTTP ${home.status}`);
+  if (home.status < 200 || home.status >= 300) throw new Error(t("market.sourceError.httpStatus", { status: home.status }));
   const html = await home.text();
   const skipped: SkippedDay[] = [];
   const rates = readHome(html, today, skipped);
@@ -179,7 +179,7 @@ export async function fetchIbjaRates(http: HttpGet, today: IsoDate, pdfLines: (b
   else {
     try {
       const res = await http(pdf);
-      if (res.status < 200 || res.status >= 300) pdfProblem = `HTTP ${res.status}`;
+      if (res.status < 200 || res.status >= 300) pdfProblem = t("market.sourceError.httpStatus", { status: res.status });
       else if (!res.bytes) pdfProblem = t("market.gold.pdfNoBytes");
       else {
         const lines = await pdfLines(await res.bytes());

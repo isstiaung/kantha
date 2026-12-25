@@ -2,10 +2,14 @@
 //
 // A bank prints the other side in a layout of its own; a card prints the merchant, often behind a payment gateway's name and
 // with its town and country glued on. The reading here gives one name per party however it was printed, and what else the
-// line says about it: whether it is a shop or a person, the merchant category code, what the payer typed.
+// line says about it: whether it is a shop or a person, the merchant category code, what the payer typed, the UPI handle.
+//
+// A transfer that names the other side is a payment to them, whatever was typed with it: `paidToSomebody` is what an
+// import asks before it takes a line with "charges" or "fees" in it for the bank's own charge.
 
 import type { Account, Transaction } from "@/core/db/schema";
 import { payerKey, payerOf } from "@/core/cashflow/payers";
+import { brandOfHandle, handleWords, paidThrough } from "./categories";
 
 export type PartyKind = "merchant" | "person" | "cash" | "unknown";
 
@@ -19,6 +23,8 @@ export interface Party {
   code: string | null;
   /** What else the line says: the payer's own remark, the category the issuer printed. */
   said: string;
+  /** The UPI handle the money went to or came from, where the bank prints one; else "". Nobody typed it: it is the other side's own. */
+  handle: string;
 }
 
 /** Gateways and aggregators printed in front of the shop's name on a card line ("RAZORPAY*SHOP", "PAY*SHOP", "IND*SHOP"). */
@@ -66,12 +72,12 @@ export function cardMerchant(narration: string): string {
 
 const key = (name: string): string => payerKey(name) ?? name.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-const party = (name: string, kind: PartyKind, said = "", code: string | null = null): Party => {
+const party = (name: string, kind: PartyKind, said = "", code: string | null = null, handle = ""): Party => {
   const n = name.toUpperCase().replace(/\s+/g, " ").trim();
-  return { name: n || "NOT NAMED", key: key(n) || "NOTNAMED", kind, code, said: said.toUpperCase().replace(/\s+/g, " ").trim() };
+  return { name: n || "NOT NAMED", key: key(n) || "NOTNAMED", kind, code, said: said.toUpperCase().replace(/\s+/g, " ").trim(), handle: handle.toUpperCase().replace(/\s/g, "") };
 };
 
-export const CASH: Party = { name: "CASH FROM A MACHINE", key: "CASH", kind: "cash", code: null, said: "" };
+export const CASH: Party = { name: "CASH FROM A MACHINE", key: "CASH", kind: "cash", code: null, said: "", handle: "" };
 
 /** A UPI handle that is a shop's: a collecting handle a payment company gave it, never a person's own. */
 const SHOP_HANDLE = /\.RZP@|\.PAYU@|\.CCA@|^CCA\.|PAYTMQR|^PAYTM-|BHARATPE|@OKBIZ|^GPAY-|@PTYBL|@YAPL|\.EZETAP|PINELABS|VYAPAR|MERCHANT|@HDFCBANK$|\.SWG@|^Q\d+@|EAZYPAY|@FBPE|@IBL$|BILLDESK|JUSPAY|@APL$/;
@@ -83,12 +89,21 @@ interface Layout {
   read: (m: RegExpExecArray) => Party;
 }
 
-/** A person, unless the handle is a shop's or the bank says it is a merchant. */
-const upi = (name: string, handle: string, remark: string): Party => party(name, SHOP_HANDLE.test(handle.toUpperCase().replace(/\s/g, "")) ? "merchant" : "person", remark);
+/**
+ * A UPI line that prints a name and a handle. A person, unless the handle is a shop's or the bank says it is a merchant
+ * (`shop`). The handle is kept, and names the party in two cases: the bank printed a number where the name goes and
+ * the handle begins with a company known everywhere; or the name is a payment company's and the handle is its checkout's
+ * for a merchant ("<company>pay.<merchant>@").
+ */
+const upi = (name: string, handle: string, remark: string, shop = false): Party => {
+  const h = handle.toUpperCase().replace(/\s/g, "");
+  const named = payerKey(name) === null && brandOfHandle(h) ? handleWords(h) : paidThrough(name, h);
+  return party(named ?? name, named !== null || shop || SHOP_HANDLE.test(h) ? "merchant" : "person", remark, null, h);
+};
 
 const BANK_LAYOUTS: readonly Layout[] = [
   // HDFC: UPI-<name>-<handle>@<app>-<IFSC>-<ref>-<remark>; the IFSC of a collecting handle is the bank's merchant code
-  { re: /^UPI-(.+?)-(\S+?@[A-Z0-9.]+)(?:-([A-Z]{4}0[A-Z0-9]{6}))?(?:-\d+)?(?:-(.*))?$/, read: (m) => (/MERUPI|0DC0|APLUPI|YBLUPI/.test(m[3] ?? "") && !/^\d{10}@/.test(m[2]!) ? party(m[1]!, "merchant", m[4] ?? "") : upi(m[1]!, m[2]!, m[4] ?? "")) },
+  { re: /^UPI-(.+?)-(\S+?@[A-Z0-9.]+)(?:-([A-Z]{4}0[A-Z0-9]{6}))?(?:-\d+)?(?:-(.*))?$/, read: (m) => upi(m[1]!, m[2]!, m[4] ?? "", /MERUPI|0DC0|APLUPI|YBLUPI/.test(m[3] ?? "") && !/^\d{10}@/.test(m[2]!)) },
   { re: /^UPI (?:TO|FROM) MERCHANT\s*:?\s*(?:TO:)?\s*(.+?)\s*(?:\(|$)/, read: (m) => party(m[1]!, "merchant") },
   { re: /^UPI TRANSFER (?:TO|FROM) (.+?)\s*(?:\(|$)/, read: (m) => party(m[1]!, "person") },
   { re: /^UPI\/P2M\/\d+\/([^/]+)(?:\/[^/]*\/(.*))?/, read: (m) => party(m[1]!, "merchant", (m[2] ?? "").split("/")[0] ?? "") },
@@ -100,7 +115,7 @@ const BANK_LAYOUTS: readonly Layout[] = [
     read: (m) => {
       const handle = m[1]!.replace(/\s/g, "");
       const person = m[3] === "0000" && !SHOP_HANDLE.test(handle);
-      return { ...party(handle.split("@")[0]!.replace(/[._-]?\d{5,}.*$/, "") || handle, person ? "person" : "merchant", "", m[3] === "0000" ? null : m[3]!), key: `@${handle.split("@")[0]}` };
+      return { ...party(handle.split("@")[0]!.replace(/[._-]?\d{5,}.*$/, "") || handle, person ? "person" : "merchant", "", m[3] === "0000" ? null : m[3]!, handle), key: `@${handle.split("@")[0]}` };
     },
   },
   { re: /^(?:E-COMMERCE )?PURCHASE AT (.+?)(?:-[^-]*)?$/, read: (m) => party(withoutPlace(m[1]!), "merchant") },
@@ -140,4 +155,25 @@ export function partyOf(t: Pick<Transaction, "narration" | "raw">, account: Pick
   // no layout names anybody: the line's own words, without its numbers
   const words = upper.replace(/\S*\d{4,}\S*/g, " ").replace(/[^A-Z ]+/g, " ").split(" ").filter((w) => w.length >= 2).slice(0, 5).join(" ");
   return party(words, "unknown", upper);
+}
+
+/** The layouts of a transfer to or from somebody: a rail (UPI, IMPS, NEFT, RTGS, a third-party transfer) and then its fields. */
+const TRANSFER = /^(?:UPI[-/]|UPI ?(?:OUT|IN)\/|UPI (?:TRANSFER )?(?:TO|FROM) |(?:NEFT|RTGS|IMPS)(?: (?:CR|DR))?[-/]|(?:NEFT|RTGS|IMPS) TRANSFER (?:TO|FROM) |THIRD PARTY TRANSFER (?:TO|FROM)[- ]|TRF\/|\w+\s*-TPT-)/;
+/** A UPI handle in a UPI line: somebody's address, whatever stands where the name goes. */
+const UPI_HANDLE = /^UPI.*[A-Z0-9*]@[A-Z]/;
+/** Words that say a charge and name nobody: a line with only these where the name goes is the bank's own. */
+const CHARGE_WORDS = /^(?:FEES?|CHARGES?|CHRGS?|CHGS?|CHG|COMMISSION|GST|[CSI]GST|TAX|CESS|PENALTY|INTEREST)$/;
+
+/**
+ * Whether a bank line is a transfer that names the other side: one of the layouts of a rail, with a name or a UPI
+ * handle in it. Such a line is a payment to that party, and the words typed with it ("charge", "audit fees") are the
+ * payer's, not the bank's. The bank's own charge for a transfer names nobody ("IMPS P2P TXN CHRG", "NEFT CHGS INCL ST"),
+ * or has only the charge's words where a name goes.
+ */
+export function paidToSomebody(narration: string | null): boolean {
+  const text = (narration ?? "").toUpperCase().replace(/\s+/g, " ").trim();
+  if (!TRANSFER.test(text)) return false;
+  if (UPI_HANDLE.test(text)) return true;
+  const name = payerOf(text).name;
+  return name !== null && !name.split(/[^A-Z0-9]+/).filter(Boolean).every((w) => CHARGE_WORDS.test(w) || w.length < 3);
 }

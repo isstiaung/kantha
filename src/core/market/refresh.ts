@@ -714,7 +714,8 @@ async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record
         fetched += points.length;
         backfilled[key] = memo;
       } catch (e) {
-        errors.push(errorMessage(e));
+        // the error says what went wrong, never who answered: the exchange rate source is named here, once
+        errors.push(t("market.refresh.sourceFailed", { source: priceSourceLabel(fxSource.id), reason: errorMessage(e) }));
       }
     }
     if (from <= asOf) {
@@ -728,7 +729,8 @@ async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record
         // a fetch from the start is the whole history: a first rate after it (a holiday) is not a gap
         if (from <= globalStart) backfilled[key] = memo;
       } catch (e) {
-        errors.push(errorMessage(e));
+        // the error says what went wrong, never who answered: the exchange rate source is named here, once
+        errors.push(t("market.refresh.sourceFailed", { source: priceSourceLabel(fxSource.id), reason: errorMessage(e) }));
       }
     }
     results.push({ ...result, fetched, from: gap?.from ?? from, ...(errors.length > 0 ? { error: errors.join("; ") } : {}) });

@@ -26,9 +26,13 @@
 // it, and the row is booked at the sum. A registrar may pay the gross cut to the rupee (26.45 paid
 // as 26.00); the paise it kept are booked like TDS, as `taxes`, so the cash is still exact.
 
-import { isPayoutRow, PAYOUT_MARK, PAYOUT_PRINTED, PAYOUT_PRIOR_TYPE, printedTypeOf } from "@/core/fixedincome/paidToBank";
+import { carriesPayoutMark, isPayoutRow, PAYOUT_MARK, PAYOUT_PRINTED, PAYOUT_PRIOR_TYPE, printedTypeOf } from "@/core/fixedincome/paidToBank";
+import { addMonths, monthsPerPeriod } from "@/core/fixedincome/accrual";
+import { isAssumed, termsOf } from "@/core/fixedincome/terms";
+import { payerOf } from "@/core/cashflow/payers";
 import type { Db } from "@/core/db/drizzle";
-import { transferLinks, type Instrument, type ReportedIncomeRow, type Transaction } from "@/core/db/schema";
+import { transferLinks, type Account, type Instrument, type ReportedIncomeRow, type Transaction } from "@/core/db/schema";
+import { buildPositionBook } from "@/core/engine/positions";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import { fundHouseNames, narrationNamesHouse } from "@/core/holdings/fundHouse";
@@ -165,11 +169,8 @@ function financialYear(date: IsoDate): string {
   return date.slice(5) >= "04-01" ? `${y}` : `${y - 1}`;
 }
 
-/** Bank credits that could still be matched: not linked or suggested as transfers, not already attributed. `ownAccount` marks one that names another of the user's accounts. */
-async function candidateCredits(db: Db): Promise<{ txn: Transaction; ownAccount: boolean }[]> {
-  const accounts = await repo.listAccounts(db);
-  const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
-  if (banks.size === 0) return [];
+/** The rows that are a side of a transfer between the user's accounts: linked ones, and credits the Transfers page would still offer as one. */
+async function transferSides(db: Db): Promise<Set<string>> {
   const linked = new Set<string>();
   for (const l of await db.select({ outTxnId: transferLinks.outTxnId, inTxnId: transferLinks.inTxnId }).from(transferLinks)) {
     linked.add(l.outTxnId);
@@ -182,23 +183,39 @@ async function candidateCredits(db: Db): Promise<{ txn: Transaction; ownAccount:
     if (MANDATE_RE.test(s.to.narration ?? "")) continue;
     if (s.score >= AUTO_CONFIRM_SCORE || narrationNamesAccount(s.to.narration, s.fromAccount)) linked.add(s.to.id);
   }
+  return linked;
+}
+
+/** A bank credit that could be an issuer's payment, whatever it is typed as now: money in, not between own accounts, not a person's or a card's, not the bank's own interest. */
+function readsAsPayment(t: Transaction, banks: ReadonlySet<string>): boolean {
+  return banks.has(t.accountId) && CANDIDATE_TYPES.has(t.type) && t.flowClass !== "internal" && t.amount.gt(0) && !P2P_NARRATION_RE.test(t.narration ?? "") && !BANK_INTEREST_RE.test(t.narration ?? "");
+}
+
+/** A row the terms' rule typed as a holding's interest, as the bank printed it: what arrived, no tax. One the coupon rule typed is as printed already. */
+const asPrinted = (t: Transaction): Transaction => (isPayoutRow(t) ? { ...t, amount: t.amount.minus(t.taxes), taxes: ZERO } : t);
+
+/** Bank credits that could still be matched: not linked or suggested as transfers, not already attributed. `ownAccount` marks one that names another of the user's accounts. */
+async function candidateCredits(db: Db): Promise<{ txn: Transaction; ownAccount: boolean }[]> {
+  const accounts = await repo.listAccounts(db);
+  const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
+  if (banks.size === 0) return [];
+  const linked = await transferSides(db);
   return (await repo.allTransactions(db))
     .filter(
       (t) =>
-        banks.has(t.accountId) &&
-        CANDIDATE_TYPES.has(t.type) &&
-        // (or one typed from the holding's own terms: a report's line takes it over, the report's figures standing,
-        // also from one an earlier version booked with a tax it worked back; it is read as the bank printed it)
-        (t.instrumentId === null || isPayoutRow(t)) &&
-        t.flowClass !== "internal" &&
-        t.amount.gt(0) &&
-        !linked.has(t.id) &&
-        !P2P_NARRATION_RE.test(t.narration ?? "") &&
-        !BANK_INTEREST_RE.test(t.narration ?? ""),
+        readsAsPayment(t, banks) &&
+        // (or one typed from the holding's own terms, or because the holding's coupon recurs: a report's
+        // line takes it over, the report's figures standing, also from one an earlier version booked with a tax it worked
+        // back; it is read as the bank printed it)
+        (t.instrumentId === null || isPayoutRow(t) || isRecurringRow(t)) &&
+        !linked.has(t.id),
     )
-    .map((t) => (isPayoutRow(t) ? { ...t, amount: t.amount.minus(t.taxes), taxes: ZERO } : t))
-    .map((t) => ({ txn: t, ownAccount: accounts.some((o) => o.id !== t.accountId && narrationNamesAccount(t.narration, o)) }));
+    .map(asPrinted)
+    .map((t) => ({ txn: t, ownAccount: namesOwnAccount(t, accounts) }));
 }
+
+/** Whether a credit names another of the user's accounts: a transfer, not an issuer's payment. */
+const namesOwnAccount = (t: Transaction, accounts: readonly Account[]): boolean => accounts.some((o) => o.id !== t.accountId && narrationNamesAccount(t.narration, o));
 
 /** Pairs ready to apply: every unmatched reported income with its best bank credit. Pure given the data; nothing is written. */
 /** Settings key: reported-line / bank-row pairs the user took apart by hand, never matched again. */
@@ -217,6 +234,8 @@ export async function releaseIncomeMatchesOf(db: Db, txnId: string): Promise<num
     released.add(`${r.id}|${txnId}`);
   }
   await repo.setSetting(db, INCOME_RELEASED_KEY, [...released]);
+  // the coupons read from this one follow: it is no longer known to be the instrument's
+  await attributeRecurringCoupons(db);
   return lines.length;
 }
 
@@ -394,11 +413,15 @@ export async function attributeReportedIncome(db: Db, opts: IncomeMatchOptions =
   for (const m of matches) {
     // a credit the terms' rule had typed is the report's now: its marks go, and what it was before either is what the bank
     // printed (a plain deposit, or the interest the bank's own type rule read)
-    const typed = isPayoutRow(m.txn);
-    const { [PAYOUT_MARK]: _mark, [PAYOUT_PRINTED]: _printed, [PAYOUT_PRIOR_TYPE]: _prior, ...raw } = (m.txn.raw as Record<string, unknown> | null) ?? {};
+    // (so is one the coupon rule had typed: the report says it now)
+    const recurring = isRecurringRow(m.txn);
+    const typed = isPayoutRow(m.txn) || recurring;
+    const { [PAYOUT_MARK]: _mark, [PAYOUT_PRINTED]: _printed, [PAYOUT_PRIOR_TYPE]: _prior, [RECURRING_MARK]: _coupon, [RECURRING_PRIOR_TYPE]: _couponPrior, ...raw } = (m.txn.raw as Record<string, unknown> | null) ?? {};
     await repo.updateTransaction(db, m.txn.id, { type: m.reported.kind, instrumentId: m.reported.instrumentId, amount: m.gross, taxes: m.taxes, ...(typed ? { raw } : {}) });
-    for (const l of m.lines) await repo.setReportedIncomeMatch(db, l.id, { txnId: m.txn.id, priorType: typed ? printedTypeOf(m.txn) : m.txn.type });
+    for (const l of m.lines) await repo.setReportedIncomeMatch(db, l.id, { txnId: m.txn.id, priorType: recurring ? recurringPriorTypeOf(m.txn) : typed ? printedTypeOf(m.txn) : m.txn.type });
   }
+  // then the coupons no report lists, from the ones now known
+  await attributeRecurringCoupons(db);
   return matches;
 }
 
@@ -425,6 +448,8 @@ export async function unattributeReportedIncome(db: Db, rows: readonly ReportedI
     }
     await repo.setReportedIncomeMatch(db, r.id, null);
   }
+  // the coupons read from the ones just given back are given back too
+  if (n > 0) await attributeRecurringCoupons(db);
   return n;
 }
 
@@ -442,4 +467,194 @@ export async function reportedIncomeForTransactions(db: Db, txnIds: readonly str
   const rows = await repo.allReportedIncome(db);
   const ids = new Set(txnIds);
   return rows.filter((r) => r.matchedTxnId !== null && ids.has(r.matchedTxnId));
+}
+
+// -- A fixed coupon recurs ---------------------------------------------------------------------------------------------
+//
+// A report says which instrument paid a bank credit only for the years it covers. A bond's coupon is the same every period
+// while the same units are held, so once one bank credit is known to be an instrument's interest (a report's line was matched
+// to it, or the user typed it so), a credit no report lists is that instrument's interest too when all of these hold:
+//   - the bank prints the same payer on both (the payer read as Cash flow reads it; a credit that names nobody is left);
+//   - it is the same money to the paisa: what arrived, against what arrived of the known one (its amount less its tax);
+//   - it lies a whole number of coupon periods from the known one, give or take RECURRING_DAYS (a weekend, a holiday). The
+//     period is the bond's own coupon frequency where its terms state one; otherwise the spacing of the known payments
+//     themselves, which takes two of them on different dates, every gap between them a whole number of the smallest, and
+//     that one a period coupons are paid at (a month, a quarter, half a year, a year);
+//   - no known payment of the instrument is in that period already;
+//   - the ledger holds the same units of the instrument on both days (the day before each payment, as a coupon's units are
+//     counted), and holds some.
+// What cannot be told is left: a credit two instruments could claim, two credits that would be one period's coupon, a credit
+// that names another of the user's accounts or that the Transfers page would link, one the user took off a reported line
+// (INCOME_RELEASED_KEY), and a deposit's interest (kind "fd"), which is read from the deposit's terms. A credit the
+// terms' rule typed is that rule's, whatever the user has done to it since, and is neither read from nor typed here.
+//
+// The credit becomes what a matched one is: INTEREST of the instrument, booked as it arrived. No tax is worked back, also
+// where the payment it repeats was booked with one (the terms' rule books a coupon so too): a report
+// that later lists the credit takes it over with its gross and its tax. It carries RECURRING_MARK, so that everything
+// here is worked out again at each run from the rows as they are: a row this rule typed that no longer follows (the known
+// payment gone, the units changed) is what the bank printed again; a row typed here and changed by hand since keeps the mark
+// and is never touched or read again, which is how a user's "this is not its interest" holds, also after a full import again
+// (the saved decision names the row as this rule left it). Rows this rule typed are never what another is read from, so
+// nothing chains.
+
+/** `raw` key on a bank credit typed as an instrument's interest because it repeats a known coupon of it: the instrument's id. */
+export const RECURRING_MARK = "couponOf";
+/** `raw` key on such a row: the type it had as the bank's rules read it, which it goes back to. */
+export const RECURRING_PRIOR_TYPE = "couponPriorType";
+/** Days a coupon's payment may lie from a whole number of periods: a weekend, a holiday, a payer a few days early (as the terms' rule reads a coupon date). */
+export const RECURRING_DAYS = 4;
+/** Months between coupons: the periods coupons are paid at. */
+const COUPON_MONTHS: readonly number[] = [1, 3, 6, 12];
+/** Two amounts are the same money: equal, give or take the one paisa a payer rounds a coupon by (a first, broken period). */
+const SAME_MONEY = D("0.01");
+
+/** Whether the row carries the mark at all (typed by the rule, whatever has been done to it since). */
+export function carriesRecurringMark(t: Pick<Transaction, "raw">): boolean {
+  return typeof (t.raw as Record<string, unknown> | null)?.[RECURRING_MARK] === "string";
+}
+
+/** A row the rule typed and nobody has changed since. */
+export function isRecurringRow(t: Pick<Transaction, "raw" | "type" | "instrumentId">): boolean {
+  return carriesRecurringMark(t) && t.type === "INTEREST" && t.instrumentId === (t.raw as Record<string, unknown>)[RECURRING_MARK];
+}
+
+/** The type a row the rule typed goes back to: a plain deposit, or what the bank's own type rule had read. */
+function recurringPriorTypeOf(t: Pick<Transaction, "raw">): Transaction["type"] {
+  const prior = (t.raw as Record<string, unknown> | null)?.[RECURRING_PRIOR_TYPE];
+  return typeof prior === "string" && CANDIDATE_TYPES.has(prior as Transaction["type"]) ? (prior as Transaction["type"]) : "DEPOSIT";
+}
+
+export interface RecurringCoupon {
+  /** The bank credit, as it is now. */
+  txn: Transaction;
+  instrumentId: string;
+  /** The known payment it repeats. */
+  known: Transaction;
+}
+
+/** The whole months from `a` to the later `b`, when `b` lies that many months on, give or take RECURRING_DAYS; null when it does not. */
+function wholeMonths(a: IsoDate, b: IsoDate): number | null {
+  const near = Math.round(daysBetween(a, b) / 30.4375);
+  for (const m of [near, near - 1, near + 1]) if (m >= 1 && Math.abs(daysBetween(addMonths(a, m), b)) <= RECURRING_DAYS) return m;
+  return null;
+}
+
+/** Whether `day` lies a whole number of `months`-month periods before or after `known`, give or take RECURRING_DAYS. */
+function wholePeriodsApart(known: IsoDate, day: IsoDate, months: number): boolean {
+  const m = known < day ? wholeMonths(known, day) : wholeMonths(day, known);
+  return m !== null && m % months === 0;
+}
+
+/**
+ * The months between an instrument's coupons: its terms' coupon frequency when they state one (not an assumed one), else the
+ * spacing of the known payments. Null when neither tells: one known payment, or payments that keep no one rhythm.
+ */
+export function couponMonthsOf(instrument: Pick<Instrument, "kind" | "identifiers">, knownDates: readonly IsoDate[]): number | null {
+  const terms = termsOf(instrument);
+  if (terms?.kind === "bond" && terms.couponFrequency && !isAssumed(terms, "couponFrequency")) return terms.couponFrequency === "at_maturity" ? null : monthsPerPeriod(terms.couponFrequency);
+  const dates = [...new Set(knownDates)].sort();
+  if (dates.length < 2) return null;
+  const gaps: number[] = [];
+  for (let i = 1; i < dates.length; i++) {
+    const gap = wholeMonths(dates[i - 1]!, dates[i]!);
+    if (gap === null) return null;
+    gaps.push(gap);
+  }
+  const months = Math.min(...gaps);
+  return COUPON_MONTHS.includes(months) && gaps.every((g) => g % months === 0) ? months : null;
+}
+
+/** The credits that repeat a known coupon (see the head of this section), as they should stand. Nothing is written. */
+export async function suggestRecurringCoupons(db: Db): Promise<RecurringCoupon[]> {
+  const [accounts, instruments, txns] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db)]);
+  const banks = new Set(accounts.filter((a) => a.type === "bank").map((a) => a.id));
+  const instById = new Map(instruments.map((i) => [i.id, i]));
+  const rawOf = (t: Transaction) => (t.raw as Record<string, unknown> | null) ?? {};
+  // the payments known to be an instrument's interest: a bank credit typed so by a report's match or by hand, never by a rule
+  // of the app's own (the terms' rule, this one) nor a redemption's own row
+  const known = new Map<string, Transaction[]>();
+  for (const t of txns) {
+    if (!banks.has(t.accountId) || t.type !== "INTEREST" || t.instrumentId === null || !t.amount.gt(0)) continue;
+    if (carriesPayoutMark(t) || carriesRecurringMark(t) || rawOf(t).redeems !== undefined) continue;
+    const kind = instById.get(t.instrumentId)?.kind;
+    if (kind === undefined || kind === "fd") continue;
+    known.set(t.instrumentId, [...(known.get(t.instrumentId) ?? []), t]);
+  }
+  if (known.size === 0) return [];
+  const released = new Set(((await repo.getSetting<string[]>(db, INCOME_RELEASED_KEY)) ?? []).map((pair) => pair.slice(pair.indexOf("|") + 1)));
+  // the credits that could repeat one: unattributed, or typed by this rule before (worked out again)
+  const credits = txns
+    .filter((t) => readsAsPayment(t, banks) && !released.has(t.id) && !carriesPayoutMark(t) && (isRecurringRow(t) || (t.instrumentId === null && !carriesRecurringMark(t))))
+    .map((t) => ({ row: t, payer: payerOf(t.narration).key }))
+    .filter((c) => c.payer !== null);
+  // a credit that names another of the user's accounts is a transfer, unless it is a mandate's (as for a reported line)
+  const fromOwnAccount = (t: Transaction): boolean => namesOwnAccount(t, accounts) && !MANDATE_RE.test(t.narration ?? "");
+  const ownRows = new Map<string, Transaction[]>();
+  for (const t of txns) if (t.instrumentId !== null && known.has(t.instrumentId)) ownRows.set(t.instrumentId, [...(ownRows.get(t.instrumentId) ?? []), t]);
+  const claims = new Map<string, RecurringCoupon[]>();
+  for (const [instrumentId, payments] of known) {
+    const months = couponMonthsOf(instById.get(instrumentId)!, payments.map((p) => p.tradeDate));
+    if (months === null) continue;
+    // a period holds one coupon: nothing nearer a known payment than a period less the days either may have moved
+    const apart = months * 28 - 2 * RECURRING_DAYS;
+    const units = new Map<IsoDate, Dec>();
+    const unitsBefore = (day: IsoDate): Dec => {
+      let u = units.get(day);
+      if (u === undefined) {
+        u = buildPositionBook(ownRows.get(instrumentId) ?? [], addDays(day, -1)).positions().filter((p) => p.instrumentId === instrumentId).reduce((s, p) => s.plus(p.quantity), ZERO);
+        units.set(day, u);
+      }
+      return u;
+    };
+    const payers = payments.map((p) => ({ p, payer: payerOf(p.narration).key, net: p.amount.minus(p.taxes) }));
+    const mine: RecurringCoupon[] = [];
+    for (const c of credits) {
+      if (payments.some((p) => Math.abs(daysBetween(p.tradeDate, c.row.tradeDate)) < apart)) continue;
+      const repeats = payers
+        .filter((k) => k.payer === c.payer && k.p.currency === c.row.currency && k.net.minus(c.row.amount.minus(c.row.taxes)).abs().lte(SAME_MONEY) && wholePeriodsApart(k.p.tradeDate, c.row.tradeDate, months))
+        .filter((k) => unitsBefore(k.p.tradeDate).gt(0) && unitsBefore(k.p.tradeDate).eq(unitsBefore(c.row.tradeDate)))
+        // the nearest known payment is the one it repeats; of two as near, the earlier
+        .sort((a, b) => Math.abs(daysBetween(a.p.tradeDate, c.row.tradeDate)) - Math.abs(daysBetween(b.p.tradeDate, c.row.tradeDate)) || compareKeys(a.p.tradeDate, b.p.tradeDate));
+      const k = repeats[0];
+      if (k && !fromOwnAccount(c.row)) mine.push({ txn: c.row, instrumentId, known: k.p });
+    }
+    // two credits that would be one period's coupon: no telling which, neither is taken
+    const clear = mine.filter((a) => !mine.some((b) => b !== a && Math.abs(daysBetween(a.txn.tradeDate, b.txn.tradeDate)) < apart));
+    for (const c of clear) claims.set(c.txn.id, [...(claims.get(c.txn.id) ?? []), c]);
+  }
+  // a credit two instruments could claim is left
+  let out = [...claims.values()].filter((c) => c.length === 1).map((c) => c[0]!);
+  // one not typed yet that is a side of a transfer between the user's accounts is the Transfers page's; a row already
+  // typed here passed this when it was
+  if (out.some((c) => !isRecurringRow(c.txn))) {
+    const sides = await transferSides(db);
+    out = out.filter((c) => isRecurringRow(c.txn) || !sides.has(c.txn.id));
+  }
+  return out.sort((a, b) => compareKeys(a.txn.tradeDate, b.txn.tradeDate) || compareKeys(a.txn.id, b.txn.id));
+}
+
+/**
+ * Type the credits that repeat a known coupon as the instrument's interest, as they arrived, and give back the ones this rule
+ * typed that no longer follow. Returns the credits that stand typed. Running it again changes nothing.
+ */
+export async function attributeRecurringCoupons(db: Db): Promise<RecurringCoupon[]> {
+  const coupons = await suggestRecurringCoupons(db);
+  const wanted = new Map(coupons.map((c) => [c.txn.id, c]));
+  const unmarked = (t: Transaction): Record<string, unknown> | null => {
+    const { [RECURRING_MARK]: _mark, [RECURRING_PRIOR_TYPE]: _prior, ...raw } = (t.raw as Record<string, unknown> | null) ?? {};
+    return Object.keys(raw).length > 0 ? raw : null;
+  };
+  for (const t of await repo.allTransactions(db)) {
+    if (!isRecurringRow(t) || wanted.has(t.id)) continue;
+    await repo.updateTransaction(db, t.id, { type: recurringPriorTypeOf(t), instrumentId: null, raw: unmarked(t) });
+  }
+  for (const c of coupons) {
+    const t = c.txn;
+    // (one typed here before, and still the same instrument's: nothing to write)
+    if (isRecurringRow(t) && t.instrumentId === c.instrumentId) continue;
+    const prior = isRecurringRow(t) ? recurringPriorTypeOf(t) : t.type;
+    // as it arrived: the amount and the tax stay as the bank's row has them
+    await repo.updateTransaction(db, t.id, { type: "INTEREST", instrumentId: c.instrumentId, raw: { ...(unmarked(t) ?? {}), [RECURRING_MARK]: c.instrumentId, [RECURRING_PRIOR_TYPE]: prior } });
+  }
+  return coupons;
 }

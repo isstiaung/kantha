@@ -24,6 +24,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { parseAmount, parseDate } from "../generic/parse";
 import { allLines, emptyResult, finishResult, isPdfInput, pagesText, pdfPagesFor, type TextLine } from "../bespoke/helpers";
 import type { AccountHint, BespokeParser, ParsedCheckpoint, ParseOptions, ParseResult } from "../bespoke/types";
+import { money as showMoney } from "@/strings/format";
 
 const ISIN_RE = /\b(IN[A-Z0-9]{10})\b/;
 const ISIN_EXACT = /^IN[A-Z0-9]{9}[0-9]$/;
@@ -336,7 +337,7 @@ export function parseDepositoryCas(lines: readonly TextLine[], opts: ParseOption
   }
   for (const [key, hs] of groups) {
     const total = hs.reduce((s, h) => (h.value ? s.plus(h.value) : s), D(0));
-    result.warnings.push(`Not recorded in this account: ${hs.length} holding${hs.length === 1 ? "" : "s"} in ${key} (${total.toFixed(2)} ${currency}). Import this statement into that account to record ${hs.length === 1 ? "it" : "them"}.`);
+    result.warnings.push(`Not recorded in this account: ${hs.length} holding${hs.length === 1 ? "" : "s"} in ${key} (${showMoney(total, currency)}). Import this statement into that account to record ${hs.length === 1 ? "it" : "them"}.`);
   }
   if (target && kept.length === 0 && holdings.length > 0) result.warnings.push(`Nothing in this statement belongs to ${target.institution} · ${target.name}: no demat account with that participant${target.type === "mf_folio_set" ? " and no fund folios" : ""}.`);
 

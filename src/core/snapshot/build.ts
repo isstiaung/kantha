@@ -12,7 +12,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import type { Account, Checkpoint, FundEventRow, Instrument, Transaction } from "@/core/db/schema";
-import { buildAnalytics, fyLabel, indianFy, realisedPnl } from "@/core/analytics";
+import { buildAnalytics, indianFy, realisedPnl } from "@/core/analytics";
 import { earliestDate, netWorthAt } from "@/core/engine/networth";
 import { PositionBook, sortTransactions } from "@/core/engine/positions";
 import { ValuationMemo, buildValuationContext, valuePositions, type EngineInput, type ValuationContext, type ValuedPosition } from "@/core/engine/valuation";
@@ -217,7 +217,14 @@ function sortRecord(r: SnapshotRecord): SnapshotRecord {
 }
 
 const year = (iso: IsoDate) => iso.slice(0, 4);
-const fy = (iso: IsoDate) => fyLabel(indianFy(iso));
+/**
+ * A financial year as part of a record's key: "FY 2024-25", written here and nowhere else. A key is data, the same in every
+ * language: two files saved under different languages must still line up record for record, so this is never the catalog's
+ * text for a financial year (`fyLabel`), which is for the reader and may be worded another way. It is the form every
+ * file saved so far has, so an earlier file compares as before.
+ */
+export const fyKey = (startYear: number): string => `FY ${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
+const fy = (iso: IsoDate) => fyKey(indianFy(iso));
 
 // -- The build ----------------------------------------------------------------------------------------------------------------
 
@@ -397,7 +404,7 @@ function holdingsSection(c: Ctx): SnapshotSection {
 function realisedSection(c: Ctx): SnapshotSection {
   const s = new Sums();
   for (const sale of realisedPnl(buildAnalytics(c.inputAsOf)).sales) {
-    s.add([fyLabel(sale.fy), c.keys.account(sale.accountId), c.keys.instrument(sale.instrumentId)].join(SEP), {
+    s.add([fyKey(sale.fy), c.keys.account(sale.accountId), c.keys.instrument(sale.instrumentId)].join(SEP), {
       sales: 1,
       proceedsInr: sale.proceedsInr,
       costInr: sale.costInr,

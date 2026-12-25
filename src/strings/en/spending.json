@@ -37,7 +37,14 @@
     "title": "Who",
     "intro": "Everyone you paid in these days, the most first, less what they paid back. Change a category that is wrong; every payment to them follows, and it stays that way.",
     "filedByYou": "Filed by you",
-    "filedUnderLabel": "What {payee} is filed under"
+    "filedUnderLabel": "What {payee} is filed under",
+    "notSpending": "Not spending: your own account or investment elsewhere",
+    "notSpendingHint": "If a payee here is your own account or investment that the app does not have (an FD or wallet in a payment app, an account abroad, a chit fund, money kept with family), choose \"{option}\" for it. What you sent there and what came back are then neither spending nor money back, here and on Cash flow."
+  },
+  "own": {
+    "title": "Not spending: your own accounts and investments elsewhere",
+    "intro": "You said these are your own money, kept where the app has no statement. Their transactions are left out of spending, here and on Cash flow, where they are part of \"{notCounted}\". The total is what you sent there less what came back in these days. Undo counts a payee as the app reads it again.",
+    "undoLabel": "Undo: count {payee} as the app reads it again"
   },
   "biggest": {
     "title": "Biggest single spends",
@@ -47,6 +54,7 @@
     "categoryPeriod": "{category} · {period}",
     "payeeCategoryPeriod": "{payee} · {category} · {period}",
     "payeePeriod": "{payee} · {period}",
+    "payeeNotSpendingPeriod": "{payee} · not spending · {period}",
     "payeeDate": "{payee} · {date}"
   },
   "categories": {
@@ -67,6 +75,7 @@
     "cash": "Cash withdrawn",
     "apps": "Payment apps (shop not named)",
     "fees": "Fees, interest and charges",
+    "membership": "Annual and membership fees",
     "cardBills": "Card spending with no statement here",
     "otherSpending": "Other",
     "paidForYou": "Reimbursed, or paid into a card for you",
@@ -79,7 +88,13 @@
     "transferCharges": "Charges on transfers between your accounts",
     "paidBackBy": "Reimbursed by {payer}",
     "cardUnseen": "{card}: spent in months with no statement here",
-    "fees": "{institution} fees and charges",
+    "fees": {
+      "membership": "{institution} annual and membership fees",
+      "forex": "{institution} forex markup",
+      "interest": "{institution} interest and penal charges",
+      "tax": "{institution} GST and other tax on fees",
+      "otherCharges": "{institution} other charges"
+    },
     "cashback": "{institution} cashback and rewards",
     "cardPayments": "Payments into {card} with no bank debit here"
   }

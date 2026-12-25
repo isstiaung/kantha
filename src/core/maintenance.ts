@@ -30,6 +30,7 @@ import { resizeAdjustments } from "@/core/importers/opening";
 import { reclassAll } from "@/core/importers/reclass";
 import { resolveInstrument, type InstrumentRef } from "@/core/decisions/refs";
 import { withTerms } from "@/core/fixedincome/terms";
+import { paidToSomebody } from "@/core/spending/party";
 
 export const MAINTENANCE_DONE_KEY = "maintenance.done";
 
@@ -181,9 +182,28 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     },
   },
   {
+    key: "retype-payments-typed-as-fees",
+    // a bank row imported as a fee because of a word in it ("charge", "fees"), whose line is a transfer that names the other side (UPI, IMPS, NEFT to somebody), becomes what an import makes it now: a payment to them. Rows the app typed for a reason of its own (a remittance's charge), rows entered by hand and the bank's own charge lines stay
+    get what() {
+      return t("settings.maintenance.tasks.paymentsTypedAsFees");
+    },
+    run: async (db) => {
+      const banks = new Set((await repo.listAccounts(db)).filter((a) => a.type === "bank").map((a) => a.id));
+      const debit = BANK_TYPE_RULES.filter((r) => r.direction !== "credit").map((r) => ({ type: r.type, re: new RegExp(r.pattern, r.flags ?? "i") }));
+      for (const t of await repo.allTransactions(db)) {
+        if (!banks.has(t.accountId) || t.type !== "FEE" || t.instrumentId !== null || t.importBatchId === null) continue;
+        if (((t.raw as Record<string, unknown> | null) ?? {}).remittanceCharge !== undefined) continue;
+        const n = t.narration ?? "";
+        // only what the fee rules themselves typed, and only where the line names somebody
+        if (debit.find((r) => r.re.test(n))?.type !== "FEE" || !paidToSomebody(n)) continue;
+        await repo.updateTransaction(db, t.id, { type: debit.find((r) => r.type !== "FEE" && r.re.test(n))?.type ?? "WITHDRAWAL" });
+      }
+    },
+  },
+  {
     key: "match-income",
     every: true,
-    // match reported dividends and interest to bank credits under the current rules (several lines in one credit, rupee rounding, relative TDS tolerance), so data imported before a rule improved gets it too
+    // match reported dividends and interest to bank credits under the current rules (several lines in one credit, rupee rounding, relative TDS tolerance), so data imported before a rule improved gets it too; then the coupons no report lists that repeat a known one, which is also what brings a database made before that rule up to it
     get what() {
       return t("settings.maintenance.tasks.reportedIncome");
     },
@@ -381,6 +401,16 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     },
     run: async (db) => {
       await refreshFromStoredCopies(db);
+    },
+  },
+  {
+    key: "bond-face-value-prints",
+    // value each bond again without taking a depository's face-value line (face × units, what it prints for a debenture with no market price) for a market value: the series bought at its yield carries on through that day
+    get what() {
+      return t("settings.maintenance.tasks.bondFaceValuePrints");
+    },
+    run: async (db) => {
+      for (const i of await repo.listInstruments(db)) if ((i.kind === "bond" || i.kind === "sdi") && termsOf(i)) await rebuildAccrualPrices(db, i);
     },
   },
 ];

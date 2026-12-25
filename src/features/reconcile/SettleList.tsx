@@ -12,7 +12,7 @@ import { fmtMoney } from "@/ui/format";
 import { GuideDetails } from "./GuideDetails";
 import { D } from "@/core/model/decimal";
 import { t, type StringKey } from "@/strings";
-import { money } from "@/strings/format";
+import { money, withDays } from "@/strings/format";
 
 const KIND_LABEL: Record<OpenItemKind, StringKey> = { mismatch: "reconcile.settle.kind.mismatch", doubt: "reconcile.settle.kind.doubt", gap: "reconcile.settle.kind.gap", plan: "reconcile.settle.kind.plan" };
 const KIND_TONE: Record<OpenItemKind, "red" | "amber" | "blue" | "neutral"> = { mismatch: "red", doubt: "amber", gap: "blue", plan: "neutral" };
@@ -261,7 +261,8 @@ export function SettleList({ asOf }: { asOf: string }) {
               {data.settled.map((s) => (
                 <li key={s.id} className="flex justify-between gap-3">
                   <span>
-                    <Badge tone="green">{t(KIND_LABEL[s.kind])}</Badge> {s.title}
+                    {/* a settled item is no longer worked out: its title is the one kept when it was last seen, and a day in it is shown as a day */}
+                    <Badge tone="green">{t(KIND_LABEL[s.kind])}</Badge> {withDays(s.title)}
                   </span>
                   <span className="shrink-0 text-neutral-500">
                     {s.amount ? t("reconcile.settle.settled.onWithAmount", { amount: money(s.amount, s.currency ?? "INR"), date: s.settledAt }) : t("reconcile.settle.settled.on", { date: s.settledAt })}

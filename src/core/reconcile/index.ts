@@ -7,11 +7,12 @@ import type { Db } from "@/core/db/drizzle";
 import { sourceIdsFor } from "@/core/market";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
-import { buildPositionBook, instrumentKey, type PositionBook } from "@/core/engine/positions";
+import { buildPositionBook, instrumentKey, type LedgerWarning, type PositionBook } from "@/core/engine/positions";
 import { buildValuationContext, CASH_SWEEP, valuePositions, type ValuationContext } from "@/core/engine/valuation";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
+import { transactionTypeLabel } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { isInflowLeg, isOutflowLeg, narrationNamesAccount } from "@/core/transfers/match";
 import { doubtfulTransferLinks, suggestMirrors } from "@/core/transfers";
@@ -23,7 +24,7 @@ import { estimatesCarryBack, staleDaysFor } from "@/core/engine/market";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 import { settlementDay } from "./exchangeHolidays";
 import { t } from "@/strings";
-import { day, money, price, quantity } from "@/strings/format";
+import { money, price, quantity } from "@/strings/format";
 
 export { loadEngineInput } from "./load";
 export { ledgerBalance, plugToReach } from "./balance";
@@ -448,34 +449,62 @@ export interface HealthOptions {
 const DEFAULT_LARGE_TRANSFER_INR = D(50_000);
 const DEFAULT_CHECKPOINT_STALE_DAYS = 90;
 
-const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g;
+/** What a warning of the position book says is wrong, in the catalog's words, with names for the ids it carries. */
+function ledgerWarningWhat(w: LedgerWarning, instrumentName: () => string, accountName: (id: string) => string): string {
+  const type = transactionTypeLabel(w.type);
+  switch (w.code) {
+    case "oversold":
+      return t("core.positions.oversold", { units: quantity(w.units), instrument: instrumentName() });
+    case "coveredShort":
+      return t("core.positions.coveredShort", { count: w.units.toNumber(), units: quantity(w.units), cost: money(w.cost, w.currency) });
+    case "removesMoreThanHeld":
+      return t("core.positions.removesMoreThanHeld", { units: quantity(w.units), instrument: instrumentName(), held: quantity(w.held) });
+    case "lotsNotCarriedHere":
+      return t("core.positions.lotsNotCarriedHere", { account: accountName(w.otherAccountId) });
+    case "lotsNotCarriedThere":
+      return t("core.positions.lotsNotCarriedThere", { account: accountName(w.otherAccountId) });
+    case "currencyDiffers":
+      return t("core.positions.currencyDiffers", { currency: w.currency, holdingCurrency: w.holdingCurrency });
+    case "costNotConverted":
+      return t("core.positions.costNotConverted", { currency: w.currency, holdingCurrency: w.holdingCurrency });
+    case "notHandled":
+      return t("core.positions.notHandled", { type });
+    case "vestIgnored":
+      return t("core.positions.vestIgnored", { type });
+    case "vestNoStrike":
+      return t("core.positions.vestNoStrike");
+    case "noInstrumentMoneyOnly":
+      return t("core.positions.noInstrumentMoneyOnly", { type });
+    case "noQuantityNothingHeld":
+      return t("core.positions.noQuantityNothingHeld", { type });
+    case "noInstrumentAsCash":
+      return t("core.positions.noInstrumentAsCash", { type });
+    case "noInstrumentIgnored":
+      return t("core.positions.noInstrumentIgnored", { type });
+  }
+}
 
-/** A position-book warning ("<date> SELL <txn> [<account>]: removes 3 more of <instrument> than held…") in names, with what to do. */
-export function describeLedgerWarning(w: string, instruments: ReadonlyMap<string, Instrument>, accounts: ReadonlyMap<string, Account>): { title: string; detail: string; instrumentId?: string } {
-  let instrumentId: string | undefined;
-  const named = w.replace(UUID_RE, (id) => {
-    const inst = instruments.get(id);
-    if (inst) {
-      instrumentId ??= id;
-      return inst.name;
-    }
+/**
+ * A warning of the position book in words and names, with what to do: "24 Dec 2026 Sell [Zerodha · Demat]: removes 3 more of
+ * Infosys than held…". The book gives a code and values (`LedgerWarning`); which warning it is is read from the code, and the
+ * sentence is made here, in the language and the formats of the moment it is shown.
+ */
+export function describeLedgerWarning(w: LedgerWarning, instruments: ReadonlyMap<string, Instrument>, accounts: ReadonlyMap<string, Account>): { title: string; detail: string; instrumentId?: string } {
+  const accountLabel = (id: string): string | undefined => {
     const a = accounts.get(id);
-    return a ? `${a.institution} · ${a.name}` : "";
-  }).replace(/\s+\[\s*\]/g, "").replace(/\s{2,}/g, " ").trim()
-    // the warning begins with its day as the ledger keeps it: shown as the app writes a day (the words above are read from `w`, never from this)
-    .replace(/^\d{4}-\d{2}-\d{2}(?=\s)/, (iso) => day(iso));
-  const inst = instrumentId ? instruments.get(instrumentId) : undefined;
-  if (/more of .* than held/i.test(w)) {
-    return {
-      title: t("reconcile.health.ledger.oversold", { name: inst?.name ?? t("reconcile.names.aHolding") }),
-      detail: t("reconcile.health.ledger.oversoldDetail", { warning: named }),
-      ...(instrumentId ? { instrumentId } : {}),
-    };
-  }
-  if (/covers .* sold short earlier/i.test(w)) {
-    return { title: t("reconcile.health.ledger.covered", { name: inst?.name ?? t("reconcile.names.aHolding") }), detail: t("reconcile.health.ledger.coveredDetail", { warning: named }), ...(instrumentId ? { instrumentId } : {}) };
-  }
-  return { title: t("reconcile.health.ledger.other"), detail: named, ...(instrumentId ? { instrumentId } : {}) };
+    return a ? `${a.institution} · ${a.name}` : undefined;
+  };
+  const instrumentId = "instrumentId" in w && w.instrumentId !== null && instruments.has(w.instrumentId) ? w.instrumentId : undefined;
+  const name = instrumentId ? instruments.get(instrumentId)!.name : t("reconcile.names.aHolding");
+  // inside the sentence a holding or an account with no name is "a holding", "another account"; the title begins with it
+  const what = ledgerWarningWhat(w, () => (instrumentId ? name : t("core.positions.aHolding")), (id) => accountLabel(id) ?? t("core.positions.anotherAccount"));
+  const account = accountLabel(w.accountId);
+  const type = transactionTypeLabel(w.type);
+  const line = account ? t("core.positions.line", { date: w.date, type, account, what }) : t("core.positions.lineNoAccount", { date: w.date, type, what });
+  const about = instrumentId ? { instrumentId } : {};
+  if (w.code === "oversold") return { title: t("reconcile.health.ledger.oversold", { name }), detail: t("reconcile.health.ledger.oversoldDetail", { warning: line }), ...about };
+  if (w.code === "coveredShort") return { title: t("reconcile.health.ledger.covered", { name }), detail: t("reconcile.health.ledger.coveredDetail", { warning: line }), ...about };
+  return { title: t("reconcile.health.ledger.other"), detail: line, ...about };
 }
 
 export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {}): Promise<HealthIssue[]> {

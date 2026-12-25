@@ -40,6 +40,7 @@ import { parseAmount, parseDate } from "../generic/parse";
 import type { CanonicalRow } from "../types";
 import { allLines, emptyResult, finishResult, isPdfInput, pagesText, pdfPagesFor, type TextLine } from "../bespoke/helpers";
 import type { BespokeParser, ParseInput, ParseResult } from "../bespoke/types";
+import { quantity as showUnits } from "@/strings/format";
 
 const DMY = /^(\d{1,2}-[A-Za-z]{3}-\d{4})\b/;
 const ISIN_RE = /\b(INF[A-Z0-9]{9})\b/;
@@ -326,7 +327,7 @@ export function parseLines(lines: readonly TextLine[], currency: string, result:
       openingUnits = parseAmount(text.replace(/^Opening\s+Unit\s+Balance\s*:?\s*/i, "").split(/\s+/)[0] ?? "") ?? ZERO;
       running = openingUnits;
       if (!openingUnits.isZero()) {
-        result.warnings.push(`${schemeLabel()}: opens with ${openingUnits.toFixed()} units — statement does not cover the full history; enter an OPENING_BALANCE`);
+        result.warnings.push(`${schemeLabel()}: opens with ${showUnits(openingUnits)} units — statement does not cover the full history; enter an OPENING_BALANCE`);
       }
       lastRow = undefined;
       continue;
@@ -351,7 +352,7 @@ export function parseLines(lines: readonly TextLine[], currency: string, result:
         if (value !== null) cp.value = value;
         result.checkpoints.push(cp);
         if (closing !== null && closing.minus(running).abs().gt("0.0015")) {
-          result.warnings.push(`${schemeLabel()}: closing units ${closing.toFixed()} ≠ opening + transactions ${running.toFixed()}; some lines may be missing or misread`);
+          result.warnings.push(`${schemeLabel()}: closing units ${showUnits(closing)} ≠ opening + transactions ${showUnits(running)}; some lines may be missing or misread`);
         }
       } else {
         result.warnings.push(`Closing balance line without a scheme context: "${text}"`);
@@ -368,11 +369,11 @@ export function parseLines(lines: readonly TextLine[], currency: string, result:
         continue;
       }
       const [amount, units, price] = txn.unitsOnly ? [ZERO, txn.nums[0]!, null] : [txn.nums[0]!, txn.nums[1] ?? null, txn.nums[2] ?? null];
-      if (txn.unitsOnly) result.warnings.push(`${schemeLabel()}: "${txn.description}" on ${txn.date} prints ${units!.toFixed()} units and no amount; booked at no cost`);
+      if (txn.unitsOnly) result.warnings.push(`${schemeLabel()}: "${txn.description}" on ${txn.date} prints ${showUnits(units!)} units and no amount; booked at no cost`);
       const keyword = classify(txn.description, units);
       const kind = legForSign(keyword, units);
       if (kind !== keyword) {
-        result.warnings.push(`${schemeLabel()}: "${txn.description}" on ${txn.date} carries ${units!.toFixed()} units; booked as ${kind} (a reversal), not ${keyword}`);
+        result.warnings.push(`${schemeLabel()}: "${txn.description}" on ${txn.date} carries ${showUnits(units!)} units; booked as ${kind} (a reversal), not ${keyword}`);
       }
       const base = {
         tradeDate: txn.date,

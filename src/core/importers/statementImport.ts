@@ -208,7 +208,10 @@ export function closingOf(read: Pick<ReadStatement, "parsed" | "rows">): { date:
 }
 
 export interface PeriodConflict {
+  /** Why the file is not imported now, in words for the owner. What kind of reason it is is in the fields below, never read from this. */
   skip?: string;
+  /** Skipped because the very same file is already imported into this account. */
+  imported?: boolean;
   /** The imports that hold what the skipped file has (a saved decision waiting for it may go). */
   coveredBy?: string[];
   /** Skipped because the imports of its period already hold everything in it: nothing new, not a conflict to report. */
@@ -389,7 +392,7 @@ export async function periodConflict(db: Db, read: ReadStatement, accountId: str
   const period = read.parsed?.period;
   if (read.reader.kind !== "parser" || !period || !read.parsed) return null;
   const c = await importConflicts(db, { source: read.source, accountId, period, sha256: read.file.sha256, features: featuresOf(read.parsed) });
-  if (c.duplicate) return { skip: `already imported as ${c.duplicate.filename}` };
+  if (c.duplicate) return { skip: t("imports.detail.alreadyImportedAs", { file: c.duplicate.filename }), imported: true };
   if (c.containing) return { skip: t("imports.skip.alreadyCovers", { file: c.containing.filename, from: period.from, to: period.to }), coveredBy: [c.containing.id] };
   if (c.partial.length > 0) return { skip: t("imports.skip.overlapsPartly", { files: c.partial.map((b) => b.filename).join(", ") }) };
   if (c.replaces.length > 0) {

@@ -9,6 +9,7 @@ Every word the app shows is in `src/strings/en/*.json`, one file a part of the a
 - One text a sentence. Never glue a sentence from fragments.
 - Never call `t()` at the top level of a module: the language is set after modules load.
 - Text the app writes into the database and later recognises a row or a link by (the narration of a row it creates, a link's note) is not in the catalog and must not be reworded: saved decisions name rows by it.
+- Nothing new is recognised by its words. What code must tell apart (which warning, why a statement was skipped, what a server answered) is a code or a field beside the text, and the text is worded from it where it is shown: a ledger warning is `{ code, … }` worded by `describeLedgerWarning`; a key that is kept or compared (a results file's "FY 2024-25") is written in code, never taken from the catalog.
 - Every key used must exist and be given every placeholder.
 
 ## Adding a language

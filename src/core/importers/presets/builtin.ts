@@ -41,7 +41,11 @@ export function normaliseHeader(h: string): string {
 
 // -- Shared rule sets -----------------------------------------------------------
 
-/** Savings-account narrations. Order matters: first match wins. */
+/**
+ * Savings-account narrations. Order matters: first match wins. The FEE rules read the bank's own lines: on a transfer that
+ * names the other side (UPI, IMPS, NEFT to somebody) the same words are what the payer typed, and `applyMapping` passes
+ * the FEE rules over (`paidToSomebody`).
+ */
 export const BANK_TYPE_RULES: TypeRule[] = [
   // Credits that mention a fee word: keep them as deposits rather than flipping them to FEE.
   { pattern: "\\bREVERS(AL|ED)?\\b|\\bWAIVE[DR]?\\b", type: "DEPOSIT", direction: "credit" },

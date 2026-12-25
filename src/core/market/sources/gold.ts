@@ -110,7 +110,7 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
     supports: (instr) => goldPurityFor(instr) !== null,
     async fetchDaily(instr, from, to, http): Promise<FetchResult> {
       const purity = goldPurityFor(instr);
-      if (!purity) throw new Error(`${instr.name}: identifiers.gold must be "24k" or "22k"`);
+      if (!purity) throw new Error(t("market.sourceError.goldPurity"));
       // the international price reaches back past IBJA's window too, so every IBJA day can be checked against it
       const checkFrom = addDays(to, -(IBJA_WINDOW_DAYS + IBJA_CHECK_GAP_DAYS));
       const ounces = await gcf(checkFrom < from ? checkFrom : from, to, http);
@@ -118,7 +118,7 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
       const landed999 = new Map<IsoDate, Dec>();
       let missingFx = 0;
       for (const p of ounces) {
-        if (p.currency !== "USD") throw new Error(`GC=F quoted in ${p.currency}, expected USD`);
+        if (p.currency !== "USD") throw new Error(t("market.sourceError.goldNotUsd", { currency: p.currency }));
         const rate = deps.usdInr(p.date);
         if (!rate) {
           if (p.date >= from) missingFx++;
@@ -173,7 +173,7 @@ export function createGoldSource(deps: GoldSourceDeps): PriceSource {
         if (skipped.length > 0) notes.push(t("market.gold.ibjaRowsSkipped", { list: skipped.join("; ") }));
         if (unchecked > 0) notes.push(t("market.gold.ibjaUnchecked", { count: unchecked }));
       }
-      if (points.length === 0 && missingFx > 0) throw new Error("No USD/INR rate stored yet; refresh FX first");
+      if (points.length === 0 && missingFx > 0) throw new Error(t("market.sourceError.noUsdInr"));
       return notes.length > 0 ? { points, notes } : { points };
     },
   };

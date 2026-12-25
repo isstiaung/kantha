@@ -152,9 +152,10 @@ export function list(items: readonly string[], joinedBy: "and" | "or" = "and"): 
 }
 
 /**
- * A note kept as it was written (a reader's note on a statement, a warning of the ledger's) with every day in it shown as a
- * day: such text is stored, and read by the app, in the form it was written in, so only what is shown changes. A day inside a
- * file's name ("statement_2026-04-01.csv") is left alone.
+ * A note kept as it was written (a statement reader's note, a note kept with a statement balance, the title of an item settled
+ * a while ago) with every day in it shown as a day: such text is read by the app, or was stored, in the form it was written in,
+ * so only what is shown changes. A day inside a file's name ("statement_2026-04-01.csv") is left alone. What the app must
+ * recognise is better given as data and worded where it is shown, as the ledger's warnings are.
  */
 export function withDays(text: string): string {
   return text.replace(/(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-]|\.\w)/g, (iso) => showDay(iso));

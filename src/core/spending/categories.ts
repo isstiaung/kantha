@@ -5,6 +5,8 @@
 //   2. words in the other side's name, in what the payer typed with the payment, or in the category the issuer printed
 //   3. the merchant category code a bank prints with a card or UPI payment (ISO 18245)
 //   4. what kind of line it is: cash from a machine, a payment to a person, a payment app that names no shop
+// A company that only carries the payment (a card-bill app, a payment app, a gateway) is read past where its UPI handle says
+// more: the company or the product the handle names decides before the carrier's own category.
 // The owner's mark on a party decides over all of them (marks.ts). None of the lists knows anybody in particular.
 
 import { t, type StringKey } from "@/strings";
@@ -27,6 +29,7 @@ export const SPEND_CATEGORIES = [
   "cash",
   "apps",
   "fees",
+  "membership",
   "cardBills",
   "other",
   "paidForYou",
@@ -56,6 +59,7 @@ export const CATEGORY_LABEL: Record<SpendCategory, string> = {
   cash: "Cash withdrawn",
   apps: "Payment apps (shop not named)",
   fees: "Fees, interest and charges",
+  membership: "Annual and membership fees",
   cardBills: "Card spending with no statement here",
   other: "Other",
   paidForYou: "Reimbursed, or paid into a card for you",
@@ -80,6 +84,7 @@ const CATEGORY_KEY: Record<SpendCategory, StringKey> = {
   cash: "spending.categories.cash",
   apps: "spending.categories.apps",
   fees: "spending.categories.fees",
+  membership: "spending.categories.membership",
   cardBills: "spending.categories.cardBills",
   // a key of a group cannot be "other": that names one of the forms of a text by number
   other: "spending.categories.otherSpending",
@@ -347,7 +352,7 @@ export interface Named {
   /** The company's own name where it is one known everywhere, else null. */
   brand: string | null;
   category: SpendCategory | null;
-  why: "brand" | "words" | "code" | null;
+  why: "brand" | "handle" | "words" | "code" | null;
 }
 
 const tidy = (s: string): string => s.toUpperCase().replace(/[_*]+/g, " ").replace(/\s+/g, " ").trim();
@@ -360,12 +365,83 @@ export function brandOf(text: string): { name: string; category: SpendCategory }
   return b ? { name: b.name, category: b.category } : null;
 }
 
+/** A company that only carries a payment: a card-bill app, a payment app or a gateway. What was bought is another's to say. */
+const carries = (c: SpendCategory): boolean => c === "apps" || c === "cardBills";
+
+/**
+ * What a payment company sells under its own name, as its collecting handles name it ("<company>.<product>@",
+ * "<company><product>@"). The list follows what such apps sell everywhere (a shop of their own, toll tags, recharges and
+ * utility bills, rent, travel, insurance, school fees), not anybody's statements. A handle that says only how the money is
+ * collected ("club", "cc", "pay", "upi", "qr", "pg", a number) names no product, and "bill" alone could be a card's bill:
+ * the company stays what it is.
+ */
+const HANDLE_PRODUCTS: readonly (readonly [SpendCategory, RegExp])[] = [
+  ["transport", /\bTOLLS?\b|\bFUEL\b|\bMETRO\b|\bPARKING\b|\bCABS?\b/],
+  ["shopping", /\bSTORES?\b|\bSHOP(?:PING)?\b|\bMALL\b|\bGIFT ?CARDS?\b|\bVOUCHERS?\b/],
+  ["home", /\bRENT(?:AL|PAY)?\b|\bSOCIETY\b|\bMAINTENANCE\b/],
+  ["bills", /\bRECHARGES?\b|\bPREPAID\b|\bPOSTPAID\b|\bMOBILE\b|\bDTH\b|\bBROADBAND\b|\bELECTRICITY\b|\bWATER\b|\bGAS\b|\bUTILIT(?:Y|IES)\b/],
+  ["insurance", /\bINSURANCE\b/],
+  ["travel", /\bTRAVELS?\b|\bFLIGHTS?\b|\bHOTELS?\b|\bBUS\b|\bTRAINS?\b/],
+  ["education", /\bEDUCATION\b|\bSCHOOL\b|\bCOLLEGE\b|\bTUITION\b/],
+  ["fun", /\bMOVIES?\b|\bEVENTS?\b|\bGAMES?\b/],
+  ["food", /\bFOOD\b|\bDINING\b/],
+  ["groceries", /\bGROCER(?:Y|IES)\b/],
+  ["giving", /\bDONAT(?:E|IONS?)\b/],
+  ["health", /\bPHARMACY\b|\bMEDICINES?\b/],
+];
+
+/** A UPI handle's own words: what stands before the "@", with its dots, dashes and digits read as spaces. */
+export function handleWords(handle: string): string {
+  return (handle.split("@")[0] ?? "").toUpperCase().replace(/[^A-Z]+/g, " ").trim();
+}
+
+/** A handle's words without the company's own name in front of each ("CRED.FASTAG" and "CREDFASTAG" are both "FASTAG"). */
+function beyondCompany(handle: string, company: string): string[] {
+  const own = company.toUpperCase().replace(/[^A-Z]/g, "");
+  return handleWords(handle)
+    .split(" ")
+    .map((w) => (w.startsWith(own) ? w.slice(own.length) : w))
+    .filter((w) => w !== "");
+}
+
+/** The known company a handle begins with ("uber@", "ola.money@"): who was paid, where a bank prints the handle and a number for the name. */
+export function brandOfHandle(handle: string): { name: string; category: SpendCategory } | null {
+  const words = handleWords(handle);
+  const b = words === "" ? undefined : BRANDS.find((x) => x.re.exec(words)?.index === 0);
+  return b ? { name: b.name, category: b.category } : null;
+}
+
+/**
+ * The merchant a payment company's checkout collected for, where the bank prints the company as the name and the handle is
+ * "<company>pay.<merchant>@": the merchant's words, else null.
+ */
+export function paidThrough(name: string, handle: string): string | null {
+  const b = brandOf(name);
+  if (!b || !carries(b.category)) return null;
+  const [first, ...rest] = beyondCompany(handle, b.name);
+  return first === "PAY" && /[A-Z]{3}/.test(rest.join("")) ? rest.join(" ") : null;
+}
+
+/** What a payment company's handle says was bought through it: a more particular company, or one of its own products. */
+function throughHandle(company: { name: string }, handle: string): { brand: string; category: SpendCategory } | null {
+  const words = beyondCompany(handle, company.name).join(" ");
+  if (words === "") return null;
+  const b = BRANDS.find((x) => !carries(x.category) && x.re.test(words));
+  if (b) return { brand: b.name, category: b.category };
+  const product = HANDLE_PRODUCTS.find(([, re]) => re.test(words));
+  return product ? { brand: company.name, category: product[0] } : null;
+}
+
 /**
  * The category a party's texts name. `name` is who it is; `said` is the rest printed with it: what the payer typed, the
- * category the issuer printed. A word in the name counts before a word in the rest.
+ * category the issuer printed. A word in the name counts before a word in the rest. `handle` is the UPI handle the money
+ * went to or came from, where the bank prints one: nobody typed it, so it counts on money received too.
  */
-export function categoryOf(name: string, said: string, code: string | null): Named {
+export function categoryOf(name: string, said: string, code: string | null, handle = ""): Named {
   const b = brandOf(name);
+  // a company that only carries the payment: what its handle names was what was paid for
+  const through = b && carries(b.category) && handle !== "" ? throughHandle(b, handle) : null;
+  if (through) return { ...through, why: "handle" };
   if (b) return { brand: b.name, category: b.category, why: "brand" };
   for (const text of [tidy(name), tidy(said)]) {
     if (text === "") continue;

@@ -22,6 +22,7 @@ import { addMonths, allLines, isPdfInput, pdfPagesFor, type TextLine } from "../
 import { identifiersOf, last4Of } from "../accountHints";
 import { parseAmount } from "../generic/parse";
 import { cardRows, type CardLine, type CardSummary } from "./statement";
+import { money as showMoney } from "@/strings/format";
 
 export const AMEX_INSTITUTION = "American Express";
 
@@ -255,7 +256,7 @@ export const amexCardStatement: BespokeParser = {
     }
     const s = head.summary;
     if (!s.previous.minus(s.credits!).plus(s.debits!).eq(s.closing)) {
-      base.warnings.push(`The statement's summary could not be read: previous ${s.previous.toFixed(2)} less credits ${s.credits!.toFixed(2)} plus debits ${s.debits!.toFixed(2)} is not its closing balance ${s.closing.toFixed(2)}`);
+      base.warnings.push(`The statement's summary could not be read: previous ${showMoney(s.previous, currency)} less credits ${showMoney(s.credits!, currency)} plus debits ${showMoney(s.debits!, currency)} is not its closing balance ${showMoney(s.closing, currency)}`);
       return base;
     }
     const { read, warnings } = readLines(lines, head.date);

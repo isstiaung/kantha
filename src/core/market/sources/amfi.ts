@@ -18,6 +18,7 @@ import { addDays, maxDate, type IsoDate } from "@/core/model/dates";
 import { getText, type HttpGet } from "../http";
 import type { DailyPoint, FetchResult, PriceSource } from "../types";
 import { chunkRange, dedupeByDate, formatDdMonYyyy, parseDdMonYyyy } from "../util";
+import { t } from "@/strings";
 
 export const AMFI_SOURCE_ID = "amfi";
 export const AMFI_MAX_RANGE_DAYS = 90;
@@ -28,7 +29,7 @@ export function amfiHistoryUrl(from: IsoDate, to: IsoDate, mf = "0"): string {
 
 /** Rows for one ISIN out of the semicolon-separated report. Header/category/AMC lines have fewer than 8 fields and are skipped. */
 export function parseAmfiNavHistory(text: string, isin: string, from: IsoDate, to: IsoDate): DailyPoint[] {
-  if (/<html|<!doctype/i.test(text.slice(0, 200))) throw new Error("AMFI: portal returned an HTML page instead of a report (range too wide or portal down)");
+  if (/<html|<!doctype/i.test(text.slice(0, 200))) throw new Error(t("market.sourceError.webPage"));
   const want = isin.trim().toUpperCase();
   const points: DailyPoint[] = [];
   for (const line of text.split(/\r?\n/)) {
@@ -62,7 +63,7 @@ export function createAmfiSource(): PriceSource {
     supports: (instr) => instr.kind === "mf" && !!instr.isin?.trim(),
     async fetchDaily(instr: Instrument, from, to, http): Promise<FetchResult> {
       const isin = instr.isin?.trim();
-      if (!isin) throw new Error(`No ISIN for ${instr.name}`);
+      if (!isin) throw new Error(t("market.sourceError.noIsin"));
       const mf = instr.identifiers["amfi_mf"]?.trim() || "0";
       // Without an AMC code every window is an all-AMC dump (tens of MB), so a deep backfill would
       // pull gigabytes. Fetch only the most recent window in that case; set identifiers.amfi (mfapi)

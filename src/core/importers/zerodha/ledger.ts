@@ -42,6 +42,7 @@ import { ZERODHA_ACCOUNT_LINES } from "../hash";
 import { cellAt, dec, emptyResult, finishResult, findColumn, gridAt, gridFor, isBlankRow, isPdfInput, rawOf } from "../bespoke/helpers";
 import type { BespokeParser, BrokerOrder, InstrumentSeen, ParseInput } from "../bespoke/types";
 import { withHints, zerodhaHints } from "../accountHints";
+import { money as showMoney } from "@/strings/format";
 
 interface Cols {
   particulars: number;
@@ -262,16 +263,16 @@ export const zerodhaLedger: BespokeParser = {
           if (gain === null) {
             // its investment is in the previous file: kept with the import, and booked against that investment once both are in
             (result.overnight ??= []).push({ date, amount: credit.abs() });
-            result.warnings.push(`Row ${sheetRow}: an overnight fund redemption of ${credit.abs().toFixed(2)} whose investment is not in this file; its return is booked when the file that shows the investment is in`);
+            result.warnings.push(`Row ${sheetRow}: an overnight fund redemption of ${showMoney(credit.abs(), currency)} whose investment is not in this file; its return is booked when the file that shows the investment is in`);
           } else if (!gain.isZero()) result.rows.push({ tradeDate: date, type: gain.gt(0) ? "INTEREST" : "FEE", amount: gain.abs(), fees: ZERO, taxes: ZERO, currency, narration: `${particulars}: return on ${put!.toFixed(2)}`, rowIndex, raw: rawOf(grid, row) });
         }
         continue;
       }
       const cls = classify(particulars, cellAt(row, c.voucherType), debit.abs(), credit.abs());
       if (cls.kind === "skip") {
-        if (cls.warn) result.warnings.push(`Row ${sheetRow}: ${cls.reason}: "${particulars}" (Dr ${debit.toFixed()} / Cr ${credit.toFixed()}); skipped`);
+        if (cls.warn) result.warnings.push(`Row ${sheetRow}: ${cls.reason}: "${particulars}" (Dr ${showMoney(debit, currency)} / Cr ${showMoney(credit, currency)}); skipped`);
         if (cls.reason === "opening balance" && balance !== null && !balance.isZero()) {
-          result.warnings.push(`Row ${sheetRow}: opening balance of ${balance.toFixed()} on ${date} — the ledger does not start from zero; enter an OPENING_BALANCE for this account's cash`);
+          result.warnings.push(`Row ${sheetRow}: opening balance of ${showMoney(balance, currency)} on ${date} — the ledger does not start from zero; enter an OPENING_BALANCE for this account's cash`);
         }
         continue;
       }
@@ -312,7 +313,7 @@ export const zerodhaLedger: BespokeParser = {
     // at cost, a rupee a unit, until the next file shows it back (settleOvernightFunds)
     for (const put of overnightIn) {
       result.rows.push({ tradeDate: put.date, type: "BUY", amount: put.amount, quantity: put.amount, price: D(1), fees: ZERO, taxes: ZERO, currency, narration: put.particulars, instrumentRef: { ...OVERNIGHT_FUND }, rowIndex: put.rowIndex, raw: { ...put.raw, overnight: "investment" } });
-      result.warnings.push(`An overnight fund investment of ${put.amount.toFixed(2)} on ${put.date} comes back after this file ends: held at cost until the next file is in`);
+      result.warnings.push(`An overnight fund investment of ${showMoney(put.amount, currency)} on ${put.date} comes back after this file ends: held at cost until the next file is in`);
     }
     if (latest) result.checkpoints.push({ date: latest.date, kind: "balance", value: latest.balance, currency });
     const period = printedPeriod(input);

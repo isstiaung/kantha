@@ -8,6 +8,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { getJson, type HttpGet } from "../http";
 import type { DailyPoint, FetchResult, PriceSource } from "../types";
 import { dedupeByDate, parseDdMmYyyy } from "../util";
+import { asWritten, t } from "@/strings";
 
 export const MFAPI_SOURCE_ID = "mfapi";
 
@@ -23,8 +24,8 @@ interface MfapiResponse {
 
 export function parseMfapi(raw: unknown, from: IsoDate, to: IsoDate): FetchResult {
   const res = raw as MfapiResponse | null;
-  if (!res || !Array.isArray(res.data)) throw new Error("mfapi: unexpected response shape");
-  if (res.status && res.status !== "SUCCESS") throw new Error(`mfapi: ${res.status}`);
+  if (!res || !Array.isArray(res.data)) throw new Error(t("market.sourceError.unexpected"));
+  if (res.status && res.status !== "SUCCESS") throw new Error(t("market.sourceError.status", { status: asWritten(res.status) }));
   const points: DailyPoint[] = [];
   for (const row of res.data) {
     const date = row.date ? parseDdMmYyyy(row.date) : null;
@@ -47,7 +48,7 @@ export const mfapiSource: PriceSource = {
   supports: (instr) => !!instr.identifiers["amfi"]?.trim(),
   async fetchDaily(instr: Instrument, from, to, http: HttpGet) {
     const code = instr.identifiers["amfi"]?.trim();
-    if (!code) throw new Error(`No AMFI scheme code for ${instr.name}`);
+    if (!code) throw new Error(t("market.sourceError.noSchemeCode"));
     try {
       return parseMfapi(await getJson(http, mfapiUrl(code)), from, to);
     } catch (e) {
