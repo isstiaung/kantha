@@ -787,6 +787,31 @@
       "steps": "hdfcsec.com → Log in → Reports → Ledger → set the dates to one financial year → Download Excel. Repeat for each year.",
       "note1": "It itemises pay-ins, pay-outs and charges, so it explains a cash difference."
     },
+    "taxShared": {
+      "password": "The PDF opens with your PAN in lower case followed by your date of birth as DDMMYYYY (no spaces). The app asks for it at import, once.",
+      "noAccount": "A tax document goes into no account and changes no transaction: the app keeps its figures as the document gives them.",
+      "everyYear": "Every financial year the list offers. Download a year again when its figures change: the one generated last counts, and an older one stays on record."
+    },
+    "taxAis": {
+      "title": "Annual Information Statement (AIS)",
+      "steps": "incometax.gov.in → log in → AIS in the top menu (or Services → Annual Information Statement) → Proceed → the AIS tab → choose the financial year → on the Annual Information Statement (AIS) tile, the download icon → PDF. Repeat for every financial year the list offers."
+    },
+    "taxTis": {
+      "title": "Taxpayer Information Summary (TIS)",
+      "steps": "incometax.gov.in → log in → AIS in the top menu (or Services → Annual Information Statement) → Proceed → the AIS tab → choose the financial year → on the Taxpayer Information Summary (TIS) tile, the download icon. Repeat for every financial year the list offers."
+    },
+    "taxReturn": {
+      "title": "Filed return (JSON or XML)",
+      "steps": "incometax.gov.in → log in → e-File → Income Tax Returns → View Filed Returns → on each return, Download JSON. Returns of older years give XML in its place.",
+      "format": "JSON (older years: XML)",
+      "range": "Every return the list shows, a revised one too: the latest filing of a year counts, and the earlier ones stay on record."
+    },
+    "taxIntimation": {
+      "title": "Intimation under section 143(1)",
+      "steps": "incometax.gov.in → log in → e-File → Income Tax Returns → View Filed Returns → on each return, Download Intimation Order.",
+      "range": "Every return that shows the link. A return without the link has no intimation.",
+      "note1": "It opens with the same password as the AIS."
+    },
     "accountStatement": {
       "title": "Account statement for the period",
       "steps": "The institution's site or app → Statements (or Reports) → the account → the dates the item names → Download, as CSV or Excel where offered, else PDF.",

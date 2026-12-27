@@ -681,6 +681,49 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     accountType: "broker",
   },
 
+  // Tax documents (src/core/taxdocs): no account's statements, so no account, no cadence and no plan source. The folder import
+  // reads them wherever they are kept; `saveAs` suggests one folder a kind under tax/.
+  {
+    id: "tax-ais",
+    institution: "Income Tax Department",
+    title: "reconcile.guides.taxAis.title",
+    steps: "reconcile.guides.taxAis.steps",
+    format: "reconcile.guides.formats.pdfPassword",
+    range: "reconcile.guides.taxShared.everyYear",
+    saveAs: "tax/ais/ais-FY2025-26.pdf",
+    notes: ["reconcile.guides.taxShared.password", "reconcile.guides.taxShared.noAccount"],
+  },
+  {
+    id: "tax-tis",
+    institution: "Income Tax Department",
+    title: "reconcile.guides.taxTis.title",
+    steps: "reconcile.guides.taxTis.steps",
+    format: "reconcile.guides.formats.pdfPassword",
+    range: "reconcile.guides.taxShared.everyYear",
+    saveAs: "tax/tis/tis-FY2025-26.pdf",
+    notes: ["reconcile.guides.taxShared.password", "reconcile.guides.taxShared.noAccount"],
+  },
+  {
+    id: "tax-return",
+    institution: "Income Tax Department",
+    title: "reconcile.guides.taxReturn.title",
+    steps: "reconcile.guides.taxReturn.steps",
+    format: "reconcile.guides.taxReturn.format",
+    range: "reconcile.guides.taxReturn.range",
+    saveAs: "tax/returns/itr-AY2026-27.json",
+    notes: ["reconcile.guides.taxShared.noAccount"],
+  },
+  {
+    id: "tax-intimation",
+    institution: "Income Tax Department",
+    title: "reconcile.guides.taxIntimation.title",
+    steps: "reconcile.guides.taxIntimation.steps",
+    format: "reconcile.guides.formats.pdfPassword",
+    range: "reconcile.guides.taxIntimation.range",
+    saveAs: "tax/intimation/intimation-AY2026-27.pdf",
+    notes: ["reconcile.guides.taxIntimation.note1", "reconcile.guides.taxShared.password", "reconcile.guides.taxShared.noAccount"],
+  },
+
   // Fallback
   {
     id: "account-statement",

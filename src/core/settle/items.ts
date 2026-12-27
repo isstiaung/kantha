@@ -36,6 +36,7 @@ import { PLAN_SOURCES, guideById, holdingsGuideFor, planGroupLabel, sourceForAcc
 import { firstActivityAfter, nextPeriodEnd, nextStatement, type ActivityEvidence } from "./due";
 import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure, StatementCadence } from "./types";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
+import { TAX_DOC_READER_IDS } from "@/core/taxdocs/types";
 import { fileEnd, printedSpan } from "@/core/importers/fileCovers";
 import { sourceListsCashMovements } from "@/core/importers/bespoke/registry";
 import { NAMED_ACCOUNT_SOURCES, NOT_STATEMENT_SOURCES, TEMPLATE_SOURCE_ID } from "@/core/importers/interop/shared";
@@ -1100,6 +1101,8 @@ type BatchLike = { source: string; filename: string; accountId?: string | null }
  */
 export function batchNamesSource(b: BatchLike, s: PlanSource, sourceOf: (accountId: string) => PlanSource | null): boolean {
   if (DERIVED_BATCH_SOURCES.has(b.source)) return false;
+  // a tax document belongs to no account and no source, whatever its file is called
+  if (TAX_DOC_READER_IDS.has(b.source)) return false;
   if (!s.institutionMatch.test(b.source) && !s.institutionMatch.test(b.filename)) return false;
   const own = b.accountId ? sourceOf(b.accountId) : null;
   return own === null || own.id === s.id || !(own.institutionMatch.test(b.source) || own.institutionMatch.test(b.filename));

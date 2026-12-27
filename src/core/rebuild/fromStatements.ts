@@ -20,7 +20,7 @@ import { describeDecision, requiredFileNames, waivedFiles } from "@/core/decisio
 import { isStatementBatch, presentFiles } from "@/core/decisions/statements";
 import { sha256HexBytes } from "@/core/importers/commit";
 import { fileDayOf } from "@/core/importers/fileCovers";
-import { isStatementPath, planFolder, runFolderPlan, type FolderEntry, type FolderPlan, type FolderRunIo, type FolderRunResult, type PlanLine, type RunPasswords } from "@/core/importers/folder";
+import { isFolderFile, planFolder, runFolderPlan, type FolderEntry, type FolderIo, type FolderPlan, type FolderRunIo, type FolderRunResult, type PlanLine, type RunPasswords } from "@/core/importers/folder";
 import { withLedgerLock } from "@/core/ledgerLock";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
@@ -58,7 +58,8 @@ export async function holdKeptCopies(
 ): Promise<{ held: KeptFile[]; missing: MissingCopy[] }> {
   const inFolder = new Set<string>();
   for (const e of folder) {
-    if (!isStatementPath(e.relPath)) continue;
+    // every file the folder import reads: a statement, or a tax document's file (a return's JSON or XML is no statement path)
+    if (!isFolderFile(e.relPath)) continue;
     try {
       inFolder.add(await sha256HexBytes(await io.read(e.path)));
     } catch {
@@ -198,6 +199,8 @@ export interface RebuildIo {
   readKept: ((path: string) => Promise<Uint8Array>) | null;
   fileDay?: (path: string) => Promise<IsoDate | null>;
   passwords: RunPasswords;
+  /** The tax-document readers the folder's files are offered to; the app's own when not given (as `FolderIo`). */
+  taxDocReaders?: FolderIo["taxDocReaders"];
   /** Saves the setup's text beside the statements; returns where. */
   saveSetup(text: string): Promise<string>;
   /** Backs everything up (the database and the kept copies); returns where. */
@@ -256,7 +259,7 @@ export async function rebuildFromStatements(db: Db, io: RebuildIo, step: RunStep
 
   return step("import", async (say) => {
     const source = withKeptCopies(kept.folder, kept.held, io);
-    const plan = await planFolder(db, source.entries, { read: source.read, fileDay: source.fileDay, passwords: io.passwords, onFile: (i, n, name) => (io.onFile ? io.onFile(i, n, name) : say(name ? t("settings.rebuild.run.reading", { number: i + 1, total: n, file: asWritten(name) }) : t("settings.rebuild.run.importing"))) });
+    const plan = await planFolder(db, source.entries, { read: source.read, fileDay: source.fileDay, passwords: io.passwords, ...(io.taxDocReaders ? { taxDocReaders: io.taxDocReaders } : {}), onFile: (i, n, name) => (io.onFile ? io.onFile(i, n, name) : say(name ? t("settings.rebuild.run.reading", { number: i + 1, total: n, file: asWritten(name) }) : t("settings.rebuild.run.importing"))) });
     io.onPlan?.(plan);
     const run = await runFolderPlan(db, plan.lines, {
       read: source.read,

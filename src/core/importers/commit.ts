@@ -12,6 +12,7 @@ import { toNewTransactions } from "./toTransactions";
 import { balanceCashlessAccounts, TRADES_SETTLED_OUTSIDE_TYPES } from "@/core/holdings/cashless";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import { applyFundEvents } from "@/core/fundevents";
+import { deleteTaxDocsOfBatch } from "@/core/taxdocs/store";
 
 export interface CommitImportParams {
   source: string;
@@ -279,6 +280,8 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   await unattributeReportedIncome(db, income);
   const incomeReported = await repo.deleteReportedIncomeByBatch(db, batchId);
   const lotsDeleted = await repo.deleteReportedLotsByBatch(db, batchId);
+  // a tax document goes with the import of its file (src/core/taxdocs/store.ts): it is no account's, so nothing else here finds it
+  await deleteTaxDocsOfBatch(db, batchId);
   const checkpoints = await repo.deleteCheckpointsByBatch(db, batchId);
   // rows the app wrote that stand on one of these (a redemption's payout: raw.standsOn) say nothing once it is gone
   const goneIds = new Set(rows.map((r) => r.id));

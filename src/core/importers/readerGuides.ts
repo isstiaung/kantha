@@ -40,4 +40,10 @@ export const READER_GUIDES: Readonly<Record<string, string>> = {
   amex_card: "card-statement-amex",
   manual_template: "manual-template",
   ghostfolio_activities: "ghostfolio-activities",
+  // tax documents (src/core/taxdocs): no account's statements, so the guide names no account; it says where each is downloaded
+  ais_pdf: "tax-ais",
+  tis_pdf: "tax-tis",
+  itr_json: "tax-return",
+  itr_xml: "tax-return",
+  intimation_pdf: "tax-intimation",
 };

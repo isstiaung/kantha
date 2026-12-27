@@ -8,7 +8,7 @@ import { useAccounts } from "@/app/queries";
 import { useGuardWhileRunning } from "@/app/runGuard";
 import type { Account } from "@/core/db/schema";
 import { accountRefOf, perform, presetRefOf, type AccountRef } from "@/core/decisions";
-import { compareLines, lineStatusLabel, planFolder, runFolderPlan, RunPasswords, type FolderEntry, type FolderPlan, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
+import { compareLines, lineStatusLabel, planFolder, runFolderPlan, RunPasswords, taxDocLabel, type FolderEntry, type FolderPlan, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { catalogueAccounts } from "@/core/settle/catalogue";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
@@ -54,7 +54,7 @@ const targetLabel = (l: PlanLine): string => {
  * `onOpenFile`: a file to import by hand on the Import page, one file at a time (a line it could not read; a layout
  * guessed from its column names), into the account the plan has for it, if any.
  */
-export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] | null; onClose: () => void; onOpenFile?: (path: string, accountId: string | null) => void }) {
+export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { paths: string[] | null; onClose: () => void; onOpenFile?: (path: string, accountId: string | null) => void; /** Passwords typed on the Import page for the files sent here: tried before anyone is asked again. */ knownPasswords?: readonly string[] }) {
   const { db } = useDb();
   const qc = useQueryClient();
   const accounts = useAccounts();
@@ -62,7 +62,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
   const [askPassword, passwordDialog] = usePasswordPrompt();
   // one run's passwords: the saved ones are tried first; one typed is tried on every later file and, unless the owner
   // had it saved, forgotten when this page goes
-  const passwords = useRef(new RunPasswords(askPassword, savedPasswords));
+  const passwords = useRef(new RunPasswords(askPassword, savedPasswords).alsoTry(knownPasswords ?? []));
   const [root, setRoot] = useState<string | null>(null);
   const [plan, setPlan] = useState<FolderPlan | null>(null);
   const [scanning, setScanning] = useState<string | null>(null);
@@ -295,12 +295,18 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                           {onOpenFile && <option value="by_hand">{t("imports.folder.mapOnImportPage")}</option>}
                         </Select>
                       ) : (
-                        (l.file.reader?.label ?? t("terms.format.none"))
+                        (l.file.reader?.label ?? l.file.taxDoc?.reader.label ?? t("terms.format.none"))
                       )}
                       {l.guess && !l.file.readerChosen && <div className="mt-0.5 text-amber-700 dark:text-amber-300">{t("imports.folder.guessWarning")}</div>}
                     </Td>
                     <Td className="text-xs">
-                      {l.file.reader ? (
+                      {l.file.taxDoc ? (
+                        // a tax document goes into no account: its kind, financial year and day stand where the account would
+                        <>
+                          <div>{taxDocLabel(l.file.taxDoc)}</div>
+                          <div className="mt-0.5 text-neutral-500">{t("imports.taxDocs.plan.noAccount")}</div>
+                        </>
+                      ) : l.file.reader ? (
                         <Select aria-label={t("imports.folder.accountFor", { file: l.file.filename })} value={o.value} disabled={running} onChange={(e) => void assign(l, e.target.value)} className="max-w-[16rem]">
                           {o.value === "" && <option value="">{l.target.kind === "none" ? t("imports.folder.chooseAccount") : targetLabel(l)}</option>}
                           {l.target.kind === "none" && l.target.choices && (
@@ -358,7 +364,8 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
                         </div>
                       )}
                       {/* a line its reader could not read, or a guessed layout: imported by hand, one file at a time */}
-                      {!p && onOpenFile && (l.status === "by_hand" || (l.guess && l.status === "no_account")) && (
+                      {/* (a tax document held by its reader has nothing to map by hand: its line says what was not read) */}
+                      {!p && onOpenFile && !l.file.taxDoc && (l.status === "by_hand" || (l.guess && l.status === "no_account")) && (
                         <Button size="sm" className="mt-1" disabled={running} onClick={() => onOpenFile(l.file.path, l.target.kind === "existing" ? l.target.account.id : null)}>
                           {t("imports.folder.openOnImportPage")}
                         </Button>
@@ -391,7 +398,7 @@ export function FolderImport({ paths, onClose, onOpenFile }: { paths: string[] |
             <AutoPricesLine status={autoPrices.status} className="mt-1" />
           </div>
           <Button variant="primary" disabled={running || todo.length === 0} onClick={() => void run()}>
-            {running ? t("imports.folder.importing") : todo.length > todoFiles ? t("imports.folder.importButtonAccounts", { count: todoFiles, accounts: todo.length }) : t("imports.folder.importButton", { count: todoFiles })}
+            {running ? t("imports.folder.importing") : todo.some((l) => l.file.taxDoc) ? t("imports.taxDocs.plan.importButton", { count: todoFiles }) : todo.length > todoFiles ? t("imports.folder.importButtonAccounts", { count: todoFiles, accounts: todo.length }) : t("imports.folder.importButton", { count: todoFiles })}
           </Button>
         </div>
       )}

@@ -32,6 +32,12 @@
 //     (`import.reader`); the account of a file when two of its institution fit and it names neither (`import.assign`);
 //     which of two downloads of one period to keep when each has rows the other lacks (`import.pick`).
 //   - Each file's own day (its date on disk) is recorded with its import (`params.fileDay`).
+//   - Tax documents (src/core/taxdocs: the AIS and the TIS, an intimation, a filed return) are no account's statements. A PDF is
+//     offered to their readers first and to the statement readers only when none claims it; a JSON or XML file is offered to
+//     them alone, and one none claims is no statement, as before. A claimed file gets one line with no account, after every
+//     account's statements (returns, intimations, AIS, TIS; by financial year, then path): new, already imported (the same
+//     file by the same reader), or held when its reader says part of it was not read (never imported: a document is kept
+//     whole or not at all). A new line is kept through `commitTaxDoc`; nothing follows it, for it changes no transaction.
 //
 // Pure TS: file access comes in through callbacks.
 
@@ -48,7 +54,7 @@ import { identifiersOf, presetHints } from "./accountHints";
 import { READER_GUIDES } from "./readerGuides";
 import { NAMED_ACCOUNT_SOURCES } from "./interop/shared";
 import { detectAll } from "./bespoke/registry";
-import type { AccountHint } from "./bespoke/types";
+import type { AccountHint, ParseInput } from "./bespoke/types";
 import { participantMatches } from "./cas/nsdlCdsl";
 import { sha256HexBytes } from "./commit";
 import { identityKey, sha256Hex } from "./hash";
@@ -69,6 +75,9 @@ import { afterStatements, changedLedger, closingOf, commitStatement, coversRecor
 
 export type { Reader };
 import type { CanonicalRow, Grid } from "./types";
+import { TAX_DOC_READERS, taxDocReaderFor } from "@/core/taxdocs/registry";
+import { commitTaxDoc, refreshTaxDoc } from "@/core/taxdocs/store";
+import type { TaxDoc, TaxDocKind, TaxDocReader, TaxFiling } from "@/core/taxdocs/types";
 import { t, type StringKey } from "@/strings";
 import { financialYear, money, withDays } from "@/strings/format";
 
@@ -98,6 +107,23 @@ export function isStatementPath(relPath: string): boolean {
   if (ext === "json") return /ghostfolio/i.test(parts.at(-1)!);
   return (STATEMENT_EXTENSIONS as readonly string[]).includes(ext);
 }
+
+/** The kinds of file a tax document comes as (src/core/taxdocs): the department's PDFs, a return's JSON or XML. */
+export const TAX_DOC_EXTENSIONS = ["pdf", "json", "xml"] as const;
+
+/**
+ * Whether a path under the folder may be a tax document: a PDF, JSON or XML file, not hidden and not under `dumps/`. Only a
+ * tax-document reader that claims the file makes it one: a JSON or XML file none claims is no statement, as before.
+ */
+export function isTaxDocPath(relPath: string): boolean {
+  const parts = relPath.split(/[\\/]/);
+  if (parts.some((p) => p.startsWith(".") || p.toLowerCase() === "dumps")) return false;
+  const ext = parts.at(-1)!.split(".").pop()?.toLowerCase() ?? "";
+  return (TAX_DOC_EXTENSIONS as readonly string[]).includes(ext);
+}
+
+/** Whether the folder import reads a file at all: a statement, or what may be a tax document. */
+export const isFolderFile = (relPath: string): boolean => isStatementPath(relPath) || isTaxDocPath(relPath);
 
 // -- Passwords ----------------------------------------------------------------------------------------------------------------
 
@@ -153,6 +179,15 @@ export class RunPasswords {
     }
   }
 
+  /**
+   * Passwords typed a moment ago for files now handed to this run (the Import page's pick, sent on to the plan): tried with the
+   * run's own before anyone is asked again. Held in memory only, as the run's own are.
+   */
+  alsoTry(passwords: readonly string[]): this {
+    for (const p of passwords) if (!this.known.includes(p)) this.known.push(p);
+    return this;
+  }
+
   /** The password that just opened a file is the first tried on the next. */
   private usedNow(password: string): void {
     this.known = [password, ...this.known.filter((k) => k !== password)];
@@ -173,6 +208,18 @@ export interface FolderIo {
   passwords: RunPasswords;
   /** The file's own date on disk, as a local calendar day; the import records it as `params.fileDay`. */
   fileDay?: (path: string) => Promise<IsoDate | null>;
+  /** The tax-document readers a file is offered to first; the app's own (`TAX_DOC_READERS`) when not given. */
+  taxDocReaders?: readonly TaxDocReader[];
+}
+
+/** A file a tax-document reader claims, as the plan knows it: its reader and what the document says of itself. */
+export interface ScannedTaxDoc {
+  reader: TaxDocReader;
+  kind: TaxDocKind;
+  /** What the document says of itself; null when its reader could not read it (the file's `problem` says why). */
+  read: { fy: number; asOf: IsoDate | null; form?: string; filing?: TaxFiling; entries: number } | null;
+  /** The document as read for the plan, in memory only: a file already imported is brought up to it (`refreshTaxDoc`). */
+  doc?: TaxDoc;
 }
 
 /** A file as the plan knows it: what reads it and what it says about its accounts. The bytes are read again on import. */
@@ -211,6 +258,11 @@ export interface ScannedFile extends FolderEntry {
   readerChosen?: boolean;
   /** For a file read by its columns: the other ways it can be read (built-in layouts and saved mappings its columns fit). */
   readerOptions?: ReaderOption[];
+  /**
+   * The file is a tax document (its reader claimed it): no account's statement, so `reader` and `hints` stay empty. Its
+   * reader's notes are in `notes` and `unread`, as a statement's are.
+   */
+  taxDoc?: ScannedTaxDoc;
 }
 
 /** A way to read a file by its columns, for the user to choose (`import.reader`): a built-in layout, or a saved mapping (by its row id). */
@@ -318,6 +370,45 @@ async function readAsSaved(base: ScannedFile, input: StatementFileInput, saved: 
 }
 
 /**
+ * The tax-document reader that claims a file, or null (`taxDocReaderFor`). A reader that fails on a file it does not know says
+ * nothing, and never keeps another reader from its own file; an encrypted PDF's error goes on to the password prompt.
+ */
+export async function claimingTaxDocReader(input: ParseInput, readers?: readonly TaxDocReader[]): Promise<TaxDocReader | null> {
+  const quiet = (r: TaxDocReader): TaxDocReader => ({
+    id: r.id,
+    kind: r.kind,
+    label: r.label,
+    read: (i) => r.read(i),
+    detect: async (i) => {
+      try {
+        return await r.detect(i);
+      } catch (e) {
+        if (e instanceof PdfPasswordError) throw e;
+        return 0;
+      }
+    },
+  });
+  const all = readers ?? TAX_DOC_READERS;
+  if (all.length === 0) return null;
+  const claimed = await taxDocReaderFor(input, all.map(quiet));
+  return claimed ? (all.find((r) => r.id === claimed.id) ?? null) : null;
+}
+
+/** A file a tax-document reader claims, read: what the document says of itself and its reader's notes. Never throws. */
+async function readAsTaxDoc(base: ScannedFile, input: StatementFileInput, reader: TaxDocReader): Promise<ReadFile> {
+  base.taxDoc = { reader, kind: reader.kind, read: null };
+  try {
+    const doc = await reader.read({ filename: input.filename, bytes: input.bytes, ...(input.password !== undefined ? { password: input.password } : {}) });
+    base.taxDoc = { reader, kind: doc.kind, read: { fy: doc.fy, asOf: doc.asOf, ...(doc.form !== undefined ? { form: doc.form } : {}), ...(doc.filing !== undefined ? { filing: doc.filing } : {}), entries: doc.entries.length }, doc };
+    base.notes = parserNotes(doc.warnings.filter((w) => !isUnreadNote(w)).map(withDays));
+    base.unread = doc.warnings.filter(isUnreadNote).map(withDays);
+  } catch (e) {
+    base.problem = t("imports.taxDocs.plan.couldNotRead", { reader: reader.label, reason: e instanceof Error ? e.message : String(e) });
+  }
+  return { scanned: base, input };
+}
+
+/**
  * Read a file: its reader, its hints and its period (see the head of this file). `chosen` is the reader the user chose for it
  * (`import.reader`), which comes first. Never throws for a bad file.
  */
@@ -339,21 +430,30 @@ export async function scanFile(entry: FolderEntry, io: FolderIo, savedPresets: r
     base.fileDay = onDisk < now ? onDisk : now;
     input.day = base.fileDay;
   }
+  // a file that may be a tax document is offered to those readers first; a JSON or XML file to them alone
+  const mayBeTaxDoc = isTaxDocPath(entry.relPath);
+  const taxDocOnly = mayBeTaxDoc && !isStatementPath(entry.relPath);
   try {
-    const opened = await io.passwords.open(filename, async (pw) => {
+    const opened = await io.passwords.open(filename, async (pw): Promise<{ taxReader: TaxDocReader | null; grid: Grid | undefined; dets: Awaited<ReturnType<typeof detectAll>> }> => {
+      // a tax document is no account's statement: a file one of its readers claims never reaches a statement reader
+      const taxReader = mayBeTaxDoc ? await claimingTaxDocReader({ filename, bytes, ...(pw !== undefined ? { password: pw } : {}) }, io.taxDocReaders) : null;
+      if (taxReader || taxDocOnly) return { taxReader, grid: undefined, dets: [] };
       const grid = await gridOf(bytes, filename, pw).catch((e: unknown) => {
         if (e instanceof PdfPasswordError) throw e;
         return undefined; // a workbook a parser reads sheet by sheet need not make one table
       });
       const dets = await detectAll({ filename, bytes, ...(grid ? { grid } : {}), ...(pw !== undefined ? { password: pw } : {}) });
-      return { grid, dets };
+      return { taxReader: null, grid, dets };
     });
     if (!opened) return { scanned: { ...base, problem: t("imports.problem.noPassword") }, input };
-    const { grid, dets } = opened.value;
+    const { grid, dets, taxReader } = opened.value;
     if (opened.password !== undefined) {
       base.password = opened.password;
       input.password = opened.password;
     }
+    if (taxReader) return await readAsTaxDoc(base, input, taxReader);
+    // a JSON or XML file no tax-document reader claims is no statement (the plan leaves it out, as before)
+    if (taxDocOnly) return { scanned: { ...base, problem: t("imports.problem.noReader") }, input };
     if (grid) input.grid = grid;
     const best = dets[0];
     const claimed = best && best.confidence >= MIN_CONFIDENCE;
@@ -731,6 +831,7 @@ function byHand(unread: readonly string[]): string {
 /** The lines of one read file, placed and with their status. */
 export async function linesFor(db: Db, read: ReadFile): Promise<PlanLine[]> {
   const f = read.scanned;
+  if (f.taxDoc) return [await taxDocLine(db, f)];
   if (!f.reader) {
     const target: Target = { kind: "none", reason: f.problem ?? "" };
     return [{ id: f.sha256 ? `${f.sha256}:file` : f.path, file: f, hint: null, hintKey: "file", target, status: "unreadable", detail: f.problem ?? "", order: orderOf(f, target, 0) }];
@@ -766,6 +867,112 @@ export async function linesFor(db: Db, read: ReadFile): Promise<PlanLine[]> {
     out.push({ id: `${f.sha256}:${key}`, file: f, hint, hintKey: key, target, ...status, ...(guess ? { guess } : {}), order: orderOf(f, target, k) });
   }
   return out;
+}
+
+// -- Tax documents ------------------------------------------------------------------------------------------------------------
+
+/** Tax documents come after every account's statements and every file no reader read: returns, intimations, the AIS, the TIS. */
+const TAX_DOCS_AFTER = 1_000_000;
+const TAX_DOC_ORDER: Record<TaxDocKind, number> = { itr: 0, intimation: 1, ais: 2, tis: 3 };
+
+const TAX_DOC_NAME: Record<TaxDocKind, StringKey> = {
+  ais: "imports.taxDocs.plan.name.ais",
+  tis: "imports.taxDocs.plan.name.tis",
+  itr: "imports.taxDocs.plan.name.itr",
+  intimation: "imports.taxDocs.plan.name.intimation",
+};
+/** What the day a document gives for itself is: the AIS and the TIS are generated, a return is filed, an intimation is dated. */
+const TAX_DOC_DAY: Record<TaxDocKind, StringKey> = {
+  ais: "imports.taxDocs.plan.label.generated",
+  tis: "imports.taxDocs.plan.label.generated",
+  itr: "imports.taxDocs.plan.label.filed",
+  intimation: "imports.taxDocs.plan.label.dated",
+};
+const TAX_FILING_NAME: Partial<Record<TaxFiling, StringKey>> = {
+  revised: "imports.taxDocs.plan.name.revised",
+  belated: "imports.taxDocs.plan.name.belated",
+  updated: "imports.taxDocs.plan.name.updated",
+};
+
+/**
+ * A tax document as a plan line names it, where a statement's line names its account: its kind (a return's form, an
+ * intimation's section), its financial year and the day it gives for itself ("AIS · FY 2025-26 · generated 28 Dec 2026"). One
+ * its reader could not read is named by that reader.
+ */
+export function taxDocLabel(tax: ScannedTaxDoc): string {
+  const r = tax.read;
+  if (!r) return tax.reader.label;
+  let name = t(TAX_DOC_NAME[tax.kind]);
+  if (tax.kind === "intimation" && r.form) name = t("imports.taxDocs.plan.name.intimationUnder", { section: r.form });
+  if (tax.kind === "itr") {
+    if (r.form) name = r.form;
+    const filing = r.filing ? TAX_FILING_NAME[r.filing] : undefined;
+    if (filing) name = t(filing, { name });
+  }
+  const year = financialYear(r.fy);
+  return r.asOf ? t(TAX_DOC_DAY[tax.kind], { name, year, day: r.asOf }) : t("imports.taxDocs.plan.label.undated", { name, year });
+}
+
+/**
+ * The one line of a tax document: no account. Not read by its reader: could not read. The same file already imported by the
+ * same reader: already imported. A note of its reader that part of it was not read: held, with the notes listed, as a
+ * statement's unread lines are, and never imported from anywhere: a document is kept whole or not at all. Else new.
+ */
+async function taxDocLine(db: Db, f: ScannedFile): Promise<PlanLine> {
+  const tax = f.taxDoc!;
+  const line = (status: LineStatus, detail: string): PlanLine => ({
+    id: `${f.sha256}:file`,
+    file: f,
+    hint: null,
+    hintKey: "file",
+    target: { kind: "none", reason: "" },
+    status,
+    detail,
+    order: { source: TAX_DOCS_AFTER + TAX_DOC_ORDER[tax.kind], rank: 0, date: tax.read ? String(tax.read.fy) : "9999", path: f.relPath, part: 0 },
+  });
+  if (!tax.read) return line("unreadable", f.problem ?? "");
+  const same = (await repo.listImportBatches(db)).find((b) => b.sha256 === f.sha256 && b.source === tax.reader.id);
+  if (same) {
+    // read again as it is now: what its reader makes of it today replaces what was kept, in place (as recorded.ts does for a
+    // statement), unless today's reading left part of it unread
+    const refreshed = tax.doc !== undefined && (f.unread?.length ?? 0) === 0 && (await refreshTaxDoc(db, same.id, tax.doc));
+    return line("imported", t(refreshed ? "imports.taxDocs.plan.alreadyNowReadAgain" : "imports.detail.alreadyImportedAs", { file: same.filename }));
+  }
+  if ((f.unread?.length ?? 0) > 0) return line("by_hand", t("imports.taxDocs.plan.held", { count: f.unread!.length, notes: listed(f.unread!) }));
+  return line("new", t("imports.taxDocs.plan.new", { count: tax.read.entries }));
+}
+
+/**
+ * Keep one tax document of the plan: the file read again as it goes in (its bytes must be those the plan read), and written
+ * through `commitTaxDoc` with a copy of the file kept as for a statement. It has no account and changes no transaction, so none
+ * of the steps that follow a statement run for it. Counted as a file: done, skipped (imported meanwhile) or failed.
+ */
+async function importTaxDoc(db: Db, line: PlanLine, io: FolderRunIo, result: FolderRunResult): Promise<LineRunState> {
+  const f = line.file;
+  const reader = f.taxDoc!.reader;
+  io.onLine?.(line.id, "running", t("imports.run.importing"));
+  try {
+    const bytes = await io.read(f.path);
+    const sha = await sha256HexBytes(bytes);
+    if (sha !== f.sha256) throw new Error(t("imports.errors.fileChanged"));
+    const doc = await reader.read({ filename: f.filename, bytes, ...(f.password !== undefined ? { password: f.password } : {}) });
+    if (doc.warnings.some(isUnreadNote)) throw new Error(t("imports.taxDocs.plan.heldNow"));
+    const kept = await commitTaxDoc(db, { filename: f.filename, bytes, sha256: sha, ...(f.fileDay ? { day: f.fileDay } : {}) }, doc, reader.id, io.archive ? { archive: io.archive } : {});
+    if (!kept.batch) {
+      result.skipped += 1;
+      io.onLine?.(line.id, "skipped", t("imports.run.alreadyImported"));
+      return "skipped";
+    }
+    result.done += 1;
+    const what = taxDocLabel({ reader, kind: doc.kind, read: { fy: doc.fy, asOf: doc.asOf, ...(doc.form !== undefined ? { form: doc.form } : {}), ...(doc.filing !== undefined ? { filing: doc.filing } : {}), entries: doc.entries.length } });
+    io.onLine?.(line.id, "done", t("imports.taxDocs.plan.imported", { count: kept.entries, what }));
+    return "done";
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    result.failed.push({ lineId: line.id, filename: f.filename, message });
+    io.onLine?.(line.id, "failed", message);
+    return "failed";
+  }
 }
 
 /** The readers the user chose for files (`import.reader`), resolved: by SHA-256. */
@@ -830,10 +1037,12 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
   const reads: ReadFile[] = [];
   const lines: PlanLine[] = [];
   const seen = new Set<string>();
-  const statements = entries.filter((e) => isStatementPath(e.relPath));
+  const statements = entries.filter((e) => isFolderFile(e.relPath));
   for (const [i, e] of statements.entries()) {
     io.onFile?.(i, statements.length, e.relPath);
     const read = await scanFile(e, io, savedPresets, accounts, (sha) => readers.get(sha));
+    // a JSON or XML file is read only as a tax document: one no reader claims is no statement, and is left out as before
+    if (!read.scanned.taxDoc && !isStatementPath(e.relPath)) continue;
     // the same file twice in the folder (a copy) is one file
     if (read.scanned.sha256 && seen.has(read.scanned.sha256)) continue;
     if (read.scanned.sha256) seen.add(read.scanned.sha256);
@@ -1021,6 +1230,17 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       result.stopped = t("imports.run.stopped");
       changedAny = null;
       break;
+    }
+    // a tax document: kept as read, for no account; nothing on the ledger changes, so nothing follows it
+    if (line.file.taxDoc) {
+      let taxState: LineRunState = "failed";
+      try {
+        taxState = await importTaxDoc(db, line, io, result);
+      } finally {
+        unlock();
+      }
+      if (io.afterLine) await io.afterLine(line.id, taxState).catch(() => undefined);
+      continue;
     }
     // the plan may be older than the ledger (the screen's plan run a second time): a file already in for this account is not
     // imported again. A statement of holdings has no rows to be recognised by, so it would go in whole each time

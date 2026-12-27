@@ -47,7 +47,7 @@ import { fmtDate, fmtMoney } from "@/ui/format";
 import { GridPreview, MappingEditor } from "./MappingEditor";
 import { PasswordForm, saveTarget } from "./usePasswordPrompt";
 import { savedPasswords } from "./savedPasswords";
-import type { PasswordAnswer } from "@/core/importers/folder";
+import { claimingTaxDocReader, isTaxDocPath, type PasswordAnswer } from "@/core/importers/folder";
 import { BespokeReview, type BespokeFile } from "./BespokeReview";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { acquireLedgerLock } from "@/core/ledgerLock";
@@ -73,7 +73,8 @@ import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 const SOURCE = "generic";
 /** Below this, a bespoke parser's claim is ignored and the file goes to the column mapper. */
 const BESPOKE_MIN_CONFIDENCE = 0.5;
-const EXTENSIONS = ["csv", "txt", "xls", "xlsx", "pdf", "json"];
+// (XML: a filed return of an older year, which only a tax-document reader reads)
+const EXTENSIONS = ["csv", "txt", "xls", "xlsx", "pdf", "json", "xml"];
 
 type Step = "pick" | "map" | "preview" | "done";
 const STEP_LABEL_KEYS: readonly StringKey[] = ["imports.steps.choose", "imports.steps.map", "imports.steps.preview", "imports.steps.done"];
@@ -417,6 +418,21 @@ export function ImportPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromFolder, account, step, busy]);
 
+  // passwords typed for a pick that turned out to hold a tax document: the plan it is sent to tries them before asking again
+  const typedPasswords = useRef<string[]>([]);
+  /** Whether a tax-document reader claims any of the files (by what each prints, as in the folder import). */
+  async function holdsTaxDocument(loaded: readonly LoadedFile[]): Promise<boolean> {
+    for (const f of loaded) {
+      if (!isTaxDocPath(f.filename)) continue;
+      try {
+        if (await claimingTaxDocReader({ filename: f.filename, bytes: f.bytes, ...(f.password !== undefined ? { password: f.password } : {}) })) return true;
+      } catch {
+        // a PDF left without its password: not known to be one of theirs
+      }
+    }
+    return false;
+  }
+
   /** Read the chosen files for the account: the parser that claims them, else the column mapping, and on to the mapping step. */
   async function loadPaths(paths: readonly string[], account: Account) {
     const presetMapping = preset?.mapping as ColumnMapping | undefined;
@@ -429,6 +445,13 @@ export function ImportPage() {
     }
     // The password served this pick; each LoadedFile keeps its own for re-parsing.
     lastPassword.current = undefined;
+    // A tax document (the AIS, the TIS, an intimation, a filed return) is no account's statement: recognised as the folder
+    // import recognises it, the pick goes to the plan, which keeps it with one click, with no account and no columns to map.
+    if (await holdsTaxDocument(loadedFiles)) {
+      typedPasswords.current = [...new Set(loadedFiles.flatMap((f) => (f.password !== undefined ? [f.password] : [])))];
+      setFolder([...paths]);
+      return;
+    }
     let lead = loadedFiles.find((f) => !f.parseError);
     if (!lead) throw new Error(loadedFiles[0]?.parseError ?? t("imports.errors.noneRead"));
     setFiles(loadedFiles);
@@ -739,7 +762,17 @@ export function ImportPage() {
       </ol>
       <ErrorText error={error} />
 
-      {step === "pick" && folder !== false && <FolderImport paths={folder} onClose={() => setFolder(false)} onOpenFile={openFromFolder} />}
+      {step === "pick" && folder !== false && (
+        <FolderImport
+          paths={folder}
+          knownPasswords={typedPasswords.current}
+          onClose={() => {
+            typedPasswords.current = [];
+            setFolder(false);
+          }}
+          onOpenFile={openFromFolder}
+        />
+      )}
 
       {step === "pick" && folder === false && (
         <Card className="p-5">
@@ -785,6 +818,7 @@ export function ImportPage() {
             </Button>
             <span className="text-xs text-neutral-500">{t("imports.choose.folderHint")}</span>
           </div>
+          <div className="mt-2 text-xs text-neutral-500">{t("imports.taxDocs.plan.hint")}</div>
           <div className="mt-3 flex items-center gap-3">
             <Button disabled={busy} onClick={() => void downloadTemplate()}>
               {t("imports.choose.downloadTemplate")}

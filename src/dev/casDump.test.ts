@@ -43,7 +43,8 @@ const keptOnPersonalLine = (piece: string): boolean => {
 
 export function maskText(s: string): string {
   return s
-    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, "PAN#")
+    // a PAN wherever it is printed, also run together with digits after it (a download id made of the PAN and a time)
+    .replace(/(?<![A-Za-z])[A-Za-z]{5}\d{4}[A-Za-z](?![A-Za-z])/g, "PAN#")
     .replace(/\S+@\S+\.\S+/g, "#@#")
     // a card number printed in groups ("4000-1234-5678-9010", "4000 1234 5678 9010"), which no long run of digits catches
     .replace(/(?<!\d)\d{4}([- ])\d{4}\1\d{4}\1\d{3,4}(?!\d)/g, "#")
@@ -51,33 +52,132 @@ export function maskText(s: string): string {
     .replace(/(?<![\d,.])\d{6,}(?!\.\d)/g, "#");
 }
 
+/**
+ * A piece that reads as a postal address, wherever it is printed: three or more parts between commas, one of them ending in a
+ * six-digit PIN code, two of them in words ("12, EXAMPLE ROAD, EXAMPLE NAGAR, 110001, STATE"). An amount with commas has neither.
+ */
+export function isAddress(s: string): boolean {
+  const parts = s.split(",").map((p) => p.trim()).filter((p) => p !== "");
+  return parts.length >= 3 && parts.some((p) => /(?:^|[\s\-])\d{3}\s?\d{3}$/.test(p)) && parts.filter((p) => /\p{L}[\p{L}\p{M}]{2,}/u.test(p)).length >= 2;
+}
+
 /** One piece of text of a line, masked: on a line that labels a personal detail only figures and other details' labels stay. */
-export const maskPiece = (str: string, personalLine: boolean): string => (personalLine && !keptOnPersonalLine(str) ? "[masked]" : maskText(str));
+export const maskPiece = (str: string, personalLine: boolean): string => ((personalLine && !keptOnPersonalLine(str)) || isAddress(str) ? "[masked]" : maskText(str));
 
 // A table's heading row that names personal details with no colon ("PAN | Aadhaar Number | Name of Assessee", "Date of Birth |
 // Mobile Number | E-mail Address | Address"): the details themselves are on the lines under it.
 const HEADING_LABEL = /\b(?:PAN|Aadhaar|Name|Date\s+of\s+Birth|DOB|Mobile|E-?mail|Address)\b/gi;
 const BIRTH = /\bDate\s+of\s+Birth\b|\bDOB\b/i;
 const A_DAY = /\b\d{1,2}[\s/.\-]+(?:\d{1,2}|[A-Za-z]{3,9})[\s/.\-,]+\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/;
-const isHeading = (text: string): boolean => (text.match(HEADING_LABEL) ?? []).length >= 2 && !PERSONAL.test(text);
+// The same labels in Hindi, as a bilingual notice prints them ("नाम : …", "पता : …", "फोन.: …"). No \b here: it knows only Latin letters.
+const PERSONAL_HINDI = /(?:^|\s)(?:नाम|पता|फोन|फ़ोन|मोबाइल|ई-?मेल)\.?\s*[:\-]/;
+const labelsPersonal = (text: string): boolean => PERSONAL.test(text) || PERSONAL_HINDI.test(text);
+const isHeading = (text: string): boolean => (text.match(HEADING_LABEL) ?? []).length >= 2 && !labelsPersonal(text);
 const LINES_UNDER_A_HEADING = 2;
+const LINE_HEIGHTS_UNDER_A_HEADING = 4;
 
 /**
  * How each line of a page is masked: "personal" for a line that labels a personal detail or sits just under a heading row of
  * such details, "birth" for one under a heading that names a date of birth (a day on it goes too, where a statement's own
  * dates otherwise stay).
  */
-export function lineModes(lines: readonly { text: string }[]): ("" | "personal" | "birth")[] {
-  const modes: ("" | "personal" | "birth")[] = lines.map((l) => (PERSONAL.test(l.text) ? "personal" : ""));
+export function lineModes(lines: readonly { text: string; y?: number; items?: readonly object[] }[]): ("" | "personal" | "birth")[] {
+  const modes: ("" | "personal" | "birth")[] = lines.map((l) => (labelsPersonal(l.text) ? "personal" : ""));
   lines.forEach((l, i) => {
     if (!isHeading(l.text)) return;
     const mode = BIRTH.test(l.text) ? "birth" : "personal";
-    for (let j = i + 1; j <= i + LINES_UNDER_A_HEADING && j < lines.length && !isHeading(lines[j]!.text); j++) if (modes[j] !== "birth") modes[j] = mode;
+    // Where the lines have their places on the page, a heading reaches only the lines printed right under it: the first within
+    // a few lines' height, the next no further on than two and a half times that step. A page's heading of name and PAN is
+    // followed, lower down, by the page's first table, which is no one's detail.
+    let step: number | null = null;
+    for (let j = i + 1; j <= i + LINES_UNDER_A_HEADING && j < lines.length && !isHeading(lines[j]!.text); j++) {
+      const [above, here] = [lines[j - 1]!.y, lines[j]!.y];
+      if (above !== undefined && here !== undefined) {
+        const gap = here - above;
+        if (step === null ? gap > LINE_HEIGHTS_UNDER_A_HEADING * ((l.items?.[0] as { fontSize?: number } | undefined)?.fontSize ?? 12) : gap > 2.5 * step) break;
+        step ??= gap;
+      }
+      if (modes[j] !== "birth") modes[j] = mode;
+    }
   });
   return modes;
 }
 
 const maskByMode = (str: string, mode: "" | "personal" | "birth"): string => (mode === "birth" && A_DAY.test(str) ? "[masked]" : maskPiece(str, mode !== ""));
+
+// -- What a file prints as a personal detail is masked wherever else the file prints it ---------------------------------------
+// A statement repeats its holder's name in page headings, in a letter's opening and inside table cells, with no label beside it;
+// the table copy of a page runs lines together. So the details found on the labelled lines are taken out of every other piece.
+
+const NAME_LABEL = /\b(?:Name|Holder|Nominee|Guardian|Dear)\b|नाम/i;
+const LABEL_WORDS = new Set(["pan", "e", "mail", "email", "mobile", "phone", "address", "pin", "code", "pincode", "name", "nominee", "joint", "holder", "first", "second", "guardian", "dear", "no", "number", "id", "of", "assessee", "aadhaar", "date", "birth", "dob", "नाम", "पता", "फोन", "फ़ोन", "मोबाइल"]);
+/** A piece that is only a label: it ends in a colon, the next piece opens with one, or every word of it is a label's. */
+function isLabel(str: string, next: string | undefined): boolean {
+  const s = str.trim();
+  if (s.endsWith(":") || (next ?? "").trim().startsWith(":")) return true;
+  const words = s.split(/[^\p{L}\p{M}]+/u).filter((w) => w !== "");
+  return words.length > 0 && words.every((w) => LABEL_WORDS.has(w.toLowerCase()));
+}
+const wordsOf = (s: string): string[] => (s.match(/\p{L}[\p{L}\p{M}]*/gu) ?? []).filter((w) => (/^[A-Za-z]+$/.test(w) ? w.length >= 4 : [...w].length >= 3) && !LABEL_WORDS.has(w.toLowerCase()));
+
+/**
+ * The personal details a file's labelled lines hold: `whole`, each value as printed (an address line, a day of birth), and
+ * `words`, each word of a name (the value beside a name's label, or any value under a heading row that has a name's column).
+ */
+export function personalValues(lines: readonly { text: string; items: readonly { str: string }[] }[], modes: readonly ("" | "personal" | "birth")[]): { whole: string[]; words: string[] } {
+  const whole = new Set<string>();
+  const words = new Set<string>();
+  lines.forEach((l, i) => {
+    const mode = modes[i]!;
+    if (mode === "") return;
+    // a line under a heading row has no label of its own: the heading above it says whether a name is among its values
+    let heading: string | null = null;
+    if (!labelsPersonal(l.text)) {
+      for (let j = i - 1; j >= 0 && j >= i - LINES_UNDER_A_HEADING && heading === null; j--) {
+        if (!isHeading(lines[j]!.text)) continue;
+        // A table's heading row with a name or PAN among many columns is followed by the table's rows: their statuses, days
+        // and amounts are no one's detail, so nothing of them is carried to the rest of the file. A block of details is
+        // headed by personal labels for the most part ("PAN | Aadhaar Number | Name of Assessee").
+        const pieces = lines[j]!.items;
+        if (pieces.filter((it) => PERSONAL_LABEL.test(it.str) || /\b(?:Aadhaar|Birth|DOB)\b/i.test(it.str)).length * 2 < pieces.length) return;
+        heading = lines[j]!.text;
+      }
+      if (heading === null) return;
+    }
+    let underName = heading !== null && NAME_LABEL.test(heading);
+    l.items.forEach((it, k) => {
+      if (maskByMode(it.str, mode) !== "[masked]") return;
+      // a colon printed as its own piece says nothing of what follows it
+      if (!/[\p{L}\d]/u.test(it.str)) return;
+      if (heading === null && isLabel(it.str, l.items[k + 1]?.str)) {
+        underName = NAME_LABEL.test(it.str);
+        return;
+      }
+      // "Name : A B SAMPLE" in one piece: the label says what the value is
+      const colon = it.str.lastIndexOf(":");
+      const own = heading === null && colon > 0 ? it.str.slice(0, colon) : null;
+      const value = (own === null ? it.str : it.str.slice(colon + 1)).trim();
+      if (own !== null) underName = NAME_LABEL.test(own);
+      if (value.length >= 5 && /[\p{L}\d]/u.test(value)) whole.add(value);
+      if (underName && !A_DAY.test(value)) for (const w of wordsOf(maskText(value))) words.add(w);
+    });
+  });
+  return { whole: [...whole], words: [...words] };
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Takes those details out of any text: a whole value wherever it stands, a name's word where it stands as a word. */
+export function scrubber(found: { whole: readonly string[]; words: readonly string[] }): (s: string) => string {
+  const whole = [...found.whole].sort((a, b) => b.length - a.length).map(escapeRe);
+  const words = [...found.words].sort((a, b) => b.length - a.length).map(escapeRe);
+  const wholeRe = whole.length > 0 ? new RegExp(whole.join("|"), "giu") : null;
+  const wordRe = words.length > 0 ? new RegExp(`(?<![\\p{L}\\p{M}])(?:${words.join("|")})(?![\\p{L}\\p{M}])`, "giu") : null;
+  return (s) => {
+    let out = wholeRe ? s.replace(wholeRe, "[masked]") : s;
+    if (wordRe) out = out.replace(wordRe, "[masked]");
+    return out;
+  };
+}
 
 /** Writes one PDF's masked lines to `to`, and the table the import reads beside it. Throws when the PDF does not open. */
 async function dump(path: string, to: string, password: string | undefined): Promise<number> {
@@ -90,10 +190,13 @@ async function dump(path: string, to: string, password: string | undefined): Pro
     return { page, lines: pl, modes: lineModes(pl) };
   });
   const lines = allLines(pages);
+  // what the labelled lines say is personal is taken out of every piece of the file, the table copy too
+  const found = byPage.map(({ lines: pl, modes }) => personalValues(pl, modes));
+  const scrub = scrubber({ whole: found.flatMap((f) => f.whole), words: found.flatMap((f) => f.words) });
   const text: string[] = [`pages ${pages.length}, lines ${lines.length}`];
   for (const { lines: pl, modes } of byPage) {
     pl.forEach((l, i) => {
-      const items = l.items.map((it) => `${Math.round(it.x)}:${maskByMode(it.str, modes[i]!)}`).join(" | ");
+      const items = l.items.map((it) => `${Math.round(it.x)}:${scrub(maskByMode(it.str, modes[i]!))}`).join(" | ");
       text.push(`p${l.page} y=${Math.round(l.y)} ${items}`);
     });
   }
@@ -104,7 +207,7 @@ async function dump(path: string, to: string, password: string | undefined): Pro
   const r2 = (n: number) => Math.round(n * 100) / 100;
   const masked = byPage.map(({ page, lines: pl, modes }) => {
     const modeOf = new Map(pl.flatMap((l, i) => l.items.map((it) => [it, modes[i]!] as const)));
-    return { pageNumber: page.pageNumber, width: r2(page.width), height: r2(page.height), items: page.items.map((it) => ({ str: maskByMode(it.str, modeOf.get(it) ?? ""), x: r2(it.x), y: r2(it.y), width: r2(it.width), fontSize: r2(it.fontSize) })) };
+    return { pageNumber: page.pageNumber, width: r2(page.width), height: r2(page.height), items: page.items.map((it) => ({ str: scrub(maskByMode(it.str, modeOf.get(it) ?? "")), x: r2(it.x), y: r2(it.y), width: r2(it.width), fontSize: r2(it.fontSize) })) };
   });
   writeFileSync(to.replace(/\.txt$/, "") + ".pages.json", JSON.stringify(masked));
   // The table as the import reads it (same call as the folder import), masked the same way, beside the lines: lets a
@@ -112,7 +215,11 @@ async function dump(path: string, to: string, password: string | undefined): Pro
   const rowsOut = to.replace(/\.txt$/, "") + ".rows.txt";
   try {
     const { grid, warnings } = await loadGrid(bytes, path, { pdf: { preferHeaders: headerSignatures() }, ...pw });
-    const table = [`rows ${grid.rows.length}`, ...warnings.map((w) => `warning: ${w}`), grid.headers.join(" | "), ...grid.rows.map((r) => r.map((c) => maskText(c)).join(" | "))];
+    // a table's row runs a page's lines together, so it is masked as a line is: a row that labels a personal detail, or sits
+    // under a heading row of them, keeps only its figures and other labels; then the file's personal details go from every cell
+    const rowModes = lineModes(grid.rows.map((r) => ({ text: r.join(" ") })));
+    const cell = (c: string, mode: "" | "personal" | "birth") => scrub(maskByMode(c, mode));
+    const table = [`rows ${grid.rows.length}`, ...warnings.map((w) => `warning: ${cell(w, "")}`), grid.headers.map((h) => cell(h, "")).join(" | "), ...grid.rows.map((r, i) => r.map((c) => cell(c, rowModes[i]!)).join(" | "))];
     writeFileSync(rowsOut, table.join("\n") + "\n");
   } catch (e) {
     writeFileSync(rowsOut, `no table: ${e instanceof Error ? e.message : String(e)}\n`);

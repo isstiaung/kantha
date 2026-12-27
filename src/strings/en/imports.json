@@ -510,5 +510,164 @@
       "other": "{count} possible transfers left to review on Transfers (listed on To settle)."
     },
     "depositLeft": "{name} left to add by hand: {reason}."
+  },
+  "taxDocs": {
+    "ais": {
+      "noYear": "The statement's financial year could not be read: nothing was read from it.",
+      "pageNumber": "Page {page} of {pages} prints \"Page {printed} of {printedPages}\" at its foot: a page is missing or out of place, so the statement was not read whole.",
+      "pageUnnumbered": "Page {page} prints no page number at its foot: whether every page is there could not be checked.",
+      "part": "Part {part} ({name}) is a part of the statement the app has not met: its rows were not read.",
+      "table": "Page {page}: a table's heading ({heading}) was not recognised: its rows were not read.",
+      "secondTable": "Page {page}: {code} has a second table under it, which was not read.",
+      "blockRow": "Page {page}: entry {serial} of Part {part} could not be read whole.",
+      "row": "Page {page}: row {row} of {code} could not be read whole.",
+      "partRow": "Page {page}: row {row} of Part {part} could not be read whole.",
+      "blockNumber": "Part {part} goes from entry {before} to entry {serial} on page {page}: an entry was missed or misread.",
+      "rowNumber": "The rows of {code} go from row {before} to row {serial} on page {page}: a row was missed or misread.",
+      "partRowNumber": "The rows of Part {part} go from row {before} to row {serial} on page {page}: a row was missed or misread.",
+      "count": "{code} from {party}: the statement's count is {printed} and the rows marked Active that were read number {read}: a row was missed or misread.",
+      "amount": "{code} from {party}: the statement's amount is {printed} and the rows marked Active add up to {sum}, further apart than rounding to whole rupees explains: a row was missed or misread.",
+      "challanSum": "Page {page}: row {row} of Part {part} gives tax, surcharge, cess and other sums of {sum} together and a total of {total}: the row was misread.",
+      "strayLine": "Page {page}: a line of Part {part} is in no table: it was not read.",
+      "ownCategory": "The category \"{category}\" of Part {part} is kept under its own name: it is none of the kinds of income or payment the app compares."
+    },
+    "tis": {
+      "noYear": "The summary's financial year could not be read: nothing was read from it.",
+      "noSummary": "The table of categories on the summary's first page could not be found: nothing was read from it.",
+      "heading": "Page {page}: a table's heading ({heading}) was not recognised: its rows were not read.",
+      "categoryRow": "Page {page}: row {serial} of a table of categories could not be read whole.",
+      "lineRow": "Line {serial} of {category}, on page {page}, could not be read whole.",
+      "summaryNumber": "The summary's table of categories goes from row {before} to row {serial}: a row was missed or misread.",
+      "lineNumber": "The lines of {category} go from line {before} to line {serial}: a line was missed or misread.",
+      "linesWithoutCategory": "Page {page}: a table of lines stands under no category: its rows were not read.",
+      "pageNumber": "Page {page} of {pages} prints \"Page {printed} of {printedPages}\" at its foot: a page is missing or out of place, so the summary was not read whole.",
+      "pageUnnumbered": "Page {page} prints no page number at its foot: whether every page is there could not be checked.",
+      "otherYear": "Page {page} is of {year} and the first page is of {titleYear}: pages of two summaries are in one file, so it was not read.",
+      "strayLines": {
+        "one": "{count} line on page {page} is in no table of the annexure: it was not read.",
+        "other": "{count} lines on page {page} are in no table of the annexure: they were not read."
+      },
+      "noLines": "{category} is in the summary's table and its lines are not in the annexure: they could not be read.",
+      "notInSummary": "{category} has lines in the annexure and no row in the summary's table: a row of the summary was missed or misread.",
+      "repeatDiffers": "{category}: the summary's table says {processed} processed and {accepted} accepted, the annexure says {againProcessed} and {againAccepted}: a figure was misread.",
+      "processedDiffers": "{category}: the processed total is {total}, the processed figures of its lines in the annexure add up to {sum}: a line was missed or misread.",
+      "acceptedDiffers": "{category}: the accepted total is {total}, the accepted figures of its lines in the annexure add up to {sum}: a line was missed or misread.",
+      "ownCategory": "The category \"{category}\" is kept under its own name: it is none of the kinds of income or payment the app compares."
+    },
+    "intimation": {
+      "noYear": "The order's assessment year could not be read: nothing was read from it.",
+      "noEnglish": "This order has no page in English: its figures were not read.",
+      "noOrderDate": "The intimation order date on the first English page could not be read.",
+      "noFilingDate": "The day the return was filed, on the first English page, could not be read.",
+      "noComputation": "The table of the computation of income and tax could not be found: the order was not read.",
+      "twoComputations": "The order prints two tables of the computation of income and tax, and the reader cannot tell which is the order's own: it was not read.",
+      "pageNumber": "Page {page} of {pages} prints \"Page {printed} of {printedPages}\" at its foot: a page is missing or out of place, so the order was not read whole.",
+      "noColumns": "Page {page}: the two figure columns of a table (\"As provided by Taxpayer\" and \"As Computed\") could not be found: its rows were not read.",
+      "unknownTable": "Page {page}: a table's heading ({heading}) was not recognised: its rows were not read.",
+      "twoNumbers": "Page {page}: one row carries two row numbers ({numbers}): a row was misread.",
+      "noNumber": "Page {page}: the row \"{label}\" stands under no row number: it could not be placed.",
+      "rowTwice": "Row {row} is printed twice in one table (page {page}): a row was misread.",
+      "twoFigures": "Row {row} on page {page} has two figures in one column: a figure was misread.",
+      "figure": "Row {row} on page {page}: \"{printed}\" could not be read as a figure.",
+      "noLabel": "Row {row} on page {page} has figures, and its label could not be read.",
+      "rowMissing": "The table that starts with \"{first}\" has no row {missing}: a row was missed or misread.",
+      "subRows": "Row {row} has the sub-rows {marks}: one was missed or misread.",
+      "formulaBoth": "Row {row}, \"{label}\", is {printed} as computed, and the rows its formula names give {expected}; as filed it does not follow its formula either: a row was missed or misread.",
+      "formulaFiled": "Row {row}, \"{label}\", is {printed} as filed, where the rows its formula names give {expected}. The figures are kept as the order prints them.",
+      "formulaComputed": "Row {row}, \"{label}\", is {printed} as computed, where the rows its formula names give {expected}. The figures are kept as the order prints them.",
+      "repeatFiled": "The order says \"{label}\" is {amount} as filed (row {row}), and its computation has {found} for it: a row was missed or misread.",
+      "repeatComputed": "The order says \"{label}\" is {amount} as computed (row {row}), and its computation has {found} for it: a row was missed or misread.",
+      "refundAmount": "The first page says there is a refund, and its amount could not be read.",
+      "demandAmount": "The first page says there is a demand, and its amount could not be read.",
+      "refundNoRow": "The first page says a refund of {amount}, and the tables have no refund row: a row was missed or misread.",
+      "demandNoRow": "The first page says a demand of {amount}, and the tables have no row for tax payable: a row was missed or misread.",
+      "refundDiffers": "The first page says a refund of {amount}, and the last refund row of the tables says {found}: a row was missed or misread.",
+      "demandDiffers": "The first page says a demand of {amount}, and the last row for tax payable in the tables says {found}: a row was missed or misread.",
+      "mismatchRow": "Page {page}: line {serial} of the table of unmatched TDS and TCS could not be read whole.",
+      "mismatchSum": "Page {page}, line {serial} of the table of unmatched TDS and TCS: {claimed} claimed less {matched} matched is not the {mismatch} printed as the mismatch: a figure was misread.",
+      "ownRow": "Row {row}, \"{label}\", is kept under its own label: it is none of the figures the app compares.",
+      "ownOption": "The order's taxation option, \"{label}\", is worded in a way the app has no rule for: the regime is left unset.",
+      "ownFiling": "The form type \"{printed}\" does not say whether the return was original, revised, belated or updated.",
+      "balanceWay": "Row {row}, \"{label}\", is kept under its own label: the order prints no taxes paid or no aggregate liability beside it, so it does not say whether the amount is payable or refundable."
+    },
+    "itr": {
+      "notReturn": "The file is not a filed return as the e-filing portal gives it: nothing was read from it.",
+      "noYear": "The return's assessment year could not be read: nothing was read from it.",
+      "formNotRead": "This return is on form {form}, which the app does not read yet: nothing was read from it.",
+      "layoutNotRead": "This {form} return has neither Part B-TI nor the income and deductions part of an ITR-1 or ITR-4, so its layout is unknown: nothing was read from it.",
+      "unplaced": {
+        "one": "{count} figure of the return stands in a part or a field the app does not know ({fields}): it was not read.",
+        "other": "{count} figures of the return stand in parts or fields the app does not know ({fields}): they were not read."
+      },
+      "unplacedMany": {
+        "one": "{count} figure of the return stands in a part or a field the app does not know ({fields} among them): it was not read.",
+        "other": "{count} figures of the return stand in parts or fields the app does not know ({fields} among them): they were not read."
+      },
+      "noTaxesPaid": "The return's taxes paid and refund could not be found where a return states them: its tax figures were not read.",
+      "headsDiffer": "The heads of income add up to {sum} and the return states {total} as their total: a figure was misread.",
+      "grossDiffers": "The heads of income less the losses set off come to {sum} and the return states a gross total income of {total}: a figure was misread.",
+      "totalIncomeDiffers": "The gross total income less deductions is {sum} and the return states a total income of {total}, further apart than rounding to ten rupees allows: a figure was misread.",
+      "paidDiffers": "Advance tax, TDS, TCS and self-assessment tax add up to {sum} and the return states {total} as taxes paid: a figure was misread.",
+      "balanceDiffers": "Tax and interest of {liability} less taxes paid of {paid} leave {sum}, and the return states {payable} payable and a refund of {refund}: a figure was misread.",
+      "rowsDiffer": "{schedule}: its rows add up to {sum} and its own total is {total}: a row was missed or misread.",
+      "partsDiffer": "{schedule}: its parts add up to {sum} and its own total is {total}: a part was missed or misread.",
+      "tdsCarried": "The TDS schedules come to {total} and the return counts {stated} of TDS among taxes paid: a figure was misread.",
+      "tcsCarried": "Schedule TCS comes to {total} and the return counts {stated} of TCS among taxes paid: a figure was misread.",
+      "paymentsCarried": "The tax payments of Schedule IT come to {total} and the return counts {stated} of advance and self-assessment tax among taxes paid: a figure was misread.",
+      "schedule": {
+        "tds1": "Schedule TDS on salary",
+        "tds2": "Schedule TDS on income other than salary",
+        "tds3": "Schedule TDS on rent or the sale of a property",
+        "tcs": "Schedule TCS",
+        "it": "Schedule IT",
+        "updated": "The tax paid with the updated return",
+        "s112A": "Schedule 112A",
+        "s115AD": "Schedule 115AD(1)(b)(iii)",
+        "si": "Schedule SI",
+        "hp": "Schedule HP",
+        "osInterest": "Schedule OS, interest",
+        "cgShort": "Schedule CG, short-term gains",
+        "cgLong": "Schedule CG, long-term gains"
+      }
+    },
+    "plan": {
+      "noAccount": "Tax document, no account",
+      "alreadyNowReadAgain": "already imported as {file}; kept now as the app reads it today",
+      "importButton": {
+        "one": "Import {count} file",
+        "other": "Import {count} files"
+      },
+      "hint": "Tax documents are read too: the AIS and the TIS, an intimation, and a filed return's JSON or XML. Keep them under tax in Documents/statements, or drop them here. They go into no account and change no transaction.",
+      "name": {
+        "ais": "AIS",
+        "tis": "TIS",
+        "itr": "Filed return",
+        "intimation": "Intimation",
+        "intimationUnder": "Intimation under section {section}",
+        "revised": "{name}, revised",
+        "belated": "{name}, belated",
+        "updated": "{name}, updated"
+      },
+      "label": {
+        "generated": "{name} · {year} · generated {day}",
+        "filed": "{name} · {year} · filed {day}",
+        "dated": "{name} · {year} · dated {day}",
+        "undated": "{name} · {year}"
+      },
+      "new": {
+        "one": "{count} figure to keep",
+        "other": "{count} figures to keep"
+      },
+      "held": {
+        "one": "not imported: its reader left {count} note that part of it was not read, and a tax document is kept whole or not at all: {notes}",
+        "other": "not imported: its reader left {count} notes that part of it was not read, and a tax document is kept whole or not at all: {notes}"
+      },
+      "couldNotRead": "{reader} recognises this file but could not read it: {reason}",
+      "imported": {
+        "one": "Kept {what}: {count} figure.",
+        "other": "Kept {what}: {count} figures."
+      },
+      "heldNow": "Could not import: its reader could not read all of it, and a tax document is kept whole or not at all. Nothing was changed."
+    }
   }
 }

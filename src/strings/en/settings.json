@@ -396,6 +396,10 @@
       "one": ": its {count} transaction and its statement balances will be deleted, any transfer of that transaction unlinked, and the opening balances of the remaining statements worked out again. The statement can be imported again afterwards.",
       "other": ": its {count} transactions and its statement balances will be deleted, any transfers of those transactions unlinked, and the opening balances of the remaining statements worked out again. The statement can be imported again afterwards."
     },
+    "afterTaxDoc": {
+      "one": ": this tax document and its {count} figure will no longer be shown on the Tax page. No transaction changes. The file can be imported again afterwards.",
+      "other": ": this tax document and its {count} figures will no longer be shown on the Tax page. No transaction changes. The file can be imported again afterwards."
+    },
     "confirm": "Delete import",
     "aria": "Delete the import of {file}"
   },
@@ -411,6 +415,10 @@
     "none": "Nothing imported yet.",
     "when": "Imported on",
     "reader": "Reader",
+    "figures": {
+      "one": "{count} figure",
+      "other": "{count} figures"
+    },
     "actions": "Actions"
   },
   "export": {

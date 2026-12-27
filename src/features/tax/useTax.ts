@@ -16,6 +16,7 @@ import {
   type InvestmentIncome,
   type TaxSettings,
 } from "@/core/tax";
+import { listTaxDocs, type StoredTaxDoc } from "@/core/taxdocs/store";
 import { useDb } from "@/app/DbProvider";
 import { useAnalytics } from "@/features/returns/useAnalytics";
 
@@ -33,6 +34,8 @@ export interface TaxData {
   links: IncomeOptions["links"];
   /** Interest, dividends, TDS and tax paid by financial year. */
   income: InvestmentIncome;
+  /** Every tax document on record (AIS, TIS, filed returns, intimations), as read; `taxDocsInForce` says which stand. */
+  docs: StoredTaxDoc[];
   today: IsoDate;
 }
 
@@ -43,13 +46,14 @@ export function useTax(): { tax: TaxData | null; queries: { isPending: boolean; 
   const settings = useQuery({ queryKey: ["tax", "settings"] as const, queryFn: () => loadTaxSettings(db) });
   const fmv = useQuery({ queryKey: ["tax", "fmv2018"] as const, queryFn: () => loadFmv2018(db) });
   const links = useQuery({ queryKey: ["cashflow", "transferLinks"] as const, queryFn: () => allTransferLinks(db) });
+  const docs = useQuery({ queryKey: ["tax", "documents"] as const, queryFn: () => listTaxDocs(db) });
   const day = today();
   const tax = useMemo<TaxData | null>(() => {
-    if (!analytics || !settings.data || !fmv.data || !links.data) return null;
+    if (!analytics || !settings.data || !fmv.data || !links.data || !docs.data) return null;
     const options: CapitalGainsOptions = { ...gainsOptions(settings.data), fmv2018: fmv.data.values, fmv2018Owner: fmv.data.owner };
     const report = capitalGains(analytics, options);
     const income = investmentIncome(analytics, report, { links: links.data });
-    return { analytics, settings: settings.data, fmv: fmv.data, options, report, links: links.data, income, today: day };
-  }, [analytics, settings.data, fmv.data, links.data, day]);
-  return { tax, queries: [settings, fmv, links], isLoading, error };
+    return { analytics, settings: settings.data, fmv: fmv.data, options, report, links: links.data, income, docs: docs.data, today: day };
+  }, [analytics, settings.data, fmv.data, links.data, docs.data, day]);
+  return { tax, queries: [settings, fmv, links, docs], isLoading, error };
 }

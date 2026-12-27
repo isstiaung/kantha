@@ -324,6 +324,48 @@ export const importBatches = sqliteTable("import_batches", {
   importedAt: text("imported_at").notNull(),
 });
 
+/** One entry of a tax document as it is kept: `TaxDocEntry` (src/core/taxdocs/types.ts) with every amount an exact decimal string. */
+export type StoredTaxDocEntry = {
+  topic: string;
+  code: string;
+  label: string;
+  party?: string;
+  date?: string;
+  amount: string;
+  tax?: string;
+  basis: string;
+  level: "total" | "item";
+  inactive?: boolean;
+  detail?: Record<string, string>;
+};
+
+/**
+ * A tax document as it was read: the department's AIS or TIS, a filed return, an intimation. It belongs to no account and
+ * books nothing on the ledger; its import (`import_batches`, account null, source the reader's id) holds the file's name and
+ * fingerprint, and deleting that import deletes the document. Nothing that says who the person is is kept (src/core/taxdocs).
+ */
+export const taxDocuments = sqliteTable(
+  "tax_documents",
+  {
+    id: text().primaryKey(),
+    kind: text().$type<"ais" | "tis" | "itr" | "intimation">().notNull(),
+    /** The financial year it is about, by its first calendar year: 2025 is FY 2025-26. */
+    fy: integer().notNull(),
+    /** The day the document gives for itself: generated, filed or ordered; null where it prints none. */
+    asOf: text("as_of"),
+    form: text(),
+    filing: text().$type<"original" | "revised" | "belated" | "updated" | "other">(),
+    filedOn: text("filed_on"),
+    regime: text().$type<"new" | "old">(),
+    entries: json<StoredTaxDocEntry[]>()().notNull(),
+    importBatchId: text("import_batch_id")
+      .notNull()
+      .references(() => importBatches.id),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("tax_documents_kind_fy_idx").on(t.kind, t.fy), index("tax_documents_batch_idx").on(t.importBatchId)],
+);
+
 /** Saved column mappings for the generic importer, one per institution/layout. */
 export const importPresets = sqliteTable("import_presets", {
   id: text().primaryKey(),
@@ -408,3 +450,5 @@ export type Goal = typeof goals.$inferSelect;
 export type GoalLink = typeof goalLinks.$inferSelect;
 export type Setting = typeof settings.$inferSelect;
 export type DecisionRow = typeof decisions.$inferSelect;
+export type TaxDocumentRow = typeof taxDocuments.$inferSelect;
+export type NewTaxDocumentRow = typeof taxDocuments.$inferInsert;

@@ -21,6 +21,7 @@ import { StatementPasswords } from "./StatementPasswords";
 import { useConfirm } from "@/ui/confirm";
 import { replacingData } from "@/features/market/runner";
 import { readerLabel } from "@/ui/readerLabel";
+import { TAX_DOC_READER_IDS } from "@/core/taxdocs/types";
 
 export function SettingsPage() {
   const [ask, confirmDialog] = useConfirm();
@@ -30,7 +31,7 @@ export function SettingsPage() {
   // rows, batch; opening balances re-derived) and rebuilds the account's reconstructed holdings, so the file can be
   // imported again after a parser fix. A decision: the journal keeps it by the file's SHA-256.
   const deleteBatch = useDbMutation((db, id: string) => perform(db, "import.delete", { batchId: id }));
-  const [deleting, setDeleting] = useState<{ id: string; filename: string; rowCount: number } | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; filename: string; rowCount: number; taxDoc: boolean } | null>(null);
   const { db } = useDb();
   const showDev = import.meta.env.DEV || !isTauri();
   const qc = useQueryClient();
@@ -236,7 +237,7 @@ export function SettingsPage() {
           <div className="flex flex-col gap-3 text-sm">
             <p>
               <span className="font-medium">{deleting.filename}</span>
-              {t("settings.deleteImport.after", { count: deleting.rowCount })}
+              {t(deleting.taxDoc ? "settings.deleteImport.afterTaxDoc" : "settings.deleteImport.after", { count: deleting.rowCount })}
             </p>
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setDeleting(null)} disabled={deleteBatch.isPending}>
@@ -337,14 +338,14 @@ export function SettingsPage() {
                 <Td className="num whitespace-nowrap">{fmtDateTime(b.importedAt)}</Td>
                 <Td>{readerLabel(b.source)}</Td>
                 <Td className="text-xs">{b.filename}</Td>
-                <Td right>{b.rowCount}</Td>
+                <Td right>{TAX_DOC_READER_IDS.has(b.source) ? t("settings.history.figures", { count: b.rowCount }) : b.rowCount}</Td>
                 <Td right>
                   <Button
                     size="sm"
                     variant="ghost"
                     aria-label={t("settings.deleteImport.aria", { file: asWritten(b.filename) })}
                     disabled={deleteBatch.isPending}
-                    onClick={() => setDeleting({ id: b.id, filename: b.filename, rowCount: b.rowCount })}
+                    onClick={() => setDeleting({ id: b.id, filename: b.filename, rowCount: b.rowCount, taxDoc: TAX_DOC_READER_IDS.has(b.source) })}
                   >
                     {t("terms.actions.delete")}
                   </Button>
