@@ -45,6 +45,8 @@ export function maskText(s: string): string {
   return s
     .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, "PAN#")
     .replace(/\S+@\S+\.\S+/g, "#@#")
+    // a card number printed in groups ("4000-1234-5678-9010", "4000 1234 5678 9010"), which no long run of digits catches
+    .replace(/(?<!\d)\d{4}([- ])\d{4}\1\d{4}\1\d{3,4}(?!\d)/g, "#")
     // a long run of digits (an account, a phone, a reference), never an amount printed without commas
     .replace(/(?<![\d,.])\d{6,}(?!\.\d)/g, "#");
 }

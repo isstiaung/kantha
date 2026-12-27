@@ -575,9 +575,10 @@
     },
     "bankStatementDbs": {
       "title": "SGD account statement",
-      "steps": "DBS digibank (internet banking or the digibank app) → the SGD account → Transaction History → set the period → Download CSV. Older months: e-Statements → each month → PDF.",
+      "steps": "DBS digibank (internet banking or the digibank app) → e-Statements → each month's Consolidated Statement → PDF. For days no statement covers yet: the account → Transaction History → set the period → Download CSV.",
       "range": "The dates the item names. For a full history, since the account opened.",
-      "note1": "Amounts are in SGD; the app converts them at each day's exchange rate."
+      "note1": "Amounts are in SGD; the app converts them at each day's exchange rate.",
+      "note2": "Give a day's entries once: a CSV and a statement PDF of the same days are not recognised as the same rows."
     },
     "cardStatementHdfc": {
       "title": "Credit card statement",

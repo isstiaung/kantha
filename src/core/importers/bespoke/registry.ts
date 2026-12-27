@@ -20,6 +20,7 @@ import { indmoneyUsTrades } from "../indmoney/usTrades";
 import { equitylistGrants } from "../equitylist/grants";
 import { axisRelationship } from "../axis/relationship";
 import { hdfcFdSummary } from "../hdfc/fdSummary";
+import { dbsConsolidated } from "../dbs/consolidated";
 import { FIXED_INCOME_PARSERS } from "../fixedincome";
 import { RETIREMENT_PARSERS } from "../retirement";
 import { CARD_PARSERS } from "../cards";
@@ -40,6 +41,7 @@ export const PARSERS: readonly BespokeParser[] = [
   equitylistGrants,
   axisRelationship,
   hdfcFdSummary,
+  dbsConsolidated,
   ...FIXED_INCOME_PARSERS,
   ...RETIREMENT_PARSERS,
   ...CARD_PARSERS,
