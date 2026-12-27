@@ -1,4 +1,5 @@
 export * from "./rules";
+export * from "./slabs";
 export * from "./classify";
 export * from "./gains";
 export * from "./fmv2018";

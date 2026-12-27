@@ -3,6 +3,7 @@ import { useDbMutation } from "@/app/queries";
 import { perform } from "@/core/decisions";
 import type { Dec } from "@/core/model/decimal";
 import { FUND_TAX_KINDS, type FundTaxKind, type TaxSettingChange } from "@/core/tax";
+import { suggestFromReturn, type ReturnSuggestions } from "@/core/taxdocs/suggest";
 import { t } from "@/strings";
 import { exactPercent, financialYear } from "@/strings/format";
 import { fmtMoney } from "@/ui/format";
@@ -10,7 +11,23 @@ import { Button, Card, Checkbox, ErrorText, Field, Input, Select, Table, Td, Th 
 import type { TaxPanelProps } from "./TaxPage";
 import type { TaxData } from "./useTax";
 import { reasonText } from "./reasons";
-import { filedLosses, fundChoices, lossChange, lossDraft, lossYearOptions, openingYearOptions, typedNumber, type FundChoice, type LossDraft, type LossDraftRow } from "./settings";
+import {
+  filedLosses,
+  fundChoices,
+  lossChange,
+  lossDraft,
+  lossesProposalView,
+  lossYearOptions,
+  noReturnNote,
+  openingYearOptions,
+  slabProposalView,
+  surchargeProposalView,
+  typedNumber,
+  type FundChoice,
+  type LossDraft,
+  type LossDraftRow,
+  type ProposalView,
+} from "./settings";
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
@@ -28,42 +45,75 @@ function useTaxSetting() {
 }
 
 export function SettingsPanel({ tax }: TaxPanelProps) {
+  // what the latest filed return on record proposes, beside what is set: shown, never set, until its button is pressed
+  const proposed = useMemo(() => suggestFromReturn(tax.docs, tax.settings, tax.today), [tax.docs, tax.settings, tax.today]);
   return (
     <>
-      <RatesSection tax={tax} />
+      <RatesSection tax={tax} proposed={proposed} />
       <AdvanceSection tax={tax} />
       <FundsSection tax={tax} />
-      <LossesSection tax={tax} />
+      <LossesSection tax={tax} proposed={proposed} />
     </>
+  );
+}
+
+/**
+ * What the latest filed return proposes for a field: its working in sentences and, when it differs from what is set, the
+ * button that takes it. The button sends the same journalled change the field's own Save sends.
+ */
+export function Proposal({ view, busy, onUse, className = "" }: { view: ProposalView | null; busy: boolean; onUse: (change: TaxSettingChange) => void; className?: string }) {
+  if (!view) return null;
+  const action = view.action;
+  return (
+    <div className={`text-xs text-neutral-600 dark:text-neutral-400 ${className}`}>
+      {view.lines.map((line, i) => (
+        <p key={i} className={i > 0 ? "mt-0.5" : undefined}>
+          {line}
+        </p>
+      ))}
+      {action && (
+        <Button size="sm" className="mt-1.5" disabled={busy} onClick={() => onUse(action.change)}>
+          {action.label}
+        </Button>
+      )}
+    </div>
   );
 }
 
 // -- slab rate and surcharge --------------------------------------------------------------------------------------------------
 
-function RatesSection({ tax }: { tax: TaxData }) {
+function RatesSection({ tax, proposed }: { tax: TaxData; proposed: ReturnSuggestions }) {
   const change = useTaxSetting();
   const { slabRate, surchargeRate } = tax.settings;
+  const noReturn = noReturnNote(proposed);
   return (
     <Section title={t("tax.settings.rates.title")} note={t("tax.settings.rates.note")}>
       <div className="flex flex-wrap items-start gap-x-10 gap-y-4">
-        {/* keyed by what is kept, so a field starts again from it once a change is saved */}
-        <RateField
-          key={`slab|${slabRate?.toFixed() ?? ""}`}
-          label={t("tax.settings.slab.label")}
-          hint={slabRate === null ? t("tax.settings.slab.unset") : t("tax.settings.slab.set", { rate: exactPercent(slabRate) })}
-          kept={slabRate}
-          busy={change.isPending}
-          onSave={(percent) => change.mutate({ what: "slabRate", percent })}
-        />
-        <RateField
-          key={`surcharge|${surchargeRate.toFixed()}`}
-          label={t("tax.settings.surcharge.label")}
-          hint={surchargeRate.isZero() ? t("tax.settings.surcharge.unset") : t("tax.settings.surcharge.set", { rate: exactPercent(surchargeRate) })}
-          kept={surchargeRate.isZero() ? null : surchargeRate}
-          busy={change.isPending}
-          onSave={(percent) => change.mutate({ what: "surchargeRate", percent })}
-        />
+        <div>
+          {/* keyed by what is kept, so a field starts again from it once a change is saved */}
+          <RateField
+            key={`slab|${slabRate?.toFixed() ?? ""}`}
+            label={t("tax.settings.slab.label")}
+            hint={slabRate === null ? t("tax.settings.slab.unset") : t("tax.settings.slab.set", { rate: exactPercent(slabRate) })}
+            kept={slabRate}
+            busy={change.isPending}
+            onSave={(percent) => change.mutate({ what: "slabRate", percent })}
+          />
+          <Proposal view={slabProposalView(proposed)} busy={change.isPending} onUse={(c) => change.mutate(c)} className="mt-2 w-72" />
+        </div>
+        <div>
+          <RateField
+            key={`surcharge|${surchargeRate.toFixed()}`}
+            label={t("tax.settings.surcharge.label")}
+            hint={surchargeRate.isZero() ? t("tax.settings.surcharge.unset") : t("tax.settings.surcharge.set", { rate: exactPercent(surchargeRate) })}
+            kept={surchargeRate.isZero() ? null : surchargeRate}
+            busy={change.isPending}
+            onSave={(percent) => change.mutate({ what: "surchargeRate", percent })}
+          />
+          <Proposal view={surchargeProposalView(proposed)} busy={change.isPending} onUse={(c) => change.mutate(c)} className="mt-2 w-72" />
+        </div>
       </div>
+      {noReturn && <p className="mt-3 max-w-4xl text-xs text-neutral-500">{noReturn}</p>}
       <Failure error={change.error} />
     </Section>
   );
@@ -168,7 +218,7 @@ function FundsSection({ tax }: { tax: TaxData }) {
 
 // -- losses brought forward as filed ------------------------------------------------------------------------------------------
 
-function LossesSection({ tax }: { tax: TaxData }) {
+function LossesSection({ tax, proposed }: { tax: TaxData; proposed: ReturnSuggestions }) {
   const change = useTaxSetting();
   const filed = useMemo(() => filedLosses(tax.settings.openingLosses), [tax.settings.openingLosses]);
   const openYears = useMemo(() => openingYearOptions(tax.report, tax.today), [tax.report, tax.today]);
@@ -179,6 +229,8 @@ function LossesSection({ tax }: { tax: TaxData }) {
 
   return (
     <Section title={t("tax.settings.losses.title")} note={t("tax.settings.losses.note")}>
+      {/* not while the form is open: one change at a time */}
+      <Proposal view={lossesProposalView(proposed)} busy={change.isPending || draft !== null} onUse={(c) => change.mutate(c)} className="mb-3 max-w-2xl" />
       {filed.length === 0 && draft === null && <div className="mb-3 text-sm text-neutral-500">{t("tax.settings.losses.none")}</div>}
       {filed.map(({ openFy, losses }) => (
         <div key={openFy} className="mb-3 max-w-2xl">

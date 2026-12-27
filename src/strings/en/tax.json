@@ -696,6 +696,138 @@
       "title": "What these figures take for granted"
     }
   },
+  "onRecordText": {
+    "row": {
+      "interest": "Interest",
+      "dividends": "Dividends",
+      "saleValue": "Sale value of shares and funds",
+      "gainsShort": "Short-term capital gains",
+      "gainsLong": "Long-term capital gains",
+      "gainsTotal": "Capital gains, total",
+      "businessReceipts": "Business or professional receipts",
+      "businessIncome": "Income from business or profession",
+      "salary": "Salary",
+      "houseProperty": "Income from house property",
+      "otherSources": "Income from other sources",
+      "grossTotalIncome": "Gross total income",
+      "deductions": "Deductions",
+      "totalIncome": "Total income",
+      "taxOnIncome": "Tax on total income",
+      "rebate": "Rebate",
+      "surcharge": "Surcharge",
+      "cess": "Health and education cess",
+      "relief": "Tax relief",
+      "liability": "Net tax liability",
+      "interestAndFees": "Interest and fees",
+      "tds": "TDS",
+      "tdsInterest": "TDS on interest",
+      "tdsDividends": "TDS on dividends",
+      "tcs": "TCS",
+      "advanceTax": "Advance tax",
+      "selfAssessmentTax": "Self-assessment tax",
+      "otherTaxPaid": "Other tax paid for this year",
+      "taxPaidUnplaced": "Income tax paid in this year, in no challan on record",
+      "refund": "Refund",
+      "taxPayable": "Tax payable"
+    },
+    "group": {
+      "income": "Income this app also sees",
+      "gains": "Capital gains",
+      "business": "Business or profession",
+      "computation": "Income by head, and total income",
+      "tax": "Tax",
+      "paid": "Tax paid, refund and tax payable"
+    },
+    "missing": {
+      "app_not_worked_out": "The app does not work this out.",
+      "app_nothing": "Your statements show nothing of this in the year.",
+      "app_needs_challans": "The app cannot tell which year a tax payment was for, so it needs a challan for this year, from the AIS or the return, to find the payment in your statements.",
+      "app_no_payment_found": "Your statements show no payment or refund of this amount near that day.",
+      "no_document": "No {document} is on record for this year.",
+      "no_later_ais": "This is listed in the AIS of the following year, which is not on record.",
+      "not_stated": "The document on record does not give this figure.",
+      "not_given_here": "This kind of document does not carry this figure."
+    },
+    "reason": {
+      "sale_value_what_app_counts": "The app's figure is the full sale value, before charges, of the shares, funds and bonds held in India that you sold in the year. Gold and holdings abroad are not in it.",
+      "sale_value_as_reported": "The figure on record is what depositories and registrars reported. It often leaves sales out or values them differently, as with an off-market transfer or a value the AIS estimated itself, so a difference here does not mean either figure is wrong.",
+      "gains_what_app_counts": "The app's figure is after this year's losses are set off against this year's gains, and before losses brought forward and the yearly tax-free limit. That is how the return states it.",
+      "payments_matched": "The app cannot tell which year a tax payment was for. For each challan for this year it found the payment of the same amount in your statements, within {days} days of the challan.",
+      "payments_unplaced": {
+        "one": "{count} income-tax payment made in this year matches no challan on record, so the app cannot say which year it was for. The AIS of this year lists every challan deposited in it, with the year each was for.",
+        "other": "{count} income-tax payments made in this year match no challan on record, so the app cannot say which year they were for. The AIS of this year lists every challan deposited in it, with the year each was for."
+      },
+      "refund_matched": "The app's figure is the refund in your statements that matches by amount and day. A refund reaches you after the return is processed, usually in a later year than the one it is for.",
+      "tds_app_sees_statements": "The app only sees the TDS that a statement prints, so its total is not compared with the whole. TDS on interest and on dividends are compared in the rows that follow.",
+      "interest_day_counted": "The app counts interest on the day it reaches your account. A bank reports what it credited or accrued in the year, so interest near the start or the end of a year can fall in different years.",
+      "interest_at_maturity": "{amount} of the app's figure is FD or RD interest counted whole in the year the deposit matured, because the bank's statement shows it only then. The bank reports it year by year as it builds up.",
+      "interest_as_received": "{amount} of the app's figure was entered as it reached you. If TDS was taken off first, the bank reports the amount before TDS.",
+      "interest_retirement_apart": "Interest inside EPF, PPF or NPS, {amount} this year, is not in the app's figure.",
+      "interest_on_refund": "{amount} is interest the department paid on a tax refund. It is in the documents and not in the app's interest.",
+      "interest_foreign": "{amount} of the app's figure is interest earned abroad, which no bank in India reports.",
+      "only_imported_accounts": "The app only knows the accounts whose statements you have imported. Income from any other account is in the documents and not in the app.",
+      "filed_is_your_figure": "What was filed is the figure given in the return. It need not be what was reported to the department.",
+      "dividends_day_counted": "The app counts a dividend on the day it reaches your account, which can be in the year after the one it was declared in.",
+      "dividends_foreign_not_on_record": "{amount} of the app's figure is dividends from abroad. The TIS does not carry them.",
+      "dividends_fund_option": "A mutual fund's payout under its dividend (IDCW) option is reported as a dividend. The app counts it only where your statement shows it as one.",
+      "gains_set_off_choice": "The law does not say which gain a loss is set against first. The app sets losses against the highest-taxed gains first; a return that set them off in another order has other short-term and long-term figures.",
+      "gains_charges_in_cost": "The app has brokerage, STT and other charges in the cost and off the sale value, as your statements have them. The law does not let STT be taken off, so a return's gain can be a little higher.",
+      "gains_not_sure": {
+        "one": "{count} sale in the app's figure is not sure. It is listed under “Not sure, and why” on this page.",
+        "other": "{count} sales in the app's figure are not sure. They are listed under “Not sure, and why” on this page."
+      },
+      "gains_needs": {
+        "one": "{count} lot needs a value the app does not have, such as its 31 Jan 2018 value, so its gain is not final.",
+        "other": "{count} lots need a value the app does not have, such as their 31 Jan 2018 value, so their gains are not final."
+      },
+      "gains_exempt_apart": "Gains the law exempts, {amount} this year, are not in the app's figure.",
+      "business_receipts_reported": "The figure on record is what those who paid you reported, mostly where TDS was taken. The return gives your own gross receipts for the year.",
+      "tds_outside_app": "TDS on professional receipts, on salary or on anything else that no account statement prints is in the documents only. It is outside what the app can see.",
+      "tds_when_counted": "The app sees TDS only where a statement prints it. A bank that takes TDS without a line for it in the statement is in the documents only.",
+      "payment_not_found": {
+        "one": "{count} challan for this year, of {amount}, has no matching payment in your statements. It may have been paid from an account that is not imported.",
+        "other": "{count} challans for this year, {amount} in all, have no matching payment in your statements. They may have been paid from an account that is not imported."
+      },
+      "payment_with_charge": "The app's figure includes {amount} that your statements show paid on top of the challan amount: the charge for paying tax by card or through a payment gateway.",
+      "paid_with_updated_return": "{amount} was paid with the updated return. The return states it apart from self-assessment tax; it is counted with it when compared with the challans on record.",
+      "computed_in_own_table": "For an updated return the intimation works this out in a table of its own, after what was paid with that return. The difference shown is against the figure the intimation itself prints as provided by you.",
+      "refund_with_interest": "The intimation's last refund figure differs from its first by {amount}: interest on the refund, refunds already paid and adjustments. The first is the one compared with the return.",
+      "computed_then_differs": "For the filing it answers, the intimation's figure differs by {amount} from what that filing gave."
+    },
+    "part": {
+      "indian": "From India",
+      "foreign": "From abroad",
+      "beforeSetOff": "Before this year's losses are set off",
+      "section": "Under section {section}",
+      "presumptive": "Receipts under section {section}",
+      "challan": "Challan",
+      "payment": "Payment in your statements",
+      "refundOnRecord": "Refund on record",
+      "refundReceived": "Refund in your statements",
+      "orderRow": "{label}",
+      "withUpdatedReturn": "Paid with the updated return",
+      "interest": {
+        "savings": "Savings account interest",
+        "deposit": "FD and RD interest",
+        "securities": "Interest on bonds and other securities",
+        "refund": "Interest on a tax refund",
+        "other": "Other interest"
+      },
+      "tds": {
+        "interest": "TDS on interest",
+        "dividend": "TDS on dividends",
+        "business": "TDS on business or professional receipts",
+        "salary": "TDS on salary",
+        "other": "TDS on anything else"
+      }
+    },
+    "fact": {
+      "return_filing": "The return on record is a {filing} return.",
+      "intimation_of_earlier_filing": "The intimation on record answers an earlier filing, not the return on record. Its figures are shown under “As computed” and are not compared with the return on record.",
+      "intimation_of_later_filing": "The intimation on record answers a later filing, which is not on record. Its figures are shown under “As computed” and are not compared with the return on record.",
+      "regime": "Filed under the {regime} tax regime."
+    }
+  },
   "schedule": {
     "intro": "Schedule 112A is the part of the income-tax return that lists long-term gains on listed shares and equity funds, the gains section 112A taxes. The return utility takes it as a file, so the rows need not be typed in.",
     "pick": "Financial year",
@@ -811,10 +943,171 @@
       "amfi": "AMFI"
     }
   },
+  "suggest": {
+    "from": {
+      "new": "From your {year} return, filed under the new regime.",
+      "old": "From your {year} return, filed under the old regime.",
+      "unsaid": "From your {year} return."
+    },
+    "caution": "That was the position for {year}: your income this year may differ, and a Budget can change the bands.",
+    "unsure": {
+      "bill_not_act": "The bands for {year} are taken from the Finance Bill as it was presented. The Act as passed has not been checked."
+    },
+    "none": {
+      "no_return": "No filed return is on record, so there is nothing to propose a rate from. Once a filed return (its JSON or XML file) is imported, a rate is proposed here for you to accept.",
+      "return_held": "Your {year} return could not be read whole, so nothing is proposed from it."
+    },
+    "slab": {
+      "band": {
+        "nil": "Its income taxed at slab rates, {income}, is within the first {upTo}, on which no tax is charged.",
+        "between": "Its income taxed at slab rates, {income}, falls in the {rate} band: over {over}, up to {upTo}.",
+        "above": "Its income taxed at slab rates, {income}, falls in the {rate} band: over {over}."
+      },
+      "rebate": "The return took the rebate under section 87A, so this income bore less tax than the band's rate.",
+      "now": "By the bands of {year} the same income falls in the {rate} band.",
+      "use": "Use {rate}",
+      "matches": "The slab rate set matches your {year} return, where income taxed at slab rates falls in the {rate} band.",
+      "none": {
+        "regime_not_stated": "Your {year} return does not say which regime it was filed under, so no slab rate is proposed.",
+        "income_not_stated": "Your {year} return does not state the income taxed at slab rates, so no slab rate is proposed.",
+        "depends_on_age": "Your {year} return was filed under the old regime, and its income taxed at slab rates falls where the rate depends on your age. The app does not keep your age, so no slab rate is proposed.",
+        "year_not_in_table": "The app does not have the slab bands for {year} under your return's regime, so no slab rate is proposed."
+      }
+    },
+    "surcharge": {
+      "band": {
+        "nil": "Its total income, {income}, is not over {upTo}, and the return states no surcharge.",
+        "between": "Its total income, {income}, is over {over} and not over {upTo}, where the surcharge is {rate}. The return states a surcharge too.",
+        "above": "Its total income, {income}, is over {over}, where the surcharge is {rate}. The return states a surcharge too."
+      },
+      "use": "Use {rate}",
+      "useNone": "Use none",
+      "matches": "The surcharge set matches your {year} return.",
+      "matchesNone": "Your {year} return bears no surcharge either.",
+      "none": {
+        "regime_not_stated": "Your {year} return does not say which regime it was filed under, so no surcharge is proposed.",
+        "income_not_stated": "Your {year} return does not state a total income, so no surcharge is proposed.",
+        "year_not_in_table": "The app does not have the surcharge bands for {year}, so no surcharge is proposed.",
+        "depends_on_kinds_of_income": "The total income in your {year} return is in the range where the surcharge depends on how much of it is capital gains and dividends, so no surcharge is proposed.",
+        "bandOnly": "By the bands of {year} the total income in your return bears a surcharge of {rate}, but the return states none. No surcharge is proposed.",
+        "returnOnly": "Your {year} return states a surcharge, but by the bands of that year its total income bears none. No surcharge is proposed."
+      }
+    },
+    "losses": {
+      "noneCarried": "Your {year} return carries no capital loss forward into {openYear}.",
+      "ownCarried": "Your {year} return carries forward only that year's own capital loss into {openYear}: {shortTerm} short-term and {longTerm} long-term.",
+      "use": "Enter as filed",
+      "matches": "What is entered for {openYear} matches your {year} return.",
+      "none": {
+        "losses_not_stated": "Your {year} return has no schedule of losses carried forward, so no losses are proposed from it.",
+        "earlier_years_carried": "Your {year} return carries forward capital losses of {shortTerm} short-term and {longTerm} long-term into {openYear}, some of them from earlier years. The return does not tell the app which year each is from: enter them by year here."
+      }
+    }
+  },
+  "onRecord": {
+    "title": "On record and as filed",
+    "note": "Your figures beside the Income Tax Department's: what is on record with it (the TIS, with the AIS for who reported it and for tax paid), what your return said, and what its intimation worked out. The documents change nothing in this app's own figures.",
+    "empty": {
+      "title": "No tax documents on record for {year}",
+      "hint": "Save the AIS, the TIS, the intimation and the filed return (JSON or XML) of the year under tax in Documents/statements, then press \"Import Documents/statements\" on the Import page. They are read into no account and change no transaction."
+    },
+    "column": {
+      "figure": "Figure",
+      "app": "This app",
+      "onRecord": "On record",
+      "filed": "As filed",
+      "computed": "As computed"
+    },
+    "doc": {
+      "ais": "AIS generated on {day}",
+      "aisUndated": "AIS",
+      "aisNone": "no AIS",
+      "tis": "TIS generated on {day}",
+      "tisUndated": "TIS",
+      "tisNone": "no TIS",
+      "itr": "{form} return ({filing}) filed on {day}",
+      "itrUndated": "{form} return ({filing})",
+      "itrNone": "no filed return",
+      "intimation": "intimation under section {section} of {day}",
+      "intimationUndated": "intimation under section {section}",
+      "intimationNone": "no intimation",
+      "onRecord": "On record for {year}: {documents}.",
+      "missing": "Not on record: {documents}.",
+      "earlier": {
+        "one": "{count} earlier document of the year is kept and not counted.",
+        "other": "{count} earlier documents of the year are kept and not counted."
+      },
+      "formUnknown": "Filed"
+    },
+    "document": {
+      "ais": "AIS",
+      "tis": "TIS",
+      "itr": "filed return",
+      "intimation": "intimation"
+    },
+    "filing": {
+      "original": "original",
+      "revised": "revised",
+      "belated": "belated",
+      "updated": "updated",
+      "other": "other"
+    },
+    "regime": {
+      "new": "new",
+      "old": "old"
+    },
+    "diff": {
+      "more": "{of} is {amount} more than {from}.",
+      "less": "{of} is {amount} less than {from}."
+    },
+    "columnInText": {
+      "app": "this app's figure",
+      "onRecord": "the figure on record",
+      "filed": "the figure as filed",
+      "computed": "the figure as computed"
+    },
+    "columnStart": {
+      "app": "This app's figure",
+      "onRecord": "The figure on record",
+      "filed": "The figure as filed",
+      "computed": "The figure as computed"
+    },
+    "cell": {
+      "accepted": "accepted: {amount}",
+      "withUpdated": "and {amount} with the updated return",
+      "otherFiling": "of another filing",
+      "filedThen": "filed then: {amount}"
+    },
+    "more": {
+      "show": "Details",
+      "hide": "Hide",
+      "aria": "Details of {row}"
+    },
+    "parts": {
+      "title": "Made up of",
+      "part": "Part",
+      "day": "Day",
+      "dayOf": "{day}"
+    },
+    "reporters": {
+      "tis": "Who reported it, from the TIS",
+      "ais": "Who reported it, from the AIS (the same income can be listed more than once, so these are not added up)",
+      "who": "Reported by",
+      "code": "Under",
+      "amount": "Amount",
+      "tds": "TDS"
+    },
+    "appPayers": {
+      "title": "In this app",
+      "who": "Paid by",
+      "amount": "Amount"
+    },
+    "none": "none"
+  },
   "settings": {
     "rates": {
       "title": "Your rates",
-      "note": "Your top slab rate: the rate the last rupee of your income is taxed at. It is used only on gains, interest and dividends that are taxed at slab rates. The app does not work out your slabs."
+      "note": "Your top slab rate: the rate the last rupee of your income is taxed at. It is used only on gains, interest and dividends that are taxed at slab rates. The app does not work out this year's slabs; where a filed return is on record, the rate its income fell in is proposed here for you to accept."
     },
     "slab": {
       "label": "Slab rate, percent",

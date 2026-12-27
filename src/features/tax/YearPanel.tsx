@@ -8,6 +8,7 @@ import { days, exactPercent, financialYear, list, money, quantity } from "@/stri
 import type { TaxPanelProps } from "./TaxPage";
 import type { TaxData } from "./useTax";
 import { reasonText } from "./reasons";
+import { OnRecordSection } from "./OnRecordSection";
 import { useNames, type Names } from "./yearNames";
 import {
   bucketKeyText,
@@ -59,7 +60,8 @@ const Quiet = ({ children }: { children: ReactNode }) => <div className="text-sm
 const Note = ({ children }: { children: ReactNode }) => <p className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">{children}</p>;
 
 export function YearPanel({ tax, go }: TaxPanelProps) {
-  const years = useMemo(() => yearsNewestFirst(tax.report, tax.income), [tax.report, tax.income]);
+  // a year the statements have nothing in is still listed when a tax document is about it
+  const years = useMemo(() => yearsNewestFirst(tax.report, tax.income, { years: tax.docs }), [tax.report, tax.income, tax.docs]);
   const [picked, setPicked] = useState<number | null>(null);
   const names = useNames(tax);
   const fy = picked !== null && years.includes(picked) ? picked : defaultYear(years, tax.today);
@@ -96,6 +98,7 @@ export function YearPanel({ tax, go }: TaxPanelProps) {
         </Section>
       )}
       <IncomeSections income={income} names={names} />
+      <OnRecordSection key={`onRecord|${fy}`} tax={tax} fy={fy} year={year} income={income} names={names} />
       <UnsureSection year={year} income={income} names={names} go={go} />
       <Section title={t("tax.year.assumptions.title")}>
         <ul className="list-disc space-y-0.5 pl-5 text-xs text-neutral-600 dark:text-neutral-400">
