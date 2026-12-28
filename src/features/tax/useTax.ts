@@ -18,6 +18,7 @@ import {
 } from "@/core/tax";
 import { listTaxDocs, type StoredTaxDoc } from "@/core/taxdocs/store";
 import { useDb } from "@/app/DbProvider";
+import type { Loadable } from "@/ui/loadState";
 import { useAnalytics } from "@/features/returns/useAnalytics";
 
 /** Everything the Tax page's panels read: worked out once here, so every panel shows the same figures. */
@@ -40,9 +41,9 @@ export interface TaxData {
 }
 
 /** A change made through `perform` with `useDbMutation` reloads all of this: nothing here needs to be refreshed by hand. */
-export function useTax(): { tax: TaxData | null; queries: { isPending: boolean; error: unknown }[]; isLoading: boolean; error: unknown } {
+export function useTax(): { tax: TaxData | null; queries: readonly Loadable[] } {
   const { db } = useDb();
-  const { analytics, isLoading, error } = useAnalytics();
+  const { analytics, queries } = useAnalytics();
   const settings = useQuery({ queryKey: ["tax", "settings"] as const, queryFn: () => loadTaxSettings(db) });
   const fmv = useQuery({ queryKey: ["tax", "fmv2018"] as const, queryFn: () => loadFmv2018(db) });
   const links = useQuery({ queryKey: ["cashflow", "transferLinks"] as const, queryFn: () => allTransferLinks(db) });
@@ -55,5 +56,5 @@ export function useTax(): { tax: TaxData | null; queries: { isPending: boolean; 
     const income = investmentIncome(analytics, report, { links: links.data });
     return { analytics, settings: settings.data, fmv: fmv.data, options, report, links: links.data, income, docs: docs.data, today: day };
   }, [analytics, settings.data, fmv.data, links.data, docs.data, day]);
-  return { tax, queries: [settings, fmv, links, docs], isLoading, error };
+  return { tax, queries: [...queries, settings, fmv, links, docs] };
 }

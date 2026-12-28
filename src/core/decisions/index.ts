@@ -6,6 +6,7 @@ export {
   describeDecision,
   perform,
   replayWaiting,
+  settleCutShort,
   setupStatus,
   type DecisionOutcome,
   type ReplayResult,

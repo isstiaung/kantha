@@ -17,6 +17,13 @@ export interface VaultStatus {
   problem?: string;
 }
 
+/**
+ * The lock as the window sees it: what the Rust side calls locked with a `problem` is `damaged`, for no password opens it and none
+ * is to be asked for.
+ */
+export type LockView = VaultState | "damaged";
+export const lockView = (status: VaultStatus): LockView => (status.problem === undefined ? status.state : "damaged");
+
 /** What the Rust side says went wrong, after its `vault:` prefix. */
 export const VAULT_ERROR_CODES = [
   "locked",
@@ -89,8 +96,12 @@ export async function vaultStatus(): Promise<VaultStatus> {
   };
 }
 
-/** Sets the first password: the data file and every kept statement copy are encrypted. Resolves to how many copies were. */
-export const vaultSetPassword = (password: string): Promise<{ files: number }> => call("vault_set_password", { password }, [password]);
+/** Sets the first password: the data file and every kept statement copy are encrypted. Resolves to how many copies were, and how
+ * many could not be yet: those read as before, and the next unlock tries them again. */
+export async function vaultSetPassword(password: string): Promise<{ files: number; notYet: number }> {
+  const done = await call<{ files: number; notYet?: number }>("vault_set_password", { password }, [password]);
+  return { files: done.files, notYet: done.notYet ?? 0 };
+}
 
 /** Opens the data with the password. `wrong_password` leaves it locked. */
 export const vaultUnlock = (password: string): Promise<void> => call<null>("vault_unlock", { password }, [password]).then(() => undefined);

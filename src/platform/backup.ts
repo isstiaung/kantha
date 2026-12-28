@@ -120,8 +120,18 @@ export function restoreCase(backup: { locked: boolean; keyId: string | null }, l
   return live.set && backup.keyId !== null && backup.keyId === live.keyId ? "same" : "adopt";
 }
 
-/** What a restore did, for the words said after it: `adopted` and `encrypted` are the two cases that changed a lock. */
-export type RestoreOutcome = "restored" | "adopted" | "encrypted";
+/**
+ * What a restore did, for the words said after it: `adopted` and `encrypted` are the two cases that changed a lock.
+ * `unfinished` says what went wrong after the data was replaced: it is the backup's by then, and "could not restore"
+ * would be untrue.
+ */
+export interface RestoreOutcome {
+  how: "restored" | "adopted" | "encrypted";
+  unfinished: string | null;
+}
+
+/** Runs the part that replaces the data with nothing else writing (`replacingData`); given by the page. */
+export type Replacing = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /**
  * Asks, in the app's own dialog, for the password of the backup being restored. `wrong` is true when the one just given was
@@ -219,9 +229,12 @@ export async function exportUnlockedCopy(): Promise<string | null> {
  * one and every `imports/*` file is written back (overwriting). The database
  * that was live before the restore is kept at `<backups>/pre-restore-<ts>.sqlite`.
  * Resolves `false` if the user cancelled (at the file dialog or at the backup's password), else to what was done;
- * throws with a readable message on failure.
+ * throws with a readable message when nothing was replaced.
+ *
+ * The file is read and the password asked for before `replacing`: nothing waits on a person while it keeps every other
+ * write in the app waiting.
  */
-export async function restoreBackup(askPassword: AskBackupPassword): Promise<RestoreOutcome | false> {
+export async function restoreBackup(askPassword: AskBackupPassword, replacing: Replacing = (fn) => fn()): Promise<RestoreOutcome | false> {
   if (!isTauri()) throw new Error(t("settings.backup.errors.previewRestore"));
   const [picked] = await pickFiles({
     multiple: false,
@@ -229,14 +242,11 @@ export async function restoreBackup(askPassword: AskBackupPassword): Promise<Res
     title: t("settings.backup.dialogs.choose"),
   });
   if (picked === undefined) return false;
-  return withLockHeld(() => restoreFrom(picked, askPassword));
+  return withLockHeld(() => restoreFrom(picked, askPassword, replacing));
 }
 
 /** The restore itself, from the zip at `picked`. */
-export async function restoreFrom(picked: string, askPassword: AskBackupPassword): Promise<RestoreOutcome | false> {
-  const backups = await ensureBackupsDir();
-  const stamp = Date.now();
-  const staged = await join(backups, `restore-${stamp}.sqlite`);
+export async function restoreFrom(picked: string, askPassword: AskBackupPassword, replacing: Replacing = (fn) => fn()): Promise<RestoreOutcome | false> {
   try {
     const archive = unzipSync(await readBytes(picked));
     const dbBytes = archive[DB_ENTRY];
@@ -247,54 +257,74 @@ export async function restoreFrom(picked: string, askPassword: AskBackupPassword
     // a locked backup holds an encrypted database: a lock file beside a plain one says nothing about it
     const locked = backupLock !== undefined && !isPlainDatabase(dbBytes);
     const how = restoreCase({ locked, keyId: locked ? keyIdOf(backupLock) : null }, await liveLock());
+    const swap = (adopt: { vault: string; password: string } | null) => replacing(() => replaceWith(archive, dbBytes, how, adopt));
+    if (how !== "adopt" || !locked) return (await swap(null)) as RestoreOutcome;
 
+    // The backup's own password, checked by the Rust side against the backup's lock before anything is replaced. A wrong one is
+    // asked for again; giving up cancels the restore with nothing changed.
+    const vault = new TextDecoder().decode(backupLock);
+    for (let wrong = false; ; wrong = true) {
+      const password = await askPassword(wrong);
+      if (password === null) return false;
+      const outcome = await swap({ vault, password });
+      if (outcome !== "wrong_password") return outcome;
+    }
+  } catch (error) {
+    throw new Error(t("settings.backup.errors.restoreFailed", { why: errorMessage(error) }));
+  }
+}
+
+/** Replaces the live data with the backup's. Throws only while the data is still the old one. */
+async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Array, how: RestoreCase, adopt: { vault: string; password: string } | null): Promise<RestoreOutcome | "wrong_password"> {
+  const backups = await ensureBackupsDir();
+  const stamp = Date.now();
+  const staged = await join(backups, `restore-${stamp}.sqlite`);
+  try {
+    if (adopt) {
+      try {
+        // only checked and remembered for the restore below: nothing is written yet
+        await vaultAdopt(adopt.vault, adopt.password);
+      } catch (e) {
+        if (toVaultError(e).code === "wrong_password") return "wrong_password";
+        throw e;
+      }
+    }
     // Safety net: snapshot what is live right now before replacing it.
     await invoke<void>("db_backup", { dest: await join(backups, `pre-restore-${stamp}.sqlite`) });
     await writeBytes(staged, dbBytes);
-
-    if (how === "adopt" && locked) {
-      // The backup's own password, checked by the Rust side against the backup's lock before anything is replaced. A wrong
-      // one is asked for again; giving up cancels the restore with nothing changed.
-      const vault = new TextDecoder().decode(backupLock);
-      for (let wrong = false; ; wrong = true) {
-        const password = await askPassword(wrong);
-        if (password === null) {
-          await prunePreRestoreSnapshots(backups, 3);
-          return false;
-        }
-        try {
-          await vaultAdopt(vault, password);
-          break;
-        } catch (e) {
-          if (toVaultError(e).code !== "wrong_password") throw e;
-        }
-      }
-    }
-
     // The Rust side opens what it is given with the right key: the app's own, the adopted backup's, or, for a backup with no
     // lock restored into a locked app, none, after which it encrypts the restored data file with the app's key.
     await invoke<void>("db_restore", { src: staged });
+
+    // From here on the data is the backup's. Each step is tried whatever became of the one before, and what failed is said.
+    noteWrite();
+    const failed: string[] = [];
+    const attempt = async (step: () => Promise<unknown>) => {
+      try {
+        await step();
+      } catch (e) {
+        failed.push(errorMessage(e));
+      }
+    };
     // A backup taken before a schema change must be brought forward before the UI reads it.
-    await runMigrations(tauriExecutor, loadMigrations());
+    await attempt(() => runMigrations(tauriExecutor, loadMigrations()));
     noteWrite();
     await prunePreRestoreSnapshots(backups, 3);
-
-    const imports = await ensureImportsDir();
-    // the kept copies of the lock that was replaced open with no password any more (or were never encrypted): none stays
-    if (how === "adopt") await clearDir(imports);
-    for (const [name, bytes] of Object.entries(archive)) {
-      if (!name.startsWith(IMPORTS_PREFIX) || name.endsWith("/")) continue;
-      const rel = name.slice(IMPORTS_PREFIX.length);
-      if (!isSafeRelativePath(rel)) continue;
-      const path = await join(imports, rel);
-      // A copy the backup holds already encrypted goes back exactly as it is: its key is the app's key now. Any other is
-      // written through the lock, which encrypts it when a password is set and leaves it as it is when none is.
-      if (backupLock !== undefined && isEncrypted(bytes)) await writeBytesAsStored(path, bytes);
-      else await writeBytes(path, bytes);
-    }
-    return how === "adopt" ? "adopted" : how === "encrypt" ? "encrypted" : "restored";
-  } catch (error) {
-    throw new Error(t("settings.backup.errors.restoreFailed", { why: errorMessage(error) }));
+    await attempt(async () => {
+      const imports = await ensureImportsDir();
+      // the kept copies of the lock that was replaced open with no password any more (or were never encrypted): none stays
+      if (how === "adopt") await attempt(() => clearDir(imports));
+      for (const [name, bytes] of Object.entries(archive)) {
+        if (!name.startsWith(IMPORTS_PREFIX) || name.endsWith("/")) continue;
+        const rel = name.slice(IMPORTS_PREFIX.length);
+        if (!isSafeRelativePath(rel)) continue;
+        const path = await join(imports, rel);
+        // A copy the backup holds already encrypted goes back exactly as it is: its key is the app's key now. Any other is
+        // written through the lock, which encrypts it when a password is set and leaves it as it is when none is.
+        await attempt(() => (archive[VAULT_ENTRY] !== undefined && isEncrypted(bytes) ? writeBytesAsStored(path, bytes) : writeBytes(path, bytes)));
+      }
+    });
+    return { how: how === "adopt" ? "adopted" : how === "encrypt" ? "encrypted" : "restored", unfinished: failed.length > 0 ? [...new Set(failed)].join(" ") : null };
   } finally {
     await removeQuietly(staged);
   }

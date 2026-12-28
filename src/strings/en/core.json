@@ -139,8 +139,7 @@
       "deposit": "No FD …{number} is found in the statements of {account}.",
       "closure": "There is no closing credit {transaction} without its FD.",
       "link": "There is no link from {from} to {to}.",
-      "suggestion": "\"{title}\" no longer has a suggestion to use.",
-      "accepted": "\"{title}\" is not accepted."
+      "suggestion": "\"{title}\" no longer has a suggestion to use."
     }
   },
   "errors": {
@@ -210,6 +209,8 @@
       "other": "The app already has {count} decisions. A decisions file loads only when there are none, right after Delete all data."
     },
     "noLongerNeeded": "No longer needed: nothing raises \"{title}\" any more.",
+    "chosenAgainSince": "Not applied: you chose this again later, and the later choice stands.",
+    "notCutShort": "This decision is already settled.",
     "payoutAccepted": "{instrument}: its credits from that sender now count as its interest.",
     "payoutRejected": "{instrument}: credits from that sender will not be suggested for it again."
   },

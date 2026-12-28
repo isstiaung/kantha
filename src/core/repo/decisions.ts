@@ -43,9 +43,16 @@ export async function insertDecisions(
   rows: readonly { seq: number; kind: string; payload: Record<string, unknown>; requires: string[]; recordedAt: string; status: DecisionStatus }[],
 ): Promise<void> {
   const CHUNK = 200;
-  for (let i = 0; i < rows.length; i += CHUNK) {
-    await db.insert(decisions).values(rows.slice(i, i + CHUNK).map((r) => ({ ...r, id: newId(), message: null, appliedAt: null })));
-  }
+  const inserts = [];
+  for (let i = 0; i < rows.length; i += CHUNK) inserts.push(db.insert(decisions).values(rows.slice(i, i + CHUNK).map((r) => ({ ...r, id: newId(), message: null, appliedAt: null }))));
+  const [first, ...rest] = inserts;
+  // all or none: a journal loaded in part would read as the whole one
+  if (first) await db.batch([first, ...rest]);
+}
+
+/** Takes back a decision that did not apply when it was made: nothing happened, so nothing is kept. */
+export async function deleteDecision(db: Db, id: string): Promise<void> {
+  await db.delete(decisions).where(eq(decisions.id, id));
 }
 
 export async function markDecision(db: Db, id: string, s: { status: DecisionStatus; message: string | null; appliedAt: string | null }): Promise<void> {

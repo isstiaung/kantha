@@ -66,6 +66,7 @@ function replayLines(r: ReplayResult): string[] {
 }
 import { useAutoPrices } from "@/features/market/hooks";
 import { onFilesDropped } from "@/platform";
+import { claimedBy } from "./claimedBy";
 import { FolderImport } from "./FolderImport";
 import { txnTypeLabel } from "@/ui/labels";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
@@ -170,7 +171,12 @@ export function ImportPage() {
     if (step !== "pick") return;
     let stop: (() => void) | undefined;
     let gone = false;
-    void onFilesDropped((paths) => setFolder(paths)).then((u) => (gone ? u() : (stop = u)));
+    void onFilesDropped((paths) => {
+      // files being read for a pick keep the page: a folder opened over them would be left half on screen when they are in
+      if (busyNow.current) return setNotRead(true);
+      setFromFolder(null);
+      setFolder(paths);
+    }).then((u) => (gone ? u() : (stop = u)));
     return () => {
       gone = true;
       stop?.();
@@ -190,11 +196,22 @@ export function ImportPage() {
   const [fileDetections, setFileDetections] = useState<Record<string, Detection[]>>({});
   const [parser, setParser] = useState<BespokeParser | null>(null);
   const [parsedFiles, setParsedFiles] = useState<BespokeFile[]>([]);
+  /** The readers the user turned down for "your own column layout instead". */
+  const [setAside, setSetAside] = useState<string[]>([]);
   const [savePreset, setSavePreset] = useState(false);
   const [presetName, setPresetName] = useState("");
   const [partitioned, setPartitioned] = useState<Partitioned | null>(null);
   const [showDupes, setShowDupes] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyShown] = useState(false);
+  // the same as it is now, for a drop, which does not wait for the next render
+  const busyNow = useRef(false);
+  function setBusy(is: boolean) {
+    busyNow.current = is;
+    setBusyShown(is);
+    if (is) setNotRead(false);
+  }
+  /** Files were dropped while others were being read: they were left alone, and the page says so. */
+  const [notRead, setNotRead] = useState(false);
   useGuardWhileRunning(t("imports.guard.import"), busy);
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[]; auto: string[] } | null>(null);
@@ -302,8 +319,8 @@ export function ImportPage() {
     return files.map((file) => {
       if (file.parseError) return { file, rows: [], errors: [{ rowIndex: -1, message: file.parseError }] };
       // a file a bespoke parser owns is not a flat table; mapping its columns would make rows of nothing
-      const owner = fileDetections[file.path]?.[0];
-      if (owner && owner.confidence >= BESPOKE_MIN_CONFIDENCE) return { file, rows: [], errors: [{ rowIndex: -1, message: t("imports.errors.otherReader", { reader: owner.parser.label }) }] };
+      const owner = claimedBy(fileDetections[file.path], setAside, BESPOKE_MIN_CONFIDENCE);
+      if (owner) return { file, rows: [], errors: [{ rowIndex: -1, message: t("imports.errors.otherReader", { reader: owner.label }) }] };
       try {
         let m = mapping;
         let ownPreset: string | undefined;
@@ -320,7 +337,7 @@ export function ImportPage() {
         return { file, rows: [], errors: [{ rowIndex: -1, message: e instanceof Error ? e.message : String(e) }] };
       }
     });
-  }, [files, mapping, account, parser, parsedFiles, fileDetections]);
+  }, [files, mapping, account, parser, parsedFiles, fileDetections, setAside]);
 
   const totalRows = applied?.reduce((n, f) => n + f.rows.length, 0) ?? 0;
   const presetNameMissing = !parser && savePreset && presetName.trim() === "";
@@ -368,6 +385,10 @@ export function ImportPage() {
 
   function reset() {
     setStep("pick");
+    // another file is another choice: into which account, and by which saved layout
+    setAccountId("");
+    setPresetId("");
+    setNotRead(false);
     setFiles([]);
     setMapping(null);
     setBuiltin(null);
@@ -376,6 +397,7 @@ export function ImportPage() {
     setFileDetections({});
     setParser(null);
     setParsedFiles([]);
+    setSetAside([]);
     setPartitioned(null);
     setResult(null);
     setError(null);
@@ -403,7 +425,9 @@ export function ImportPage() {
   const [fromFolder, setFromFolder] = useState<string | null>(null);
   function openFromFolder(path: string, intoAccount: string | null) {
     setFolder(false);
-    if (intoAccount) setAccountId(intoAccount);
+    // the plan's account, or none: never the one an earlier file was put in, nor its layout
+    setAccountId(intoAccount ?? "");
+    setPresetId("");
     setFromFolder(path);
   }
   useEffect(() => {
@@ -455,6 +479,7 @@ export function ImportPage() {
     let lead = loadedFiles.find((f) => !f.parseError);
     if (!lead) throw new Error(loadedFiles[0]?.parseError ?? t("imports.errors.noneRead"));
     setFiles(loadedFiles);
+    setSetAside([]);
     // A saved preset means the user already decided this is a flat table; otherwise ask the bespoke parsers first.
     // One parser serves the whole pick: the one most of the files are recognised as (a stray Tax P&L among
     // tradebooks is then the odd one out, whatever the filenames sort to).
@@ -531,6 +556,7 @@ export function ImportPage() {
       }
     }
     setParser(p);
+    setSetAside([]);
     setParsedFiles(out);
     setMapping(null);
     setBuiltin(null);
@@ -545,6 +571,7 @@ export function ImportPage() {
       if (id === "generic") {
         const lead = files.find((f) => !f.parseError);
         if (!lead) return;
+        setSetAside([...new Set([detections[0]?.parser.id, parser?.id].filter((x) => x !== undefined))]);
         setParser(null);
         setParsedFiles([]);
         const recognised = matchBuiltinPreset(lead.grid, { accountType: account.type });
@@ -761,6 +788,7 @@ export function ImportPage() {
         ))}
       </ol>
       <ErrorText error={error} />
+      {notRead && <div className="mb-3 text-xs text-amber-700 dark:text-amber-300">{t("imports.folder.notReadNow")}</div>}
 
       {step === "pick" && folder !== false && (
         <FolderImport

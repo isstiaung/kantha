@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
-import { loadSetup, parseSetup, perform, replayWaiting, serialiseSetup, setupStatus, type ReplayResult, type RequiredFile } from "@/core/decisions";
+import { runJob } from "@/app/jobs";
+import { loadSetup, parseSetup, perform, replayWaiting, serialiseSetup, settleCutShort, setupStatus, type ReplayResult, type RequiredFile } from "@/core/decisions";
 import { withLedgerLock } from "@/core/ledgerLock";
+import { applyReady } from "@/core/rebuild/applyReady";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { useAutoPrices } from "@/features/market/hooks";
@@ -11,6 +13,7 @@ import { pickFiles, pickSavePath, readBytes, statementsDir, writeBytes } from "@
 import { useConfirm } from "@/ui/confirm";
 import { asWritten, t } from "@/strings";
 import { Button, Card, ErrorText } from "@/ui/primitives";
+import { SaidLine } from "@/ui/TaskLine";
 
 /** What a load did, a sentence for each outcome. */
 function outcomeLine(r: ReplayResult): string {
@@ -30,7 +33,7 @@ export function SetupCard() {
   const [ask, confirmDialog] = useConfirm();
   const status = useQuery({ queryKey: ["setupStatus"], queryFn: () => setupStatus(db) });
   const autoPrices = useAutoPrices();
-  const [busy, setBusy] = useState<"save" | "load" | "skip" | null>(null);
+  const [busy, setBusy] = useState<"save" | "load" | "skip" | "apply" | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const s = status.data;
@@ -45,7 +48,7 @@ export function SetupCard() {
         setMsg(t("app.state.cancelled"));
         return;
       }
-      await writeBytes(path, new TextEncoder().encode(await serialiseSetup(db)));
+      await runJob(t("settings.jobs.saveDecisions"), async () => writeBytes(path, new TextEncoder().encode(await serialiseSetup(db))));
       setMsg(t("settings.decisions.saved", { count: s?.total ?? 0, path }));
     } catch (e) {
       setError(e);
@@ -77,7 +80,7 @@ export function SetupCard() {
         return;
       }
       // the replay writes the ledger as an import does: under the ledger lock
-      const r = await withLedgerLock(db, () => loadSetup(db, setup));
+      const r = await runJob(t("settings.jobs.loadDecisions"), () => withLedgerLock(db, () => loadSetup(db, setup)));
       await qc.invalidateQueries();
       setMsg(`${t("settings.decisions.loaded")} ${outcomeLine(r)}`);
       // instruments the decisions created or re-dated get their prices in the background
@@ -103,10 +106,12 @@ export function SetupCard() {
     setBusy("skip");
     try {
       // the replay writes the ledger as an import does: under the ledger lock
-      const r = await withLedgerLock(db, async () => {
-        await perform(db, "decision.skipFile", { sha256: file.sha256, filename: file.filename });
-        return replayWaiting(db);
-      });
+      const r = await runJob(t("settings.jobs.applyDecisions"), () =>
+        withLedgerLock(db, async () => {
+          await perform(db, "decision.skipFile", { sha256: file.sha256, filename: file.filename });
+          return replayWaiting(db);
+        }),
+      );
       await qc.invalidateQueries();
       setMsg(`${t("settings.decisions.skipped", { file: asWritten(file.filename) })} ${outcomeLine(r)}`);
       autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
@@ -116,6 +121,29 @@ export function SetupCard() {
       setBusy(null);
     }
   }
+
+  /** What the app was closed before, or in the middle of, brought to its end; `said` is what was done. */
+  async function finish(work: () => Promise<string>) {
+    setBusy("apply");
+    setError(null);
+    setMsg(null);
+    try {
+      const said = await runJob(t("settings.jobs.applyDecisions"), work);
+      await qc.invalidateQueries();
+      setMsg(said);
+      autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+  const applyNow = () => finish(async () => outcomeLine(await applyReady(db)));
+  const settle = (seq: number, isThere: boolean) =>
+    finish(async () => {
+      const o = await settleCutShort(db, seq, isThere);
+      return o.status === "failed" ? t("settings.decisions.failedItem", { what: o.what, why: o.message ?? "" }) : t("settings.decisions.cutShortSettled");
+    });
 
   return (
     <Card className="mt-4 p-4">
@@ -139,7 +167,33 @@ export function SetupCard() {
                 ? t("settings.decisions.allApplied", { count: s.total })
                 : t("settings.decisions.someApplied", { count: s.total, applied: s.applied })}
           </p>
-          {s.waiting > 0 && (
+          {s.cutShort.length > 0 && (
+            <div className="text-amber-700 dark:text-amber-400">
+              <p>{t("settings.decisions.cutShort", { count: s.cutShort.length })}</p>
+              <ul className="mt-1 space-y-1 pl-5">
+                {s.cutShort.map((d) => (
+                  <li key={d.seq} className="flex flex-wrap items-center gap-2">
+                    <span>{d.what}</span>
+                    <Button size="sm" disabled={busy !== null} onClick={() => void settle(d.seq, true)}>
+                      {t("settings.decisions.cutShortThere")}
+                    </Button>
+                    <Button size="sm" disabled={busy !== null} onClick={() => void settle(d.seq, false)}>
+                      {t("settings.decisions.cutShortApply")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {s.ready > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-amber-700 dark:text-amber-400">
+              <span>{t("settings.decisions.ready", { count: s.ready })}</span>
+              <Button size="sm" disabled={busy !== null} onClick={() => void applyNow()}>
+                {busy === "apply" ? t("settings.decisions.applying") : t("settings.decisions.applyReady")}
+              </Button>
+            </div>
+          )}
+          {s.waitingFor.length > 0 && (
             <div className="text-amber-700 dark:text-amber-400">
               <p>{t("settings.decisions.waitingFor", { count: s.waitingFor.length, waiting: s.waiting })}</p>
               <ul className="mt-1 space-y-1 pl-5">
@@ -178,7 +232,7 @@ export function SetupCard() {
           )}
         </div>
       )}
-      {msg && <div className="mt-3 break-all text-xs text-emerald-700 dark:text-emerald-400">{msg}</div>}
+      <SaidLine text={msg} className="mt-3" />
       <AutoPricesLine status={autoPrices.status} className="mt-1" />
       <div className="mt-2">
         <ErrorText error={error ?? status.error} />

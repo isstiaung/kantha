@@ -84,7 +84,10 @@ export interface PlanSource {
   narrationWords: RegExp[];
   /** DocumentGuide ids, the main document first. */
   guides: string[];
-  /** Position in the suggested order (1 = next); null for a source outside it, listed after. */
+  /**
+   * Its place when a folder is imported: the depository CAS before the bond platforms whose bonds it names. Null: after
+   * the numbered ones, in the catalogue's order. Never shown.
+   */
   importOrder: number | null;
   /** Not to be listed in the plan (a source the app does not ask for, e.g. a holdings export). */
   hidden?: boolean;
@@ -151,8 +154,10 @@ export interface OpenItem {
   routeSearch?: string;
   /** What the route's button says, when not the page's name ("Events"). */
   routeLabel?: string;
-  /** For a plan entry: its place in the plan (1 = next). */
-  planOrder?: number;
+  /** For a plan entry: what is to import, by its own name (a source's title, an account). */
+  importName?: string;
+  /** The id of another item that asks the same question; this one is then not asked by itself (`standings`). */
+  askedBy?: string;
   /** For a plan entry: the source. */
   sourceId?: string;
   /**

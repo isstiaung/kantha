@@ -38,6 +38,10 @@ export async function setSetting(db: Db, key: string, value: unknown): Promise<v
     .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: nowIso() } });
 }
 
+export async function deleteSetting(db: Db, key: string): Promise<void> {
+  await db.delete(settings).where(eq(settings.key, key));
+}
+
 export async function getAppSettings(db: Db): Promise<AppSettings> {
   const stored = (await getSetting<Partial<AppSettings>>(db, "app")) ?? {};
   return { ...DEFAULT_SETTINGS, ...stored };

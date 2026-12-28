@@ -50,6 +50,7 @@
   "prices": {
     "title": "Prices",
     "empty": "No instruments yet",
+    "loadFailed": "Could not load the prices",
     "emptyHint": "Add instruments (with a Yahoo symbol or AMFI scheme code), then refresh to get their prices.",
     "kind": "Kind",
     "priceSource": "Price source",
@@ -73,6 +74,7 @@
   },
   "fx": {
     "title": "Exchange rates",
+    "loadFailed": "Could not load the exchange rates",
     "empty": "No exchange rates yet. Refresh all gets USD/INR, SGD/INR and USD/SGD, and any other currency your transactions use.",
     "pair": "Currency pair",
     "rate": "Exchange rate",

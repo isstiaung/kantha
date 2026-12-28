@@ -32,7 +32,8 @@ import { afterImport, type AfterImportResult } from "./afterImport";
 import { settleRemittances } from "@/core/transfers/remittances";
 import type { BespokeParser, ParseResult } from "./bespoke/types";
 import { TEMPLATE_SOURCE } from "./template/template";
-import { commitImport, deleteImport, featuresOf, importConflicts, supersedeOverlappingImports, type CommitImportResult } from "./commit";
+import { commitImport, featuresOf, importConflicts, replaceImport, supersedeOverlappingImports, type CommitImportResult } from "./commit";
+import { markFollowed } from "./unfinished";
 import { applyMapping, type ColumnMapping } from "./generic/mapping";
 import { hashRows, legacyHashRows, partitionByHash } from "./hash";
 import { adjustToStatementCheckpoints, hasStatementStarts, recordHeldStart, rederiveOpeningPlugs, startRecorded } from "./opening";
@@ -609,7 +610,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   if (version && version.replaces.length > 0) {
     archived ??= opts.archive ? await opts.archive(read.file) : null;
     for (const b of version.replaces) {
-      await deleteImport(db, b.id);
+      await replaceImport(db, b);
       out.superseded.push(b.filename);
     }
   }
@@ -707,6 +708,7 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     reportedIncome,
     lots,
     instrumentIdFor,
+    followUpsDue: true,
     ...(Object.keys(accountIdentifiers).length > 0 ? { accountIdentifiers } : {}),
   });
   // printed month-end values re-anchor the deposits' accrual series
@@ -867,5 +869,7 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
   const replay: ReplayResult = await afterImportCommitted(db, { accountsOnly: input.auto === false });
   if (replay.applied > 0) lines.push(t("imports.decisions.applied", { count: replay.applied }));
   for (const o of replay.outcomes) if (o.status === "failed") lines.push(o.message ? t("imports.decisions.couldNotApplyWhy", { what: o.what, reason: o.message }) : t("imports.decisions.couldNotApply", { what: o.what }));
+  // a caller that runs the app's own steps later says itself when all of them have run (the folder run)
+  if (committed && input.auto !== false) await markFollowed(db, [account.id]);
   return { lines, ...out, replay };
 }

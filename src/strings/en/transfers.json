@@ -50,6 +50,7 @@
   },
   "possible": {
     "title": "Possible transfers",
+    "loadFailed": "Could not look for possible transfers",
     "emptyTitle": "No possible transfers",
     "emptyHint": "Every amount that left one of your accounts and arrived in another within the days apart you allow is already linked, or you have said it is not a transfer.",
     "daysApartHeader": "Days apart",
@@ -74,6 +75,7 @@
   },
   "links": {
     "title": "Linked transfers",
+    "loadFailed": "Could not load the linked transfers",
     "empty": "No linked transfers yet.",
     "linkedBy": "Linked by",
     "by": {

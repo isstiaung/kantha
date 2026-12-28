@@ -242,6 +242,8 @@
     "noAccount": "No account",
     "placedBy": "by {reason}",
     "importing": "Importing…",
+    "replanning": "Reading this file again with your choice…",
+    "notReadNow": "The files you added were not read, because the app was busy. Add them again when it is done.",
     "imported": "Imported",
     "skipped": "Skipped",
     "failed": "Failed",

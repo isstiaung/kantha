@@ -1,5 +1,5 @@
 // TanStack Query hooks for the Market page. Prices feed the engine, so every write here invalidates everything.
-import { useCallback, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { afterPricesFetched, perform } from "@/core/decisions";
 import { useDb } from "@/app/DbProvider";
@@ -12,15 +12,17 @@ import {
   MANUAL_SOURCE,
   quietNoFeed,
   refetchAfterEdit,
+  refreshUnderWay,
   type ManualPriceInput,
   type PricesNeeded,
-  type RefreshOptions,
   type RefreshReport,
+  type RefreshStatus,
 } from "@/core/market";
 import { today } from "@/core/model/dates";
 import { heldValuedBy } from "@/core/reconcile/load";
 import * as repo from "@/core/repo";
 import { marketRunner } from "./runner";
+import { newestOnly } from "./newestOnly";
 import { t } from "@/strings";
 
 export const marketKeys = {
@@ -70,30 +72,26 @@ export interface RefreshArgs {
   force?: boolean;
 }
 
-/** Runs a refresh, exposing live progress text; the last report stays available after it settles. */
-export function useRefreshMarket() {
+/**
+ * The app's one refresh as the Market page shows it. How it stands is the runner's to say, not this page's: leaving the page and
+ * coming back shows the refresh in progress, and `start` asks for nothing while one is on its way.
+ */
+export function useRefreshMarket(): { status: RefreshStatus; underWay: boolean; start: (args: RefreshArgs) => void } {
   const { db } = useDb();
   const qc = useQueryClient();
-  const [progress, setProgress] = useState<string | null>(null);
-  const [report, setReport] = useState<RefreshReport | null>(null);
-  const mutation = useMutation({
-    mutationFn: (args: RefreshArgs) => {
-      setReport(null);
-      const opts: RefreshOptions = { onProgress: setProgress };
-      if (args.instrumentIds) opts.instrumentIds = args.instrumentIds;
-      if (args.force) opts.force = true;
-      // one refresh at a time: a price fetch for new instruments may be running
-      const runner = marketRunner(db);
-      if (runner.busy) setProgress(t("market.status.waiting"));
-      return runner.refresh(opts);
+  // one refresh at a time: a price fetch for new instruments may be running
+  const runner = marketRunner(db);
+  const status = useSyncExternalStore(runner.subscribe, runner.status);
+  const start = useCallback(
+    (args: RefreshArgs) => {
+      if (refreshUnderWay(runner.status())) return;
+      const reload = () => void qc.invalidateQueries();
+      // how it went is in `status`
+      runner.refresh({ ...(args.instrumentIds ? { instrumentIds: args.instrumentIds } : {}), ...(args.force ? { force: true } : {}) }).then(reload, reload);
     },
-    onSuccess: (r) => setReport(r),
-    onSettled: () => {
-      setProgress(null);
-      return qc.invalidateQueries();
-    },
-  });
-  return { ...mutation, progress, report };
+    [runner, qc],
+  );
+  return { status, underWay: refreshUnderWay(status), start };
 }
 
 /** What a background price fetch says where it was asked from. */
@@ -110,35 +108,41 @@ export function useAutoPrices() {
   const { db } = useDb();
   const qc = useQueryClient();
   const [status, setStatus] = useState<AutoPricesStatus | null>(null);
+  // asked again before the first fetch ended: what is shown is the newer one's, whichever ends last
+  const [newest] = useState(newestOnly);
 
   const track = useCallback(
     async (wanted: Instrument[], label: string, run: () => Promise<RefreshReport | null>) => {
       const asked = new Set(wanted.map((i) => i.id));
+      const isNewest = newest();
       setStatus({ state: "fetching", label, waiting: marketRunner(db).busy });
       try {
         const report = await run();
-        setStatus({
+        const done: AutoPricesStatus = {
           state: "done",
           failed: (report?.instruments ?? []).filter((r) => asked.has(r.instrumentId) && r.error && !r.noFeed).map((r) => t("market.auto.failedItem", { name: r.name, reason: r.error ?? "" })),
           incomplete: (report?.incompleteHistory ?? []).filter((h) => asked.has(h.instrumentId)).map((h) => h.name),
-        });
+        };
+        if (isNewest()) setStatus(done);
       } catch (e) {
-        setStatus({ state: "failed", message: e instanceof Error ? e.message : String(e) });
+        if (isNewest()) setStatus({ state: "failed", message: e instanceof Error ? e.message : String(e) });
       }
       await qc.invalidateQueries();
     },
-    [db, qc],
+    [db, qc, newest],
   );
 
   /** Fetches whichever of these instruments a feed can price and that have no price yet, or need earlier history than they have. */
   const fetchNew = useCallback(
     (ids: string[] | Promise<string[]>) =>
       void (async () => {
-        setStatus(null);
+        // the line of a fetch that ended goes; that of one still running stays
+        setStatus((s) => (s?.state === "fetching" ? s : null));
         let need: PricesNeeded[];
         try {
           need = await instrumentsNeedingPrices(db, await ids);
         } catch (e) {
+          newest();
           setStatus({ state: "failed", message: e instanceof Error ? e.message : String(e) });
           return;
         }

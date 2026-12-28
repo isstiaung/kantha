@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
+import { runJob } from "@/app/jobs";
 import { getMarketSettings, refreshNeededForFinalPrices, type RefreshReport } from "@/core/market";
 import { marketRunner } from "@/features/market/runner";
 import { Decimal } from "@/core/model/decimal";
@@ -25,6 +26,7 @@ import { asWritten, t, type StringKey } from "@/strings";
 import { dayTime } from "@/strings/format";
 import { Button, Card, Dialog, ErrorText } from "@/ui/primitives";
 import { fmtDate } from "@/ui/format";
+import { SaidLine } from "@/ui/TaskLine";
 
 /** Rows shown per section before the rest is summarised. */
 const SHOWN_PER_SECTION = 300;
@@ -119,14 +121,14 @@ export function RebuildCheck() {
       <p className="mb-2 text-xs text-neutral-500">{t("settings.check.intro")}</p>
       <p className="mb-3 text-xs text-neutral-500">{t("settings.check.asOf", { date: lastCompleteDay() })}</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={busy !== null} onClick={() => void save()}>
+        <Button variant="primary" disabled={busy !== null} onClick={() => void runJob(t("settings.jobs.results"), save).catch(setError)}>
           {busy === "save" ? t("settings.check.exporting") : t("settings.check.export")}
         </Button>
-        <Button disabled={busy !== null} onClick={() => void compare()}>
+        <Button disabled={busy !== null} onClick={() => void runJob(t("settings.jobs.compare"), compare).catch(setError)}>
           {busy === "compare" ? t("settings.check.comparing") : t("settings.check.compare")}
         </Button>
       </div>
-      {msg && <div className="mt-3 break-all text-xs text-emerald-700 dark:text-emerald-400">{msg}</div>}
+      <SaidLine text={msg} className="mt-3" />
       {notFinal.length > 0 && (
         <ul className="mt-1 space-y-0.5 text-xs text-amber-700 dark:text-amber-400">
           {notFinal.map((l) => (

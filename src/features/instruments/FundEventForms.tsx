@@ -24,6 +24,7 @@ import {
 } from "@/core/fundevents";
 import { Badge, Button, Checkbox, ErrorText, Field, Input, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
+import type { SavingWork } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money, percent, quantity } from "@/strings/format";
 
@@ -110,12 +111,13 @@ export interface EventFormProps {
   instruments: readonly Instrument[];
   kind: FundEventKind;
   initial?: FundEvent;
+  dialog: SavingWork;
+  /** Told once the event is saved. */
   onDone: () => void;
-  onCancel: () => void;
 }
 
 /** One event: a payout extinguishing units, a payout keeping them, a side-pocket allotment or a scheme merger. */
-export function EventForm({ instrument, instruments, kind, initial, onDone, onCancel }: EventFormProps) {
+export function EventForm({ instrument, instruments, kind, initial, dialog, onDone }: EventFormProps) {
   const p = (initial?.params ?? {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const initialPaidTo = (p.paidTo as PaidTo | undefined) ?? null;
@@ -395,10 +397,12 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
       <Field label={t("instruments.eventForm.note")}>
         <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("instruments.eventForm.notePlaceholder")} />
       </Field>
-      <ErrorText error={proposal.error ?? save.error} />
+      <ErrorText error={dialog.error ?? proposal.error} />
       <div className="flex justify-end gap-2">
-        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
-        <Button variant="primary" disabled={save.isPending || accountId === "" || !isIsoDate(date)} onClick={() => save.mutate(undefined, { onSuccess: onDone })}>
+        <Button onClick={dialog.close} disabled={dialog.busy}>
+          {t("terms.actions.cancel")}
+        </Button>
+        <Button variant="primary" disabled={dialog.busy || accountId === "" || !isIsoDate(date)} onClick={() => dialog.save(() => save.mutateAsync(undefined), onDone)}>
           {initial ? t("terms.actions.save") : t("terms.actions.add")}
         </Button>
       </div>
@@ -407,7 +411,7 @@ export function EventForm({ instrument, instruments, kind, initial, onDone, onCa
 }
 
 /** A wind-up paid in tranches: tick the credits, get one payout per credit with units shared by amount, edit, save all. */
-export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instrument; onDone: () => void; onCancel: () => void }) {
+export function WindUpForm({ instrument, dialog, onDone }: { instrument: Instrument; dialog: SavingWork; onDone: () => void }) {
   const { db } = useDb();
   const [accountId, setAccountId] = useState("");
   const [paidByText, setPaidByText] = useState("");
@@ -481,7 +485,7 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
           </div>
           <ErrorText error={proposal.error ?? error} />
           <div className="flex justify-end gap-2">
-            <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
+            <Button onClick={dialog.close}>{t("terms.actions.cancel")}</Button>
             <Button variant="primary" disabled={ticked.size === 0 || accountId === ""} onClick={() => void propose()}>
               {t("instruments.windUp.propose")}
             </Button>
@@ -520,13 +524,13 @@ export function WindUpForm({ instrument, onDone, onCancel }: { instrument: Instr
             </tbody>
           </Table>
           <div className="text-[11px] text-neutral-500">{t("instruments.windUp.lastNote")}</div>
-          <ErrorText error={save.error} />
+          <ErrorText error={dialog.error} />
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setDrafts(null)}>{t("terms.actions.back")}</Button>
+            <Button onClick={() => setDrafts(null)} disabled={dialog.busy}>{t("terms.actions.back")}</Button>
             <Button
               variant="primary"
-              disabled={save.isPending}
-              onClick={() => save.mutate(drafts.map((d) => ({ ...d, params: { ...d.params, units: clean(d.params.units) } })), { onSuccess: onDone })}
+              disabled={dialog.busy}
+              onClick={() => dialog.save(() => save.mutateAsync(drafts.map((d) => ({ ...d, params: { ...d.params, units: clean(d.params.units) } }))), onDone)}
             >
               {t("instruments.windUp.saveAll", { count: drafts.length })}
             </Button>

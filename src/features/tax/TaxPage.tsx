@@ -27,13 +27,11 @@ export interface TaxPanelProps {
 }
 
 export function TaxPage() {
-  const { tax, queries, isLoading, error } = useTax();
+  const { tax, queries } = useTax();
   const [tab, setTab] = useState<TaxTab>("year");
 
-  if (error) return loadGate([{ isPending: false, error }], { failed: t("tax.page.loadWhat") });
   const waiting = loadGate(queries, { failed: t("tax.page.loadWhat") });
   if (waiting) return waiting;
-  if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   if (!tax || tax.analytics.input.transactions.length === 0) {
     return (
       <>

@@ -23,20 +23,38 @@ async function apply(on: boolean, protect?: (on: boolean) => Promise<void>): Pro
   await getCurrentWindow().setContentProtected(on);
 }
 
-export function screenShielded(): boolean {
-  return stored();
+/** What the window is: `on` once the system took it, never merely because it was asked for. `refused`: why the last ask was not. */
+export interface ScreenShield {
+  on: boolean;
+  refused: string | null;
 }
 
-/** Switches it and keeps the choice. Should the system refuse, the choice is not kept and the refusal is thrown. */
+let shield: ScreenShield = { on: false, refused: null };
+/** The same object until it changes. */
+export const screenShield = (): ScreenShield => shield;
+
+function publish(next: ScreenShield): void {
+  shield = next;
+  for (const l of listeners) l();
+}
+
+const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** Switches it and keeps the choice. Should the system refuse, the window stays as it was, the choice is not kept and `refused` says why. */
 export async function setScreenShielded(on: boolean, protect?: (on: boolean) => Promise<void>): Promise<void> {
-  await apply(on, protect);
+  try {
+    await apply(on, protect);
+  } catch (e) {
+    publish({ on: shield.on, refused: why(e) });
+    return;
+  }
   try {
     if (on) globalThis.localStorage?.setItem(KEY, "1");
     else globalThis.localStorage?.removeItem(KEY);
   } catch {
     // a window that cannot keep the choice is still shielded for now
   }
-  for (const l of listeners) l();
+  publish({ on, refused: null });
 }
 
 /** For `useSyncExternalStore`. */
@@ -45,8 +63,14 @@ export function subscribeScreenShielded(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Called once as the window loads: a kept choice is put back on the window. A refusal leaves the window as it was. */
-export function startScreenShield(protect?: (on: boolean) => Promise<void>): Promise<void> {
-  if (!stored()) return Promise.resolve();
-  return apply(true, protect).catch(() => undefined);
+/** Called once as the window loads: a kept choice is put back on the window. Refused, the window is not shielded and is shown as
+ * such; the choice stays kept, so the next start asks again. */
+export async function startScreenShield(protect?: (on: boolean) => Promise<void>): Promise<void> {
+  if (!stored()) return;
+  try {
+    await apply(true, protect);
+    publish({ on: true, refused: null });
+  } catch (e) {
+    publish({ on: false, refused: why(e) });
+  }
 }

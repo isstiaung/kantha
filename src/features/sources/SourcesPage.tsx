@@ -1,5 +1,5 @@
-// Sources: every source of the import plan, where it stands, what was imported for it and what may still be missing; and
-// every format the app reads. Read-only: the Import button takes the source's account to the Import page.
+// Sources: every institution the user has something at, where it stands, what was imported for it and what may still be
+// missing; the others the app can import; and every format the app reads. Read-only: the Import button takes the source's account to the Import page.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -7,14 +7,14 @@ import { useDb } from "@/app/DbProvider";
 import { today } from "@/core/model/dates";
 import { dueNow, guideById, sourcesOverview, whatTheAppReads, dueStatusLabel, sourceStatusLabel, type SourceAccount, type SourceDue, type SourceRow, type SourceStatus } from "@/core/settle";
 import { t } from "@/strings";
-import { days } from "@/strings/format";
+import { days, money } from "@/strings/format";
 import { Badge, Button, Card, ErrorText, PageHeader } from "@/ui/primitives";
 import { fmtDate } from "@/ui/format";
 import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { readerLabel } from "@/ui/readerLabel";
 import { GuideDetails } from "@/features/reconcile/GuideDetails";
 
-const STATUS_TONE: Record<SourceStatus, "green" | "amber" | "blue" | "neutral"> = { imported: "green", partly: "amber", account_only: "blue", not_started: "neutral" };
+const STATUS_TONE: Record<SourceStatus, "green" | "amber" | "blue" | "neutral"> = { imported: "green", by_hand: "green", partly: "amber", account_only: "blue", hinted: "blue", unused: "neutral" };
 
 function span(from: string | null, to: string | null): string {
   if (!from || !to || from === to) return fmtDate(from ?? to);
@@ -70,13 +70,13 @@ function DueText({ due }: { due: SourceDue | null }) {
 function DueItem({ s }: { s: SourceRow }) {
   const [open, setOpen] = useState(false);
   const due = s.due!;
-  const target = s.accounts[0];
+  const target = s.accounts.find((a) => a.id === s.dueAccountId) ?? s.accounts[0];
   return (
     <li className="border-b border-neutral-100 py-2 last:border-0 dark:border-neutral-800">
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
           <button type="button" className="text-left text-sm font-medium hover:underline" onClick={() => setOpen((x) => !x)}>
-            {s.institution} <span className="font-normal text-neutral-500">· {due.dueGuides.map((id) => guideById(id).title).join(", ")}</span>
+            {s.institution} <span className="font-normal text-neutral-500">· {s.accounts.length > 1 && target ? `${target.name} · ` : ""}{due.dueGuides.map((id) => guideById(id).title).join(", ")}</span>
             <span className="text-xs text-neutral-400"> {open ? "▾" : "▸"}</span>
           </button>
           <div className="text-xs text-neutral-500">
@@ -147,6 +147,7 @@ function SourceItem({ s }: { s: SourceRow }) {
               </span>
             )}
           </div>
+          {s.stage.s === "hinted" && <div className="text-xs text-neutral-500">{t("reconcile.items.plan.seen", { amount: money(s.stage.out, "INR"), count: s.stage.count, from: s.stage.first, to: s.stage.last })}</div>}
           <div className="text-xs text-neutral-500">
             {t("sources.source.covered", { period: span(s.from, s.to) })} · {t("sources.source.statements", { count: s.files.length })} · {t("sources.source.gapsLabel")} <GapsText accounts={s.accounts} />
           </div>
@@ -206,6 +207,41 @@ function SourceItem({ s }: { s: SourceRow }) {
   );
 }
 
+function CanImportItem({ s }: { s: SourceRow }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="border-b border-neutral-100 py-2 last:border-0 dark:border-neutral-800">
+      <button type="button" className="text-left text-sm font-medium hover:underline" onClick={() => setOpen((x) => !x)}>
+        {s.institution} <span className="font-normal text-neutral-500">· {s.title}</span>
+        <span className="text-xs text-neutral-400"> {open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2">
+          {s.guides.map((id) => (
+            <GuideBlock key={id} id={id} />
+          ))}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Sources nothing in the data points to: what else the app reads, never something left to do. */
+function CanImport({ rows }: { rows: SourceRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <Card className="p-4">
+      <h2 className="text-base font-semibold">{t("sources.canImport.title")}</h2>
+      <p className="mb-1 text-xs text-neutral-500">{t("sources.canImport.intro")}</p>
+      <ul>
+        {rows.map((s) => (
+          <CanImportItem key={s.id} s={s} />
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function WhatTheAppReads() {
   const groups = whatTheAppReads();
   return (
@@ -240,6 +276,9 @@ export function SourcesPage() {
   const asOf = today();
   const q = useQuery({ queryKey: ["sources", asOf], queryFn: () => sourcesOverview(db, asOf) });
   const totals = q.data?.totals;
+  const all = q.data?.groups ?? [];
+  const inUse = all.map((g) => ({ ...g, sources: g.sources.filter((s) => s.stage.s !== "unused") })).filter((g) => g.sources.length > 0);
+  const unused = all.flatMap((g) => g.sources.filter((s) => s.stage.s === "unused")).sort((a, b) => a.institution.localeCompare(b.institution));
   return (
     <div>
       <PageHeader title={t("sources.page.title")} subtitle={t("sources.page.subtitle")} />
@@ -248,15 +287,16 @@ export function SourcesPage() {
       {totals && (
         <div className="mb-4 flex flex-wrap gap-1.5">
           <Badge tone="green">{t("sources.totals.imported", { count: totals.imported })}</Badge>
-          <Badge tone="amber">{t("sources.totals.partly", { count: totals.partly })}</Badge>
+          {totals.by_hand > 0 && <Badge tone="green">{t("sources.totals.byHand", { count: totals.by_hand })}</Badge>}
+          {totals.partly > 0 && <Badge tone="amber">{t("sources.totals.partly", { count: totals.partly })}</Badge>}
           {totals.account_only > 0 && <Badge tone="blue">{t("sources.totals.accountOnly", { count: totals.account_only })}</Badge>}
-          <Badge tone="neutral">{t("sources.totals.notStarted", { count: totals.not_started })}</Badge>
+          {totals.hinted > 0 && <Badge tone="blue">{t("sources.totals.hinted", { count: totals.hinted })}</Badge>}
           {totals.due > 0 && <Badge tone="red">{t("sources.totals.due", { count: totals.due })}</Badge>}
         </div>
       )}
       <div className="space-y-4">
         {q.data && <DueNow rows={dueNow(q.data)} />}
-        {q.data?.groups.map((g) => (
+        {inUse.map((g) => (
           <Card key={g.id} className="p-4">
             <h2 className="mb-1 text-base font-semibold">{g.label}</h2>
             <ul>
@@ -266,6 +306,7 @@ export function SourcesPage() {
             </ul>
           </Card>
         ))}
+        <CanImport rows={unused} />
         <WhatTheAppReads />
       </div>
     </div>

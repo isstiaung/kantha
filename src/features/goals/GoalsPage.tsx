@@ -12,17 +12,19 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import { GoalForm } from "./GoalForm";
 import { useGoalLinks, useGoals } from "./hooks";
 import { useConfirm } from "@/ui/confirm";
+import { lastError, rowAction } from "@/ui/rowAction";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
 
 export function GoalsPage() {
   const [ask, confirmDialog] = useConfirm();
-  const { analytics, isLoading, error: analyticsError } = useAnalytics();
+  const { analytics, queries } = useAnalytics();
   const goals = useGoals();
   const links = useGoalLinks();
   const accounts = useAccounts();
   const instruments = useInstruments();
-  const [editing, setEditing] = useState<Goal | "new" | null>(null);
+  const editing = useSavingDialog<Goal | "new">();
   const [linking, setLinking] = useState<Goal | null>(null);
   const [growthOverride, setGrowthOverride] = useState("");
 
@@ -48,9 +50,8 @@ export function GoalsPage() {
     return instrument ?? account ?? "";
   };
 
-  const failed = analyticsError ?? goals.error ?? links.error;
-  if (failed) return loadGate([{ isPending: false, error: failed }], { failed: t("goals.loadWhat") });
-  if (isLoading || goals.isLoading || links.isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
+  const waiting = loadGate([...queries, goals, links, accounts, instruments], { failed: t("goals.loadWhat") });
+  if (waiting) return waiting;
 
   return (
     <>
@@ -64,16 +65,15 @@ export function GoalsPage() {
               {t("goals.expectedReturn")}
               <Input type="number" step="0.5" className="num w-20 py-1" placeholder={t("goals.expectedReturnPlaceholder")} value={growthOverride} onChange={(e) => setGrowthOverride(e.target.value)} />
             </label>
-            <Button variant="primary" onClick={() => setEditing("new")}>
+            <Button variant="primary" onClick={() => editing.open("new")}>
               {t("goals.addGoal")}
             </Button>
           </div>
         }
       />
-      {remove.error && <div className="mb-3"><ErrorText error={remove.error} /></div>}
 
       {progress.length === 0 ? (
-        <EmptyState title={t("goals.empty.title")} hint={t("goals.empty.hint")} action={<Button onClick={() => setEditing("new")}>{t("goals.empty.action")}</Button>} />
+        <EmptyState title={t("goals.empty.title")} hint={t("goals.empty.hint")} action={<Button onClick={() => editing.open("new")}>{t("goals.empty.action")}</Button>} />
       ) : (
         <div className="grid grid-cols-2 gap-4">
           {progress.map((p) => (
@@ -81,7 +81,8 @@ export function GoalsPage() {
               key={p.goal.id}
               p={p}
               linkLabel={linkLabel}
-              onEdit={() => setEditing(p.goal)}
+              removal={rowAction((id: string) => id === p.goal.id, [remove])}
+              onEdit={() => editing.open(p.goal)}
               onLinks={() => setLinking(p.goal)}
               onDelete={async () => {
                 if (await ask(t("goals.delete.confirm", { name: p.goal.name }), t("terms.actions.delete"))) remove.mutate(p.goal.id);
@@ -91,17 +92,17 @@ export function GoalsPage() {
         </div>
       )}
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("goals.dialog.new") : t("goals.dialog.edit")}>
-        {editing !== null && (
+      <Dialog open={editing.target !== null} onClose={editing.close} busy={editing.busy} title={editing.target === "new" ? t("goals.dialog.new") : t("goals.dialog.edit")}>
+        {editing.target !== null && (
           <GoalForm
-            key={editing === "new" ? "new" : editing.id}
-            initial={editing === "new" ? undefined : editing}
-            pending={create.isPending || update.isPending}
-            error={create.error ?? update.error}
-            onCancel={() => setEditing(null)}
+            key={editing.target === "new" ? "new" : editing.target.id}
+            initial={editing.target === "new" ? undefined : editing.target}
+            pending={editing.busy}
+            error={editing.error}
+            onCancel={editing.close}
             onSubmit={(input) => {
-              if (editing === "new") create.mutate(input, { onSuccess: () => setEditing(null) });
-              else update.mutate({ id: editing.id, patch: input }, { onSuccess: () => setEditing(null) });
+              const target = editing.target;
+              if (target !== null) editing.save<unknown>(() => (target === "new" ? create.mutateAsync(input) : update.mutateAsync({ id: target.id, patch: input })));
             }}
           />
         )}
@@ -114,7 +115,7 @@ export function GoalsPage() {
   );
 }
 
-function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress; linkLabel: (l: GoalLink) => string; onEdit: () => void; onLinks: () => void; onDelete: () => void }) {
+function GoalCard({ p, linkLabel, removal, onEdit, onLinks, onDelete }: { p: GoalProgress; linkLabel: (l: GoalLink) => string; removal: { busy: boolean; error: unknown }; onEdit: () => void; onLinks: () => void; onDelete: () => void }) {
   const funded = Math.max(0, Math.min(100, p.fundedPct.toNumber()));
   const onTrack = p.projectedShortfallInr.lte(0);
   const unpriced = p.links.reduce((acc, l) => acc + l.unpriced, 0);
@@ -138,11 +139,12 @@ function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress
           <Button size="sm" variant="ghost" onClick={onEdit}>
             {t("goals.card.edit")}
           </Button>
-          <Button size="sm" variant="ghost" onClick={onDelete}>
+          <Button size="sm" variant="ghost" onClick={onDelete} disabled={removal.busy}>
             {t("terms.actions.delete")}
           </Button>
         </div>
       </div>
+      <ErrorText error={removal.error} />
 
       <div>
         <div className="mb-1 flex items-baseline justify-between text-sm">
@@ -244,7 +246,7 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
                 %
               </label>
               <div className="num w-24 text-right">{fmtMoney(valueOf(l.id)?.valueInr ?? D(0), "INR", 0)}</div>
-              <Button size="sm" variant="ghost" onClick={() => remove.mutate(l.id)}>
+              <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(l.id)}>
                 {t("terms.actions.remove")}
               </Button>
             </li>
@@ -305,7 +307,7 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
           {t("goals.link.add")}
         </Button>
       </form>
-      <ErrorText error={add.error ?? update.error ?? remove.error} />
+      <ErrorText error={lastError([add, update, remove])} />
     </div>
   );
 }

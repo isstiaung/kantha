@@ -4,11 +4,12 @@ import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { useInstruments } from "@/app/queries";
 import type { Dec } from "@/core/model/decimal";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { PaidOutDialog, type MaturedHolding } from "@/features/fixedincome/PaidOutDialog";
 import { today } from "@/core/model/dates";
 import { perform } from "@/core/decisions";
 import { dataHealth, reconcileAccounts, type AccountReconciliation, type HealthIssue, type ReconciliationLine } from "@/core/reconcile";
-import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { SettleList } from "./SettleList";
 import { txnTypeLabel } from "@/ui/labels";
@@ -83,7 +84,7 @@ export function ReconcilePage() {
       void qc.invalidateQueries();
     },
   });
-  const [paidOut, setPaidOut] = useState<MaturedHolding | null>(null);
+  const paidOut = useSavingDialog<MaturedHolding>();
   // the money went to none of the accounts it names ("None of these"): not asked again
   const notTransfer = useMutation({
     mutationFn: (p: { legId: string; accountIds: string[] }) => perform(db, "transfer.decline", p),
@@ -120,21 +121,19 @@ export function ReconcilePage() {
           </Field>
         }
       />
-      <ErrorText error={recon.error ?? health.error} />
-
       <SettleList asOf={asOf} />
 
-      <div className="mb-3 flex flex-wrap gap-2 text-xs">
-        <Badge tone="green">{t("reconcile.status.okCount", { count: counts.ok })}</Badge>
-        <Badge tone="amber">{t("reconcile.status.warnCount", { count: counts.warn })}</Badge>
-        <Badge tone="red">{t("reconcile.status.failCount", { count: counts.fail })}</Badge>
-        <Badge tone="neutral">{t("reconcile.status.noneCount", { count: counts.none })}</Badge>
-        <span className="self-center text-neutral-500">{t("reconcile.status.tolerance")}</span>
-      </div>
+      {recon.data && !recon.error && (
+        <div className="mb-3 flex flex-wrap gap-2 text-xs">
+          <Badge tone="green">{t("reconcile.status.okCount", { count: counts.ok })}</Badge>
+          <Badge tone="amber">{t("reconcile.status.warnCount", { count: counts.warn })}</Badge>
+          <Badge tone="red">{t("reconcile.status.failCount", { count: counts.fail })}</Badge>
+          <Badge tone="neutral">{t("reconcile.status.noneCount", { count: counts.none })}</Badge>
+          <span className="self-center text-neutral-500">{t("reconcile.status.tolerance")}</span>
+        </div>
+      )}
 
-      {recon.error ? null : recon.isPending ? (
-        <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>
-      ) : rows.length === 0 ? (
+      {loadGate([recon], { failed: t("reconcile.loadFailed") }) ?? (rows.length === 0 ? (
         <EmptyState title={t("reconcile.empty.title")} hint={t("reconcile.empty.hint")} />
       ) : (
         <Table>
@@ -255,7 +254,7 @@ export function ReconcilePage() {
             })}
           </tbody>
         </Table>
-      )}
+      ))}
 
       <h2 className="mb-2 mt-6 text-sm font-semibold">{t("terms.needsAttention")}</h2>
       {health.error ? (
@@ -283,7 +282,7 @@ export function ReconcilePage() {
                   </Button>
                 )}
                 {issue.subtype === "matured_unpaid" && issue.instrumentId && issue.accountId && (
-                  <Button size="sm" variant="ghost" onClick={() => setPaidOut({ instrumentId: issue.instrumentId!, accountId: issue.accountId! })}>
+                  <Button size="sm" variant="ghost" onClick={() => paidOut.open({ instrumentId: issue.instrumentId!, accountId: issue.accountId! })}>
                     {t("fixedincome.matured.button")}
                   </Button>
                 )}
@@ -300,7 +299,7 @@ export function ReconcilePage() {
           </ul>
         </Card>
       )}
-      <PaidOutDialog holding={paidOut} onClose={() => setPaidOut(null)} />
+      <PaidOutDialog dialog={paidOut} />
     </>
   );
 }

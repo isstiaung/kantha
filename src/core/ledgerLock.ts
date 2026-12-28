@@ -7,6 +7,7 @@
 // A price fetch's network part does not hold it: only the ledger work after it does.
 
 import type { Db } from "@/core/db/drizzle";
+import { writeUnderWay } from "./quiet";
 
 const tails = new WeakMap<Db, Promise<void>>();
 const generations = new WeakMap<Db, number>();
@@ -32,10 +33,12 @@ export async function acquireLedgerLock(db: Db): Promise<() => void> {
   const held = new Promise<void>((r) => (release = r));
   tails.set(db, before.then(() => held));
   await before;
+  const ended = writeUnderWay();
   let done = false;
   return () => {
     if (done) return;
     done = true;
+    ended();
     release();
   };
 }

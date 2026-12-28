@@ -65,6 +65,21 @@ export class RefreshDropped extends Error {
 }
 
 /**
+ * How the refreshes asked for (Refresh all, a row's Refresh, the one before a check) stand, for any page to show: `queued` behind
+ * something else, `running` with what it last said, or `settled` with the last one's outcome until the next is asked. Prices
+ * fetched in the background (`fetchMissing`) are told of where they were asked from, not here.
+ */
+export type RefreshStatus =
+  | { state: "idle" }
+  | { state: "queued" }
+  | { state: "running"; progress: string | null }
+  | { state: "settled"; report: RefreshReport; error: null }
+  | { state: "settled"; report: null; error: unknown };
+
+/** A refresh is on its way: another is not asked for on top of it. */
+export const refreshUnderWay = (s: RefreshStatus): boolean => s.state === "queued" || s.state === "running";
+
+/**
  * One market refresh at a time against a db. A refresh asked while another runs waits for it. Instruments asked to be priced
  * meanwhile are fetched together after it, less those that by then have prices (the refresh in progress priced them).
  */
@@ -74,6 +89,10 @@ export class RefreshRunner {
   private inFlight = 0;
   /** Bumped by `runAlone`: what was queued before it is dropped when its turn comes. */
   private generation = 0;
+  /** Refreshes asked for whose turn has not come. */
+  private waiting = 0;
+  private current: RefreshStatus = { state: "idle" };
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     private readonly run: (opts: RefreshOptions) => Promise<RefreshReport>,
@@ -86,11 +105,52 @@ export class RefreshRunner {
     return this.inFlight > 0;
   }
 
+  /** The same object until it changes. */
+  readonly status = (): RefreshStatus => this.current;
+
+  /** Calls `listener` at every change of `status`; returns how to stop. */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  private publish(status: RefreshStatus): void {
+    this.current = status;
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  /** One refresh ended: its outcome stands unless another is waiting for its turn. */
+  private settle(outcome: RefreshStatus): void {
+    this.publish(this.waiting > 0 ? { state: "queued" } : outcome);
+  }
+
   /** A refresh as asked (Refresh all, a row's Refresh, an edited feed): now, or after the one in progress. */
   refresh(opts: RefreshOptions): Promise<RefreshReport> {
+    if (this.current.state !== "running") this.publish(this.busy ? { state: "queued" } : { state: "running", progress: null });
+    this.waiting++;
     return this.exclusive(
-      () => this.run(opts),
-      () => Promise.reject(new RefreshDropped()),
+      async () => {
+        this.waiting--;
+        this.publish({ state: "running", progress: null });
+        const onProgress = (progress: string) => {
+          this.publish({ state: "running", progress });
+          opts.onProgress?.(progress);
+        };
+        try {
+          const report = await this.run({ ...opts, onProgress });
+          this.settle({ state: "settled", report, error: null });
+          return report;
+        } catch (error) {
+          this.settle({ state: "settled", report: null, error });
+          throw error;
+        }
+      },
+      async () => {
+        this.waiting--;
+        const error = new RefreshDropped();
+        this.settle({ state: "settled", report: null, error });
+        throw error;
+      },
     );
   }
 
@@ -121,7 +181,12 @@ export class RefreshRunner {
   runAlone<T>(fn: () => Promise<T>): Promise<T> {
     this.generation++;
     this.queued = null;
-    return this.exclusive(fn, fn);
+    const alone = () => {
+      // what the last refresh brought is about the data that goes
+      if (this.current.state === "settled") this.publish({ state: "idle" });
+      return fn();
+    };
+    return this.exclusive(alone, alone);
   }
 
   /** `fn` in its turn; `dropped` instead when `runAlone` was called after it was queued. */

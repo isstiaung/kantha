@@ -1,14 +1,15 @@
 {
   "page": {
     "title": "Sources",
-    "subtitle": "Every institution in the plan: what is imported, the period it covers, what may be missing, and how to get each statement.",
+    "subtitle": "Every institution you use: what is imported, the period it covers, what may be missing, and how to get each statement.",
     "loading": "Working out where each source stands…"
   },
   "totals": {
     "imported": "{count} imported",
+    "byHand": "{count} entered by hand",
     "partly": "{count} partly imported",
     "accountOnly": "{count} account only",
-    "notStarted": "{count} not started",
+    "hinted": "{count} seen in payments",
     "due": {
       "one": "{count} statement due",
       "other": "{count} statements due"
@@ -53,5 +54,9 @@
     "intro": "A statement with a reader of its own is recognised when you choose it. Known layouts are read with a built-in column layout. Anything else can be read with your own column layout, which you set once.",
     "builtInLayout": "built-in column layout",
     "builtInLayoutUnconfirmed": "built-in column layout, not yet checked against a real statement"
+  },
+  "canImport": {
+    "title": "What you can import",
+    "intro": "Institutions the app can read that you have no account with here. Nothing is expected from them. Open one to see how to get its statements."
   }
 }

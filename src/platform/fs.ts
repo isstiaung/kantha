@@ -89,6 +89,11 @@ export async function writeBytesAsStored(path: string, bytes: Uint8Array): Promi
   await writeFile(path, bytes);
 }
 
+/** Deletes one file; one that is not there is fine. */
+export async function removeFile(path: string): Promise<void> {
+  if (isTauri() && (await exists(path))) await remove(path);
+}
+
 /** Delete everything inside `dir` (the directory itself stays). A missing directory is fine. Returns how many entries went. */
 export async function clearDir(dir: string): Promise<number> {
   if (!isTauri()) return 0;

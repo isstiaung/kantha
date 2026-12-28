@@ -4,6 +4,7 @@
 import type { Db } from "@/core/db/drizzle";
 import type { DecisionRow } from "@/core/db/schema";
 import { withLedgerLock, dataReplaced } from "@/core/ledgerLock";
+import { writeUnderWay } from "@/core/quiet";
 import { localDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { t } from "@/strings";
@@ -20,7 +21,15 @@ import { importedStatementBatches, isStatementBatch, presentFiles, rememberedFil
 const queues = new WeakMap<Db, Promise<unknown>>();
 export function exclusive<T>(db: Db, fn: () => Promise<T>): Promise<T> {
   const prev = queues.get(db) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
+  const run = async () => {
+    const ended = writeUnderWay();
+    try {
+      return await fn();
+    } finally {
+      ended();
+    }
+  };
+  const next = prev.then(run, run);
   queues.set(db, next.catch(() => undefined));
   return next;
 }
@@ -39,6 +48,8 @@ const contextAt = (recordedAt: IsoTimestamp, replay: boolean): ApplyContext => (
 
 const actionOf = (kind: string): AnyAction | undefined => (isActionKind(kind) ? (ACTIONS[kind] as AnyAction) : undefined);
 
+const safeTwice = (d: DecisionRow): boolean => actionOf(d.kind)?.retry === true;
+
 /** One line for a decision; its kind when the payload cannot be read. */
 export function describeDecision(kind: string, payload: unknown): string {
   try {
@@ -52,6 +63,9 @@ export function describeDecision(kind: string, payload: unknown): string {
  * Do what the user chose: prepare the payload (targets named by what they are), apply it, and only when that succeeds append it
  * to the journal with the statement files imported now. The click applies the payload as the journal keeps it (through JSON),
  * so a replay does exactly what the click did.
+ *
+ * It is written down as `applying` first and marked applied after: closed in between, the app finds it on the next open
+ * and says so, where a change would otherwise be on the ledger and in no journal, and lost by the next rebuild.
  */
 export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Actions[K]>): Promise<ResultOf<Actions[K]>> {
   const def = ACTIONS[kind] as AnyAction;
@@ -62,9 +76,16 @@ export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Ac
     const payload = JSON.parse(JSON.stringify(prepared)) as Payload;
     const files = await requiredNow(db, def.accounts ? def.accounts(payload) : null);
     const recordedAt = nowIso();
-    const result = (await def.apply(db, payload, contextAt(recordedAt, false))) as ResultOf<Actions[K]>;
     await rememberFileInfo(db, files);
-    await repo.appendDecision(db, { kind, payload, requires: Object.keys(files).sort(), recordedAt, status: "applied", appliedAt: nowIso() });
+    const row = await repo.appendDecision(db, { kind, payload, requires: Object.keys(files).sort(), recordedAt, status: "applying" });
+    let result: ResultOf<Actions[K]>;
+    try {
+      result = (await def.apply(db, payload, contextAt(recordedAt, false))) as ResultOf<Actions[K]>;
+    } catch (e) {
+      await repo.deleteDecision(db, row.id);
+      throw e;
+    }
+    await repo.markDecision(db, row.id, { status: "applied", message: null, appliedAt: nowIso() });
     return result;
   });
   return def.ledger ? withLedgerLock(db, run) : run();
@@ -190,6 +211,36 @@ async function fileNames(db: Db): Promise<Map<string, string>> {
 // (a delete too: the account decisions stay in their own order among themselves, so a create never jumps the delete before it)
 const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "account.update", "account.delete", "account.statementBalance"]);
 
+/**
+ * Decisions about nothing on the ledger, by what they are about: a goal, a target or a tax setting needs no statement, so one
+ * does not wait behind a decision that does; only behind an earlier one about the same thing. The app's own settings are
+ * not among them: some say what an import does by itself, and must change where they changed.
+ */
+const ABOUT: Readonly<Record<string, string>> = {
+  "goal.create": "goals",
+  "goal.update": "goals",
+  "goal.delete": "goals",
+  "goalLink.add": "goals",
+  "goalLink.update": "goals",
+  "goalLink.delete": "goals",
+  "targets.replace": "targets",
+  "tax.setting": "tax",
+};
+const NAMES_NOTHING: ReadonlySet<string> = new Set(["goal.create", "goal.update", "goal.delete", "targets.replace", "tax.setting"]);
+
+/**
+ * The app settings chosen since a waiting `settings.save` was made: the later choice stands, so the replay leaves those alone.
+ * What is left of the payload, or null when it all was chosen again.
+ */
+function settingsNotChosenSince(d: DecisionRow, all: readonly DecisionRow[]): Payload | null {
+  const patch = { ...((d.payload as { patch?: Record<string, unknown> }).patch ?? {}) };
+  for (const later of all) {
+    if (later.kind !== "settings.save" || later.seq <= d.seq || later.status !== "applied") continue;
+    for (const key of Object.keys((later.payload as { patch?: Record<string, unknown> }).patch ?? {})) delete patch[key];
+  }
+  return Object.keys(patch).length > 0 ? ({ ...d.payload, patch } as Payload) : null;
+}
+
 async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<ReplayResult> {
   await noteImportsAgain(db);
   const all = await repo.listDecisions(db);
@@ -198,7 +249,9 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
   // there now (a link the app's steps make, a price, a later statement); one that fails again keeps its newest reason
   // only an action that is safe to apply twice (`retry`), and never one whose files are gone: that one stays failed and does not
   // hold the decisions after it back
-  const waiting = all.filter((d) => d.status === "waiting" || (d.status === "failed" && actionOf(d.kind)?.retry === true));
+  const waiting = all.filter((d) => d.status === "waiting" || ((d.status === "failed" || d.status === "applying") && safeTwice(d)));
+  /** What the decisions passed over are about: a later one about the same thing keeps its place behind them. */
+  const heldAbout = new Set<string>();
   const waived = waivedFiles(all);
   const outcomes: DecisionOutcome[] = [];
   let blocked: ReplayResult["blocked"] = null;
@@ -217,20 +270,25 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
     }
     if (opts.accountsOnly && !accountKind) continue;
     // past the first decision still waiting, only the account decisions go on (in their order)
-    if (blocked && !accountKind) continue;
+    const about = ABOUT[d.kind];
+    if (blocked && !accountKind && !(NAMES_NOTHING.has(d.kind) && !heldAbout.has(about!))) {
+      if (about) heldAbout.add(about);
+      continue;
+    }
     // read each time: a replayed import.delete takes a file away again
     const present = await presentFiles(db, waived);
     const missing: string[] = [];
     for (const sha of d.requires) if (!(await present(sha))) missing.push(sha);
-    if (missing.length > 0 && d.status === "failed") continue;
+    if (missing.length > 0 && d.status !== "waiting") continue;
     if (missing.length > 0) {
       if (!blocked && !opts.accountsOnly) {
         const names = await fileNames(db);
+        if (about) heldAbout.add(about);
         blocked = { seq: d.seq, what: describeDecision(d.kind, d.payload), files: missing.map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) })) };
       }
       continue;
     }
-    outcomes.push(await applyOne(db, d));
+    outcomes.push(await applyOne(db, d, all));
     done += 1;
   }
   return {
@@ -243,15 +301,21 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
 }
 
 /** Apply one waiting decision and mark it: applied, or could not apply with the reason. The same row; nothing is appended. */
-async function applyOne(db: Db, d: DecisionRow): Promise<DecisionOutcome> {
+async function applyOne(db: Db, d: DecisionRow, all: readonly DecisionRow[] = []): Promise<DecisionOutcome> {
   const def = actionOf(d.kind);
   const what = describeDecision(d.kind, d.payload);
   let message: string | null = null;
   let done = false;
+  const payload = d.kind === "settings.save" ? settingsNotChosenSince(d, all) : d.payload;
   if (!def) message = t("core.journal.unknownDecision", { kind: d.kind });
-  else {
+  else if (payload === null) {
+    message = t("core.journal.chosenAgainSince");
+    done = true;
+  } else {
+    // marked first: closed while it applies, the app does not apply it a second time on the next open
+    await repo.markDecision(db, d.id, { status: "applying", message: null, appliedAt: null });
     try {
-      await def.apply(db, d.payload, contextAt(d.recordedAt, true));
+      await def.apply(db, payload, contextAt(d.recordedAt, true));
       done = true;
     } catch (e) {
       message = e instanceof Error ? e.message : String(e);
@@ -314,19 +378,44 @@ export function loadDecisions(
   });
 }
 
+/**
+ * What the user says of a decision the app was closed in the middle of: it is there (it is marked applied), or it is not (it is
+ * applied now). Decisions safe to apply twice never ask: the next replay finishes them.
+ */
+export function settleCutShort(db: Db, seq: number, isThere: boolean): Promise<DecisionOutcome> {
+  return withLedgerLock(db, () =>
+    exclusive(db, async () => {
+      const d = (await repo.listDecisions(db)).find((x) => x.seq === seq);
+      if (!d || d.status !== "applying") throw new Error(t("core.journal.notCutShort"));
+      if (!isThere) return applyOne(db, d);
+      await repo.markDecision(db, d.id, { status: "applied", message: null, appliedAt: nowIso() });
+      return { seq: d.seq, kind: d.kind, what: describeDecision(d.kind, d.payload), status: "applied", message: null };
+    }),
+  );
+}
+
 export interface SetupStatus {
   total: number;
   applied: number;
   waiting: number;
   /** The files the waiting decisions need, in the order they are first needed. */
   waitingFor: RequiredFile[];
+  /** Waiting though every statement they need is in: the app closed before it came to them. */
+  ready: number;
+  /** The app closed while they were being applied, and they are not safe to apply twice: the user says whether each is there. */
+  cutShort: { seq: number; what: string }[];
   failed: { seq: number; what: string; message: string }[];
   /** Applied with a note: what they were about was no longer there. Shown so nothing goes silently. */
   notNeeded: { seq: number; what: string; message: string }[];
 }
 
 /** What Settings → Setup shows. */
-export async function setupStatus(db: Db): Promise<SetupStatus> {
+export function setupStatus(db: Db): Promise<SetupStatus> {
+  // in its turn, so a decision being applied right now is not read as one cut short
+  return exclusive(db, () => readSetupStatus(db));
+}
+
+async function readSetupStatus(db: Db): Promise<SetupStatus> {
   const all = await repo.listDecisions(db);
   const present = await presentFiles(db, waivedFiles(all));
   const names = await fileNames(db);
@@ -340,6 +429,8 @@ export async function setupStatus(db: Db): Promise<SetupStatus> {
     applied: all.filter((d) => d.status === "applied").length,
     waiting: all.filter((d) => d.status === "waiting").length,
     waitingFor: [...waitingFor.values()],
+    ready: waitingFor.size === 0 ? all.filter((d) => d.status === "waiting" || (d.status === "applying" && safeTwice(d))).length : 0,
+    cutShort: all.filter((d) => d.status === "applying" && !safeTwice(d)).map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload) })),
     failed: all.filter((d) => d.status === "failed").map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload), message: d.message ?? "" })),
     notNeeded: all.filter((d) => d.status === "applied" && d.message).map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload), message: d.message ?? "" })),
   };
