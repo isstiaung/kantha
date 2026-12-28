@@ -19,6 +19,8 @@ import { t } from "@/strings";
 import { useConfirm } from "@/ui/confirm";
 import { PasswordField, type PasswordHandle } from "@/ui/password";
 import { Button, Card, Dialog, ErrorText, Field, Select } from "@/ui/primitives";
+import { CANCELLED, useTask } from "@/ui/task";
+import { TaskLine } from "@/ui/TaskLine";
 import { checkNewPassword, commandProblem, lockAfterOptions, type FieldProblem } from "./appLock";
 
 type Open = "set" | "change" | "turnOff" | null;
@@ -29,30 +31,31 @@ export function AppLockCard() {
   const settings = useAppSettings();
   const save = useDbMutation((db, patch: Partial<repo.AppSettings>) => perform(db, "settings.save", patch));
   const [open, setOpen] = useState<Open>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const task = useTask();
+  const { busy } = task;
 
   /** A dialog finished its work: it closes, the lock's state is asked again, and the card says what was done. */
   async function done(said: string) {
     setOpen(null);
-    setErr(null);
-    setMsg(said);
-    await vault.refresh();
+    await task.run(async () => {
+      await vault.refresh();
+      return said;
+    });
   }
 
-  async function run(fn: () => Promise<string | null>) {
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
-    try {
-      const said = await fn();
-      setMsg(said ?? t("app.state.cancelled"));
-    } catch (e) {
-      setErr(e instanceof Error && !(e instanceof VaultError) ? e.message : vaultProblemText(e));
-    } finally {
-      setBusy(false);
-    }
+  /** What the lock's own problems are called is `vaultProblemText`'s to say. */
+  const run = (fn: () => Promise<string | typeof CANCELLED>) =>
+    task.run(async () => {
+      try {
+        return await fn();
+      } catch (e) {
+        throw e instanceof Error && !(e instanceof VaultError) ? e : new Error(vaultProblemText(e));
+      }
+    });
+
+  function show(dialog: Open) {
+    task.clear();
+    setOpen(dialog);
   }
 
   const { state, touchId } = vault.status;
@@ -67,11 +70,7 @@ export function AppLockCard() {
         <Button
           variant="primary"
           disabled={busy}
-          onClick={() => {
-            setMsg(null);
-            setErr(null);
-            setOpen("set");
-          }}
+          onClick={() => show("set")}
         >
           {t("settings.appLock.off.set")}
         </Button>
@@ -85,7 +84,7 @@ export function AppLockCard() {
           <Button variant="primary" disabled={busy} onClick={vault.lock}>
             {t("settings.appLock.on.lockNow")}
           </Button>
-          <Button disabled={busy} onClick={() => setOpen("change")}>
+          <Button disabled={busy} onClick={() => show("change")}>
             {t("settings.appLock.on.change")}
           </Button>
           <Button
@@ -94,13 +93,13 @@ export function AppLockCard() {
               if (!(await ask(t("settings.appLock.exportUnlocked.warning"), t("settings.appLock.exportUnlocked.action")))) return;
               await run(async () => {
                 const path = await exportUnlockedCopy();
-                return path === null ? null : t("settings.appLock.exportUnlocked.done", { path });
+                return path === null ? CANCELLED : t("settings.appLock.exportUnlocked.done", { path });
               });
             }}
           >
             {t("settings.appLock.on.exportUnlocked")}
           </Button>
-          <Button variant="danger" disabled={busy} onClick={() => setOpen("turnOff")}>
+          <Button variant="danger" disabled={busy} onClick={() => show("turnOff")}>
             {t("settings.appLock.on.turnOff")}
           </Button>
         </div>
@@ -151,12 +150,7 @@ export function AppLockCard() {
       {confirmDialog}
       <h2 className="mb-1 text-sm font-semibold">{t("settings.appLock.title")}</h2>
       {body}
-      <div role="status" className={msg ? "mt-3 text-xs text-emerald-700" : "sr-only"}>
-        {msg ?? ""}
-      </div>
-      <div role="alert" className={err ? "mt-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300" : "sr-only"}>
-        {err ?? ""}
-      </div>
+      <TaskLine state={task.state} className="mt-3" />
       <SetPasswordDialog open={open === "set"} onClose={() => setOpen(null)} onDone={({ files, notYet }) => done([t("settings.appLock.set.done", { count: files }), ...(notYet > 0 ? [t("settings.appLock.set.notYet", { count: notYet })] : [])].join(" "))} />
       <ChangePasswordDialog open={open === "change"} onClose={() => setOpen(null)} onDone={() => done(t("settings.appLock.change.done"))} />
       <TurnOffDialog open={open === "turnOff"} onClose={() => setOpen(null)} onDone={() => done(t("settings.appLock.turnOff.done"))} />

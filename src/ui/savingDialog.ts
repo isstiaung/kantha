@@ -1,7 +1,8 @@
 // A dialog that saves one thing: what it is open on, whether its save is under way, and what went wrong with the last try. One
 // state, so that a dialog cannot be closed under its own save, an old error cannot show on the next thing opened, and a save that
 // ends closes only the dialog it was made in. `openings` is what tells two openings apart, also of the same thing.
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
+import { useSteps } from "./useSteps";
 
 export type SavingDialogState<T> =
   | { step: "closed"; openings: number }
@@ -52,22 +53,13 @@ export interface SavingDialog<T> extends SavingWork {
 }
 
 export function useSavingDialog<T>(): SavingDialog<T> {
-  const [state, setState] = useState<SavingDialogState<T>>({ step: "closed", openings: 0 });
-  // the present step, read by a second click that comes before the first one is drawn
-  const now = useRef(state);
-  const send = useCallback((event: SavingDialogEvent<T>): boolean => {
-    const next = nextSavingDialog(now.current, event);
-    if (next === now.current) return false;
-    now.current = next;
-    setState(next);
-    return true;
-  }, []);
+  const { state, now, send } = useSteps<SavingDialogState<T>, SavingDialogEvent<T>>(nextSavingDialog, { step: "closed", openings: 0 });
   const open = useCallback((target: T) => void send({ type: "open", target }), [send]);
   const close = useCallback(() => void send({ type: "close" }), [send]);
   const save = useCallback(
     <R>(work: () => Promise<R>, saved?: (result: R) => void) => {
       if (!send({ type: "save" })) return;
-      const opening = now.current.openings;
+      const opening = now().openings;
       void work().then(
         (result) => {
           send({ type: "saved", opening });
@@ -76,7 +68,7 @@ export function useSavingDialog<T>(): SavingDialog<T> {
         (error: unknown) => send({ type: "failed", opening, error }),
       );
     },
-    [send],
+    [send, now],
   );
   return { target: state.step === "closed" ? null : state.target, busy: state.step === "saving", error: state.step === "failed" ? state.error : null, open, close, save };
 }

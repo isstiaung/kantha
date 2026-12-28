@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import type { SavedPassword } from "@/core/importers/savedPasswords";
 import { savedPasswords } from "@/features/import/savedPasswords";
 import { asWritten, t } from "@/strings";
-import { Button, Card, ErrorText, Field, Input } from "@/ui/primitives";
+import { Button, Card, Field, Input } from "@/ui/primitives";
+import { useTask } from "@/ui/task";
+import { TaskLine } from "@/ui/TaskLine";
 import { useConfirm } from "@/ui/confirm";
 
 /** What this page holds of an entry: never the password. */
@@ -17,36 +19,21 @@ export function StatementPasswords() {
   const [problem, setProblem] = useState<string | null>(null);
   const [label, setLabel] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const task = useTask();
+  const { busy } = task;
   const place = savedPasswords.place;
 
-  async function read(again: boolean) {
-    setBusy(true);
-    try {
+  const read = (again: boolean) =>
+    task.run(async () => {
       setList(shown(await (again ? savedPasswords.reload() : savedPasswords.list())));
       setProblem(savedPasswords.problem());
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
   useEffect(() => {
     void read(false);
   }, []);
 
-  async function change(fn: () => Promise<readonly SavedPassword[]>): Promise<boolean> {
-    setBusy(true);
-    setError(null);
-    try {
-      setList(shown(await fn()));
-      return true;
-    } catch (e) {
-      setError(e);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
+  /** Resolves to whether it was saved: what was typed stays when it was not. */
+  const change = (fn: () => Promise<readonly SavedPassword[]>): Promise<boolean> => task.run(async () => setList(shown(await fn())));
 
   return (
     <Card className="mt-4 p-4">
@@ -65,7 +52,7 @@ export function StatementPasswords() {
           </Button>
         </div>
       ) : list === null ? (
-        <div className="text-xs text-neutral-500">{t("terms.state.loading")}</div>
+        task.state.step !== "failed" && <div className="text-xs text-neutral-500">{t("terms.state.loading")}</div>
       ) : (
         <>
           {list.length === 0 ? (
@@ -114,7 +101,7 @@ export function StatementPasswords() {
           <div className="mt-1 text-[11px] text-neutral-500">{t("settings.passwords.savedOnce")}</div>
         </>
       )}
-      <ErrorText error={error} />
+      <TaskLine state={task.state} className="mt-2" />
     </Card>
   );
 }
