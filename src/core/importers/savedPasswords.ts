@@ -141,8 +141,8 @@ export async function tryPasswords<T>(saved: readonly SavedPassword[], attempt: 
 }
 
 /**
- * The saved list for as long as the app is open. The store is read once, the first time a protected file (or Settings) needs
- * it, so an import with no protected file never touches the system's password store. A store that cannot be read is nothing saved, with
+ * The saved list for as long as the app is open. The store is read once, the first time a protected file needs it, or
+ * Settings is asked to show the list: opening Settings, or an import with no protected file, never touches the system's password store. A store that cannot be read is nothing saved, with
  * `problem()` saying why; nothing is written to it then, so what it holds is not overwritten.
  */
 export class SavedPasswords {
@@ -180,6 +180,11 @@ export class SavedPasswords {
       await this.reading;
     }
     return this.entries ?? [];
+  }
+
+  /** The entries when the store has been read already, without reading it: null when it has not, or could not be. */
+  known(): readonly SavedPassword[] | null {
+    return this.entries;
   }
 
   /** Why the store could not be read, once it has been tried; null when it could (or was not tried yet). */

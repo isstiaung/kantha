@@ -1,6 +1,7 @@
 // Settings → Statement passwords: the passwords saved for protected statement PDFs, by label only. A password
-// is typed here or at the import's prompt, kept in the system's own password store, and never shown again.
-import { useEffect, useState } from "react";
+// is typed here or at the import's prompt, kept in the system's own password store, and never shown again. The system may ask the
+// owner before it lets the app read that store, so opening Settings does not read it: showing the list or changing it does.
+import { useState } from "react";
 import type { SavedPassword } from "@/core/importers/savedPasswords";
 import { savedPasswords } from "@/features/import/savedPasswords";
 import { asWritten, t } from "@/strings";
@@ -15,8 +16,11 @@ const shown = (list: readonly SavedPassword[]): Shown[] => list.map(({ id, label
 
 export function StatementPasswords() {
   const [ask, confirmDialog] = useConfirm();
-  const [list, setList] = useState<readonly Shown[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [list, setList] = useState<readonly Shown[] | null>(() => {
+    const known = savedPasswords.known();
+    return known && shown(known);
+  });
+  const [problem, setProblem] = useState<string | null>(() => savedPasswords.problem());
   const [label, setLabel] = useState("");
   const [password, setPassword] = useState("");
   const task = useTask();
@@ -28,12 +32,17 @@ export function StatementPasswords() {
       setList(shown(await (again ? savedPasswords.reload() : savedPasswords.list())));
       setProblem(savedPasswords.problem());
     });
-  useEffect(() => {
-    void read(false);
-  }, []);
 
   /** Resolves to whether it was saved: what was typed stays when it was not. */
-  const change = (fn: () => Promise<readonly SavedPassword[]>): Promise<boolean> => task.run(async () => setList(shown(await fn())));
+  const change = (fn: () => Promise<readonly SavedPassword[]>): Promise<boolean> => 
+    task.run(async () => {
+      try {
+        setList(shown(await fn()));
+      } finally {
+        // a change may be the first thing to read the store
+        setProblem(savedPasswords.problem());
+      }
+    });
 
   return (
     <Card className="mt-4 p-4">
@@ -51,11 +60,13 @@ export function StatementPasswords() {
             {t("settings.passwords.tryAgain")}
           </Button>
         </div>
-      ) : list === null ? (
-        task.state.step !== "failed" && <div className="text-xs text-neutral-500">{t("terms.state.loading")}</div>
       ) : (
         <>
-          {list.length === 0 ? (
+          {list === null ? (
+            <Button size="sm" className="mb-3" disabled={busy} onClick={() => void read(false)}>
+              {t("settings.passwords.show")}
+            </Button>
+          ) : list.length === 0 ? (
             <div className="mb-3 text-xs text-neutral-500">{t("settings.passwords.none")}</div>
           ) : (
             <ul className="mb-3 divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
@@ -101,7 +112,7 @@ export function StatementPasswords() {
           <div className="mt-1 text-[11px] text-neutral-500">{t("settings.passwords.savedOnce")}</div>
         </>
       )}
-      <TaskLine state={task.state} className="mt-2" />
+      {problem === null && <TaskLine state={task.state} className="mt-2" />}
     </Card>
   );
 }

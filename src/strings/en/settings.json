@@ -515,6 +515,7 @@
     "cannotSave": "Could not save statement passwords on {computer} right now. {why}. Imports still work and ask for each statement password, as before.",
     "thisComputer": "this computer",
     "tryAgain": "Try again",
+    "show": "Show what is saved",
     "none": "None saved yet.",
     "removeAria": "Remove the statement password {label}",
     "removeConfirm": "Remove the saved statement password “{label}”? The next statement that needs it will ask for it.",
