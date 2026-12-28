@@ -25,7 +25,10 @@ serde_json = "1"
 tauri-plugin-fs = "2.7.1"
 tauri-plugin-dialog = "2.8.3"
 # Outbound HTTP for market data (src/core/market); hosts are allow-listed in capabilities/default.json.
-tauri-plugin-http = "2"
+# Without "cookies" (its other defaults are kept). With it the plugin saves its cookies as the app quits and makes the quit wait
+# for that; when the pages are still being answered, the threads that would save them wait for the quit, and the app hangs for
+# good. No price source needs a cookie, and the app keeps none.
+tauri-plugin-http = { version = "2", default-features = false, features = ["rustls-tls", "http2", "charset", "system-proxy"] }
 # The app lock (src/vault.rs): the password is stretched with Argon2id, the data key is wrapped and every kept
 # statement copy encrypted with XChaCha20-Poly1305, the database's and the files' keys are drawn from the data key with
 # HKDF-SHA256. Keys are wiped from memory when dropped.
