@@ -1,5 +1,6 @@
 import { t } from "@/strings";
 import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { onDialogClosed } from "./dialogClose";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -223,7 +224,7 @@ export function Td({ children, right = false, className = "", colSpan }: { child
 
 /**
  * Native <dialog> wrapper. `busy` is for a dialog whose work is under way and must not be walked away from (setting the app's
- * password): Esc and ✕ do nothing until it ends.
+ * password): Esc and ✕ do nothing until it ends. A dialog opened inside this one closes alone.
  */
 export function Dialog({ open, onClose, title, children, width = "max-w-xl", busy = false }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: string; busy?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -249,19 +250,13 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl", bus
     <dialog
       ref={ref}
       onCancel={(e) => {
-        if (busy) e.preventDefault();
+        if (busy && e.target === e.currentTarget) e.preventDefault();
       }}
-      onClose={() => {
-        if (pendingCloses.current > 0) {
-          pendingCloses.current -= 1;
-          return;
-        }
-        // closed in spite of `busy` (a WebView lets a second Esc through): it comes back, its work is still under way
-        if (busy && open) {
-          ref.current?.showModal();
-          return;
-        }
-        onClose();
+      onClose={(e) => {
+        const act = onDialogClosed({ own: e.target === e.currentTarget, pendingCloses: pendingCloses.current, busy, open });
+        if (act === "swallow") pendingCloses.current -= 1;
+        else if (act === "reopen") ref.current?.showModal();
+        else if (act === "close") onClose();
       }}
       // A click on the backdrop does nothing: a dialog closes only on ✕, Esc or the form's
       // own Cancel, so a stray click never throws away what was typed.
