@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { useInstruments } from "@/app/queries";
 import type { Dec } from "@/core/model/decimal";
+import { PaidOutDialog, type MaturedHolding } from "@/features/fixedincome/PaidOutDialog";
 import { today } from "@/core/model/dates";
 import { perform } from "@/core/decisions";
 import { dataHealth, reconcileAccounts, type AccountReconciliation, type HealthIssue, type ReconciliationLine } from "@/core/reconcile";
@@ -50,6 +51,7 @@ const ROUTE_LABELS: Record<HealthIssue["route"], StringKey> = {
   "/transfers": "reconcile.pages.transfers",
   "/transactions": "reconcile.pages.transactions",
   "/reconcile": "reconcile.pages.reconcile",
+  "/fixed-income": "reconcile.pages.fixedIncome",
 };
 
 /** What a line compares, under the name of what it is about: a statement balance, or a holding by its units or its value. */
@@ -81,6 +83,7 @@ export function ReconcilePage() {
       void qc.invalidateQueries();
     },
   });
+  const [paidOut, setPaidOut] = useState<MaturedHolding | null>(null);
   // the money went to none of the accounts it names ("None of these"): not asked again
   const notTransfer = useMutation({
     mutationFn: (p: { legId: string; accountIds: string[] }) => perform(db, "transfer.decline", p),
@@ -279,6 +282,11 @@ export function ReconcilePage() {
                     {t("reconcile.rebuild.button")}
                   </Button>
                 )}
+                {issue.subtype === "matured_unpaid" && issue.instrumentId && issue.accountId && (
+                  <Button size="sm" variant="ghost" onClick={() => setPaidOut({ instrumentId: issue.instrumentId!, accountId: issue.accountId! })}>
+                    {t("fixedincome.matured.button")}
+                  </Button>
+                )}
                 {issue.kind === "unmatched_transfer" && issue.transactionId && issue.namedAccountIds && (
                   <Button size="sm" variant="ghost" disabled={notTransfer.isPending} onClick={() => notTransfer.mutate({ legId: issue.transactionId!, accountIds: issue.namedAccountIds! })}>
                     {t("transfers.possible.notATransfer")}
@@ -292,6 +300,7 @@ export function ReconcilePage() {
           </ul>
         </Card>
       )}
+      <PaidOutDialog holding={paidOut} onClose={() => setPaidOut(null)} />
     </>
   );
 }

@@ -11,12 +11,14 @@ import { perform } from "@/core/decisions";
 import { principalPaid } from "@/core/fixedincome/principal";
 import {
   depositChecks,
+  holdingLife,
   isFixedIncomeKind,
   maturityValue,
   nextEventAfter,
   termsOf,
   unitValueOn,
   type FixedIncomeTerms,
+  type HoldingLife,
   type NewFixedIncomeHolding,
   type DepositCheck,
   type NextEvent, holdingValueOn } from "@/core/fixedincome";
@@ -37,7 +39,7 @@ export interface FixedIncomeHolding {
   /** quantity × per-unit maturity value; null without terms. */
   atMaturity: Dec | null;
   nextEvent: NextEvent | null;
-  status: "upcoming" | "active" | "matured" | "closed";
+  status: HoldingLife;
   /** The deposit against the bank's own figures: a printed maturity amount the terms miss, RD instalments missing from the ledger. */
   checks: DepositCheck[];
 }
@@ -71,8 +73,7 @@ export function useFixedIncomeHoldings() {
           const accountId = (mine.find((p) => !p.quantity.isZero()) ?? mine[0])?.accountId;
           const account = accounts.find((a) => a.id === accountId) ?? null;
           const terms = termsOf(instrument);
-          const matured = terms !== null && terms.maturityDate <= asOf;
-          const status: FixedIncomeHolding["status"] = quantity.isZero() ? "closed" : matured ? "matured" : terms && terms.startDate > asOf ? "upcoming" : "active";
+          const own = transactions.filter((t) => t.instrumentId === instrument.id);
           return {
             instrument,
             terms,
@@ -83,8 +84,8 @@ export function useFixedIncomeHoldings() {
             valueToday: engineValues.get(instrument.id) ?? (terms ? unitValueOn(terms, asOf).times(quantity) : null),
             atMaturity: terms ? (terms.kind === "rd" || terms.unit === "rupee" ? maturityValue(terms) : maturityValue(terms).times(quantity)) : null,
             nextEvent: terms ? nextEventAfter(terms, asOf) : null,
-            status,
-            checks: depositChecks(instrument, transactions.filter((t) => t.instrumentId === instrument.id), asOf),
+            status: holdingLife(terms, own, asOf),
+            checks: depositChecks(instrument, own, asOf),
           };
         })
         .sort((a, b) => (a.terms?.maturityDate ?? "9999").localeCompare(b.terms?.maturityDate ?? "9999"));

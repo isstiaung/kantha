@@ -23,6 +23,7 @@ import { money } from "@/strings/format";
 const rateSetNote = (rate: Dec, paid: Dec, currency: string, on: IsoDate): string =>
   t("fixedincome.note.rateSet", { rate: rateText(rate.toDecimalPlaces(4)), amount: money(paid, currency), date: on });
 import { deriveBondTerms, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, isEvidenceDerived } from "./bondEvidence";
+import { lastMaturity } from "./life";
 import { depositTerm, isFixedIncomeKind, markAssumed, monthsBetween, parseTerms, referenceMatches, rolledMaturity, serialiseTerms, termsOf, withTerms, type AssumableKey, type FixedIncomeTerms } from "./terms";
 
 export type DepositKind = "fd" | "rd";
@@ -478,16 +479,15 @@ export function scanDepositsDetailed(txns: readonly Transaction[], instruments: 
   for (const t of txns) {
     if (!t.instrumentId) continue;
     taken.add(t.instrumentId);
-    if (t.type === "MATURITY") {
-      closedInstruments.add(t.instrumentId);
-      const prev = closedOn.get(t.instrumentId);
-      if (!prev || t.tradeDate > prev) closedOn.set(t.instrumentId, t.tradeDate);
-    }
-    if (t.instrumentId) {
-      const list = rowsOf.get(t.instrumentId) ?? [];
-      list.push(t);
-      rowsOf.set(t.instrumentId, list);
-    }
+    const list = rowsOf.get(t.instrumentId);
+    if (list) list.push(t);
+    else rowsOf.set(t.instrumentId, [t]);
+  }
+  for (const [id, own] of rowsOf) {
+    const on = lastMaturity(own);
+    if (on === null) continue;
+    closedInstruments.add(id);
+    closedOn.set(id, on);
   }
   for (const [key, g] of groups) {
     const reference = key.slice(key.indexOf("|") + 1);

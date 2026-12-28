@@ -65,6 +65,7 @@ import { addMonths, monthsPerPeriod, periodsPerYear } from "./accrual";
 import { carriesPayoutMark, isPayoutRow, PAYOUT_MARK, PAYOUT_PRINTED, PAYOUT_PRIOR_TYPE, printedTypeOf } from "./paidToBank";
 import { loadPayoutVerdicts, verdictIndex, type PayoutVerdictRow } from "./payoutVerdicts";
 import { rebuildAccrualPrices } from "./book";
+import { lastMaturity } from "./life";
 import { termsOf, type FixedIncomeTerms } from "./terms";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
@@ -341,7 +342,10 @@ function planPayouts(input: PlanInput): Plan {
     const held = (own.get(i.id) ?? []).filter((t) => !mine(t));
     const opened = held.filter((t) => t.type === "BUY" || t.type === "OPENING_BALANCE");
     if (opened.length === 0 || opened.some((t) => banks.has(t.accountId))) continue;
-    const closed = held.filter((t) => t.type === "MATURITY" || t.type === "SELL").map((t) => t.tradeDate).sort().pop();
+    // its interest is looked for up to the last row that paid principal back: a part withdrawn (SELL) ends it here too, which
+    // `holdingLife` does not say (that deposit runs on)
+    const ends = [lastMaturity(held), ...held.filter((t) => t.type === "SELL").map((t) => t.tradeDate)].filter((d) => d !== null).sort();
+    const closed = ends.pop();
     const minGap = Math.round(30.4375 * monthsPerPeriod(terms.payout)) - GRACE_DAYS;
     // its interest the rule did not type (the user typed it, a report's line was matched to it): a period it has been paid for
     const paid = held.filter((t) => t.type === "INTEREST");

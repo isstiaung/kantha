@@ -19,7 +19,7 @@ import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
 import { doubtfulTransferLinks, namedAccounts, rowIdentity, suggestMirrors, transferMemories, transferState } from "@/core/transfers";
 import { INCOME_WINDOW_DAYS, overdueReportedIncome } from "@/core/income";
 import { fundRailFloat, ledgerBalance } from "./balance";
-import { allDepositChecks, printedValueBasis, termsOf } from "@/core/fixedincome";
+import { allDepositChecks, holdingLife, printedValueBasis, termsOf } from "@/core/fixedincome";
 import { loadEngineInput } from "./load";
 import { estimatesCarryBack, staleDaysFor } from "@/core/engine/market";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
@@ -422,7 +422,7 @@ export { fundHouseWords };
 const addDaysIso = (iso: IsoDate, days: number): IsoDate => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 export type HealthSeverity = "info" | "warn" | "error";
-export type HealthRoute = "/accounts" | "/instruments" | "/market" | "/transfers" | "/transactions" | "/reconcile";
+export type HealthRoute = "/accounts" | "/instruments" | "/market" | "/transfers" | "/transactions" | "/reconcile" | "/fixed-income";
 
 export interface HealthIssue {
   /** Stable per (kind, subject) so the UI can key on it. */
@@ -435,8 +435,11 @@ export interface HealthIssue {
   accountId?: string;
   instrumentId?: string;
   transactionId?: string;
-  /** A finer reason within the kind: a stale_price whose feed ended (the fund was wound up or the share delisted). */
-  subtype?: "feed_ended";
+  /**
+   * A finer reason within the kind: a stale_price whose feed ended (the fund was wound up or the share delisted), or whose
+   * deposit or bond is past its maturity with nothing paying it back (`accountId` holds it).
+   */
+  subtype?: "feed_ended" | "matured_unpaid";
   /** An unmatched transfer: the accounts of the user's it names, for "Not a transfer" (`transfer.decline`). */
   namedAccountIds?: string[];
 }
@@ -616,6 +619,9 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
         issues.push(cost.gt(0)
           ? { id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t("reconcile.health.noPrice.atCost", { name: inst.name, cost: money(cost, INR) }), detail: t("reconcile.health.noPrice.atCostDetail"), route: "/market", instrumentId: inst.id }
           : { id: `no_price:${inst.id}`, kind: "no_price", severity: "error", title: t("reconcile.health.noPrice.none", { name: inst.name }), detail: t("reconcile.health.noPrice.noneDetail"), route: "/market", instrumentId: inst.id });
+      } else if (old && inst.priceSource === "accrual" && holdingLife(termsOf(inst), input.transactions.filter((x) => x.instrumentId === inst.id), date) === "matured_unpaid") {
+        const holder = holders.find((h) => h.by.kind !== "valuation")!.position.accountId;
+        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", subtype: "matured_unpaid", severity: "warn", title: t("reconcile.health.maturedUnpaid.title", { name: inst.name, date: termsOf(inst)!.maturityDate }), detail: t("reconcile.health.maturedUnpaid.detail"), route: "/fixed-income", instrumentId: inst.id, accountId: holder });
       } else if (old && inst.priceSource === "accrual") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: t("reconcile.health.accrualStopped.title", { name: inst.name, date: p.date }), detail: t("reconcile.health.accrualStopped.detail"), route: "/instruments", instrumentId: inst.id });
       } else if (old && inst.kind === "real_estate") {

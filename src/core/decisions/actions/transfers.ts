@@ -85,7 +85,7 @@ async function deleteMirror(db: Db, mirror: Transaction): Promise<void> {
  * it. A leg's link that the app made (Confirm all, or a statement's row taking over a created side) and nobody kept is undone; a created counterpart it is linked to goes with its link.
  * A link made or kept by hand stays, and confirming then fails as it always did. Returns the link when it is this very pair.
  */
-async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promise<TransferLink | null> {
+export async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promise<TransferLink | null> {
   for (const id of [fromTxnId, toTxnId]) {
     const link = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, id), eq(transferLinks.inTxnId, id)) });
     if (!link) continue;

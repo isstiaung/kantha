@@ -7,7 +7,8 @@ import { FixedIncomeForm, type FixedIncomeFormOutput } from "./FixedIncomeForm";
 import { useCreateFixedIncome, useFixedIncomeHoldings, useUpdateFixedIncome, type FixedIncomeHolding } from "./hooks";
 import { DepositsFound } from "./DepositsFound";
 import { conventionSummary, rateAssumed, renewalSummary } from "./labels";
-import { isAssumed } from "@/core/fixedincome";
+import { isAssumed, isRunning } from "@/core/fixedincome";
+import { PaidOutDialog, type MaturedHolding } from "./PaidOutDialog";
 import { fixedIncomeTotals } from "@/core/fixedincome/principal";
 import { t, type StringKey } from "@/strings";
 import { quantity } from "@/strings/format";
@@ -17,8 +18,8 @@ function Assumed({ show }: { show: boolean }) {
   return show ? <span className="text-amber-700 dark:text-amber-400"> {t("fixedincome.table.estimated")}</span> : null;
 }
 
-const STATUS_TONE: Record<FixedIncomeHolding["status"], "green" | "amber" | "neutral" | "blue"> = { active: "green", matured: "amber", upcoming: "blue", closed: "neutral" };
-const STATUS_KEY: Record<FixedIncomeHolding["status"], StringKey> = { active: "fixedincome.status.active", matured: "fixedincome.status.matured", upcoming: "fixedincome.status.upcoming", closed: "fixedincome.status.closed" };
+const STATUS_TONE: Record<FixedIncomeHolding["status"], "green" | "amber" | "neutral" | "blue"> = { running: "green", part_repaid: "green", matured_unpaid: "amber", upcoming: "blue", closed: "neutral" };
+const STATUS_KEY: Record<FixedIncomeHolding["status"], StringKey> = { running: "fixedincome.status.running", part_repaid: "fixedincome.status.part_repaid", matured_unpaid: "fixedincome.status.matured_unpaid", upcoming: "fixedincome.status.upcoming", closed: "fixedincome.status.closed" };
 /** How often a deposit pays its interest out, for one that does. */
 const PAID_OUT_KEY: Partial<Record<string, StringKey>> = {
   monthly: "fixedincome.paidOut.monthly",
@@ -50,6 +51,7 @@ export function FixedIncomePage() {
   const update = useUpdateFixedIncome();
   const [editing, setEditing] = useState<FixedIncomeHolding | "new" | null>(null);
   const [showClosed, setShowClosed] = useState(false);
+  const [paidOut, setPaidOut] = useState<MaturedHolding | null>(null);
 
   const holdings = data.data?.holdings ?? [];
   const accounts = data.data?.accounts ?? [];
@@ -190,7 +192,7 @@ export function FixedIncomePage() {
                 </Td>
                 <Td right>
                   {h.valueToday ? fmtMoney(h.valueToday, h.instrument.currency) : <Badge tone="amber">{t("fixedincome.table.termsIncomplete")}</Badge>}
-                  {h.atMaturity && h.status === "active" && <div className="text-[11px] text-neutral-500">{t("fixedincome.table.atMaturity", { amount: fmtMoney(h.atMaturity, h.instrument.currency, 0) })}</div>}
+                  {h.atMaturity && isRunning(h.status) && <div className="text-[11px] text-neutral-500">{t("fixedincome.table.atMaturity", { amount: fmtMoney(h.atMaturity, h.instrument.currency, 0) })}</div>}
                   {h.checks.map((c) => (
                     <div key={c.kind} className="max-w-xs text-left text-[11px] text-amber-700 dark:text-amber-400">
                       {c.message}
@@ -204,9 +206,16 @@ export function FixedIncomePage() {
                   <Badge tone={STATUS_TONE[h.status]}>{t(STATUS_KEY[h.status])}</Badge>
                 </Td>
                 <Td right>
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(h)}>
-                    {t("fixedincome.table.edit")}
-                  </Button>
+                  <div className="flex justify-end gap-1">
+                    {h.status === "matured_unpaid" && h.account && (
+                      <Button size="sm" onClick={() => setPaidOut({ instrumentId: h.instrument.id, accountId: h.account!.id })}>
+                        {t("fixedincome.matured.button")}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(h)}>
+                      {t("fixedincome.table.edit")}
+                    </Button>
+                  </div>
                 </Td>
               </tr>
             ))}
@@ -214,6 +223,7 @@ export function FixedIncomePage() {
         </Table>
       ))}
 
+      <PaidOutDialog holding={paidOut} onClose={() => setPaidOut(null)} />
       <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("fixedincome.page.titleNew") : t("fixedincome.page.titleEdit")} width="max-w-3xl">
         {editing !== null && (
           <FixedIncomeForm

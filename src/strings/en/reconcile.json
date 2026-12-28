@@ -928,6 +928,10 @@
       "none": "{name} has no price at all",
       "noneDetail": "You hold it, but it cannot be valued."
     },
+    "maturedUnpaid": {
+      "title": "{name} matured on {date} and still counts as held",
+      "detail": "If it was paid out, choose the bank credit that paid it, or its money is counted twice. If it was renewed, edit its maturity date on Fixed income (or choose “renews automatically”)."
+    },
     "accrualStopped": {
       "title": "{name}: still held, but its accrual stopped on {date}",
       "detail": "It is past the maturity date it was booked with, and no statement shows it closed: was it renewed, or are the terms wrong? Edit its interest rate and maturity from the FD advice (or choose “renews automatically”), or import the bank's FD summary where it issues one."
