@@ -8,7 +8,7 @@ import { sourceIdsFor } from "@/core/market";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook, instrumentKey, type LedgerWarning, type PositionBook } from "@/core/engine/positions";
-import { buildValuationContext, CASH_SWEEP, valuePositions, type ValuationContext } from "@/core/engine/valuation";
+import { buildValuationContext, CASH_SWEEP, valuedByInstrument, valuePositions, withoutValue, type ValuationContext } from "@/core/engine/valuation";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
@@ -547,39 +547,38 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
 
   // Prices and valuations for what is actually held today.
   const book = buildPositionBook(input.transactions, date, ctx.fx);
-  const heldInstruments = new Set<string>();
-  const heldIn = new Map<string, string[]>();
-  for (const p of book.positions()) {
-    if (p.instrumentId === null || p.quantity.isZero()) continue;
-    heldInstruments.add(p.instrumentId);
-    const list = heldIn.get(p.instrumentId);
-    if (list) list.push(p.accountId);
-    else heldIn.set(p.instrumentId, [p.accountId]);
-  }
+  // what each is valued by is the engine's word (`ValuedBy`), so nothing here can say "no price" of what net worth has a value for
+  const holdings = valuedByInstrument([...book.positions()], date, { ...ctx, staleDays });
   for (const inst of input.instruments) {
-    const held = heldInstruments.has(inst.id);
+    const holders = holdings.get(inst.id) ?? [];
+    const held = holders.length > 0;
+    const without = holders.filter((h) => withoutValue(h.by));
     if (inst.manualValued && inst.priceSource !== "accrual") {
       if (!held) continue;
-      const missing = (heldIn.get(inst.id) ?? []).filter((acc) => ctx.valuations.latest(acc, inst.id, date, staleDays) === null && ctx.valuations.latest(acc, null, date, staleDays) === null);
-      if (missing.length > 0) {
-        issues.push({ id: `no_valuation:${inst.id}`, kind: "no_valuation", severity: "warn", title: t("reconcile.health.noValue.title", { name: inst.name }), detail: t("reconcile.health.noValue.detail"), route: "/instruments", instrumentId: inst.id });
+      if (without.length > 0) {
+        issues.push({ id: `no_valuation:${inst.id}`, kind: "no_valuation", severity: "warn", title: t("reconcile.health.noValue.title", { name: inst.name }), detail: t("reconcile.health.noValue.detail"), route: "/market", instrumentId: inst.id });
       }
       continue;
     }
     if (held) {
       const p = ctx.prices.latest(inst.id, date, staleDaysFor(inst.kind, staleDays)) ?? (estimatesCarryBack(inst.kind) ? ctx.prices.earliest(inst.id) : null);
-      if (p === null && inst.identifiers?.[CASH_SWEEP] !== undefined) {
+      // a price there is, yet no value (vested options with no strike): the price is not what is missing
+      const missing = p === null && without.length > 0;
+      // a dated value newer than the price is what the holding is counted at: the price's age is not its value's (To settle
+      // lists a value entered by hand once it is old)
+      const old = p !== null && p.stale && holders.some((h) => h.by.kind !== "valuation");
+      if (p === null && inst.identifiers?.[CASH_SWEEP] !== undefined && holders.some((h) => h.by.date === null)) {
         // money in the broker's overnight fund when its last funds statement ends: worth what was put in; the next statement shows
         // it back. A warning only when a later funds statement is already in and it is still out: a statement between
         // them is missing
-        const holders = new Set(heldIn.get(inst.id) ?? []);
+        const holderIds = new Set(holders.map((h) => h.position.accountId));
         const puts = input.transactions.filter((x) => x.instrumentId === inst.id && x.type === "BUY" && x.tradeDate <= date).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
         const since = puts[puts.length - 1]?.tradeDate ?? date;
         const out = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => sum.plus(x.quantity), ZERO);
         // "later rows": of a funds statement, the kind of import that showed the money going in (a tradebook says nothing of it)
         const sourceOf = new Map((await repo.listImportBatches(db)).map((b) => [b.id, b.source]));
         const fundsStatement = sourceOf.get(puts[puts.length - 1]?.importBatchId ?? "");
-        const laterIn = fundsStatement !== undefined && input.transactions.some((t) => holders.has(t.accountId) && t.importBatchId !== null && sourceOf.get(t.importBatchId) === fundsStatement && t.tradeDate <= date && t.tradeDate > addDaysIso(since, 7));
+        const laterIn = fundsStatement !== undefined && input.transactions.some((t) => holderIds.has(t.accountId) && t.importBatchId !== null && sourceOf.get(t.importBatchId) === fundsStatement && t.tradeDate <= date && t.tradeDate > addDaysIso(since, 7));
         issues.push({
           id: `sweep_out:${inst.id}`,
           kind: "sweep_out",
@@ -589,19 +588,19 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
           route: "/accounts",
           instrumentId: inst.id,
         });
-      } else if (p === null && inst.kind === "real_estate") {
+      } else if (missing && inst.kind === "real_estate") {
         issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t("reconcile.health.property.noEstimate", { name: inst.name }), detail: t("reconcile.health.property.noEstimateDetail"), route: "/accounts", instrumentId: inst.id });
-      } else if (p === null) {
+      } else if (missing) {
         // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
-        const cost = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => (x.costInr ? sum.plus(x.costInr) : sum), ZERO);
+        const cost = without.filter((h) => h.position.quantity.gt(0)).reduce((sum, h) => (h.position.costInr ? sum.plus(h.position.costInr) : sum), ZERO);
         issues.push(cost.gt(0)
           ? { id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t("reconcile.health.noPrice.atCost", { name: inst.name, cost: money(cost, INR) }), detail: t("reconcile.health.noPrice.atCostDetail"), route: "/market", instrumentId: inst.id }
           : { id: `no_price:${inst.id}`, kind: "no_price", severity: "error", title: t("reconcile.health.noPrice.none", { name: inst.name }), detail: t("reconcile.health.noPrice.noneDetail"), route: "/market", instrumentId: inst.id });
-      } else if (p.stale && inst.priceSource === "accrual") {
+      } else if (old && inst.priceSource === "accrual") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: t("reconcile.health.accrualStopped.title", { name: inst.name, date: p.date }), detail: t("reconcile.health.accrualStopped.detail"), route: "/instruments", instrumentId: inst.id });
-      } else if (p.stale && inst.kind === "real_estate") {
+      } else if (old && inst.kind === "real_estate") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "info", title: t("reconcile.health.property.oldEstimate", { name: inst.name, date: p.date }), detail: t("reconcile.health.property.oldEstimateDetail"), route: "/accounts", instrumentId: inst.id });
-      } else if (p.stale) {
+      } else if (old) {
         const age = daysBetween(p.date, date);
         // a feed ended only when a refresh of everything ran long after the last price and still found nothing newer; an app left
         // unrefreshed for months is merely stale

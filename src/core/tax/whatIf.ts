@@ -23,7 +23,7 @@ import { Decimal, D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import { PositionBook, instrumentKey, type Position } from "@/core/engine/positions";
 import { DEFAULT_STALE_DAYS, staleDaysFor } from "@/core/engine/market";
-import { holdingClass, valuePositions } from "@/core/engine/valuation";
+import { holdingClass, valuePositions, withoutValue } from "@/core/engine/valuation";
 import type { AnalyticsContext } from "@/core/analytics/context";
 import { addMonths, indianFy } from "@/core/analytics/periods";
 import { realisedPnl } from "@/core/analytics/realised";
@@ -231,8 +231,8 @@ export function priceOn(ledger: TaxLedger, accountId: string, instrument: Instru
     const position: Position = { key: instrumentKey(accountId, instrument.id), accountId, instrumentId: instrument.id, currency: instrument.currency, quantity: units, lots: [], costNative: ZERO, costInr: null, realizedNative: ZERO };
     const valued = valuePositions([position], day, plain);
     const v = valued.find((x) => !x.accountLevel && x.position === position);
-    if (v && v.valueNative !== null && !v.atCost) {
-      mark = { perUnit: v.priceNative ?? v.valueNative.div(units), currency: v.currency, date: v.priceDate, source: v.priceNative !== null ? "price" : "valuation", stale: v.stale };
+    if (v && v.valueNative !== null && v.valuedBy && !withoutValue(v.valuedBy)) {
+      mark = { perUnit: v.priceNative ?? v.valueNative.div(units), currency: v.currency, date: v.priceDate, source: v.valuedBy.kind === "valuation" ? "valuation" : "price", stale: v.stale };
     } else if (!v) {
       // an account valued as a whole has no value per holding: the instrument's own latest price
       const p = ctx.prices.latest(instrument.id, day, staleDaysFor(instrument.kind, ctx.staleDays ?? DEFAULT_STALE_DAYS));

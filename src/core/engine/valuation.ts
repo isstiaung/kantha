@@ -12,8 +12,28 @@ import {
   type Geography,
   type Liquidity,
 } from "@/core/model/enums";
+import { ACCRUAL_SOURCE } from "@/core/market/types";
 import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, estimatesCarryBack, lastIndexLE, staleDaysFor, type ValuationPoint } from "./market";
 import { buildPositionBook, instrumentKey, type Position } from "./positions";
+
+/**
+ * What a holding is valued by on a day, decided once, here, and read by every place that shows, flags or prices it (health,
+ * To settle, Market data, the tax estimates, the holdings sheet):
+ * - `price`: a price, fetched or entered by hand; `accrual`: a price the app works out from the terms;
+ * - `valuation`: a dated value of the holding, or of its whole account;
+ * - `cost`: nothing prices it, so it is counted at what it cost; `none`: nothing does, not even a cost.
+ * `date` is the day the figure is of: null for cost and none, and for money in a broker's overnight fund, which is worth what
+ * was put in whatever the day (`CASH_SWEEP`). `stale`: that figure is older than the app takes for a current one. The age of
+ * the exchange rate is `fxStale`'s, not counted here.
+ */
+export interface ValuedBy {
+  kind: "price" | "valuation" | "accrual" | "cost" | "none";
+  date: IsoDate | null;
+  stale: boolean;
+}
+
+/** Nothing gives the holding a value of its own: no price, no accrual and no dated value. */
+export const withoutValue = (by: ValuedBy): boolean => by.kind === "none" || by.kind === "cost";
 
 export interface ValuedPosition {
   position: Position;
@@ -27,6 +47,8 @@ export interface ValuedPosition {
   priceDate: IsoDate | null;
   /** Currency `valueNative` is in: price/valuation currency, or the cash currency. */
   currency: string;
+  /** What the value rests on; null for cash, which is its own value. */
+  valuedBy: ValuedBy | null;
   /** The value is not current: its price or valuation is old, or the exchange rate it was converted at is (`fxStale`). */
   stale: boolean;
   /** Converted to INR at an exchange rate older than the staleness window: the rate is from `fxDate`. */
@@ -419,7 +441,7 @@ export const CASH_SWEEP = "sweep";
  * `date`, stands in when those are unknown or none. Null when neither exists (the holding is then counted at cost).
  */
 type HoldingMark =
-  | { kind: "price"; price: Dec; date: IsoDate; stale: boolean; currency: string }
+  | { kind: "price"; price: Dec; source: string; date: IsoDate; stale: boolean; currency: string }
   | { kind: "valuation"; value: Dec; units: Dec | null; date: IsoDate; stale: boolean; currency: string };
 
 function holdingMark(ctx: ValuationContext, accountId: string, instrumentId: string, date: IsoDate): HoldingMark | null {
@@ -428,7 +450,7 @@ function holdingMark(ctx: ValuationContext, accountId: string, instrumentId: str
   const fromPrice = (): HoldingMark | null => {
     const days = staleDaysFor(inst?.kind, staleDays);
     const p = estimatesCarryBack(inst?.kind) ? ctx.prices.estimate(instrumentId, date, days) : ctx.prices.latest(instrumentId, date, days);
-    return p ? { kind: "price", price: p.price, date: p.date, stale: p.stale, currency: p.currency } : null;
+    return p ? { kind: "price", price: p.price, source: p.source, date: p.date, stale: p.stale, currency: p.currency } : null;
   };
   const fromValuation = (): HoldingMark | null => {
     const v = ctx.valuations.latest(accountId, instrumentId, date, staleDays);
@@ -470,6 +492,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
   let priceDate: IsoDate | null = null;
   let currency = pos.currency;
   let stale = false;
+  let valuedBy: ValuedBy | null = pos.instrumentId === null ? null : { kind: "none", date: null, stale: false };
 
   if (pos.instrumentId === null) {
     valueNative = pos.quantity;
@@ -481,6 +504,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
       currency = worth.currency;
       priceDate = worth.date;
       stale = worth.stale;
+      valuedBy = { kind: "price", date: worth.date, stale: worth.stale };
     }
   } else {
     const mark = holdingMark(ctx, pos.accountId, pos.instrumentId, date);
@@ -488,6 +512,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
       priceDate = mark.date;
       stale = mark.stale;
       currency = mark.currency;
+      valuedBy = { kind: mark.kind === "price" && mark.source === ACCRUAL_SOURCE ? "accrual" : mark.kind, date: mark.date, stale: mark.stale };
       if (mark.kind === "price") {
         priceNative = mark.price;
         valueNative = multiply(mark.price, pos.quantity, m);
@@ -512,6 +537,10 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
     atCost = cls.instrument?.identifiers?.[CASH_SWEEP] === undefined;
   }
 
+  if (atCost) valuedBy = { kind: "cost", date: null, stale: false };
+  // the overnight fund's rupee a unit (CASH_SWEEP): priced, on no particular day
+  else if (valueNative !== null && valuedBy?.kind === "none") valuedBy = { kind: "price", date: null, stale: false };
+
   const valueInr = valueNative === null ? null : toBase(valueNative, currency, date, ctx, m);
   // a value converted at an old exchange rate is no more current than one at an old price
   const fx = fxUsed(valueInr, currency, date, ctx);
@@ -523,6 +552,7 @@ function valueOne(pos: Position, date: IsoDate, ctx: ValuationContext): ValuedPo
     priceNative,
     priceDate,
     currency,
+    valuedBy,
     stale,
     ...fx,
     unpriced: valueInr === null || atCost,
@@ -596,6 +626,7 @@ function valueAccountLevel(
     priceNative: null,
     priceDate: v.date,
     currency: v.currency,
+    valuedBy: { kind: "valuation", date: v.date, stale: v.stale },
     stale,
     ...fx,
     unpriced: valueInr === null,
@@ -651,6 +682,34 @@ export function valuePositions(positions: readonly Position[], date: IsoDate, ct
     if (row) out.push(row);
   }
   return out;
+}
+
+/**
+ * What each holding of each instrument is valued by on `date`, by instrument: a holding in an account valued as a whole is
+ * valued by that account's value.
+ */
+export function valuedByInstrument(positions: readonly Position[], date: IsoDate, ctx: ValuationContext): Map<string, { position: Position; by: ValuedBy }[]> {
+  const own = new Map<string, ValuedBy>();
+  const whole = new Map<string, ValuedBy>();
+  for (const v of valuePositions(positions, date, ctx)) {
+    if (v.valuedBy) (v.accountLevel ? whole : own).set(v.accountLevel ? v.position.accountId : v.position.key, v.valuedBy);
+  }
+  const out = new Map<string, { position: Position; by: ValuedBy }[]>();
+  for (const position of positions) {
+    if (position.instrumentId === null || position.quantity.isZero()) continue;
+    const by = own.get(position.key) ?? whole.get(position.accountId);
+    if (!by) continue;
+    const list = out.get(position.instrumentId);
+    if (list) list.push({ position, by });
+    else out.set(position.instrumentId, [{ position, by }]);
+  }
+  return out;
+}
+
+/** The one to speak of when an instrument is held in several accounts: one with no value first, then an old one. */
+export function weakestValue(all: readonly ValuedBy[]): ValuedBy | null {
+  const rank = (b: ValuedBy) => (b.kind === "none" ? 0 : b.kind === "cost" ? 1 : b.stale ? 2 : 3);
+  return [...all].sort((a, b) => rank(a) - rank(b) || (a.date ?? "").localeCompare(b.date ?? ""))[0] ?? null;
 }
 
 /** Rows that change units without money moving: what a valuation's units are carried through. */

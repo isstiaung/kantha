@@ -901,7 +901,7 @@
     },
     "noValue": {
       "title": "{name} is valued by hand but has no value",
-      "detail": "Add a dated value so it counts in net worth."
+      "detail": "Net worth counts it at what it cost, or not at all. Add a price for it on Market data."
     },
     "overnight": {
       "title": "{amount} has been in the broker's overnight fund since {date}",

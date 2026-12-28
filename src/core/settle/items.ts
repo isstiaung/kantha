@@ -543,8 +543,10 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     else {
       if (!id || v.position.quantity.lte(0) || seen.has(id) || ctx.instruments.get(id)?.kind === "real_estate") continue;
       // a value with no unit price is a valuation, always typed in; a unit price counts when it was typed in on Market data
-      byPrice = v.priceNative !== null;
-      if (byPrice && !(await typedOn(id, v.priceDate))) continue;
+      // there, and always does for an instrument marked as priced by hand: nothing else brings it a newer one
+      byPrice = v.valuedBy?.kind !== "valuation";
+      const handPriced = v.valuedBy?.kind === "price" && ctx.instruments.get(id)?.manualValued === true;
+      if (byPrice && !handPriced && !(await typedOn(id, v.priceDate))) continue;
       key = id;
     }
     const prev = handValued.get(key);
@@ -584,7 +586,7 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
       atStake: null,
       settlers: [{ guideId: "manual-valuation", to: ctx.asOf, why: t("reconcile.items.why.datedValue") }],
       instrumentId: inst.id,
-      route: "/instruments",
+      route: "/market",
     });
   }
 

@@ -570,7 +570,10 @@
       "priceNote": "Price note"
     },
     "atCost": "At cost",
+    "noPrice": "No price",
     "oldPrice": "Old price",
+    "oldValue": "Old value",
+    "oldRate": "Old exchange rate",
     "totalHoldings": "Total holdings INR",
     "shareOfNetWorth": "Share of net worth %",
     "netWorthInr": "Net worth INR",

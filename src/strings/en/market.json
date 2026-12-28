@@ -61,6 +61,7 @@
   },
   "badge": {
     "byHand": "Prices entered by hand",
+    "valueByHand": "Value entered by hand",
     "noSourceNotHeld": "No price source (not held)",
     "noPrice": "No price",
     "historyIncomplete": "Price history incomplete",

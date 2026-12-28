@@ -98,11 +98,14 @@ interface PriceRow {
   day: number;
   price: Dec;
   currency: string;
+  source: string;
 }
 
 export interface PricePoint {
   price: Dec;
   currency: string;
+  /** Where it came from: a feed, "manual" (entered by hand) or "accrual" (worked out from the terms). */
+  source: string;
   date: IsoDate;
   /** True when the price is older than `staleDays` relative to the requested date. */
   stale: boolean;
@@ -118,7 +121,7 @@ export class PriceIndex {
     const groups = groupBy(
       prices,
       (p) => p.instrumentId,
-      (p): PriceRow => ({ date: p.date, day: dayNumber(p.date), price: p.price, currency: p.currency }),
+      (p): PriceRow => ({ date: p.date, day: dayNumber(p.date), price: p.price, currency: p.currency, source: p.source }),
     );
     for (const [id, rows] of groups) this.series.set(id, new Series(rows, byDate));
   }
@@ -131,13 +134,13 @@ export class PriceIndex {
   latest(instrumentId: string, date: IsoDate, staleDays: number = this.staleDays): PricePoint | null {
     const row = this.series.get(instrumentId)?.latest(date);
     if (!row) return null;
-    return { price: row.price, currency: row.currency, date: row.date, stale: isStale(row.day, date, staleDays) };
+    return { price: row.price, currency: row.currency, source: row.source, date: row.date, stale: isStale(row.day, date, staleDays) };
   }
 
   /** The first price there is, whatever its date. */
   earliest(instrumentId: string): PricePoint | null {
     const row = this.series.get(instrumentId)?.first();
-    return row ? { price: row.price, currency: row.currency, date: row.date, stale: false } : null;
+    return row ? { price: row.price, currency: row.currency, source: row.source, date: row.date, stale: false } : null;
   }
 
   /**
@@ -151,7 +154,7 @@ export class PriceIndex {
     const before = s.latest(date);
     if (!before) return this.earliest(instrumentId);
     const next = s.after(date);
-    const point = { price: before.price, currency: before.currency, date: before.date, stale: isStale(before.day, date, staleDays) };
+    const point = { price: before.price, currency: before.currency, source: before.source, date: before.date, stale: isStale(before.day, date, staleDays) };
     if (!next || next.currency !== before.currency || before.price.lte(0) || next.price.lte(0) || next.day === before.day) return point;
     const t = (dayNumber(date) - before.day) / (next.day - before.day);
     return { ...point, price: before.price.times(next.price.div(before.price).pow(t)).toDecimalPlaces(2), stale: false };
