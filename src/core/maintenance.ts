@@ -13,7 +13,7 @@ import { kindFromIsin, rekindFundsFromEvidence } from "@/core/importers/resolve"
 import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
 import { attributeReportedIncome } from "@/core/income";
 import { writeOffOnClose } from "@/core/importers/opening";
-import { dropMirrorsDisprovedByStatements, linkInKindPurchases } from "@/core/transfers";
+import { dropMirrorsAfterClosing, dropMirrorsDisprovedByStatements, linkInKindPurchases } from "@/core/transfers";
 import { linkFolioMoneyWithBank, linkMaturitiesPaidToBank, linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, matureTreasuryBills, settleOvernight, settleRedemptionsPaidToBank } from "@/core/holdings/settlement";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { settleRemittances } from "@/core/transfers/remittances";
@@ -183,7 +183,10 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       for (const a of await repo.listAccounts(db)) {
         const state = closeState(a.status, a.closedAt, asOf);
         if (state.k !== "closed" || state.on > asOf) continue;
-        if (a.status !== "closed") await repo.updateAccount(db, a.id, { status: "closed" });
+        if (a.status !== "closed") {
+          await repo.updateAccount(db, a.id, { status: "closed" });
+          await dropMirrorsAfterClosing(db, a.id);
+        }
         await writeOffOnClose(db, a.id, state.on);
       }
     },

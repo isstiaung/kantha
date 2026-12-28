@@ -10,6 +10,7 @@
 import type { Db } from "@/core/db/drizzle";
 import { adoptAllWithDefaults } from "@/core/fixedincome/adoptForm";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { settleCloseWriteOff } from "@/core/importers/opening";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { t } from "@/strings";
@@ -68,6 +69,8 @@ export async function afterImport(db: Db, input: AfterImportInput): Promise<Afte
   if (created > 0) for (const a of await repo.listAccounts(db)) if (a.type === "broker") await reconstructAfterLedgerChange(db, a.id);
   const dataDay = await repo.importedDataDay(db);
   const added = dataDay ? await adoptAllWithDefaults(db, dataDay, { skipUnfit: true, appAdded: true }) : { deposits: 0, holdings: 0, skipped: [] };
+  // a step above may have written to an account that has closed: what was left on it is worked out again
+  for (const a of await repo.listAccounts(db)) await settleCloseWriteOff(db, a.id);
   const pairsLeft = (await suggestTransfers(db, OPTIONS)).length;
   const depositsLeft = added.skipped ?? [];
 

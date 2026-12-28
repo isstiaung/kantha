@@ -6,7 +6,7 @@ import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank } from "@/core/holdings/settlement";
 import { deleteAccountWithData } from "@/core/importers/commit";
 import { recordStatementBalance, writeOffOnClose, removeCloseWriteOff } from "@/core/importers/opening";
-import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
+import { dropMirrorsAfterClosing, dropMirrorsDisprovedByStatements } from "@/core/transfers";
 import { closeState } from "@/core/model/closeState";
 import { D } from "@/core/model/decimal";
 import { today, type IsoDate } from "@/core/model/dates";
@@ -88,7 +88,11 @@ export const accountUpdate = defineAction({
     const state = closeState(account.status, account.closedAt, ctx.today);
     if (state.k === "closed") {
       if (account.status !== "closed") account = await repo.updateAccount(db, id, { status: "closed" });
+      // only when this edit is about the closing: a new name changes no money
+      const dropped = "status" in p.patch || "closedAt" in p.patch ? await dropMirrorsAfterClosing(db, id) : 0;
       writtenOff = await writeOffOnClose(db, id, state.on);
+      // a broker's holdings stand on its cash
+      if (dropped > 0 && account.type === "broker") await reconstructAfterLedgerChange(db, id);
     }
     return { account, writtenOff };
   },

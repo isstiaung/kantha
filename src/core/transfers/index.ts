@@ -1,6 +1,7 @@
 // Transfer matching against the database: suggestions, confirm/unlink, rejections, auto-confirm.
 // Pure TS over the drizzle `Db`; no Tauri/DOM.
 
+import { tookMoneyOn } from "@/core/model/closeState";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { remittanceNarration, remittanceOf, remittanceTargets, type Remittance } from "./remittanceText";
 import { t } from "@/strings";
@@ -509,16 +510,16 @@ async function findMirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ m
     if (taken.has(t.id) || t.flowClass !== null || !(isOutflowLeg(t) || isInflowLeg(t))) continue;
     if (opts.since !== undefined && t.tradeDate < opts.since) continue;
     const from = accountById.get(t.accountId);
-    if (!from || from.status === "closed") continue;
+    if (!from || !tookMoneyOn(from, t.tradeDate)) continue;
     // money sent abroad: which account kept in that currency it reached, if any, is the owner's to say, never created
     // unasked. The accounts offered: not declined for it, tracked by then, and with no statement of their own covering the day
     const remitted = from.type === "bank" && isOutflowLeg(t) ? remittanceOf(t) : null;
     if (remitted) {
-      const open = remittanceTargets(remitted, from, t.tradeDate, accounts).filter((o) => o.status !== "closed" && !(trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !covered(o.id, t.tradeDate));
+      const open = remittanceTargets(remitted, from, t.tradeDate, accounts).filter((o) => tookMoneyOn(o, t.tradeDate) && !(trackedFrom(o) !== null && t.tradeDate < trackedFrom(o)!) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !covered(o.id, t.tradeDate));
       if (open.length > 0) unplaced.push({ leg: t, fromAccount: from, candidates: open, remittance: remitted });
       continue;
     }
-    const named = accounts.filter((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
+    const named = accounts.filter((o) => o.id !== t.accountId && tookMoneyOn(o, t.tradeDate) && narrationNamesAccount(t.narration, o));
     // an account tracked from a statement balance entered by hand shows nothing of the money that moved before it; it
     // still counts as named, so a payment naming it and another account is no less ambiguous
     const beforeTracked = (o: Account) => beforeTrackedOn(t, o);
@@ -551,7 +552,7 @@ async function findMirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ m
     if (named.length !== 1) {
       // a service that pays card bills names itself, never the card: the bill may be a card's no statement shows paid yet
       if (named.length === 0 && from.type === "bank" && isOutflowLeg(t) && t.amount.gte(10) && paysCardBills(t.narration)) {
-        const cards = accounts.filter((o) => o.type === "credit_card" && o.id !== t.accountId && o.status !== "closed" && o.currency === t.currency && !beforeTracked(o) && !kept.has(o.id) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !covered(o.id, t.tradeDate));
+        const cards = accounts.filter((o) => o.type === "credit_card" && o.id !== t.accountId && tookMoneyOn(o, t.tradeDate) && o.currency === t.currency && !beforeTracked(o) && !kept.has(o.id) && !declinedMirrors.has(pairKey(rowIdentity(t), o.id)) && !covered(o.id, t.tradeDate));
         if (cards.length > 0) bills.push({ t, from, cards, named: false });
       }
       continue;
@@ -725,6 +726,26 @@ export async function dropMirrorsDisprovedByStatements(db: Db, accountId?: strin
   return dropped;
 }
 
+/**
+ * An account closed: the other sides the app had created there for money dated after the closing day go, as none would be created
+ * now (`tookMoneyOn`), so the rows do not depend on whether a statement came in before the closing. One the user placed, or a
+ * link they looked at and kept, stays. Returns how many went.
+ */
+export async function dropMirrorsAfterClosing(db: Db, accountId: string): Promise<number> {
+  const account = await repo.getAccount(db, accountId);
+  if (!account || account.closedAt === null) return 0;
+  const rows = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  let dropped = 0;
+  for (const m of rows.filter((t) => isCreatedSide(t) && !tookMoneyOn(account, t.tradeDate))) {
+    const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, m.id), eq(transferLinks.inTxnId, m.id)));
+    if (!link || linkMadeBy(link, true) !== "app" || (await isKeptLink(db, link))) continue;
+    await unlinkTransfer(db, link.id);
+    await repo.deleteTransaction(db, m.id);
+    dropped++;
+  }
+  return dropped;
+}
+
 /** @deprecated kept for callers that pass the new rows; coverage now comes from the account's statements. */
 export async function dropMirrorsDisprovedByRows(db: Db, accountId: string, _rows?: readonly Transaction[]): Promise<number> {
   return dropMirrorsDisprovedByStatements(db, accountId);
@@ -799,7 +820,7 @@ async function takeBillsFromOtherCards(db: Db, accountId: string, rows: readonly
     linkOf.set(l.outTxnId, l);
     linkOf.set(l.inTxnId, l);
   }
-  const namesNobody = (t: Transaction) => !accounts.some((o) => o.id !== t.accountId && o.status !== "closed" && narrationNamesAccount(t.narration, o));
+  const namesNobody = (t: Transaction) => !accounts.some((o) => o.id !== t.accountId && tookMoneyOn(o, t.tradeDate) && narrationNamesAccount(t.narration, o));
   const couldPayThisCard = (t: Transaction) => narrationNamesAccount(t.narration, account) || (paysCardBills(t.narration) && namesNobody(t));
   /** The bank's sum is the line's, or short of it by no more than a service's cashback. */
   const sameBill = (bank: Transaction, line: Transaction): "same" | "cashback" | null => {
@@ -908,14 +929,14 @@ export async function linkInKindPurchases(db: Db): Promise<number> {
   const refused = new Set([...declined.pairs, ...rejected].map(([a, b]) => pairKey(a, b)));
   const taken = new Set(links.flatMap((l) => [l.outTxnId, l.inTxnId]));
   const byId = new Map(accounts.map((a) => [a.id, a]));
-  const platforms = accounts.filter((a) => IN_KIND_PLATFORM_TYPES.has(a.type) && a.status !== "closed");
+  const platforms = accounts.filter((a) => IN_KIND_PLATFORM_TYPES.has(a.type));
   if (platforms.length === 0) return 0;
   let linked = 0;
   const payments = txns
     .filter((t) => !taken.has(t.id) && t.flowClass === null && t.instrumentId === null && (isOutflowLeg(t) || t.type === "CARD_SPEND") && (byId.get(t.accountId)?.type === "bank" || byId.get(t.accountId)?.type === "credit_card"))
     .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
   for (const t of payments) {
-    const named = platforms.filter((o) => o.currency === t.currency && narrationNamesAccount(t.narration, o));
+    const named = platforms.filter((o) => o.currency === t.currency && tookMoneyOn(o, t.tradeDate) && narrationNamesAccount(t.narration, o));
     if (named.length === 0) continue;
     const d = dayNumber(t.tradeDate);
     // a payment that came straight back (a failed UPI reversed: the credit carries its reference, names the place or says so) bought nothing
@@ -937,7 +958,7 @@ export async function linkInKindPurchases(db: Db): Promise<number> {
   // a payment through a gateway prints the gateway's name, not the platform's: an amount that is not a round sum, the same
   // to the paisa within ONLY_AMOUNT_DAYS, one payment and one arrival having it, and the payment naming no account of the owner's
   const near = (x: Transaction, t: Transaction) => x.currency === t.currency && x.amount.eq(t.amount) && Math.abs(dayNumber(x.tradeDate) - dayNumber(t.tradeDate)) <= ONLY_AMOUNT_DAYS;
-  const arrivals = txns.filter((x) => !taken.has(x.id) && arrivesInKind(x) && platforms.some((o) => o.id === x.accountId) && !x.amount.mod(100).isZero());
+  const arrivals = txns.filter((x) => !taken.has(x.id) && arrivesInKind(x) && platforms.some((o) => o.id === x.accountId && tookMoneyOn(o, x.tradeDate)) && !x.amount.mod(100).isZero());
   for (const x of arrivals) {
     const paid = payments.filter((t) => !taken.has(t.id) && near(x, t));
     const t = paid[0];
