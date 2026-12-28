@@ -8,7 +8,7 @@ import { useAccounts } from "@/app/queries";
 import { useGuardWhileRunning } from "@/app/runGuard";
 import type { Account } from "@/core/db/schema";
 import { accountRefOf, perform, presetRefOf, type AccountRef } from "@/core/decisions";
-import { compareLines, lineStatusLabel, planFolder, runFolderPlan, RunPasswords, taxDocLabel, type FolderEntry, type FolderPlan, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
+import { lineStatusLabel, planFolder, replanFolder, runFolderPlan, RunPasswords, taxDocLabel, type FolderEntry, type LineRunState, type LineStatus, type PlanLine } from "@/core/importers/folder";
 import { instrumentsToCheckAfterImport } from "@/core/market";
 import { catalogueAccounts } from "@/core/settle/catalogue";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
@@ -18,6 +18,7 @@ import { Badge, Button, Card, ErrorText, Select, Table, Td, Th } from "@/ui/prim
 import { t } from "@/strings";
 import { withDays } from "@/strings/format";
 import { archiveStatement, fileDay, folderEntries, readBytes } from "./folderRun";
+import { canChoose, canRead, canRun, folderScreen, isBusy, nothingRead, type FolderEvent } from "./folderScreen";
 import { usePasswordPrompt } from "./usePasswordPrompt";
 import { savedPasswords } from "./savedPasswords";
 
@@ -63,48 +64,43 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
   // one run's passwords: the saved ones are tried first; one typed is tried on every later file and, unless the owner
   // had it saved, forgotten when this page goes
   const passwords = useRef(new RunPasswords(askPassword, savedPasswords).alsoTry(knownPasswords ?? []));
-  const [root, setRoot] = useState<string | null>(null);
-  const [plan, setPlan] = useState<FolderPlan | null>(null);
-  const [scanning, setScanning] = useState<string | null>(null);
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<Record<string, { state: LineRunState; text: string }>>({});
-  const [summary, setSummary] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  // everything the screen is doing is one value, changed only by `send` (folderScreen.ts). The ref is the value as it is now: a
+  // second click or a drop before the next render meets it, not the one last drawn
+  const now = useRef(nothingRead(paths));
+  const [screen, setScreen] = useState(now.current);
+  function send(e: FolderEvent) {
+    now.current = folderScreen(now.current, e);
+    setScreen(now.current);
+  }
+  const running = screen.at === "running";
+  const busy = isBusy(screen);
+  const plan = "plan" in screen ? screen.plan : null;
+  const progress = "progress" in screen ? screen.progress : {};
   useGuardWhileRunning(t("imports.guard.folderImport"), running);
 
-  // the folder (or dropped paths) on screen: what "Read again" reads, whichever folder was chosen last
-  const [source, setSource] = useState<string[] | null>(paths);
   // one reading at a time counts: choosing another folder while one is being read leaves that reading behind
-  const reading = useRef(0);
+  const readings = useRef(0);
 
   async function scan(from: string[] | null) {
-    const mine = ++reading.current;
-    const current = () => reading.current === mine;
-    setSource(from);
-    setError(null);
-    setSummary(null);
-    setProgress({});
-    setPlan(null);
-    setRoot(null);
+    if (!canRead(now.current)) return send({ type: "refused" });
+    const id = ++readings.current;
+    send({ type: "read", id, source: from });
     try {
-      const { root: r, entries } = await folderEntries(from ?? undefined);
-      if (!current()) return;
-      setRoot(r);
+      const { root, entries } = await folderEntries(from ?? undefined);
+      send({ type: "found", id, root });
       const p = await planFolder(db, entries, {
         read: readBytes,
         fileDay,
         passwords: passwords.current,
         onFile: (i, n, name) => {
           // another folder was chosen meanwhile: this reading stops at its next file
-          if (!current()) throw new Error("another folder was chosen");
-          setScanning(name ? t("imports.folder.reading", { done: i + 1, total: n, file: name }) : null);
+          if (now.current.id !== id) throw new Error("another folder was chosen");
+          send({ type: "note", id, text: name ? t("imports.folder.reading", { done: i + 1, total: n, file: name }) : null });
         },
       });
-      if (current()) setPlan(p);
+      send({ type: "planned", id, plan: p });
     } catch (e) {
-      if (current()) setError(e);
-    } finally {
-      if (current()) setScanning(null);
+      send({ type: "readFailed", id, error: e });
     }
   }
 
@@ -122,14 +118,31 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
       const dir = await pickFolder({ title: t("imports.choose.folderChooserTitle"), defaultPath: await statementsDir() });
       if (dir) await scan([dir]);
     } catch (e) {
-      setError(e);
+      send({ type: "failed", error: e });
     }
   }
 
-  /** The user's account for a line: kept as a decision, so a replayed run reuses it; the file's lines are planned again. */
-  async function assign(line: PlanLine, value: string) {
-    setError(null);
+  /**
+   * A choice of the user's about a file: saved, and the file planned again, as one step. Nothing is imported, and no other choice
+   * made, until it has ended.
+   */
+  async function choose(file: FolderEntry, save: () => Promise<unknown>) {
+    const s = now.current;
+    if (!canChoose(s) || !("plan" in s)) return;
+    const { id, plan: shown } = s;
+    send({ type: "replan" });
     try {
+      await save();
+      const again = await replanFolder(db, shown, [file], { read: readBytes, fileDay, passwords: passwords.current });
+      send({ type: "replanned", id, plan: again, paths: new Set([file.path]) });
+    } catch (e) {
+      send({ type: "replanFailed", id, error: e });
+    }
+  }
+
+  /** The user's account for a line: kept as a decision, so a replayed run reuses it. */
+  const assign = (line: PlanLine, value: string) =>
+    choose(line.file, async () => {
       let account: AccountRef | null = null;
       if (value.startsWith("a:")) account = await accountRefOf(db, value.slice(2));
       else if (value.startsWith("n:")) {
@@ -137,100 +150,63 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
         account = { institution: c.institution, name: c.name, type: c.type, currency: c.currency };
       }
       await perform(db, "import.assign", { sha256: line.file.sha256, filename: line.file.filename, part: line.hintKey, account });
-      await planAgain([line.file]);
-    } catch (e) {
-      setError(e);
-    }
-  }
-
-  /** The files' lines planned again, after a choice of the user's (their other lines stay as they are). */
-  async function planAgain(files: readonly FolderEntry[]) {
-    const again = await planFolder(db, files, { read: readBytes, fileDay, passwords: passwords.current });
-    const paths = new Set(files.map((f) => f.path));
-    setPlan((p) => (p ? { files: p.files, lines: [...p.lines.filter((l) => !paths.has(l.file.path)), ...again.lines].sort(compareLines) } : p));
-  }
+    });
 
   /** How a file read by its columns is read, chosen by the user: kept as a decision (`import.reader`). */
   async function chooseReader(line: PlanLine, value: string) {
-    setError(null);
-    try {
-      if (value === "by_hand") {
-        onOpenFile?.(line.file.path, line.target.kind === "existing" ? line.target.account.id : null);
-        return;
-      }
-      const option = line.file.readerOptions?.find((o) => `${o.kind}:${o.id}` === value);
-      if (!option) return;
+    if (value === "by_hand") {
+      if (!busy) onOpenFile?.(line.file.path, line.target.kind === "existing" ? line.target.account.id : null);
+      return;
+    }
+    const option = line.file.readerOptions?.find((o) => `${o.kind}:${o.id}` === value);
+    if (!option) return;
+    await choose(line.file, async () => {
       const reader = option.kind === "preset" ? { kind: "preset" as const, id: option.id } : { kind: "saved" as const, preset: await presetRefOf(db, option.id) };
       await perform(db, "import.reader", { sha256: line.file.sha256, filename: line.file.filename, reader, label: option.label });
-      await planAgain([line.file]);
-    } catch (e) {
-      setError(e);
-    }
+    });
   }
 
-  /** Of two downloads of one period, the one the user keeps: a decision (`import.pick`, 11d); the folder's copies are planned again. */
+  /** Of two downloads of one period, the one the user keeps: a decision (`import.pick`). */
   async function keep(line: PlanLine, sha256: string) {
     const choice = line.choice;
-    if (!choice) return;
-    setError(null);
-    try {
-      const chosen = choice.downloads.find((d) => d.sha256 === sha256)!;
-      await perform(db, "import.pick", {
+    const chosen = choice?.downloads.find((d) => d.sha256 === sha256);
+    if (!choice || !chosen) return;
+    await choose(line.file, () =>
+      perform(db, "import.pick", {
         chosen: { sha256: chosen.sha256, filename: chosen.filename },
         others: choice.downloads.filter((d) => d.sha256 !== sha256).map((d) => ({ sha256: d.sha256, filename: d.filename })),
         period: { from: choice.period.from, to: choice.period.to, ...(choice.period.scope ? { scope: choice.period.scope } : {}) },
-      });
-      const shas = new Set(choice.downloads.map((d) => d.sha256));
-      await planAgain((plan?.files ?? []).filter((f) => shas.has(f.sha256)));
-    } catch (e) {
-      setError(e);
-    }
+      }),
+    );
   }
 
   const todo = useMemo(() => (plan?.lines ?? []).filter((l) => l.status === "new"), [plan]);
   const todoFiles = new Set(todo.map((l) => l.file.sha256)).size;
 
   async function run() {
-    if (!plan || running) return;
-    setRunning(true);
-    setError(null);
-    setSummary(null);
+    const s = now.current;
+    if (!canRun(s) || !("plan" in s)) return;
+    const { id, plan: shown } = s;
+    send({ type: "run" });
     try {
-      const ended = new Map<string, LineRunState>();
-      const r = await runFolderPlan(db, plan.lines, {
+      const r = await runFolderPlan(db, shown.lines, {
         read: readBytes,
         archive: archiveStatement,
-        onLine: (id, state, text) => {
-          ended.set(id, state);
-          setProgress((p) => ({ ...p, [id]: { state, text } }));
+        onLine: (line, state, text) => {
+          send({ type: "line", id, line, progress: { state, text } });
           // the instruments each file brought get their prices in the background
           if (state === "done") autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
         },
       });
       await qc.invalidateQueries();
-      // the plan on screen follows what the run did: a line that went in is no longer one to import
-      setPlan((p) =>
-        p
-          ? {
-              files: p.files,
-              lines: p.lines.map((l) => {
-                const state = ended.get(l.id);
-                if (state === "done") return { ...l, status: "imported" as const, detail: t("imports.folder.importedJustNow") };
-                if (state === "skipped") return { ...l, status: "nothing_new" as const, detail: t("imports.skip.everyRowImported") };
-                return l;
-              }),
-            }
-          : p,
-      );
       const parts = [t("imports.folder.summaryDone", { count: r.done })];
       if (r.skipped) parts.push(t("imports.folder.summarySkipped", { count: r.skipped }));
       if (r.failed.length) parts.push(t("imports.folder.summaryFailed", { count: r.failed.length }));
       if (r.accountsCreated.length) parts.push(t("imports.folder.summaryAccounts", { count: r.accountsCreated.length, accounts: r.accountsCreated.join(", ") }));
-      setSummary([...parts, ...r.after, ...(r.stopped ? [r.stopped] : [])].join(" "));
+      const summary = [...parts, ...r.after, ...(r.stopped ? [r.stopped] : [])].join(" ");
+      send({ type: "ran", id, summary, imported: t("imports.folder.importedJustNow"), nothingNew: t("imports.skip.everyRowImported") });
     } catch (e) {
-      setError(e);
-    } finally {
-      setRunning(false);
+      send({ type: "runFailed", id, error: e });
     }
   }
 
@@ -249,20 +225,21 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
     <div className="flex flex-col gap-4">
       {passwordDialog}
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <span className="font-medium break-all">{root ?? t("imports.folder.statementsFolder")}</span>
+        <span className="font-medium break-all">{screen.root ?? t("imports.folder.statementsFolder")}</span>
         {/* never held back by a reading in progress: choosing a folder leaves that reading behind */}
-        <Button size="sm" disabled={running} onClick={() => void chooseFolder()}>
+        <Button size="sm" disabled={busy} onClick={() => void chooseFolder()}>
           {t("imports.folder.chooseAnother")}
         </Button>
-        <Button size="sm" disabled={running || scanning !== null} onClick={() => void scan(source)}>
+        <Button size="sm" disabled={busy || screen.at === "reading"} onClick={() => void scan(screen.source)}>
           {t("imports.folder.readAgain")}
         </Button>
-        <Button size="sm" variant="ghost" disabled={running} onClick={onClose}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>
           {t("terms.actions.back")}
         </Button>
       </div>
-      <ErrorText error={error} />
-      {scanning && <div className="text-xs text-neutral-500">{scanning}</div>}
+      <ErrorText error={screen.error} />
+      {screen.at === "reading" && screen.note && <div className="text-xs text-neutral-500">{screen.note}</div>}
+      {"refused" in screen && screen.refused && <div className="text-xs text-amber-700 dark:text-amber-300">{t("imports.folder.notReadNow")}</div>}
       {plan && (
         <Card className="p-0">
           <Table>
@@ -286,7 +263,7 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
                     </Td>
                     <Td className="max-w-[14rem] text-xs text-neutral-600 dark:text-neutral-400">
                       {l.file.readerOptions && l.file.readerOptions.length > 0 && l.file.reader ? (
-                        <Select aria-label={t("imports.folder.readerFor", { file: l.file.filename })} value={`${l.file.reader.kind === "preset" ? "preset" : "saved"}:${l.file.reader.id}`} disabled={running} onChange={(e) => void chooseReader(l, e.target.value)} className="max-w-[14rem]">
+                        <Select aria-label={t("imports.folder.readerFor", { file: l.file.filename })} value={`${l.file.reader.kind === "preset" ? "preset" : "saved"}:${l.file.reader.id}`} disabled={busy} onChange={(e) => void chooseReader(l, e.target.value)} className="max-w-[14rem]">
                           {l.file.readerOptions.map((o) => (
                             <option key={`${o.kind}:${o.id}`} value={`${o.kind}:${o.id}`}>
                               {o.kind === "preset" && o.guess ? t("imports.reader.guess", { reader: o.label }) : o.label}
@@ -307,7 +284,7 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
                           <div className="mt-0.5 text-neutral-500">{t("imports.taxDocs.plan.noAccount")}</div>
                         </>
                       ) : l.file.reader ? (
-                        <Select aria-label={t("imports.folder.accountFor", { file: l.file.filename })} value={o.value} disabled={running} onChange={(e) => void assign(l, e.target.value)} className="max-w-[16rem]">
+                        <Select aria-label={t("imports.folder.accountFor", { file: l.file.filename })} value={o.value} disabled={busy} onChange={(e) => void assign(l, e.target.value)} className="max-w-[16rem]">
                           {o.value === "" && <option value="">{l.target.kind === "none" ? t("imports.folder.chooseAccount") : targetLabel(l)}</option>}
                           {l.target.kind === "none" && l.target.choices && (
                             <optgroup label={t("imports.folder.accountsThatFit")}>
@@ -356,7 +333,7 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
                                   {d.onlyHere.length > 5 ? t("imports.folder.onlyHereMore", { rows: d.onlyHere.slice(0, 5).join("; "), count: d.onlyHere.length - 5 }) : t("imports.folder.onlyHere", { rows: d.onlyHere.join("; ") })}
                                 </div>
                               )}
-                              <Button size="sm" className="mt-1" disabled={running} onClick={() => void keep(l, d.sha256)}>
+                              <Button size="sm" className="mt-1" disabled={busy} onClick={() => void keep(l, d.sha256)}>
                                 {t("imports.folder.keepThis")}
                               </Button>
                             </div>
@@ -366,7 +343,7 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
                       {/* a line its reader could not read, or a guessed layout: imported by hand, one file at a time */}
                       {/* (a tax document held by its reader has nothing to map by hand: its line says what was not read) */}
                       {!p && onOpenFile && !l.file.taxDoc && (l.status === "by_hand" || (l.guess && l.status === "no_account")) && (
-                        <Button size="sm" className="mt-1" disabled={running} onClick={() => onOpenFile(l.file.path, l.target.kind === "existing" ? l.target.account.id : null)}>
+                        <Button size="sm" className="mt-1" disabled={busy} onClick={() => onOpenFile(l.file.path, l.target.kind === "existing" ? l.target.account.id : null)}>
                           {t("imports.folder.openOnImportPage")}
                         </Button>
                       )}
@@ -394,10 +371,10 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
       {plan && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-neutral-500">
-            {summary ?? t("imports.folder.explained")}
+            {screen.at === "ran" ? screen.summary : screen.at === "planned" && screen.replanning ? t("imports.folder.replanning") : t("imports.folder.explained")}
             <AutoPricesLine status={autoPrices.status} className="mt-1" />
           </div>
-          <Button variant="primary" disabled={running || todo.length === 0} onClick={() => void run()}>
+          <Button variant="primary" disabled={!canRun(screen)} onClick={() => void run()}>
             {running ? t("imports.folder.importing") : todo.some((l) => l.file.taxDoc) ? t("imports.taxDocs.plan.importButton", { count: todoFiles }) : todo.length > todoFiles ? t("imports.folder.importButtonAccounts", { count: todoFiles, accounts: todo.length }) : t("imports.folder.importButton", { count: todoFiles })}
           </Button>
         </div>

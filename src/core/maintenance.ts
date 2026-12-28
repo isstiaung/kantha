@@ -21,6 +21,7 @@ import { bookBondRedemptions } from "@/core/holdings/redemptions";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { zerodhaTradebook, tradebookTradeAtFromRaw } from "@/core/importers/zerodha/tradebook";
 import { rehashStoredRows } from "@/core/importers/rehash";
+import { finishImports } from "@/core/importers/finishImports";
 import { refreshFromStoredCopies } from "@/core/importers/recorded";
 import { rebuildAllStatementPrices } from "@/core/market/statementPrices";
 import * as repo from "@/core/repo";
@@ -53,6 +54,15 @@ async function retypeTaxPayments(db: Db): Promise<void> {
 }
 
 export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
+  {
+    key: "finish-imports",
+    every: true,
+    // first, before anything reads the ledger: an import cut off by the app closing is undone, or the steps that follow it are run
+    get what() {
+      return t("settings.maintenance.tasks.unfinishedImports");
+    },
+    run: finishImports,
+  },
   {
     key: "accrual-anchors",
     // rebuild every deposit's accrual series so it passes through the bank's printed month-end values and keeps full precision for rupee units

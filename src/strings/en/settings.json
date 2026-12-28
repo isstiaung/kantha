@@ -150,6 +150,7 @@
     "intro": "The app opened without these. Each is tried again the next time the app opens. If one keeps failing, keep a note of what it says.",
     "failed": "{what}: {why}",
     "tasks": {
+      "unfinishedImports": "Finishing or undoing an import that was cut off when the app closed",
       "depositValues": "Working out each FD's value day by day, so that it passes through the month-end values its bank prints",
       "renewDeposits": "Moving each FD on auto-renewal into its next term once its term has ended",
       "statementPrices": "Pricing each instrument that no price source covers (an NPS scheme) from the NAVs and values its own statements print",
