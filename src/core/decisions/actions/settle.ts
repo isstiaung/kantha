@@ -12,7 +12,7 @@ import { reconstructHoldings } from "@/core/holdings/reconstruct";
 import { adjustToStatementCheckpoints } from "@/core/importers/opening";
 import type { IsoDate } from "@/core/model/dates";
 import { acceptItem, applySuggestion, openItems, reopenItem, type OpenItem } from "@/core/settle";
-import { loadAccepted } from "@/core/settle/state";
+import { amountToKeep, loadAccepted, type AcceptedAmount } from "@/core/settle/state";
 import { accountRefOf, describeAccount, need, NoLongerNeeded, resolveAccount, settleKeys, TargetNotFound, type AccountRef, type SettleItemRef } from "../refs";
 import { accountsNamedIn, defineAction } from "../registry";
 import { t, type StringKey } from "@/strings";
@@ -48,13 +48,17 @@ export const settleApply = defineAction({
   describe: (p) => t("core.decisions.settleApply", { title: p.item.title }),
 });
 
-type Accept = { item: SettleItemRef; reason: string; asOf: IsoDate };
+/** `amount`: the money the item had when it was accepted (an older decision has none, and accepts whatever the item has). */
+type Accept = { item: SettleItemRef; reason: string; asOf: IsoDate; amount?: AcceptedAmount };
 
 export const settleAccept = defineAction({
   kind: "settle.accept",
   retry: true,
-  prepare: async (db, input: { item: OpenItem; reason: string; asOf: IsoDate }): Promise<Accept> => ({ item: await itemRefOf(db, input.item), reason: input.reason, asOf: input.asOf }),
-  apply: async (db, p: Accept, ctx) => acceptItem(db, await itemOf(db, p.item, p.asOf, ctx.today), p.reason, listDay(p.asOf, ctx.today)),
+  prepare: async (db, input: { item: OpenItem; reason: string; asOf: IsoDate }): Promise<Accept> => {
+    const amount = amountToKeep(input.item);
+    return { item: await itemRefOf(db, input.item), reason: input.reason, asOf: input.asOf, ...(amount ? { amount } : {}) };
+  },
+  apply: async (db, p: Accept, ctx) => acceptItem(db, await itemOf(db, p.item, p.asOf, ctx.today), p.reason, listDay(p.asOf, ctx.today), p.amount),
   describe: (p) => t("core.decisions.settleAccept", { title: p.item.title, reason: p.reason }),
 });
 
@@ -67,7 +71,8 @@ export const settleReopen = defineAction({
   async apply(db, p: { item: SettleItemRef }) {
     const key = await settleKeys(db);
     const id = Object.keys(await loadAccepted(db)).find((k) => key(k) === p.item.key || key.legacy(k) === p.item.key);
-    if (!id) throw new TargetNotFound(t("core.refs.missing.accepted", { title: p.item.title }));
+    // nothing is accepted under it: it is open already, or gone
+    if (!id) throw new NoLongerNeeded(t("core.journal.noLongerNeeded", { title: p.item.title }));
     await reopenItem(db, id);
   },
   describe: (p) => t("core.decisions.settleReopen", { title: p.item.title }),

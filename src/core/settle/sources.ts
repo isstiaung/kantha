@@ -14,8 +14,9 @@ import { READER_GUIDES } from "@/core/importers/readerGuides";
 import { writtenByApp } from "@/core/transfers/coverage";
 import { PLAN_SOURCES, guideById, sourceForAccount, statementGuideFor } from "./catalogue";
 import { sourceDue, type ActivityEvidence, type SourceDue } from "./due";
-import { batchNamesSource, openItems, sourceState, type SourceState } from "./items";
-import { loadAccepted, movedSinceAccepted } from "./state";
+import { batchNamesSource, readItems, sourceState } from "./items";
+import { itemState, sourceStage, worstDue, type SourceStage } from "./stage";
+import { loadAccepted } from "./state";
 import type { PlanGroup, PlanSource } from "./types";
 import { HAND_STATEMENT_SOURCE } from "@/core/importers/opening";
 import { labelsOf } from "./lazyText";
@@ -91,13 +92,16 @@ function groupOfAccountType(t: AccountType): SourceGroupId {
 
 // -- Overview -------------------------------------------------------------------------------------------------------------
 
-export type SourceStatus = "imported" | "partly" | "account_only" | "not_started";
+/** A source's stage as the page names it. "by_hand": in, with no statement imported (its rows or balances were typed in). */
+export type SourceStatus = "imported" | "by_hand" | "partly" | "account_only" | "hinted" | "unused";
 
 const SOURCE_STATUS_KEY: Record<SourceStatus, StringKey> = {
   imported: "reconcile.sources.status.imported",
+  by_hand: "reconcile.sources.status.byHand",
   partly: "reconcile.sources.status.partly",
   account_only: "reconcile.sources.status.accountOnly",
-  not_started: "reconcile.sources.status.notStarted",
+  hinted: "reconcile.sources.status.hinted",
+  unused: "reconcile.sources.status.unused",
 };
 
 /** Where a source stands, as the pages say it. */
@@ -106,7 +110,10 @@ export const sourceStatusLabel = (status: SourceStatus): string => t(SOURCE_STAT
 /** The same as a map, for code that reads it as one: each label is asked for when it is read. */
 export const SOURCE_STATUS_LABELS: Record<SourceStatus, string> = labelsOf(SOURCE_STATUS_KEY);
 
-const STATUS_OF: Record<SourceState, SourceStatus> = { done: "imported", cash_only: "partly", account_only: "account_only", none: "not_started" };
+function statusOf(stage: SourceStage, files: number): SourceStatus {
+  if (stage.s === "in") return files > 0 ? "imported" : "by_hand";
+  return stage.s === "cash_only" ? "partly" : stage.s;
+}
 
 export interface SourceFile {
   batchId: string;
@@ -155,6 +162,7 @@ export interface SourceRow {
   title: string;
   group: SourceGroupId;
   importOrder: number | null;
+  stage: SourceStage;
   status: SourceStatus;
   /** The app accounts it matched. */
   accounts: SourceAccount[];
@@ -170,8 +178,13 @@ export interface SourceRow {
   guides: string[];
   /** Open To settle items (not accepted, not the plan entry itself) about its accounts or the source. */
   openItems: number;
-  /** When its recurring statements are next out; null when none recurs or its accounts are all closed. */
+  /**
+   * When its recurring statements are next out: the worst of its active accounts, each by its own files, leaving out one whose
+   * missing statements the user accepted. Null when none recurs, or no account is left to ask about.
+   */
   due: SourceDue | null;
+  /** The account `due` is about; null when there is none, or it has no account of its own. */
+  dueAccountId: string | null;
 }
 
 export interface SourceGroup {
@@ -188,6 +201,9 @@ export interface SourcesOverview {
 
 /** Gap spans listed per account; the rest are counted. */
 export const MAX_GAPS = 6;
+
+/** The account whose missing statements a To settle item is about ("statements end on", "no statement imported"), by its id. */
+const statementsMissingOf = (itemId: string): string | null => /^gap:(?:behind|none):(.+)$/.exec(itemId)?.[1] ?? null;
 
 /** Whether a batch is this source's: its account is the source's, or its parser id or file name names the source and its own account's source does not. */
 function batchIsFor(b: ImportBatch, s: PlanSource, accountSource: Map<string, PlanSource | null>, mine: ReadonlySet<string>): boolean {
@@ -219,17 +235,22 @@ export function tradebookGuides(rows: readonly Transaction[], kindOf: ReadonlyMa
 }
 
 /**
- * Every plan source, grouped and in the suggested order, with where it stands and what came in for it. `withOpenItems: false`
- * skips working out To settle (open item counts and statement holes come out empty) where only the files and dates matter.
+ * Every source the app knows, grouped, with where it stands and what came in for it. `withOpenItems: false` skips working out
+ * To settle where only the files and dates matter: open item counts and statement holes come out empty, and a source known
+ * only from payments to it comes out unused. It is worked out all the same when the user accepted an account's missing
+ * statements: whether that still holds changes what is due.
  */
 export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { withOpenItems?: boolean } = {}): Promise<SourcesOverview> {
-  const [accounts, txns, checkpoints, batches, produced, accepted, instruments] = await Promise.all([
+  const accepted = await loadAccepted(db);
+  const read = opts.withOpenItems !== false || Object.keys(accepted).some((id) => statementsMissingOf(id) !== null) ? await readItems(db, asOf) : null;
+  const produced = opts.withOpenItems === false ? [] : read!.items;
+  // accounts whose missing statements the user accepted, while that still stands
+  const leftOut = new Set((read?.items ?? []).filter((i) => itemState(i, accepted[i.id]).s === "accepted").flatMap((i) => statementsMissingOf(i.id) ?? []));
+  const [accounts, txns, checkpoints, batches, instruments] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),
     repo.allCheckpoints(db),
     repo.listImportBatches(db),
-    opts.withOpenItems === false ? Promise.resolve([]) : openItems(db, asOf),
-    loadAccepted(db),
     repo.listInstruments(db),
   ]);
   const kindOf = new Map(instruments.map((i) => [i.id, i.kind as string]));
@@ -252,7 +273,7 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     if (c.importBatchId) checkpointsByBatch.set(c.importBatchId, [...(checkpointsByBatch.get(c.importBatchId) ?? []), c.date]);
     if (c.kind === "balance") balanced.add(c.accountId);
   }
-  const open = produced.filter((i) => i.kind !== "plan" && !(accepted[i.id] && !movedSinceAccepted(accepted[i.id]!, i)));
+  const open = produced.filter((i) => i.kind !== "plan" && itemState(i, accepted[i.id]).s !== "accepted");
   // statement holes as To settle finds them, accepted or not: they are what the statements leave out
   const holes = new Map<string, SourceGap[]>();
   for (const i of produced) {
@@ -291,11 +312,10 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     .map(({ s }) => s);
 
   const byGroup = new Map<SourceGroupId, SourceRow[]>();
-  const totals: SourcesOverview["totals"] = { imported: 0, partly: 0, account_only: 0, not_started: 0, sources: 0, due: 0 };
+  const totals: SourcesOverview["totals"] = { imported: 0, by_hand: 0, partly: 0, account_only: 0, hinted: 0, unused: 0, sources: 0, due: 0 };
   for (const s of ordered) {
     const mine = accounts.filter((a) => accountSource.get(a.id)?.id === s.id);
     const mineIds = new Set(mine.map((a) => a.id));
-    const status = STATUS_OF[sourceState({ accounts, txns }, batches, holdingCheckpoints, s, handBalances)];
     const files: SourceFile[] = batches
       .filter((b) => batchIsFor(b, s, accountSource, mineIds))
       .map((b) => {
@@ -324,37 +344,55 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
       const mine = gs.filter((g) => s.guides.includes(g));
       return mine.length > 0 ? mine : undefined;
     };
-    const fileEnds = files.filter((f) => ownGuides(f) !== undefined).map((f) => f.to).filter((d): d is IsoDate => d !== null).sort();
-    const endsOf = new Map<string, IsoDate>();
-    let unplaced: IsoDate | null = null;
-    for (const f of files) {
-      const gs = ownGuides(f);
-      if (f.to === null || gs === undefined) continue;
-      if (gs !== null) {
-        for (const g of gs) if (!endsOf.has(g) || f.to > endsOf.get(g)!) endsOf.set(g, f.to);
-      } else if (unplaced === null || f.to > unplaced) unplaced = f.to;
-    }
-    const coveredByGuide: Record<string, IsoDate> = {};
-    for (const [g, to] of endsOf) coveredByGuide[g] = unplaced !== null && unplaced > to ? unplaced : to;
-    // a document issued only on activity (a card's bill, the depository's monthly statement) reads what happened in the
-    // accounts it is about: the source's own, and those its files went into (a depository statement kept in the broker's)
-    const activity: Record<string, ActivityEvidence> = {};
-    for (const id of s.guides) {
-      if (!guideById(id).cadence?.activityOnly) continue;
-      const about = new Set([...mineIds, ...files.map((f) => f.accountId).filter((x): x is string => x !== null)]);
-      activity[id] = { rows: txns.filter((t) => about.has(t.accountId)), balances: checkpoints.filter((c) => c.kind === "balance" && about.has(c.accountId)) };
-    }
-    const due = sourceDue(
-      { guides: s.guides.map(guideById), lastCovered: fileEnds.at(-1) ?? tos.at(-1) ?? null, coveredByGuide, activity, closed: mine.length > 0 && mine.every((a) => a.status === "closed") },
-      asOf,
+    // a statement comes per account: one downloaded for the savings account says nothing of the salary account
+    const dueOf = (a: Account | null): SourceDue | null => {
+      // a file in no account of the source (a depository statement kept in the broker's) speaks for each of them
+      const own = files.filter((f) => a === null || f.accountId === a.id || f.accountId === null || !mineIds.has(f.accountId));
+      const inOthers = files.filter((f) => !own.includes(f));
+      // a document that goes into another account of the source is not asked for in this one, unless it is this account's own
+      const guides = s.guides.filter((g) => a === null || g === statementGuideFor(a) || own.some((f) => ownGuides(f)?.includes(g)) || !inOthers.some((f) => ownGuides(f)?.includes(g)));
+      const fileEnds = own.filter((f) => ownGuides(f) !== undefined).map((f) => f.to).filter((d): d is IsoDate => d !== null).sort();
+      const endsOf = new Map<string, IsoDate>();
+      let unplaced: IsoDate | null = null;
+      for (const f of own) {
+        const gs = ownGuides(f);
+        if (f.to === null || gs === undefined) continue;
+        if (gs !== null) {
+          for (const g of gs) if (!endsOf.has(g) || f.to > endsOf.get(g)!) endsOf.set(g, f.to);
+        } else if (unplaced === null || f.to > unplaced) unplaced = f.to;
+      }
+      const coveredByGuide: Record<string, IsoDate> = {};
+      for (const [g, to] of endsOf) coveredByGuide[g] = unplaced !== null && unplaced > to ? unplaced : to;
+      // a document issued only on activity (a card's bill, the depository's monthly statement) reads what happened in the
+      // accounts it is about: this one, and those outside the source its files went into (a depository statement kept in the broker's)
+      const activity: Record<string, ActivityEvidence> = {};
+      for (const id of guides) {
+        if (!guideById(id).cadence?.activityOnly) continue;
+        const about = new Set([...(a ? [a.id] : []), ...own.map((f) => f.accountId).filter((x): x is string => x !== null)]);
+        activity[id] = { rows: txns.filter((t) => about.has(t.accountId)), balances: checkpoints.filter((c) => c.kind === "balance" && about.has(c.accountId)) };
+      }
+      const lastRow = a ? shown.find((x) => x.id === a.id)!.to : null;
+      return sourceDue({ guides: guides.map(guideById), lastCovered: fileEnds.at(-1) ?? lastRow, coveredByGuide, activity, closed: false }, asOf);
+    };
+    const asked: (Account | null)[] = mine.length === 0 ? [null] : mine.filter((a) => a.status === "active" && !leftOut.has(a.id));
+    const worst = worstDue(
+      asked.flatMap((a) => {
+        const d = dueOf(a);
+        return d ? [{ due: d, accountId: a?.id ?? null }] : [];
+      }),
     );
+    const due = worst?.due ?? null;
+    const state = sourceState({ accounts, txns }, batches, holdingCheckpoints, s, handBalances);
+    const inPayments = read?.stages.get(s.id);
+    const stage = sourceStage(s, { state, seen: inPayments?.s === "hinted" ? inPayments : null, due });
     const row: SourceRow = {
       id: s.id,
       institution: s.institution,
       title: s.title,
       group: sourceGroupOf(s),
       importOrder: s.importOrder,
-      status,
+      stage,
+      status: statusOf(stage, files.length),
       accounts: shown,
       intendedAccount,
       accountType: s.accountType,
@@ -364,7 +402,9 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
       guides: [...s.guides],
       openItems: open.filter((i) => i.sourceId === s.id || (i.accountId !== undefined && mineIds.has(i.accountId))).length,
       due,
+      dueAccountId: worst?.accountId ?? null,
     };
+    const status = row.status;
     byGroup.set(row.group, [...(byGroup.get(row.group) ?? []), row]);
     totals[status]++;
     totals.sources++;
