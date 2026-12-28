@@ -1,6 +1,7 @@
 import { t } from "@/strings";
 import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { onDialogClosed } from "./dialogClose";
+import { loadState, type Loadable } from "./loadState";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -114,19 +115,19 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
  * read as "you have nothing". Null when every query has its data. `what` is the whole text shown when a query failed
  * (`{ failed: "Could not load the accounts" }`); with none it says the page could not be loaded. A bare string is the old way, the
  * end of "Could not load …", kept until every page gives its whole text. */
-export function loadGate(queries: readonly { isPending: boolean; error: unknown }[], what?: { failed: string }): ReactNode {
-  const failed = queries.find((q) => q.error);
-  if (failed) {
+export function loadGate(queries: readonly Loadable[], what?: { failed: string }): ReactNode {
+  const state = loadState(queries);
+  if (state.step === "failed") {
     const title = what?.failed ?? t("app.load.failedPage");
     return (
       <div className="flex flex-col gap-2">
         <div className="text-sm font-medium">{title}</div>
-        <ErrorText error={failed.error} />
+        <ErrorText error={state.error} />
         <div className="text-xs text-neutral-500">{t("app.load.hint")}</div>
       </div>
     );
   }
-  if (queries.some((q) => q.isPending)) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
+  if (state.step === "loading") return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   return null;
 }
 

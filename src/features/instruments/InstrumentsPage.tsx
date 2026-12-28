@@ -87,6 +87,7 @@ export function InstrumentsPage() {
         }
       />
       <AutoPricesLine status={autoPrices.status} className="mb-3" />
+      <ErrorText error={withEvents.error} />
       {loadGate([instruments], { failed: t("instruments.page.loadingWhat") }) ?? (rows.length === 0 ? (
         <EmptyState title={q ? t("instruments.page.noMatches") : t("instruments.page.empty")} hint={t("instruments.page.emptyHint")} />
       ) : (

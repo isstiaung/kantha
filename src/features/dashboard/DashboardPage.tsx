@@ -101,7 +101,7 @@ export function DashboardPage() {
   const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
-  const gate = loadGate([input, settings], { failed: t("dashboard.loadName") });
+  const gate = loadGate([input, settings, accounts, instruments], { failed: t("dashboard.loadName") });
   if (gate) return gate;
   if (!now || series.length === 0) {
     return (

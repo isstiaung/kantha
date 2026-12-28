@@ -9,7 +9,7 @@ import { D } from "@/core/model/decimal";
 import { FUND_EVENT_KINDS, type FundEventKind } from "@/core/model/enums";
 import { fundEventLabel, fundEventViews, instrumentsReachedByEvents, type FundEventView } from "@/core/fundevents";
 import { perform } from "@/core/decisions";
-import { Badge, Button, Dialog, ErrorText, RowError, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, loadGate, RowError, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate } from "@/ui/format";
 import { EventForm, WindUpForm } from "./FundEventForms";
 import { useAutoPrices } from "@/features/market/hooks";
@@ -126,11 +126,10 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
       {instrument && mode === null && (
         <div className="space-y-3 text-sm">
           <p className="text-xs text-neutral-500">{t("instruments.events.intro")}</p>
-          <ErrorText error={views.error} />
           <AutoPricesLine status={autoPrices.status} />
-          {views.isLoading && <div className="text-neutral-500">{t("terms.state.loading")}</div>}
-          {views.data && views.data.length === 0 && <div className="text-neutral-500">{t("instruments.events.none")}</div>}
-          {views.data && views.data.length > 0 && (
+          {loadGate([views], { failed: t("instruments.events.loadFailed") })}
+          {!views.error && views.data && views.data.length === 0 && <div className="text-neutral-500">{t("instruments.events.none")}</div>}
+          {!views.error && views.data && views.data.length > 0 && (
             <Table>
               <thead>
                 <tr>

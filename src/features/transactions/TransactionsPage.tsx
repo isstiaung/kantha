@@ -73,15 +73,15 @@ export function TransactionsPage() {
   const total = txns.data?.total ?? 0;
   // Deleting the last rows of the final page leaves the offset past the end; pull it back onto the last page.
   useEffect(() => {
-    if (txns.data && total > 0 && offset >= total) setOffset(Math.floor((total - 1) / PAGE) * PAGE);
-  }, [txns.data, total, offset]);
+    if (txns.data && !txns.isPlaceholderData && total > 0 && offset >= total) setOffset(Math.floor((total - 1) / PAGE) * PAGE);
+  }, [txns.data, txns.isPlaceholderData, total, offset]);
 
   return (
     <>
       {confirmDialog}
       <PageHeader
         title={t("terms.transactions")}
-        subtitle={t("transactions.page.count", { count: total, total: quantity(D(total)) })}
+        subtitle={txns.data && !txns.error ? t("transactions.page.count", { count: total, total: quantity(D(total)) }) : undefined}
         actions={
           <Button variant="primary" onClick={() => editing.open("new")} disabled={(accounts.data?.length ?? 0) === 0}>
             {t("transactions.page.add")}
@@ -126,13 +126,16 @@ export function TransactionsPage() {
           </Button>
         </div>
       ) : null}
-      {loadGate([txns, accounts, instruments], { failed: t("transactions.page.loadingWhat") }) ?? (rows.length === 0 ? (
+      {loadGate([txns, accounts, instruments], { failed: t("transactions.page.loadingWhat") }) ?? (rows.length === 0 && txns.isPlaceholderData ? (
+        <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>
+      ) : rows.length === 0 ? (
         <EmptyState
           title={t("transactions.page.emptyTitle")}
           hint={(accounts.data?.length ?? 0) === 0 ? t("transactions.page.emptyNoAccounts") : t("transactions.page.empty")}
         />
       ) : (
-        <>
+        // the last page of rows stays, faint, until the next one is there
+        <div aria-busy={txns.isPlaceholderData} className={txns.isPlaceholderData ? "opacity-60" : ""}>
           <Table>
             <thead>
               <tr>
@@ -251,7 +254,7 @@ export function TransactionsPage() {
               </Button>
             </div>
           </div>
-        </>
+        </div>
       ))}
 
       <Dialog open={editing.target !== null} onClose={editing.close} busy={editing.busy} title={editing.target === "new" ? t("transactions.page.newTitle") : t("transactions.page.editTitle")} width="max-w-2xl">

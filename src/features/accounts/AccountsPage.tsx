@@ -82,6 +82,8 @@ export function AccountsPage() {
           </div>
         }
       />
+      {/* the balances beside each account; the list itself is shown without them */}
+      <ErrorText error={input.error ?? settings.error} />
       {note && <div className="mb-3 text-xs text-neutral-600">{note}</div>}
       {loadGate([accounts], { failed: t("accounts.page.loadFailed") }) ?? (rows.length === 0 ? (
         <EmptyState
@@ -118,10 +120,10 @@ export function AccountsPage() {
                 </Td>
                 <Td className="num">{fmtDate(a.openedAt)}</Td>
                 <Td right className="num">
-                  {values === null ? t("app.format.pending") : values.get(a.id)?.cash ? fmtMoney(values.get(a.id)!.cash!, "INR") : values.get(a.id)?.cashNoFx ? <span className="text-amber-700 dark:text-amber-300">{t("accounts.row.noExchangeRate", { currency: a.currency })}</span> : <span className="text-neutral-400">{t("terms.format.none")}</span>}
+                  {values === null ? t(input.error ? "terms.format.none" : "app.format.pending") : values.get(a.id)?.cash ? fmtMoney(values.get(a.id)!.cash!, "INR") : values.get(a.id)?.cashNoFx ? <span className="text-amber-700 dark:text-amber-300">{t("accounts.row.noExchangeRate", { currency: a.currency })}</span> : <span className="text-neutral-400">{t("terms.format.none")}</span>}
                 </Td>
                 <Td right className="num">
-                  {values === null ? t("app.format.pending") : (() => {
+                  {values === null ? t(input.error ? "terms.format.none" : "app.format.pending") : (() => {
                     const v = values.get(a.id);
                     if (!v || (!v.holdings && !v.unpriced && !v.atCost)) return <span className="text-neutral-400">{t("terms.format.none")}</span>;
                     const notes = [

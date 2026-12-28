@@ -19,7 +19,7 @@ import { money } from "@/strings/format";
 
 export function GoalsPage() {
   const [ask, confirmDialog] = useConfirm();
-  const { analytics, isLoading, error: analyticsError } = useAnalytics();
+  const { analytics, queries } = useAnalytics();
   const goals = useGoals();
   const links = useGoalLinks();
   const accounts = useAccounts();
@@ -50,9 +50,8 @@ export function GoalsPage() {
     return instrument ?? account ?? "";
   };
 
-  const failed = analyticsError ?? goals.error ?? links.error;
-  if (failed) return loadGate([{ isPending: false, error: failed }], { failed: t("goals.loadWhat") });
-  if (isLoading || goals.isLoading || links.isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
+  const waiting = loadGate([...queries, goals, links, accounts, instruments], { failed: t("goals.loadWhat") });
+  if (waiting) return waiting;
 
   return (
     <>

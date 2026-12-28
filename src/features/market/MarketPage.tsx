@@ -3,7 +3,7 @@ import { useAppSettings, useInstruments } from "@/app/queries";
 import type { Instrument, Price } from "@/core/db/schema";
 import { priceSourceLabel, sourceIdsFor, type IncompleteHistory } from "@/core/market";
 import { daysBetween, today } from "@/core/model/dates";
-import { Badge, Button, Card, EmptyState, ErrorText, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useRefreshMarket } from "./hooks";
@@ -80,7 +80,10 @@ export function MarketPage() {
       }
     });
   }, [instruments.data, priceById, sort]);
+  // what a row says of its price stands on all of these: none of it is said before they are there
+  const pricesWaiting = loadGate([instruments, prices, settings, market, noFeed], { failed: t("market.prices.loadFailed") });
   const refreshable = rows.filter((r) => r.sources.length > 0).length;
+  const ratesOnly = instruments.data !== undefined && refreshable === 0;
   const report = refresh.report;
   // what the last run left incomplete, for when this session has no report of its own
   const incomplete = market.data?.incompleteHistory ?? {};
@@ -107,8 +110,8 @@ export function MarketPage() {
             <Button disabled={refresh.isPending} onClick={() => refresh.mutate({ force: true })} title={t("market.page.refreshHistoryHint")}>
               {t("market.page.refreshHistory")}
             </Button>
-            <Button variant="primary" disabled={refresh.isPending} onClick={() => refresh.mutate({})} title={refreshable === 0 ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
-              {refresh.isPending ? t("market.page.refreshing") : refreshable === 0 ? t("market.page.refreshAllRatesOnly") : t("market.page.refreshAll")}
+            <Button variant="primary" disabled={refresh.isPending} onClick={() => refresh.mutate({})} title={ratesOnly ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
+              {refresh.isPending ? t("market.page.refreshing") : ratesOnly ? t("market.page.refreshAllRatesOnly") : t("market.page.refreshAll")}
             </Button>
           </>
         }
@@ -116,9 +119,13 @@ export function MarketPage() {
 
       <Card className="mb-4 px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-neutral-600 dark:text-neutral-400">
-          <span className="num">{t("market.status.lastFullRefresh", { when: fmtTimestamp(market.data?.lastFullRefreshAt) })}</span>
-          <span className="num">{t("market.status.oldAfter", { count: staleDays })}</span>
-          <span className="num">{t("market.status.withSource", { priced: refreshable, count: rows.length })}</span>
+          {!pricesWaiting && (
+            <>
+              <span className="num">{t("market.status.lastFullRefresh", { when: fmtTimestamp(market.data?.lastFullRefreshAt) })}</span>
+              <span className="num">{t("market.status.oldAfter", { count: staleDays })}</span>
+              <span className="num">{t("market.status.withSource", { priced: refreshable, count: rows.length })}</span>
+            </>
+          )}
           {refresh.progress && <span className="text-neutral-900 dark:text-neutral-100">{refresh.progress}</span>}
         </div>
         {refresh.error && (
@@ -168,7 +175,7 @@ export function MarketPage() {
       </Card>
 
       <h2 className="mb-2 text-sm font-semibold">{t("market.prices.title")}</h2>
-      {rows.length === 0 ? (
+      {pricesWaiting ?? (rows.length === 0 ? (
         <EmptyState title={t("market.prices.empty")} hint={t("market.prices.emptyHint")} />
       ) : (
         <Table>
@@ -220,10 +227,10 @@ export function MarketPage() {
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       <h2 className="mb-2 mt-6 text-sm font-semibold">{t("market.fx.title")}</h2>
-      {(fx.data?.length ?? 0) === 0 ? (
+      {loadGate([fx, settings], { failed: t("market.fx.loadFailed") }) ?? ((fx.data?.length ?? 0) === 0 ? (
         <div className="text-xs text-neutral-500">{t("market.fx.empty")}</div>
       ) : (
         <Table className="max-w-xl">
@@ -253,7 +260,7 @@ export function MarketPage() {
             })}
           </tbody>
         </Table>
-      )}
+      ))}
 
       {manualFor !== null && (
         <ManualPriceDialog

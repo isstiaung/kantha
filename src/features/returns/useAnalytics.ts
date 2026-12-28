@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { buildAnalytics, type AnalyticsContext } from "@/core/analytics";
 import type { EngineInput } from "@/core/engine/valuation";
+import type { Loadable } from "@/ui/loadState";
 import { useAppSettings, useEngineInput } from "@/app/queries";
 
 /** One set of indexes for one load of the data, shared by the pages that use them and kept when a page is left. */
@@ -13,12 +14,12 @@ export function analyticsOf(input: EngineInput, staleDays: number | undefined): 
   return analytics;
 }
 
-/** Engine input plus the analytics indexes, rebuilt only when the ledger or settings change. */
-export function useAnalytics(): { analytics: AnalyticsContext | null; isLoading: boolean; error: unknown } {
+/** Engine input plus the analytics indexes, rebuilt only when the ledger or settings change. `queries` is what they wait for: a
+ * page gives them to `loadGate` with its own, so a failed load is said as such, never shown as "no data yet". */
+export function useAnalytics(): { analytics: AnalyticsContext | null; queries: readonly Loadable[] } {
   const input = useEngineInput();
   const settings = useAppSettings();
   const staleDays = settings.data?.staleDays;
   const analytics = useMemo(() => (input.data ? analyticsOf(input.data, staleDays) : null), [input.data, staleDays]);
-  // a failed load is said as such, never shown as "no data yet"
-  return { analytics, isLoading: input.isLoading, error: input.error ?? settings.error };
+  return { analytics, queries: [input, settings] };
 }

@@ -18,7 +18,7 @@ import {
   type SuggestOptions,
   type TransferSuggestion,
 } from "@/core/transfers";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select, RowError, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, Select, RowError, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
@@ -117,7 +117,6 @@ export function TransfersPage() {
 
   const rows = suggestions.data ?? [];
   const highCount = rows.filter((s) => s.score >= AUTO_CONFIRM_SCORE).length;
-  const error = lastError([auto, mirrorEvery]) ?? suggestions.error ?? links.error ?? doubtful.error ?? mirrors.error ?? unplaced.error;
 
   // each row says how its own buttons went
   const ofLink = (linkId: string) => rowAction((id: string) => id === linkId, [unlink, keep]);
@@ -149,7 +148,10 @@ export function TransfersPage() {
           </>
         }
       />
-      <ErrorText error={error} />
+      <ErrorText error={lastError([auto, mirrorEvery])} />
+      {[doubtful, mirrors, unplaced].map((q, i) => (
+        <ErrorText key={i} error={q.error} />
+      ))}
 
       <div className="mb-3 flex flex-wrap items-end gap-3 text-sm">
         <Field label={t("transfers.page.daysApartAtMost")} className="w-28">
@@ -183,7 +185,7 @@ export function TransfersPage() {
           />
         </Field>
         <div className="pb-2 text-xs text-neutral-500">
-          {suggestions.isFetching ? t("transfers.page.looking") : t("transfers.page.found", { count: rows.length })}
+          {suggestions.isFetching ? t("transfers.page.looking") : suggestions.error ? null : t("transfers.page.found", { count: rows.length })}
           {lastAuto && <span className="ml-3 text-emerald-700 dark:text-emerald-400">{lastAuto}</span>}
         </div>
       </div>
@@ -352,7 +354,7 @@ export function TransfersPage() {
       )}
 
       <h2 className="mb-2 text-sm font-semibold">{t("transfers.possible.title")}</h2>
-      {rows.length === 0 ? (
+      {loadGate([suggestions], { failed: t("transfers.possible.loadFailed") }) ?? (rows.length === 0 ? (
         <EmptyState title={t("transfers.possible.emptyTitle")} hint={t("transfers.possible.emptyHint")} />
       ) : (
         <Table>
@@ -402,10 +404,10 @@ export function TransfersPage() {
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       <h2 className="mb-2 mt-6 text-sm font-semibold">{t("transfers.links.title")}</h2>
-      {(links.data?.length ?? 0) === 0 ? (
+      {loadGate([links, accounts], { failed: t("transfers.links.loadFailed") }) ?? ((links.data?.length ?? 0) === 0 ? (
         <div className="text-xs text-neutral-500">{t("transfers.links.empty")}</div>
       ) : (
         <Table>
@@ -448,7 +450,7 @@ export function TransfersPage() {
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       {confirmDialog}
       <Dialog open={byHand.target !== null} onClose={byHand.close} busy={byHand.busy} title={t("transfers.byHand.title")} width="max-w-4xl">
