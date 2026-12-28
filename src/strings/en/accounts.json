@@ -61,6 +61,7 @@
     "currencyHint": "The currency the account's balance is kept in. A forex card in SGD is an SGD account.",
     "countryHint": "A two-letter country code, such as IN for India",
     "closedOn": "Closed on",
+    "closedOnHint": "A closed account needs it: the balance left after that day is written off.",
     "last4": "Last 4 digits",
     "last4Hint": "The last four digits of the card or account number. They help the app link transfers and card payments.",
     "last4Placeholder": "1234",

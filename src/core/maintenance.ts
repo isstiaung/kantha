@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
 import { checkpoints, importBatches } from "@/core/db/schema";
 import { healDeposits, isFixedIncomeKind, priceBondsFromEvidence, rebuildAccrualPrices, termsOf } from "@/core/fixedincome";
+import { closeState } from "@/core/model/closeState";
 import { today } from "@/core/model/dates";
 import { kindFromIsin, rekindFundsFromEvidence } from "@/core/importers/resolve";
 import { BANK_TYPE_RULES } from "@/core/importers/presets/builtin";
@@ -170,9 +171,10 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
     run: async (db) => {
       const asOf = today();
       for (const a of await repo.listAccounts(db)) {
-        if (!a.closedAt || a.closedAt > asOf) continue;
+        const state = closeState(a.status, a.closedAt, asOf);
+        if (state.k !== "closed" || state.on > asOf) continue;
         if (a.status !== "closed") await repo.updateAccount(db, a.id, { status: "closed" });
-        await writeOffOnClose(db, a.id, a.closedAt);
+        await writeOffOnClose(db, a.id, state.on);
       }
     },
   },

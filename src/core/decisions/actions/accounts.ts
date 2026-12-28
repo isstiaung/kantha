@@ -7,8 +7,9 @@ import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank } from 
 import { deleteAccountWithData } from "@/core/importers/commit";
 import { recordStatementBalance, writeOffOnClose, removeCloseWriteOff } from "@/core/importers/opening";
 import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
+import { closeState } from "@/core/model/closeState";
 import { D } from "@/core/model/decimal";
-import type { IsoDate } from "@/core/model/dates";
+import { today, type IsoDate } from "@/core/model/dates";
 import { fieldList } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { t, type StringKey } from "@/strings";
@@ -47,7 +48,8 @@ export const accountCreate = defineAction({
       // an import may have made it first under its guide's spelling ("Wint Wealth" for "WintWealth"): it takes the user's
       if (existing) return existing.institution === p.institution && existing.name === p.name ? existing : repo.updateAccount(db, existing.id, { institution: p.institution, name: p.name });
     }
-    return repo.createAccount(db, p);
+    // made with a closing date that has passed: closed from the start, not from the next time the app opens
+    return repo.createAccount(db, closeState(p.status, p.closedAt, ctx.today).k === "closed" ? { ...p, status: "closed" } : p);
   },
   describe: (p) => t("core.decisions.accountCreate", { account: describeAccount(p) }),
 });
@@ -67,7 +69,11 @@ export const accountUpdate = defineAction({
   async prepare(db, input: { id: string; patch: Partial<repo.AccountInput> }): Promise<AccountUpdate> {
     const current = await repo.getAccount(db, input.id);
     if (!current) throw new Error(t("core.errors.notFound.account"));
-    return { account: await accountRefOf(db, input.id), patch: changedFields(current, input.patch) };
+    const patch = changedFields(current, input.patch);
+    // reopened: a closing date that has passed goes with it, or it would close the account again. Written into the
+    // decision, so an older one replays as it was made
+    if (patch.status !== undefined && patch.status !== "closed" && patch.closedAt === undefined && closeState(patch.status, current.closedAt, today()).k === "closed") patch.closedAt = null;
+    return { account: await accountRefOf(db, input.id), patch };
   },
   async apply(db, p: AccountUpdate, ctx) {
     const id = need(await resolveAccount(db, p.account)).id;
@@ -75,12 +81,12 @@ export const accountUpdate = defineAction({
     // an account closed on a date ends at zero: the balance still on the ledger that day is written off; a closing date
     // that has passed closes it whatever the status says
     let writtenOff: Awaited<ReturnType<typeof writeOffOnClose>> = null;
-    const closedAt = account.closedAt;
     // reopened, or closed on another day: the old write-off goes; a closed account takes it again below for its day
     if ("status" in p.patch || "closedAt" in p.patch) await removeCloseWriteOff(db, id);
-    if (closedAt && (account.status === "closed" || closedAt <= ctx.today)) {
+    const state = closeState(account.status, account.closedAt, ctx.today);
+    if (state.k === "closed") {
       if (account.status !== "closed") account = await repo.updateAccount(db, id, { status: "closed" });
-      writtenOff = await writeOffOnClose(db, id, closedAt);
+      writtenOff = await writeOffOnClose(db, id, state.on);
     }
     return { account, writtenOff };
   },

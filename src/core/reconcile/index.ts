@@ -9,6 +9,7 @@ import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook, instrumentKey, type LedgerWarning, type PositionBook } from "@/core/engine/positions";
 import { buildValuationContext, CASH_SWEEP, valuedByInstrument, valuePositions, withoutValue, type ValuationContext } from "@/core/engine/valuation";
+import { closeState } from "@/core/model/closeState";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
@@ -411,7 +412,8 @@ export type HealthKind =
   | "deposit_check"
   | "assumed_purity"
   | "counted_twice"
-  | "sweep_out";
+  | "sweep_out"
+  | "closed_no_date";
 
 /** A listed price older than this is not a quiet market but a feed that ended: the instrument was wound up, merged or delisted. */
 export const FEED_ENDED_DAYS = 90;
@@ -547,6 +549,22 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
 
   // Prices and valuations for what is actually held today.
   const book = buildPositionBook(input.transactions, date, ctx.fx);
+
+  // Accounts said to be closed with no closing date: nothing is written off, so what is left on them counts (a write-off needs a day)
+  const undated = input.accounts.filter((a) => closeState(a.status, a.closedAt, date).k === "closed_undated");
+  if (undated.length > 0) {
+    const ids = new Set(undated.map((a) => a.id));
+    const left = [...book.positions()].some((p) => ids.has(p.accountId) && !p.quantity.isZero());
+    issues.push({
+      id: "closed_no_date",
+      kind: "closed_no_date",
+      severity: left ? "warn" : "info",
+      title: t("reconcile.health.closedNoDate.title", { count: undated.length, accounts: undated.map((a) => `${a.institution} · ${a.name}`).join(", ") }),
+      detail: t(left ? "reconcile.health.closedNoDate.detailLeft" : "reconcile.health.closedNoDate.detail"),
+      route: "/accounts",
+      ...(undated.length === 1 ? { accountId: undated[0]!.id } : {}),
+    });
+  }
   // what each is valued by is the engine's word (`ValuedBy`), so nothing here can say "no price" of what net worth has a value for
   const holdings = valuedByInstrument([...book.positions()], date, { ...ctx, staleDays });
   for (const inst of input.instruments) {

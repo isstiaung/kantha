@@ -888,6 +888,14 @@
         "other": "{count} more ledger warnings"
       }
     },
+    "closedNoDate": {
+      "title": {
+        "one": "Closed with no closing date: {accounts}",
+        "other": "{count} accounts are closed with no closing date: {accounts}"
+      },
+      "detail": "On Accounts, edit it and enter the date it closed.",
+      "detailLeft": "What is left there still counts in net worth. On Accounts, edit it and enter the date it closed; the balance left is then written off."
+    },
     "noBalance": {
       "title": "{account} has no statement balance",
       "detail": "Import a statement that prints a balance, or enter a statement balance by hand."
