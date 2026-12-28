@@ -14,7 +14,7 @@ import { txnTypeLabel } from "@/ui/labels";
 import { rowAction } from "@/ui/rowAction";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
-import { quantity } from "@/strings/format";
+import { quantity, withDays } from "@/strings/format";
 import { D } from "@/core/model/decimal";
 
 const PAGE = 100;
@@ -38,6 +38,9 @@ export interface TransactionsRowsState {
   from?: string;
   to?: string;
 }
+
+/** A narration as the statement printed it; one the app wrote has its days shown as days (`withDays`). */
+const shownNarration = (txn: { importBatchId: string | null; narration: string | null }): string => (txn.importBatchId === null ? withDays(txn.narration ?? "") : (txn.narration ?? ""));
 
 export function TransactionsPage() {
   const [ask, confirmDialog] = useConfirm();
@@ -184,7 +187,7 @@ export function TransactionsPage() {
                     </Td>
                     <Td className="w-full max-w-0">
                       {i && <div className="truncate font-medium" title={i.name}>{i.name}</div>}
-                      {txn.narration && <div className="truncate text-xs text-neutral-500" title={txn.narration}>{txn.narration}</div>}
+                      {txn.narration && <div className="truncate text-xs text-neutral-500" title={shownNarration(txn)}>{shownNarration(txn)}</div>}
                     </Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(txn.quantity)}</Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtPrice(txn.price, txn.currency)}</Td>

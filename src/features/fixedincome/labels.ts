@@ -17,14 +17,16 @@ const ROUNDING_KEY: Record<MaturityRounding, StringKey> = {
 export const conventionLabel = (c: Convention): string => t(CONVENTION_KEY[c]);
 export const roundingLabel = (r: MaturityRounding): string => t(ROUNDING_KEY[r]);
 
-const SUMMARY_KEY: Record<Convention, Record<MaturityRounding, StringKey>> = {
-  act_act: { none: "fixedincome.convention.summaryDays", nearest: "fixedincome.convention.summaryDaysNearest", down: "fixedincome.convention.summaryDaysDown" },
-  periodic: { none: "fixedincome.convention.summaryQuarter", nearest: "fixedincome.convention.summaryQuarterNearest", down: "fixedincome.convention.summaryQuarterDown" },
-};
+/** The way interest is counted, by the deposit's own compounding: a yearly one is never said to go by the quarter. */
+function conventionText(terms: FixedIncomeTerms): string {
+  const way = conventionOf(terms) === "act_act" ? t("fixedincome.convention.summaryDays") : t(`fixedincome.convention.summaryPeriod.${terms.compounding}`);
+  const rounding = roundingOf(terms);
+  return rounding === "none" ? way : t(rounding === "nearest" ? "fixedincome.convention.summaryNearest" : "fixedincome.convention.summaryDown", { way });
+}
 
 /** One line for the holdings table: the convention in use and where it comes from. */
 export function conventionSummary(terms: FixedIncomeTerms): { text: string; basis: string; assumed: boolean } {
-  const text = t(SUMMARY_KEY[conventionOf(terms)][roundingOf(terms)]);
+  const text = conventionText(terms);
   const gap = maturityGap(terms);
   if (terms.convention && gap !== null && gap.isZero()) return { text, basis: t("fixedincome.convention.basisAgrees"), assumed: false };
   if (terms.convention) return { text, basis: t("fixedincome.convention.basisChosen"), assumed: false };

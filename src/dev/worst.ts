@@ -117,6 +117,24 @@ export async function seedWorst(db: Db): Promise<void> {
     booking: "opening_balance",
     terms: { kind: "fd", principal: D("15000000"), rate: D("8.85"), startDate: "2024-01-31", maturityDate: "2029-01-31", compounding: "yearly", payout: "cumulative", issuer: "Sundaram Finance", unit: "deposit" },
   });
+  // two that have matured and were never closed: one with three credits that may have paid it, one with none
+  await createFixedIncomeHolding(db, {
+    accountId: fdAcc.id,
+    name: "Bajaj Finance Fixed Deposit – Senior Citizen, Cumulative, 24 months (renewed twice, FDR 0001)",
+    booking: "opening_balance",
+    terms: { kind: "fd", principal: D("10000000"), rate: D("8.10"), startDate: "2024-10-15", maturityDate: "2026-10-15", compounding: "yearly", payout: "cumulative", issuer: "Bajaj Finance", unit: "deposit" },
+  });
+  await createFixedIncomeHolding(db, {
+    accountId: fdAcc.id,
+    name: "FD 2",
+    booking: "opening_balance",
+    terms: { kind: "fd", principal: D("1000"), rate: D("6.5"), startDate: "2025-06-30", maturityDate: "2026-06-30", compounding: "quarterly", payout: "cumulative", issuer: "SBI", unit: "deposit" },
+  });
+  await book(db, [
+    { accountId: joint.id, type: "DEPOSIT", tradeDate: "2026-10-15", amount: D("11685610.00"), currency: "INR", narration: "NEFT CR-HDFC0000060-BAJAJ FINANCE LIMITED FD MATURITY PROCEEDS-ALEKSANDRA WISNIEWSKA KOWALCZYK-HDFCN52026101500000001" },
+    { accountId: j.id, type: "DEPOSIT", tradeDate: "2026-10-16", amount: D("11600000.00"), currency: "INR", narration: "J" },
+    { accountId: joint.id, type: "DEPOSIT", tradeDate: "2026-12-01", amount: D("10900000.00"), currency: "INR", narration: null },
+  ]);
 
   // the statement and the ledger disagree by crores, and by a paisa
   await repo.addCheckpoint(db, { accountId: joint.id, date: TODAY, kind: "balance", value: D("98765432.10"), currency: "INR", source: "statement" });

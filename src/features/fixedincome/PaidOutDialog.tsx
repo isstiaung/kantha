@@ -58,8 +58,10 @@ function Choose({ holding, dialog }: { holding: MaturedHolding; dialog: SavingWo
               <input type="radio" name="paid-out" className="mt-0.5" disabled={dialog.busy} checked={chosen === credit.id} onChange={() => setChosen(credit.id)} />
               <span className="num whitespace-nowrap">{fmtDate(credit.tradeDate)}</span>
               <span className="num whitespace-nowrap font-medium">{fmtMoney(credit.amount, credit.currency)}</span>
-              <span className="whitespace-nowrap">{accountName(credit.accountId)}</span>
-              <span className="truncate text-neutral-500" title={credit.narration ?? undefined}>
+              <span className="w-44 shrink-0 truncate" title={accountName(credit.accountId)}>
+                {accountName(credit.accountId)}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-neutral-500" title={credit.narration ?? undefined}>
                 {credit.narration}
               </span>
             </label>

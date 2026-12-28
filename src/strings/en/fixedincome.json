@@ -72,17 +72,21 @@
     "yearly": "Interest paid out every year"
   },
   "convention": {
-    "periodic": "Compounded every quarter; a part-quarter earns simple interest",
+    "periodic": "By whole periods of its compounding; part of a period earns simple interest",
     "actAct": "By the day: each quarter earns on its actual days, a 365-day year (366 in a leap year)",
     "roundingNone": "Not rounded",
     "roundingNearest": "To the nearest rupee",
     "roundingDown": "Down to the rupee",
     "summaryDays": "By actual days",
-    "summaryDaysNearest": "By actual days, to the nearest rupee",
-    "summaryDaysDown": "By actual days, rounded down",
-    "summaryQuarter": "By the quarter",
-    "summaryQuarterNearest": "By the quarter, to the nearest rupee",
-    "summaryQuarterDown": "By the quarter, rounded down",
+    "summaryPeriod": {
+      "monthly": "By the month",
+      "quarterly": "By the quarter",
+      "half_yearly": "By the half-year",
+      "yearly": "By the year",
+      "simple": "Simple interest"
+    },
+    "summaryNearest": "{way}, to the nearest rupee",
+    "summaryDown": "{way}, rounded down",
     "basisAgrees": "Agrees with the bank's maturity amount",
     "basisChosen": "Chosen by you in its terms",
     "basisUsual": "The usual way at {issuer}",
