@@ -13,6 +13,7 @@ import { balanceCashlessAccounts, TRADES_SETTLED_OUTSIDE_TYPES } from "@/core/ho
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import { applyFundEvents } from "@/core/fundevents";
 import { deleteTaxDocsOfBatch } from "@/core/taxdocs/store";
+import { markRemoved, markRemoving, markWriting, markWritten, type AccountBefore } from "./unfinished";
 
 export interface CommitImportParams {
   source: string;
@@ -40,6 +41,8 @@ export interface CommitImportParams {
   instrumentIdFor?: (ref: { symbol?: string; isin?: string; name?: string }) => string | null;
   /** Numbers the statement prints for this account (its demat), merged into the account's identifiers. */
   accountIdentifiers?: Record<string, string>;
+  /** The follow-up steps (`afterStatements`) are the caller's to run: until they have, the account is marked as due for them. */
+  followUpsDue?: boolean;
 }
 
 export interface CommitImportResult {
@@ -63,21 +66,13 @@ export interface CommitImportResult {
 
 /**
  * Writes an import batch + its transactions (+ balance checkpoint). Not atomic across the
- * IPC bridge, so a failure mid-way compensates by deleting whatever the batch wrote.
+ * IPC bridge, so a failure mid-way compensates by deleting whatever the batch wrote. Cut off instead (the app closed), it is
+ * undone the same way on the next open, from the mark written before its first row (unfinished.ts, finishImports.ts).
  */
 export async function commitImport(db: Db, p: CommitImportParams): Promise<CommitImportResult> {
   const fresh = [...p.fresh];
   // the statement's start is recorded whatever the ledger holds; its plug is the re-derivation's to write
   const startParams = p.opening ? openingParam(p.opening, p.currency) : {};
-  const batch = await repo.createImportBatch(db, {
-    source: p.source,
-    accountId: p.accountId,
-    filename: p.filename,
-    sha256: p.sha256,
-    storedPath: p.storedPath,
-    rowCount: fresh.length,
-    params: { ...p.params, ...startParams },
-  });
   // What this commit changes outside its own batch, kept so a failure part-way puts it back: the account's
   // identifiers and its plugs (an adjustment to a statement adopted or removed, an opening plug re-derived).
   const accountBefore = await repo.getAccount(db, p.accountId);
@@ -86,7 +81,20 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
   // and the counterparts created for this account with their links: replacing or dropping them deletes both
   const mirrorsBefore = accountRowsBefore.filter((t) => !!(t.raw as Record<string, unknown> | null)?.mirrorOf);
   const mirrorLinksBefore = await repo.listTransferLinksForTransactions(db, mirrorsBefore.map((t) => t.id));
+  const before: AccountBefore = { identifiers: accountBefore?.identifiers ?? null, plugs: plugsBefore, mirrors: mirrorsBefore, mirrorLinks: mirrorLinksBefore };
+  const batchId = repo.newId();
+  await markWriting(db, { batchId, accountId: p.accountId, source: p.source, before });
   try {
+    const batch = await repo.createImportBatch(db, {
+      id: batchId,
+      source: p.source,
+      accountId: p.accountId,
+      filename: p.filename,
+      sha256: p.sha256,
+      storedPath: p.storedPath,
+      rowCount: fresh.length,
+      params: { ...p.params, ...startParams },
+    });
     const rows = toNewTransactions(fresh, {
       accountId: p.accountId,
       importBatchId: batch.id,
@@ -187,6 +195,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     const mirrorsDropped = sourceListsCashMovements(p.source) ? await dropMirrorsDisprovedByRows(db, p.accountId, rows as unknown as Transaction[]) : 0;
     // a fund's payout finds its bank credit again in a re-imported statement
     await refreshFundEvents(db);
+    await markWritten(db, batch.id, p.followUpsDue ? p.accountId : null);
     return {
       batchId: batch.id,
       inserted: fresh.length + (openingRecorded ? 1 : 0),
@@ -200,21 +209,33 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
       lotsReported: p.lots?.length ?? 0,
     };
   } catch (e) {
-    // plugs the commit adopted, removed or re-derived, and the account's identifiers, go back as they were
-    await restorePlugs(db, p.accountId, plugsBefore).catch(() => undefined);
-    if (accountBefore) await repo.updateAccount(db, p.accountId, { identifiers: accountBefore.identifiers }).catch(() => undefined);
-    // links on the batch's rows would refuse the row delete; they go first
-    const ids = (await repo.listTransactions(db, { importBatchId: batch.id }, { limit: 1_000_000, offset: 0 }).catch(() => ({ rows: [] as { id: string }[] }))).rows.map((r) => r.id);
-    await repo.deleteTransferLinksForTransactions(db, ids).catch(() => 0);
-    await repo.deleteReportedIncomeByBatch(db, batch.id).catch(() => 0);
-    await repo.deleteReportedLotsByBatch(db, batch.id).catch(() => 0);
-    await repo.deleteCheckpointsByBatch(db, batch.id).catch(() => 0);
-    await repo.deleteTransactionsByBatch(db, batch.id).catch(() => 0);
-    await repo.deleteImportBatch(db, batch.id).catch(() => undefined);
-    // the counterparts this commit replaced or dropped come back, with their links
-    await restoreMirrors(db, mirrorsBefore, mirrorLinksBefore).catch(() => undefined);
+    await undoCommit(db, batchId, p.accountId, before, (step) => step().then(() => undefined, () => undefined));
+    await markWritten(db, batchId, null).catch(() => undefined);
     throw e;
   }
+}
+
+/**
+ * Take back an import that did not finish: everything it wrote, and what it changed of the account put back as it found it.
+ * Safe to run again if it is itself cut off. `attempt` runs each step; a failed commit goes on past a step that fails.
+ */
+export async function undoCommit(db: Db, batchId: string, accountId: string, before: AccountBefore, attempt: (step: () => Promise<unknown>) => Promise<unknown> = (step) => step()): Promise<void> {
+  // plugs the commit adopted, removed or re-derived, and the account's identifiers, go back as they were
+  await attempt(() => restorePlugs(db, accountId, before.plugs));
+  const { identifiers } = before;
+  if (identifiers) await attempt(() => repo.updateAccount(db, accountId, { identifiers }));
+  // links on the batch's rows would refuse the row delete; they go first
+  await attempt(async () => {
+    const { rows } = await repo.listTransactions(db, { importBatchId: batchId }, { limit: 1_000_000, offset: 0 });
+    await repo.deleteTransferLinksForTransactions(db, rows.map((r) => r.id));
+  });
+  await attempt(() => repo.deleteReportedIncomeByBatch(db, batchId));
+  await attempt(() => repo.deleteReportedLotsByBatch(db, batchId));
+  await attempt(() => repo.deleteCheckpointsByBatch(db, batchId));
+  await attempt(() => repo.deleteTransactionsByBatch(db, batchId));
+  await attempt(() => repo.deleteImportBatch(db, batchId));
+  // the counterparts this commit replaced or dropped come back, with their links
+  await attempt(() => restoreMirrors(db, before.mirrors, before.mirrorLinks));
 }
 
 /** Put back the created counterparts (and their links) a failed commit deleted; a link it handed to a batch row went with that row. */
@@ -325,6 +346,13 @@ async function refreshFundEvents(db: Db): Promise<void> {
   }
 }
 
+/** Remove an earlier import a file replaces; cut off part-way, the removal is finished on the next open (finishImports.ts). */
+export async function replaceImport(db: Db, batch: Pick<ImportBatch, "id" | "accountId">): Promise<void> {
+  await markRemoving(db, batch.id, batch.accountId);
+  await deleteImport(db, batch.id);
+  await markRemoved(db, batch.id);
+}
+
 export interface SupersededImport {
   batchId: string;
   filename: string;
@@ -402,7 +430,7 @@ export async function supersedeOverlappingImports(db: Db, p: { source: string; a
     for (const r of rows) {
       if (r.type === "OPENING_BALANCE" && (r.raw as Record<string, unknown> | null)?.adjustment === "statement_gap") await repo.updateTransaction(db, r.id, { importBatchId: null });
     }
-    await deleteImport(db, b.id);
+    await replaceImport(db, b);
     out.push({ batchId: b.id, filename: b.filename, period });
   }
   return out;

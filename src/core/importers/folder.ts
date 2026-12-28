@@ -61,6 +61,7 @@ import { identityKey, sha256Hex } from "./hash";
 import type { ColumnMapping } from "./generic/mapping";
 import { isPdf } from "./loadGrid";
 import { applyRecordedPatch, gridOf, recordedPatch } from "./recorded";
+import { markFollowed } from "./unfinished";
 import { fileDayOf } from "./fileCovers";
 import { balanceContinuity } from "./toTransactions";
 import { PdfPasswordError } from "./pdf/extract";
@@ -1028,14 +1029,14 @@ async function downloadsToChoose(db: Db, lines: PlanLine[]): Promise<void> {
   }
 }
 
-/** Read every file and plan its lines, in the suggested order. `onFile` reports progress. */
-export async function planFolder(db: Db, entries: readonly FolderEntry[], io: FolderIo & { onFile?: (done: number, total: number, relPath: string) => void }): Promise<FolderPlan> {
+type PlanIo = FolderIo & { onFile?: (done: number, total: number, relPath: string) => void };
+
+/** The files read, each on its own, as they are now. */
+async function readFiles(db: Db, entries: readonly FolderEntry[], io: PlanIo): Promise<{ reads: ReadFile[]; total: number }> {
   const savedPresets = await repo.listImportPresets(db);
   const accounts = await repo.listAccounts(db);
   const readers = await chosenReaders(db);
-  const files: ScannedFile[] = [];
   const reads: ReadFile[] = [];
-  const lines: PlanLine[] = [];
   const seen = new Set<string>();
   const statements = entries.filter((e) => isFolderFile(e.relPath));
   for (const [i, e] of statements.entries()) {
@@ -1046,9 +1047,39 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
     // the same file twice in the folder (a copy) is one file
     if (read.scanned.sha256 && seen.has(read.scanned.sha256)) continue;
     if (read.scanned.sha256) seen.add(read.scanned.sha256);
-    files.push(read.scanned);
     reads.push(read);
   }
+  return { reads, total: statements.length };
+}
+
+/** Read every file and plan its lines, in the suggested order. `onFile` reports progress. */
+export async function planFolder(db: Db, entries: readonly FolderEntry[], io: PlanIo): Promise<FolderPlan> {
+  const { reads, total } = await readFiles(db, entries, io);
+  const plan = await settlePlan(db, reads.map((r) => r.scanned), reads, []);
+  io.onFile?.(total, total, "");
+  return plan;
+}
+
+/**
+ * The plan after a choice of the user's about some of its files: those are read again and the rest of the plan stands, but what
+ * is said of a file against the others (a card's numbers, two downloads of one period, a gap) is said over
+ * the whole folder, as when it was first read.
+ */
+export async function replanFolder(db: Db, plan: FolderPlan, changed: readonly FolderEntry[], io: PlanIo): Promise<FolderPlan> {
+  const paths = new Set(changed.map((f) => f.path));
+  // the other downloads of a changed file's period are chosen between together, so they are read again with it
+  const period = (f: ScannedFile) => (f.printed && f.reader ? [f.reader.id, f.printed.from, f.printed.to, f.printed.scope ?? ""].join("|") : null);
+  const periods = new Set(plan.files.filter((f) => paths.has(f.path)).map(period));
+  const again = plan.files.filter((f) => paths.has(f.path) || (period(f) !== null && periods.has(period(f))));
+  const { reads } = await readFiles(db, again.map((f) => ({ path: f.path, relPath: f.relPath })), io);
+  const readNow = new Map(reads.map((r) => [r.scanned.path, r.scanned]));
+  const redone = new Set(again.map((f) => f.path));
+  const files = plan.files.map((f) => (redone.has(f.path) ? readNow.get(f.path) : f)).filter((f) => f !== undefined);
+  return settlePlan(db, files, reads, plan.lines.filter((l) => !redone.has(l.file.path)));
+}
+
+/** The plan of `files`: the lines of those just read (`reads`), with the ones that `stand` from before, and what the files say of one another. */
+async function settlePlan(db: Db, files: ScannedFile[], reads: readonly ReadFile[], stand: readonly PlanLine[]): Promise<FolderPlan> {
   // a card given a new number is one card: read off the folder's statements together, before any is placed
   const chains = cardNumberChains(files.flatMap((f) => (f.card ? [f.card] : [])));
   const names = cardNames(files.flatMap((f) => (f.card ? [f.card] : [])), chains);
@@ -1058,9 +1089,10 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
     const name = names.get(cardKey(f.card));
     f.hints = f.hints.map((h) => (h.last4 === f.card!.last4 ? { ...h, ...(numbers ? { cardNumbers: numbers } : {}), ...(name && h.name !== undefined ? { name } : {}) } : h));
   }
+  const lines: PlanLine[] = [];
   for (const read of reads) lines.push(...(await linesFor(db, read)));
-  io.onFile?.(statements.length, statements.length, "");
   await downloadsToChoose(db, lines);
+  lines.push(...stand.map((l) => ({ ...l })));
   // the periods already imported count as covered: a folder of this year's files says nothing of last year's, imported before
   const existing = (await repo.listImportBatches(db)).flatMap((b) => {
     const p = b.params.period as { from?: unknown; to?: unknown; scope?: unknown } | undefined;
@@ -1072,6 +1104,7 @@ export async function planFolder(db: Db, entries: readonly FolderEntry[], io: Fo
     // before importing (a file already in says it no more)
     const w = [...(l.status === "new" ? (l.file.notes ?? []) : []), ...(warnings.get(l.file.sha256) ?? [])];
     if (w.length > 0) l.warnings = w;
+    else delete l.warnings;
   }
   return { files, lines: lines.sort(compareLines) };
 }
@@ -1214,6 +1247,9 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
   const generation = dataGeneration(db);
   // accounts whose file went in but whose follow-ups then failed: they run again at the end, once
   const followUpsDue = new Map<string, { lineId: string; filename: string; pick: { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean } | null }>();
+  // accounts files went into: once the closing steps have run nothing is due for them, except where a file's own steps failed
+  const wentInto = new Set<string>();
+  const stillDue = new Set<string>();
   // saved decisions wait for the end, after the app's own steps
   const releaseReplays = deferReplays(db);
   try {
@@ -1254,6 +1290,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
     }
     io.onLine?.(line.id, "running", t("imports.run.importing"));
     let madeHere: Account | null = null;
+    let into: Account | null = null;
     let state: LineRunState = "failed";
     let committedTo: { account: Account; pick: { files: { name: string; rows: CanonicalRow[] }[]; committed: boolean } | null } | null = null;
     try {
@@ -1272,6 +1309,8 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       const account = await accountFor(db, line, result.accountsCreated);
       if (!account) throw new Error(t("imports.errors.noAccount"));
       if (result.accountsCreated.length > before) madeHere = account;
+      into = account;
+      wentInto.add(account.id);
       const read = await readStatement(input, reader, account, line.hint?.part);
       const key = pickKey(line);
       const pick = picks.get(key) ?? { files: [], committed: false };
@@ -1321,6 +1360,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
         result.done += 1;
         io.onLine?.(line.id, "done", t("imports.run.stepsFailed", { reason: message }));
       } else {
+        if (into) stillDue.add(into.id);
         result.failed.push({ lineId: line.id, filename: line.file.filename, message });
         io.onLine?.(line.id, "failed", message);
       }
@@ -1355,6 +1395,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
           const message = t("imports.run.stepsFailedAgain", { file: due.filename, reason: e instanceof Error ? e.message : String(e) });
           result.after.push(message);
           result.failed.push({ lineId: due.lineId, filename: due.filename, message });
+          stillDue.add(accountId);
         }
       }
       if (changedAny) result.after.push(...(await afterImport(db, { accountId: changedAny })).lines);
@@ -1363,6 +1404,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       const replay = await afterImportCommitted(db);
       if (replay.applied > 0) result.after.push(t("imports.decisions.applied", { count: replay.applied }));
       for (const o of replay.outcomes) if (o.status === "failed") result.after.push(o.message ? t("imports.decisions.couldNotApplyWhy", { what: o.what, reason: o.message }) : t("imports.decisions.couldNotApply", { what: o.what }));
+      await markFollowed(db, [...wentInto].filter((id) => !stillDue.has(id)));
     } catch (e) {
       result.after.push(t("imports.run.stepsStopped", { reason: e instanceof Error ? e.message : String(e) }));
     } finally {

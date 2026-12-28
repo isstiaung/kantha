@@ -11,6 +11,8 @@ export async function listImportBatches(db: Db): Promise<ImportBatch[]> {
 export async function createImportBatch(
   db: Db,
   b: {
+    /** Given when the caller must know it before the row is written (an import marks itself first). */
+    id?: string;
     source: string;
     accountId: string | null;
     filename: string;
@@ -20,7 +22,7 @@ export async function createImportBatch(
     params: Record<string, unknown>;
   },
 ): Promise<ImportBatch> {
-  const id = newId();
+  const id = b.id ?? newId();
   await db.insert(importBatches).values({ ...b, id, importedAt: nowIso() });
   return (await db.query.importBatches.findFirst({ where: eq(importBatches.id, id) }))!;
 }
