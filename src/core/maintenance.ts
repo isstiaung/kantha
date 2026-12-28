@@ -29,6 +29,7 @@ import { t } from "@/strings";
 import { carriesPayoutMark, PAYOUT_PRINTED } from "@/core/fixedincome/paidToBank";
 import { resizeAdjustments } from "@/core/importers/opening";
 import { reclassAll } from "@/core/importers/reclass";
+import { finishCutShortDecisions } from "@/core/decisions/journal";
 import { resolveInstrument, type InstrumentRef } from "@/core/decisions/refs";
 import { withTerms } from "@/core/fixedincome/terms";
 import { paidToSomebody } from "@/core/spending/party";
@@ -62,6 +63,15 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
       return t("settings.maintenance.tasks.unfinishedImports");
     },
     run: finishImports,
+  },
+  {
+    key: "finish-decisions",
+    every: true,
+    // a decision the app was closed in the middle of, safe to apply twice, is finished before the user can choose anything newer
+    get what() {
+      return t("settings.maintenance.tasks.unfinishedDecisions");
+    },
+    run: finishCutShortDecisions,
   },
   {
     key: "accrual-anchors",

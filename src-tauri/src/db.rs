@@ -195,10 +195,7 @@ impl Db {
         }
         match held.swap_in(&staged, key.clone()) {
             Ok(()) => Ok(()),
-            Err(failed) if failed.swapped => Err(format!(
-                "restored file copied but the database could not be reopened: {}",
-                failed.why
-            )),
+            Err(failed) if failed.swapped => Err(swapped(&failed.why)),
             Err(failed) => {
                 let _ = fs::remove_file(&staged);
                 match held.open(key) {
@@ -418,6 +415,12 @@ pub fn db_path(db: State<'_, Db>) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 // Internals
 // ---------------------------------------------------------------------------
+
+/// How a restore's error starts when the restored file is already in the database's place: the data is the backup's, and the
+/// app must finish the restore instead of saying nothing was changed (src/platform/backup.ts reads it).
+pub(crate) fn swapped(why: &str) -> String {
+    format!("restore:swapped: {why}")
+}
 
 /// The suffix of the copy a restore stages beside the live database before the swap.
 pub(crate) const RESTORE_SUFFIX: &str = ".restore-tmp";

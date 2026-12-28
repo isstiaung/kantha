@@ -154,6 +154,7 @@
     "intro": "The app opened without these. Each is tried again the next time the app opens. If one keeps failing, keep a note of what it says.",
     "failed": "{what}: {why}",
     "tasks": {
+      "unfinishedDecisions": "Finishing a decision that was cut off when the app closed",
       "unfinishedImports": "Finishing or undoing an import that was cut off when the app closed",
       "depositValues": "Working out each FD's value day by day, so that it passes through the month-end values its bank prints",
       "renewDeposits": "Moving each FD on auto-renewal into its next term once its term has ended",
@@ -457,7 +458,11 @@
       "whatToDo": "Put each statement in Documents/statements and import it, or stop waiting for it in Settings, under Decisions.",
       "notImportedAgain": "Not imported again, and not in the folder: {list}.",
       "fileWhy": "{file} ({why})",
-      "ready": "Some saved decisions have all their statements but are not applied yet. Apply them in Settings, under Decisions."
+      "ready": "Some saved decisions have all their statements but are not applied yet. Apply them in Settings, under Decisions.",
+      "unanswered": {
+        "one": "The app was closed while {count} saved decision was being applied. Say in Settings, under Decisions, whether it was made: those after it wait for that.",
+        "other": "The app was closed while {count} saved decisions were being applied. Say in Settings, under Decisions, whether each was made: those after them wait for that."
+      }
     },
     "run": {
       "decisionsSaved": {

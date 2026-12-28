@@ -11,6 +11,14 @@ export const REBUILD_UNFINISHED_SETTING = "rebuild.unfinished";
 /** The step the run was at: every one before it is done. */
 export type RebuildStage = "load" | "import" | "prices" | "compare";
 
+/** A statement file that was imported: the stored paths its imports say its copy is at (none where no copy was kept). */
+export interface ImportedFile {
+  sha256: string;
+  filename: string;
+  storedPaths: string[];
+  fileDay: IsoDate | null;
+}
+
 export interface UnfinishedRebuild {
   startedAt: IsoTimestamp;
   stage: RebuildStage;
@@ -18,17 +26,21 @@ export interface UnfinishedRebuild {
   results: { path: string; asOf: IsoDate };
   setupPath: string;
   backupPath: string;
-  /** Files the statements folder does not hold, read from the app's kept copies, which stay until the run ends. */
-  kept: { sha256: string; filename: string; storedPath: string; fileDay: IsoDate | null }[];
-  missing: { sha256: string; filename: string; why: string }[];
+  /**
+   * Every statement file that was imported, and where the app keeps its copy (the copies stay until the run ends): one the
+   * folder no longer holds when the run is carried on is read from there, whenever it left the folder.
+   */
+  imported: ImportedFile[];
+  /** Once the import has ended: the files that were in neither the folder nor the kept copies, and why. */
+  missing?: { sha256: string; filename: string; why: string }[];
 }
 
 export const unfinishedRebuild = async (db: Db): Promise<UnfinishedRebuild | null> => (await repo.getSetting<UnfinishedRebuild | null>(db, REBUILD_UNFINISHED_SETTING)) ?? null;
 
 /** The run came to `stage`. Nothing where there is no note (a rebuild run without one, in a test). */
-export async function rebuildReached(db: Db, stage: RebuildStage): Promise<void> {
+export async function rebuildReached(db: Db, stage: RebuildStage, found: Pick<UnfinishedRebuild, "missing"> = {}): Promise<void> {
   const note = await unfinishedRebuild(db);
-  if (note) await repo.setSetting(db, REBUILD_UNFINISHED_SETTING, { ...note, stage });
+  if (note) await repo.setSetting(db, REBUILD_UNFINISHED_SETTING, { ...note, ...found, stage });
 }
 
 /** The run ended, or the user keeps the data as it is. */

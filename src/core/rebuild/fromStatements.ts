@@ -14,9 +14,8 @@
 // should the run stop in between, the backup taken before the wipe has them.
 
 import type { Db } from "@/core/db/drizzle";
-import type { ImportBatch } from "@/core/db/schema";
 import { loadSetup, parseSetup, serialiseSetup } from "@/core/decisions";
-import { describeDecision, replayWaiting, requiredFileNames, waivedFiles } from "@/core/decisions/journal";
+import { describeDecision, replayWaiting, requiredFileNames, setupStatus, waivedFiles } from "@/core/decisions/journal";
 import { isStatementBatch, presentFiles } from "@/core/decisions/statements";
 import { sha256HexBytes } from "@/core/importers/commit";
 import { fileDayOf } from "@/core/importers/fileCovers";
@@ -25,7 +24,7 @@ import { dataGeneration, withLedgerLock } from "@/core/ledgerLock";
 import { nowIso, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { applyReady } from "./applyReady";
-import { forgetUnfinishedRebuild, REBUILD_UNFINISHED_SETTING, rebuildReached, type UnfinishedRebuild } from "./unfinished";
+import { forgetUnfinishedRebuild, REBUILD_UNFINISHED_SETTING, rebuildReached, unfinishedRebuild, type ImportedFile, type UnfinishedRebuild } from "./unfinished";
 import { asWritten, t } from "@/strings";
 
 /** Where a kept copy is listed among the folder's files (for display and order): it is not in the folder. A path, so a value
@@ -40,8 +39,6 @@ export interface KeptFile {
   bytes: Uint8Array;
   /** The day its import recorded for the file (its date on disk then), so it is read as of the same day. */
   fileDay: IsoDate | null;
-  /** Where the app keeps it. */
-  storedPath: string;
 }
 
 /** An imported file the folder does not hold and whose kept copy could not be had. */
@@ -51,12 +48,25 @@ export interface MissingCopy {
   why: string;
 }
 
+/** Every statement file the database has imported, by its bytes: one imported into two accounts is one file. */
+export async function importedFiles(db: Db): Promise<ImportedFile[]> {
+  const bySha = new Map<string, ImportedFile>();
+  for (const b of await repo.listImportBatches(db)) {
+    if (!isStatementBatch(b)) continue;
+    const f = bySha.get(b.sha256) ?? { sha256: b.sha256, filename: b.filename, storedPaths: [], fileDay: fileDayOf(b) };
+    if (b.storedPath && !f.storedPaths.includes(b.storedPath)) f.storedPaths.push(b.storedPath);
+    bySha.set(b.sha256, f);
+  }
+  return [...bySha.values()].sort((x, y) => (x.sha256 < y.sha256 ? -1 : 1));
+}
+
 /**
- * Before the wipe: the kept copy of every imported statement file whose bytes are not in the folder (by SHA-256). `readKept`
- * reads a stored path (null where there is no file system: every such file is then missing).
+ * The kept copy of every imported file whose bytes are not in the folder now (by SHA-256): before the wipe, and again when a run
+ * cut short is carried on, as a file may have left the folder in between. `readKept` reads a stored path (null where there is no
+ * file system: every such file is then missing).
  */
 export async function holdKeptCopies(
-  db: Db,
+  imported: readonly ImportedFile[],
   folder: readonly FolderEntry[],
   io: { read(path: string): Promise<Uint8Array>; readKept: ((path: string) => Promise<Uint8Array>) | null },
 ): Promise<{ held: KeptFile[]; missing: MissingCopy[] }> {
@@ -70,37 +80,31 @@ export async function holdKeptCopies(
       // a file the folder cannot read now is not held there: its kept copy, if any, goes in instead
     }
   }
-  // one file imported into two accounts (two parts of one statement) is one file; the first batch with a copy that reads serves
-  const bySha = new Map<string, ImportBatch[]>();
-  for (const b of await repo.listImportBatches(db)) {
-    if (!isStatementBatch(b) || inFolder.has(b.sha256)) continue;
-    bySha.set(b.sha256, [...(bySha.get(b.sha256) ?? []), b]);
-  }
   const held: KeptFile[] = [];
   const missing: MissingCopy[] = [];
-  for (const [sha, batches] of [...bySha].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
+  for (const { sha256, filename, storedPaths, fileDay } of imported) {
+    if (inFolder.has(sha256)) continue;
     let why = t("settings.rebuild.copy.none");
-    let got: KeptFile | null = null;
-    for (const b of batches) {
-      if (!b.storedPath) continue;
+    let bytes: Uint8Array | null = null;
+    // the first copy that reads serves
+    for (const path of storedPaths) {
       if (!io.readKept) {
         why = t("settings.rebuild.copy.cannotReadHere");
-        continue;
+        break;
       }
       try {
-        const bytes = await io.readKept(b.storedPath);
-        if ((await sha256HexBytes(bytes)) !== sha) {
-          why = t("settings.rebuild.copy.notTheSame", { path: b.storedPath });
-          continue;
+        const read = await io.readKept(path);
+        if ((await sha256HexBytes(read)) === sha256) {
+          bytes = read;
+          break;
         }
-        got = { sha256: sha, filename: b.filename, bytes, fileDay: fileDayOf(b), storedPath: b.storedPath };
-        break;
+        why = t("settings.rebuild.copy.notTheSame", { path });
       } catch (e) {
-        why = t("settings.rebuild.copy.unreadable", { path: b.storedPath, why: e instanceof Error ? e.message : String(e) });
+        why = t("settings.rebuild.copy.unreadable", { path, why: e instanceof Error ? e.message : String(e) });
       }
     }
-    if (got) held.push(got);
-    else missing.push({ sha256: sha, filename: batches[0]!.filename, why });
+    if (bytes) held.push({ sha256, filename, bytes, fileDay });
+    else missing.push({ sha256, filename, why });
   }
   return { held, missing };
 }
@@ -169,6 +173,8 @@ export async function waitingReport(db: Db, missing: readonly MissingCopy[] = []
   const out: WaitingReport["files"] = [...files].map(([sha, decisions]) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12), keptCopy: why.get(sha) ?? null, decisions }));
   const waiting = all.filter((d) => d.status === "waiting").length;
   const lines: string[] = [];
+  const unanswered = (await setupStatus(db)).cutShort.length;
+  if (unanswered > 0) lines.push(t("settings.rebuild.waiting.unanswered", { count: unanswered }));
   if (waiting > 0) {
     if (out.length > 0) lines.push(t("settings.rebuild.waiting.notApplied", { count: waiting }));
     for (const f of out) {
@@ -179,7 +185,7 @@ export async function waitingReport(db: Db, missing: readonly MissingCopy[] = []
           : t("settings.rebuild.waiting.neededNotImported", { file: asWritten(f.filename), count: f.decisions.length, list }),
       );
     }
-    if (out.length === 0) lines.push(t("settings.rebuild.waiting.ready"));
+    if (out.length === 0 && unanswered === 0) lines.push(t("settings.rebuild.waiting.ready"));
     else if (heldBehind.length > 0) lines.push(t("settings.rebuild.waiting.heldBehind", { count: heldBehind.length, list: some(heldBehind.map((d) => d.what)) }));
     if (out.length > 0) lines.push(t("settings.rebuild.waiting.whatToDo"));
   }
@@ -256,7 +262,8 @@ export async function rebuildFromStatements(db: Db, io: RebuildIo, step: RunStep
   const kept = await step("startOver", async (say) => {
     say(t("settings.rebuild.run.readingFolder"));
     const folder = await io.folderEntries();
-    const copies = await holdKeptCopies(db, folder, io);
+    const imported = await importedFiles(db);
+    const copies = await holdKeptCopies(imported, folder, io);
     say(t("settings.rebuild.run.backingUp"));
     const backup = await io.backup();
     say(t("settings.rebuild.run.deleting"));
@@ -266,8 +273,7 @@ export async function rebuildFromStatements(db: Db, io: RebuildIo, step: RunStep
       results: io.results,
       setupPath: setup.path,
       backupPath: backup,
-      kept: copies.held.map(({ sha256, filename, storedPath, fileDay }) => ({ sha256, filename, storedPath, fileDay })),
-      missing: copies.missing,
+      imported,
     };
     await io.wipe({ key: REBUILD_UNFINISHED_SETTING, value: note });
     const bits = [t("settings.rebuild.run.deleted", { path: backup })];
@@ -290,36 +296,24 @@ export async function carryOnRebuild(db: Db, note: UnfinishedRebuild, io: Rebuil
       if (!io.readSetup) throw new Error(t("settings.rebuild.copy.cannotReadHere"));
       return io.readSetup(note.setupPath);
     });
+  } else {
+    // stored, but the app may have closed before those that need no statement applied: the import must meet the user's accounts
+    await withLedgerLock(db, () => replayWaiting(db));
   }
-  return importStep(db, io, step, await holdAgain(note, io));
-}
-
-/** The kept copies a cut-short run still needs, read again where the app keeps them. */
-async function holdAgain(note: UnfinishedRebuild, io: Pick<RebuildIo, "readKept">): Promise<Copies> {
-  const held: KeptFile[] = [];
-  const missing: MissingCopy[] = [...note.missing];
-  for (const k of note.kept) {
-    let why = t("settings.rebuild.copy.cannotReadHere");
-    try {
-      const bytes = io.readKept ? await io.readKept(k.storedPath) : null;
-      if (bytes && (await sha256HexBytes(bytes)) === k.sha256) {
-        held.push({ ...k, bytes });
-        continue;
-      }
-      if (bytes) why = t("settings.rebuild.copy.notTheSame", { path: k.storedPath });
-    } catch (e) {
-      why = t("settings.rebuild.copy.unreadable", { path: k.storedPath, why: e instanceof Error ? e.message : String(e) });
-    }
-    missing.push({ sha256: k.sha256, filename: k.filename, why });
-  }
-  return { held, missing };
+  const copies = await holdKeptCopies(note.imported, await io.folderEntries(), io);
+  // one that went in before the app closed is not missing, though its copy cannot be read any more
+  const present = new Set((await importedFiles(db)).map((f) => f.sha256));
+  return importStep(db, io, step, { held: copies.held, missing: copies.missing.filter((m) => !present.has(m.sha256)) });
 }
 
 async function loadStep(db: Db, io: RebuildIo, step: RunStep, setupText: () => Promise<string>): Promise<void> {
   await step("load", async () => {
-    // a journal is stored whole or not at all: one that is here was loaded, and only what it lets through is left to apply
-    const r = await withLedgerLock(db, async () => ((await repo.countDecisions(db)) === 0 ? loadSetup(db, parseSetup(await setupText())) : replayWaiting(db)));
-    await rebuildReached(db, "import");
+    const setup = parseSetup(await setupText());
+    // the note moves on in the same step as they are stored: at "load" they are not in, whatever else has been decided since
+    const r = await withLedgerLock(db, async () => {
+      const note = await unfinishedRebuild(db);
+      return loadSetup(db, setup, { note: note ? { key: REBUILD_UNFINISHED_SETTING, value: { ...note, stage: "import" } } : null });
+    });
     await io.changed?.();
     return { value: null, text: [t("settings.rebuild.run.loaded", { applied: r.applied, waiting: r.waiting }), ...(r.failed ? [t("settings.decisions.outcome.failed", { count: r.failed })] : [])].join(" ") };
   });
@@ -342,7 +336,7 @@ function importStep(db: Db, io: RebuildIo, step: RunStep, kept: Copies): Promise
     if (run.stopped || dataGeneration(db) !== generation) throw new Error(run.stopped ?? t("imports.run.dataReplaced"));
     // a run carried on may find every file in and nothing left to import: the app's own steps and the decisions still follow
     if (run.done === 0) await applyReady(db);
-    await rebuildReached(db, "prices");
+    await rebuildReached(db, "prices", { missing: kept.missing });
     const left = plan.lines.filter(leftOut);
     // files that look wrong against the others (a second download, the wrong year, a gap): said, not stopped for
     const doubtful = [...new Map(plan.lines.filter((l) => l.warnings?.length).map((l) => [l.file.sha256, t("settings.rebuild.run.fileWarnings", { file: asWritten(l.file.relPath), warnings: l.warnings!.join("; ") })])).values()];

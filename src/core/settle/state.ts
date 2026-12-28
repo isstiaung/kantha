@@ -52,25 +52,32 @@ export async function loadRegistry(db: Db): Promise<Record<string, RegistryEntry
 /** The money an item had when the user accepted it, in its own currency. */
 export type AcceptedAmount = { amount: string; currency: string };
 
+/** What a difference in units rests on, as an item says it (`OpenItem.basis`). */
+export const unitsBasis = (off: Dec): string => `units|${off.toFixed()}`;
+
+/** The units an acceptance is kept with, where the item rests on units off: the money beside them is only what they are priced at. */
+export const unitsToKeep = (item: OpenItem): string | null => (item.basis?.startsWith("units|") ? item.basis : null);
+
 /** The amount an acceptance is kept with: measured money only. A value resting on something unconfirmed moves with the market. */
 export function amountToKeep(item: OpenItem): AcceptedAmount | null {
   const s = item.atStake;
-  return s && s.measure !== "unverified" ? { amount: s.amount.toFixed(), currency: s.currency } : null;
+  return unitsToKeep(item) === null && s && s.measure !== "unverified" ? { amount: s.amount.toFixed(), currency: s.currency } : null;
 }
 
 /**
  * Accept an item the user cannot settle, with their reason. Nothing is posted to the ledger. `at`: the amount the user
- * accepted. When the item's is another by more than ₹1 (a replay over other data), the acceptance is kept as it was made, at
+ * accepted, `units`: the units off (`unitsToKeep`). When the item's is another, by more than ₹1 for money (a replay over other data), the acceptance is kept as it was made, at
  * that amount, so the item stays open and says it was accepted before.
  */
-export async function acceptItem(db: Db, item: OpenItem, reason: string, on: IsoDate, at?: AcceptedAmount): Promise<void> {
+export async function acceptItem(db: Db, item: OpenItem, reason: string, on: IsoDate, at?: AcceptedAmount, units?: string): Promise<void> {
   const why = reason.trim();
   if (!why) throw new Error(t("reconcile.items.errors.noReason"));
   const asItWas = { reason: why, acceptedAt: on, title: item.title, kind: item.kind };
-  const other = at !== undefined && movedSinceAccepted({ ...asItWas, ...at }, item);
+  // units off are judged by the units alone: a decision made before they were kept has only their price that day, which says nothing
+  const was: Acceptance | null = unitsToKeep(item) !== null ? (units !== undefined ? { ...asItWas, amount: null, currency: null, basis: units } : null) : at !== undefined ? { ...asItWas, ...at } : null;
   const accepted = await loadAccepted(db);
-  accepted[item.id] = other
-    ? { ...asItWas, ...at }
+  accepted[item.id] = was && movedSinceAccepted(was, item)
+    ? was
     : {
         ...asItWas,
         amount: item.atStake ? item.atStake.amount.toFixed() : null,

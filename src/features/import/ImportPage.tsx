@@ -61,7 +61,8 @@ function replayLines(r: ReplayResult): string[] {
   const out: string[] = [];
   if (r.applied > 0) out.push(t("imports.decisions.applied", { count: r.applied }));
   for (const o of r.outcomes) if (o.status === "failed") out.push(o.message ? t("imports.decisions.couldNotApplyWhy", { what: o.what, reason: o.message }) : t("imports.decisions.couldNotApply", { what: o.what }));
-  if (r.blocked) out.push(t("imports.decisions.waiting", { count: r.waiting, files: r.blocked.files.map((f) => f.filename).join(", ") }));
+  if (r.blocked && r.blocked.files.length === 0) out.push(t("imports.decisions.unanswered", { what: r.blocked.what }));
+  else if (r.blocked) out.push(t("imports.decisions.waiting", { count: r.waiting, files: r.blocked.files.map((f) => f.filename).join(", ") }));
   return out;
 }
 import { useAutoPrices } from "@/features/market/hooks";

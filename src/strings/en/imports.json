@@ -343,7 +343,8 @@
     "waiting": {
       "one": "{count} saved decision is waiting for {files}.",
       "other": "{count} saved decisions are waiting for {files}."
-    }
+    },
+    "unanswered": "The app was closed in the middle of a saved decision ({what}), and those after it wait. Say in Settings, under Decisions, whether it was made."
   },
   "status": {
     "new": "New",

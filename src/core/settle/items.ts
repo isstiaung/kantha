@@ -36,6 +36,7 @@ import { PLAN_SOURCES, guideById, holdingsGuideFor, planGroupLabel, sourceForAcc
 import { firstActivityAfter, nextPeriodEnd, nextStatement, type ActivityEvidence } from "./due";
 import { isPending, sourceStage, type SourceStage, type SourceState } from "./stage";
 import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure, StatementCadence } from "./types";
+import { unitsBasis } from "./state";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { TAX_DOC_READER_IDS } from "@/core/taxdocs/types";
 import { fileEnd, printedSpan } from "@/core/importers/fileCovers";
@@ -299,7 +300,7 @@ async function mismatches(db: Db, ctx: Context): Promise<OpenItem[]> {
       out.push({
         id: `mismatch:${a.id}:${line.basis}:${line.instrumentId ?? "cash"}`,
         // units off rest on the units, not on what a unit is priced at today; money off rests on its amount
-        ...(line.measure === "quantity" ? { basis: `units|${line.diff.toFixed()}` } : {}),
+        ...(line.measure === "quantity" ? { basis: unitsBasis(line.diff) } : {}),
         kind: "mismatch",
         title,
         // two whole sentences: what each side says, then what such a difference usually is
