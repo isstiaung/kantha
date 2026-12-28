@@ -45,7 +45,7 @@
   },
   "whichAccount": {
     "title": "Which account?",
-    "about": "These transactions name more than one of your accounts at the same institution, or send money abroad, and no account shows the other side. Until you choose, each counts as spending or income. Choose the account the money went to. That account's statement replaces the other side later. For money sent abroad to someone else, choose \"None of these\".",
+    "about": "These transactions name more than one of your accounts at the same institution, or send money abroad, and no account shows the other side. Until you choose, each counts as spending or income. Choose the account the money went to. That account's statement replaces the other side later. If it went to none of them, choose \"None of these\".",
     "noneOfThese": "None of these"
   },
   "possible": {
@@ -79,8 +79,7 @@
     "by": {
       "you": "You",
       "app": "The app",
-      "appLessSure": "The app, less sure",
-      "appUnsure": "The app, unsure"
+      "unknown": "Not recorded"
     },
     "unlinkAsk": "Unlink this transfer? Its two transactions will no longer count as a transfer."
   },

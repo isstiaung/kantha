@@ -81,6 +81,11 @@ export function ReconcilePage() {
       void qc.invalidateQueries();
     },
   });
+  // the money went to none of the accounts it names ("None of these"): not asked again
+  const notTransfer = useMutation({
+    mutationFn: (p: { legId: string; accountIds: string[] }) => perform(db, "transfer.decline", p),
+    onSuccess: () => void qc.invalidateQueries(),
+  });
   const recon = useQuery({ queryKey: ["reconcile", asOf], queryFn: () => reconcileAccounts(db, asOf) });
   const health = useQuery({ queryKey: ["dataHealth", asOf], queryFn: () => dataHealth(db, asOf) });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -267,10 +272,16 @@ export function ReconcilePage() {
                   {issue.detail && <div className="truncate text-xs text-neutral-500" title={issue.detail}>{issue.detail}</div>}
                   {issue.kind === "reconstructed_holdings" && rebuilt && rebuilt.accountId === issue.accountId && <div className="text-xs text-neutral-600 dark:text-neutral-300">{rebuilt.text}</div>}
                   {issue.kind === "reconstructed_holdings" && rebuild.error && rebuild.variables === issue.accountId ? <ErrorText error={rebuild.error} /> : null}
+                  {notTransfer.error && notTransfer.variables.legId === issue.transactionId ? <ErrorText error={notTransfer.error} /> : null}
                 </div>
                 {issue.kind === "reconstructed_holdings" && issue.accountId && (
                   <Button size="sm" variant="ghost" onClick={() => rebuild.mutate(issue.accountId!)} disabled={rebuild.isPending} title={t("reconcile.rebuild.hint")}>
                     {t("reconcile.rebuild.button")}
+                  </Button>
+                )}
+                {issue.kind === "unmatched_transfer" && issue.transactionId && issue.namedAccountIds && (
+                  <Button size="sm" variant="ghost" disabled={notTransfer.isPending} onClick={() => notTransfer.mutate({ legId: issue.transactionId!, accountIds: issue.namedAccountIds! })}>
+                    {t("transfers.possible.notATransfer")}
                   </Button>
                 )}
                 <Link to={issue.route} className="whitespace-nowrap text-xs text-sky-700 hover:underline dark:text-sky-400">

@@ -8,13 +8,17 @@ import {
   AUTO_CONFIRM_SCORE,
   confidenceFor,
   doubtfulTransferLinks,
+  isCreatedSide,
   isInflowLeg,
   isOutflowLeg,
+  linkMadeBy,
   listTransferLinks,
+  namedAccounts,
   suggestTransfers,
   suggestMirrors,
   unplacedTransfers,
   type AmountMatch,
+  type LinkedBy,
   type SuggestOptions,
   type TransferSuggestion,
 } from "@/core/transfers";
@@ -41,23 +45,16 @@ const LIKELIHOOD_KEY: Record<TransferSuggestion["confidence"], StringKey> = {
   low: "transfers.likelihood.low",
 };
 
-/** Who made a link, from what the link keeps: the app's own links carry how sure it was, one made on the page is yours. */
-const LINKED_BY_KEY: Record<string, StringKey> = {
-  manual: "transfers.links.by.you",
-  high: "transfers.links.by.app",
-  medium: "transfers.links.by.appLessSure",
-  low: "transfers.links.by.appUnsure",
-};
-const linkedBy = (confidence: string): string => {
-  const key = LINKED_BY_KEY[confidence];
-  return key ? t(key) : confidence;
-};
+/** Who made a link (`linkMadeBy`); one from before that was kept may not say. */
+const LINKED_BY_KEY: Record<LinkedBy, StringKey> = { app: "transfers.links.by.app", you: "transfers.links.by.you", unknown: "transfers.links.by.unknown" };
 
 const AMOUNT_KEY: Record<Exclude<AmountMatch, "fx">, StringKey> = {
   exact: "transfers.possible.amount.exact",
   net_of_fees: "transfers.possible.amount.lessFees",
   with_cashback: "transfers.possible.amount.lessCashback",
 };
+
+const LinkedByBadge = ({ by }: { by: LinkedBy }) => <Badge tone={by === "unknown" ? "neutral" : "green"}>{t(LINKED_BY_KEY[by])}</Badge>;
 
 function Leg({ txn, account }: { txn: Transaction; account: Account | undefined }) {
   return (
@@ -273,9 +270,14 @@ export function TransfersPage() {
                     {m.toAccount.institution} · {m.toAccount.name}
                   </Td>
                   <Td right>
-                    <Button size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
-                      {t("terms.actions.add")}
-                    </Button>
+                    <div className="flex justify-end gap-1">
+                      <Button size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
+                        {t("terms.actions.add")}
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={declineOtherSide.isPending} onClick={() => declineOtherSide.mutate({ legId: m.leg.id, accountIds: [m.toAccount.id] })}>
+                        {t("transfers.possible.notATransfer")}
+                      </Button>
+                    </div>
                   </Td>
                 </tr>
               ))}
@@ -324,11 +326,15 @@ export function TransfersPage() {
                           {u.remittance ? `${c.institution} · ${c.name}` : c.name}
                         </Button>
                       ))}
-                      {u.remittance && (
-                        <Button size="sm" variant="ghost" disabled={declineOtherSide.isPending} onClick={() => declineOtherSide.mutate({ legId: u.leg.id, accountIds: u.candidates.map((c) => c.id) })}>
-                          {t("transfers.whichAccount.noneOfThese")}
-                        </Button>
-                      )}
+                      {/* every account it names, those not offered too (their statement shows the day without it): asked once */}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={declineOtherSide.isPending}
+                        onClick={() => declineOtherSide.mutate({ legId: u.leg.id, accountIds: [...new Set([...u.candidates, ...namedAccounts(u.leg, accounts.data ?? [])].map((c) => c.id))] })}
+                      >
+                        {t("transfers.whichAccount.noneOfThese")}
+                      </Button>
                     </div>
                   </Td>
                 </tr>
@@ -416,7 +422,7 @@ export function TransfersPage() {
                   <Leg txn={inn} account={accountById.get(inn.accountId)} />
                 </Td>
                 <Td>
-                  <Badge tone={link.confidence === "high" || link.confidence === "manual" ? "green" : "amber"}>{linkedBy(link.confidence)}</Badge>
+                  <LinkedByBadge by={linkMadeBy(link, isCreatedSide(out) || isCreatedSide(inn))} />
                 </Td>
                 <Td right>
                   <Button

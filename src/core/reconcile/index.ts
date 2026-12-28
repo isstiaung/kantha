@@ -15,8 +15,8 @@ import { daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
 import { transactionTypeLabel } from "@/core/model/labels";
 import * as repo from "@/core/repo";
-import { isInflowLeg, isOutflowLeg, narrationNamesAccount } from "@/core/transfers/match";
-import { doubtfulTransferLinks, suggestMirrors } from "@/core/transfers";
+import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
+import { doubtfulTransferLinks, namedAccounts, rowIdentity, suggestMirrors, transferMemories, transferState } from "@/core/transfers";
 import { INCOME_WINDOW_DAYS, overdueReportedIncome } from "@/core/income";
 import { fundRailFloat, ledgerBalance } from "./balance";
 import { allDepositChecks, printedValueBasis, termsOf } from "@/core/fixedincome";
@@ -437,6 +437,8 @@ export interface HealthIssue {
   transactionId?: string;
   /** A finer reason within the kind: a stale_price whose feed ended (the fund was wound up or the share delisted). */
   subtype?: "feed_ended";
+  /** An unmatched transfer: the accounts of the user's it names, for "Not a transfer" (`transfer.decline`). */
+  namedAccountIds?: string[];
 }
 
 export interface HealthOptions {
@@ -688,6 +690,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     linked.add(l.inTxnId);
   }
   const accountById = new Map(input.accounts.map((a) => [a.id, a]));
+  const memories = await transferMemories(db, input.transactions);
   for (const row of input.transactions) {
     if (row.tradeDate > date) continue;
     if (!(isOutflowLeg(row) || isInflowLeg(row))) continue;
@@ -701,8 +704,9 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     // Only a leg that names one of the user's other accounts looks like a transfer between them;
     // salary, vendor and family payments are large too, and are not the transfer page's business.
     // only a leg that names one of the user's other institutions looks like a transfer between own accounts
-    const namesOwnAccount = input.accounts.some((o) => o.id !== row.accountId && narrationNamesAccount(row.narration, o));
-    if (!namesOwnAccount) continue;
+    // and not one the user has said went to none of them: asked once (rejected, unlinked, "None of these")
+    const state = transferState({ identity: rowIdentity(row), names: namedAccounts(row, input.accounts).map((o) => o.id) }, memories);
+    if (state.k !== "plain" || state.names.length === 0) continue;
     const a = accountById.get(row.accountId);
     issues.push({
       id: `unmatched_transfer:${row.id}`,
@@ -713,6 +717,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       route: "/transfers",
       accountId: row.accountId,
       transactionId: row.id,
+      namedAccountIds: state.names,
     });
   }
 

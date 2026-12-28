@@ -7,7 +7,7 @@ import { transferLinks, type Transaction, type TransferLink } from "@/core/db/sc
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { resizeAdjustments, trackedFrom } from "@/core/importers/opening";
 import * as repo from "@/core/repo";
-import { autoConfirm, classifyReversals, confirmTransfer, declineMirror, linkInKindPurchases, declinePair, isKeptLink, keepTransferLink, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
+import { autoConfirm, classifyReversals, confirmTransfer, declineMirror, linkInKindPurchases, declinePair, isCreatedSide as isMirror, isKeptLink, keepTransferLink, linkMadeBy, mirrorAll, mirrorTransfer, rejectSuggestion, undeclineMirror, undeclinePair, unlinkTransfer } from "@/core/transfers";
 import { remittanceOf } from "@/core/transfers/remittanceText";
 import type { Account } from "@/core/db/schema";
 import { D } from "@/core/model/decimal";
@@ -74,8 +74,6 @@ export const transfersAutoConfirm = defineAction({
   describe: (p) => t("core.decisions.transfersLinkAll", { score: p.minScore }),
 });
 
-const isMirror = (t: Transaction | undefined): boolean => !!(t?.raw as Record<string, unknown> | null | undefined)?.mirrorOf;
-
 /** A created other side goes; its account's statement-gap adjustments and closing write-off are sized again without it. */
 async function deleteMirror(db: Db, mirror: Transaction): Promise<void> {
   await repo.deleteTransaction(db, mirror.id);
@@ -84,7 +82,7 @@ async function deleteMirror(db: Db, mirror: Transaction): Promise<void> {
 
 /**
  * Before a pair chosen by hand is linked: what the app linked by itself after an import (Confirm all, Create all) gives way to
- * it. A leg's link that Confirm all made and nobody kept is undone; a created counterpart it is linked to goes with its link.
+ * it. A leg's link that the app made (Confirm all, or a statement's row taking over a created side) and nobody kept is undone; a created counterpart it is linked to goes with its link.
  * A link made or kept by hand stays, and confirming then fails as it always did. Returns the link when it is this very pair.
  */
 async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promise<TransferLink | null> {
@@ -99,7 +97,7 @@ async function clearAppLinks(db: Db, fromTxnId: string, toTxnId: string): Promis
       await deleteMirror(db, other!);
       // a broker's holdings stand on its cash
       if ((await repo.getAccount(db, other!.accountId))?.type === "broker") await reconstructAfterLedgerChange(db, other!.accountId);
-    } else if (link.confidence === "high" && !(await isKeptLink(db, link))) await unlinkTransfer(db, link.id);
+    } else if (linkMadeBy(link, false) === "app" && !(await isKeptLink(db, link))) await unlinkTransfer(db, link.id);
   }
   return null;
 }
@@ -150,7 +148,7 @@ async function createOtherSide(db: Db, leg: Transaction, to: Account): Promise<T
     }
   }
   await undeclineMirror(db, legId, toId);
-  const link = await mirrorTransfer(db, legId, toId);
+  const link = await mirrorTransfer(db, legId, toId, { madeBy: "you" });
   await rebuildBrokers(db);
   return link;
 }
@@ -202,7 +200,7 @@ export const transferConfirm = defineAction({
     }
     // linked by hand: an earlier unlink of this pair is taken back
     await undeclinePair(db, fromTxnId, toTxnId);
-    return confirmTransfer(db, { fromTxnId, toTxnId, ...(p.note ? { note: p.note } : {}), reviewed: true });
+    return confirmTransfer(db, { fromTxnId, toTxnId, madeBy: "you", ...(p.note ? { note: p.note } : {}), reviewed: true });
   },
   describe: (p) => t("core.decisions.transferLink", { ...pairValues(p) }),
 });

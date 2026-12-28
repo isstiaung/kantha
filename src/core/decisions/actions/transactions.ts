@@ -14,7 +14,7 @@ import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { linkOvernightFoliosWithBroker } from "@/core/holdings/settlement";
 import { pinPlug, resizeAdjustments } from "@/core/importers/opening";
 import { releaseIncomeMatchesOf } from "@/core/income";
-import { declineMirror, replaceMirrorsWithRows, unlinkTransfer } from "@/core/transfers";
+import { afterLegChanged, declineMirror, replaceMirrorsWithRows, unlinkTransfer } from "@/core/transfers";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { FlowClass, TransactionType } from "@/core/model/enums";
@@ -184,7 +184,18 @@ export const txnCreate = defineAction({
   describe: (p) => t("core.decisions.transactionCreate", { transaction: describeRow(p) }),
 });
 
-type RowUpdate = { row: LedgerRowRef; patch: Partial<RowFields> };
+/**
+ * `otherSide: "follows"`: the created other side of a transfer follows this change (`afterLegChanged`). Decisions made before it
+ * did carry nothing, and replay as they were made: what the user did next (that other side corrected or deleted by hand) was
+ * about the row left as it was.
+ */
+type OtherSide = { otherSide?: "follows" };
+type RowUpdate = { row: LedgerRowRef; patch: Partial<RowFields> } & OtherSide;
+
+/** What stands on the cash of accounts whose created side changed: a broker's rebuilt holdings. */
+async function rebuildBrokersOf(db: Db, accountIds: readonly string[]): Promise<void> {
+  for (const id of accountIds) if ((await repo.getAccount(db, id))?.type === "broker") await reconstructAfterLedgerChange(db, id);
+}
 
 export const txnUpdate = defineAction({
   kind: "txn.update",
@@ -198,7 +209,7 @@ export const txnUpdate = defineAction({
     const after = await toFields(db, input.patch);
     const patch: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(after)) if (stableJson(v ?? null) !== stableJson((before as Record<string, unknown>)[k] ?? null)) patch[k] = v;
-    return { row: await ledgerRowRefOf(db, input.id), patch: patch as Partial<RowFields> };
+    return { row: await ledgerRowRefOf(db, input.id), patch: patch as Partial<RowFields>, otherSide: "follows" };
   },
   async apply(db, p: RowUpdate) {
     const before = need(await resolveLedgerRow(db, p.row));
@@ -211,7 +222,10 @@ export const txnUpdate = defineAction({
     }
     // a row taken off a dividend or interest (re-typed, or its instrument removed) frees the reported line it paid
     if (before.type !== t.type || before.instrumentId !== t.instrumentId) await releaseIncomeMatchesOf(db, t.id);
+    const followed = p.otherSide === "follows" ? await afterLegChanged(db, before, t) : [];
+    t = (await repo.getTransaction(db, t.id)) ?? t;
     await followLedger(db, before, t);
+    await rebuildBrokersOf(db, followed);
     return t;
   },
   describe: (p) => {
@@ -225,10 +239,11 @@ export const txnDelete = defineAction({
   kind: "txn.delete",
   accounts: accountsNamedIn,
   ledger: true,
-  prepare: async (db, input: { id: string }): Promise<{ row: LedgerRowRef }> => ({ row: await ledgerRowRefOf(db, input.id) }),
-  async apply(db, p: { row: LedgerRowRef }) {
+  prepare: async (db, input: { id: string }): Promise<{ row: LedgerRowRef } & OtherSide> => ({ row: await ledgerRowRefOf(db, input.id), otherSide: "follows" }),
+  async apply(db, p: { row: LedgerRowRef } & OtherSide) {
     const before = need(await resolveLedgerRow(db, p.row));
     await releaseIncomeMatchesOf(db, before.id);
+    const followed = p.otherSide === "follows" ? await afterLegChanged(db, before, null) : [];
     // a linked row loses its link first; an other side the app created, deleted by hand, is not created there again
     const link = await db.query.transferLinks.findFirst({ where: or(eq(transferLinks.outTxnId, before.id), eq(transferLinks.inTxnId, before.id)) });
     if (link) await unlinkTransfer(db, link.id);
@@ -236,6 +251,7 @@ export const txnDelete = defineAction({
     if (typeof mirrorOf === "string") await declineMirror(db, mirrorOf, before.accountId);
     await repo.deleteTransaction(db, before.id);
     await followLedger(db, before, undefined);
+    await rebuildBrokersOf(db, followed);
     // a deposit's or a bond's own row (its opening, its purchase): the bank credits typed as its interest follow now
     const instrument = before.instrumentId ? await repo.getInstrument(db, before.instrumentId) : undefined;
     if (instrument && isFixedIncomeKind(instrument.kind)) {
