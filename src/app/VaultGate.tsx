@@ -7,6 +7,7 @@
 // read from the data stays in memory.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { DEFAULT_SETTINGS } from "@/core/repo/settings";
+import { whenQuiet } from "@/core/quiet";
 import { lockHeld } from "@/platform/lockHold";
 import { vaultLock, vaultStatus, type VaultStatus } from "@/platform/vault";
 import { vaultProblemText } from "@/platform/vaultText";
@@ -47,14 +48,19 @@ export const gateShowsApp = (state: GateState): boolean => state.phase === "read
 
 let locking = false;
 
+/** How long locking waits for a write under way (a decision being applied): they take well under this. */
+const WAIT_FOR_WRITE_MS = 10_000;
+
 /**
  * Locks: the Rust side closes the data and forgets the key, then the window loads again and comes up at the lock screen with
- * nothing of the data left in memory. Should closing fail, the window still loads again and shows the state it is really in.
+nothing of the data left in memory. A write under way is let finish first. Should closing fail, the window still loads again and shows the state it is really in.
  */
 export async function lockAndReload(lock: () => Promise<void> = vaultLock, reload: () => void = () => window.location.reload()): Promise<void> {
   if (locking) return;
   locking = true;
   try {
+    // half of a change (its rows, and not yet its line in the journal) would be lost with the data closed under it
+    await whenQuiet(WAIT_FOR_WRITE_MS);
     await lock();
   } catch {
     // the window loads again either way

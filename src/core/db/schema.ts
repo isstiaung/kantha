@@ -304,7 +304,8 @@ export const decisions = sqliteTable(
     payload: json<Record<string, unknown>>()().notNull(),
     requires: json<string[]>()().notNull(),
     recordedAt: text("recorded_at").notNull(),
-    status: text().$type<"applied" | "waiting" | "failed">().notNull(),
+    /** `applying`: written before it applies; found on a later day, the app closed in between. */
+    status: text().$type<"applied" | "waiting" | "failed" | "applying">().notNull(),
     /** Why it could not apply. */
     message: text(),
     appliedAt: text("applied_at"),

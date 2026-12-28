@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
+import { runJob } from "@/app/jobs";
 import { getMarketSettings, refreshNeededForFinalPrices, type RefreshReport } from "@/core/market";
 import { marketRunner } from "@/features/market/runner";
 import { Decimal } from "@/core/model/decimal";
@@ -119,10 +120,10 @@ export function RebuildCheck() {
       <p className="mb-2 text-xs text-neutral-500">{t("settings.check.intro")}</p>
       <p className="mb-3 text-xs text-neutral-500">{t("settings.check.asOf", { date: lastCompleteDay() })}</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={busy !== null} onClick={() => void save()}>
+        <Button variant="primary" disabled={busy !== null} onClick={() => void runJob(t("settings.jobs.results"), save).catch(setError)}>
           {busy === "save" ? t("settings.check.exporting") : t("settings.check.export")}
         </Button>
-        <Button disabled={busy !== null} onClick={() => void compare()}>
+        <Button disabled={busy !== null} onClick={() => void runJob(t("settings.jobs.compare"), compare).catch(setError)}>
           {busy === "compare" ? t("settings.check.comparing") : t("settings.check.compare")}
         </Button>
       </div>

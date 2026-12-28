@@ -1,7 +1,7 @@
 // A field for a password that opens the app or a backup. What is typed is never put into React state: it stays in
 // the input alone, is read once for the one call it is for, and is wiped as soon as that call has it. A page knows only whether
 // something has been typed. The words for a problem sit right under the field and are announced.
-import { forwardRef, useId, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { t } from "@/strings";
 import { Button, Dialog, Input } from "./primitives";
 
@@ -96,6 +96,8 @@ export function useAskPassword(words: AskPasswordWords): readonly [(wrong: boole
   const [filled, setFilled] = useState(false);
   const resolver = useRef<((password: string | null) => void) | null>(null);
   const field = useRef<PasswordHandle>(null);
+  // the page went away with the question open: answered as a cancel, so what asked does not wait for ever
+  useEffect(() => () => resolver.current?.(null), []);
   const ask = (wrong: boolean) =>
     new Promise<string | null>((resolve) => {
       resolver.current?.(null);

@@ -5,6 +5,8 @@
 // wiped as that call starts, whichever way it ends. Nothing here logs one or puts one in a message.
 import { useRef, useState, type ReactNode } from "react";
 import { useDb } from "@/app/DbProvider";
+import { runJob } from "@/app/jobs";
+import { useJobs } from "@/app/runGuard";
 import { useAppSettings, useDbMutation } from "@/app/queries";
 import { useVault } from "@/app/VaultGate";
 import { perform } from "@/core/decisions";
@@ -12,7 +14,6 @@ import type * as repo from "@/core/repo";
 import { replacingData } from "@/features/market/runner";
 import { exportUnlockedCopy } from "@/platform/backup";
 import { isTauri } from "@/platform/env";
-import { withLockHeld } from "@/platform/lockHold";
 import { MIN_PASSWORD_LENGTH, VaultError, vaultChangePassword, vaultRemovePassword, vaultSetPassword, vaultTouchIdSet } from "@/platform/vault";
 import { vaultProblemText } from "@/platform/vaultText";
 import { t } from "@/strings";
@@ -31,7 +32,8 @@ export function AppLockCard() {
   const [open, setOpen] = useState<Open>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const busy = useJobs().size > 0 || working;
 
   /** A dialog finished its work: it closes, the lock's state is asked again, and the card says what was done. */
   async function done(said: string) {
@@ -93,7 +95,7 @@ export function AppLockCard() {
             onClick={async () => {
               if (!(await ask(t("settings.appLock.exportUnlocked.warning"), t("settings.appLock.exportUnlocked.action")))) return;
               await run(async () => {
-                const path = await exportUnlockedCopy();
+                const path = await runJob(t("settings.jobs.unlockedCopy"), exportUnlockedCopy);
                 return path === null ? null : t("settings.appLock.exportUnlocked.done", { path });
               });
             }}
@@ -232,7 +234,7 @@ function SetPasswordForm({ work, onClose, onDone }: { work: ReturnType<typeof us
     work.setWorking(true);
     try {
       // alone: no refresh, rebuild or decision writes while the data file is replaced by its encrypted copy
-      const { files } = await replacingData(db, () => withLockHeld(() => vaultSetPassword(a)));
+      const { files } = await runJob(t("settings.jobs.password"), () => replacingData(db, () => vaultSetPassword(a)));
       work.setWorking(false);
       await onDone(files);
     } catch (e) {
@@ -311,7 +313,7 @@ function ChangePasswordForm({ work, onClose, onDone }: { work: ReturnType<typeof
     work.setProblem(null);
     work.setWorking(true);
     try {
-      await withLockHeld(() => vaultChangePassword(was, next));
+      await runJob(t("settings.jobs.password"), () => vaultChangePassword(was, next));
       work.setWorking(false);
       await onDone();
     } catch (e) {
@@ -372,7 +374,7 @@ function TurnOffForm({ work, onClose, onDone }: { work: ReturnType<typeof useDia
     work.setWorking(true);
     try {
       // alone, as setting it is: the data file is replaced by its copy with no password
-      await replacingData(db, () => withLockHeld(() => vaultRemovePassword(given)));
+      await runJob(t("settings.jobs.password"), () => replacingData(db, () => vaultRemovePassword(given)));
       work.setWorking(false);
       await onDone();
     } catch (e) {

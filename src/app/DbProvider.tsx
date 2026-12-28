@@ -21,6 +21,17 @@ const DbContext = createContext<DbContextValue | null>(null);
 type State = { status: "loading" } | { status: "ready"; value: DbContextValue } | { status: "error"; error: string };
 
 /**
+ * Data that was just opened, or just restored from a backup made by an older version: its language, then the one-off
+ * maintenance its rules still need; nothing to do on a fresh database.
+ */
+export async function bringForward(db: Db): Promise<void> {
+  // the language first: what maintenance reports is text too
+  await loadLocale(db);
+  const ran = await runMaintenance(db);
+  if (ran.length > 0) console.info(`maintenance ran: ${ran.join(", ")}`);
+}
+
+/**
  * Opening + migrating happens once per page load. React StrictMode mounts the provider twice in
  * development; without this the two mounts raced each other through the migrations and the loser
  * reported "duplicate column" on the first launch after any schema change.
@@ -31,13 +42,9 @@ function openDatabase(): Promise<DbContextValue> {
     const exec = isTauri() ? tauriExecutor : await (await import("@/platform/browser/browserExecutor")).createBrowserExecutor();
     await runMigrations(exec, loadMigrations());
     const db = createDb(exec);
-    // the language first: what maintenance reports is text too
-    await loadLocale(db);
-    // one-off data maintenance keyed by the rule that needs it; nothing to do on a fresh database
     // maintenance reads each import's kept copy once to record what it covers (importers/recorded.ts)
     if (isTauri()) setStoredFileReader(readBytes);
-    const ran = await runMaintenance(db);
-    if (ran.length > 0) console.info(`maintenance ran: ${ran.join(", ")}`);
+    await bringForward(db);
     return { db, exec };
   })().catch((e: unknown) => {
     openOnce = null; // let a reload (or the next mount) try again

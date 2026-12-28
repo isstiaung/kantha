@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useDb } from "@/app/DbProvider";
+import { runJob } from "@/app/jobs";
 import { APP_FILE_NAME } from "@/core/appName";
 import { exportCsvBundle, holdingsXlsx, netWorthPdf, zipFiles } from "@/core/export";
 import { D } from "@/core/model/decimal";
@@ -34,7 +35,7 @@ export function ExportPanel() {
         return;
       }
       setProgress(t("settings.export.building", { what }));
-      const bytes = await build();
+      const bytes = await runJob(t("settings.jobs.export"), build);
       setProgress(t("settings.export.writing", { what, size: quantity(D(bytes.byteLength).div(1024), 0) }));
       await writeBytes(path, bytes);
       setProgress(t("settings.export.saved", { what, path }));

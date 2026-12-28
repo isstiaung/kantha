@@ -40,7 +40,8 @@
       "lockFileUnread": "The file that keeps the app's lock could not be read, and a backup without it could never be opened.",
       "scratchLeft": "The unlocked copy was saved, but a working copy with no password was left at {path}. Delete that file.",
       "previewRestore": "Restore is not available in the browser preview."
-    }
+    },
+    "restoredUnfinished": "Your data is now the backup's, but something after that went wrong: {why} Close the app and open it again; if a statement or a figure is missing, restore the backup once more."
   },
   "screen": {
     "title": "When someone can see your screen",
@@ -229,7 +230,20 @@
     "skipFile": "Stop waiting for this statement",
     "failedList": "{count} could not be applied:",
     "failedItem": "{what}: {why}",
-    "notNeededList": "{count} no longer needed (applied with nothing left to do):"
+    "notNeededList": "{count} no longer needed (applied with nothing left to do):",
+    "ready": {
+      "one": "{count} decision has all its statements but was not applied: the app was closed before it came to it.",
+      "other": "{count} decisions have all their statements but were not applied: the app was closed before it came to them."
+    },
+    "applyReady": "Apply them now",
+    "applying": "Applying…",
+    "cutShort": {
+      "one": "The app was closed while this decision was being applied. Look whether it is there:",
+      "other": "The app was closed while these decisions were being applied. Look whether each is there:"
+    },
+    "cutShortThere": "It is there",
+    "cutShortApply": "It is not: apply it",
+    "cutShortSettled": "Noted."
   },
   "check": {
     "title": "Rebuild check",
@@ -382,7 +396,9 @@
       "failed": "Failed",
       "importing": "Importing",
       "imported": "Imported",
-      "skipped": "Skipped"
+      "skipped": "Skipped",
+      "problems": "Done, with problems",
+      "before": "Done before"
     },
     "stopped": "Stopped at step {number} ({step}): {why}",
     "stoppedUnchanged": "Nothing was changed.",
@@ -435,7 +451,8 @@
       },
       "whatToDo": "Put each statement in Documents/statements and import it, or stop waiting for it in Settings, under Decisions.",
       "notImportedAgain": "Not imported again, and not in the folder: {list}.",
-      "fileWhy": "{file} ({why})"
+      "fileWhy": "{file} ({why})",
+      "ready": "Some saved decisions have all their statements but are not applied yet. Apply them in Settings, under Decisions."
     },
     "run": {
       "decisionsSaved": {
@@ -470,6 +487,14 @@
         "other": "Check {count} statements: {list}"
       },
       "fileWarnings": "{file}: {warnings}"
+    },
+    "unfinished": {
+      "title": "The rebuild of {date} did not finish",
+      "what": "It stopped before this step was done: {step}. What you see in the app until then is only part of your data.",
+      "backup": "Everything as it was before the rebuild is in the backup at {path}.",
+      "carryOn": "Carry on with the rebuild",
+      "leave": "Leave the data as it is",
+      "leaveConfirm": "Leave the data as it is, and not finish the rebuild? What was not imported yet stays out. The backup stays where it is."
     }
   },
   "passwords": {
@@ -504,7 +529,8 @@
       "other": "All data was deleted, and {count} folders of statements the app kept were removed."
     },
     "backupAt": "The backup is at {path}.",
-    "next": "Add your accounts and import the statements again."
+    "next": "Add your accounts and import the statements again.",
+    "copiesLeft": "The statements the app kept could not all be removed: {why}"
   },
   "deleteImport": {
     "title": "Delete this import",
@@ -612,5 +638,20 @@
       "footer": "Made on {when}  ·  {app}  ·  for keeping track, not for tax",
       "page": "{label}  ·  Page {page} of {pages}"
     }
+  },
+  "jobs": {
+    "backup": "The backup",
+    "restore": "The restore",
+    "deleteAll": "Deleting all data",
+    "deleteImport": "Deleting an import",
+    "unlockedCopy": "The unlocked copy",
+    "export": "The export",
+    "results": "The results export",
+    "compare": "The comparison",
+    "saveDecisions": "Saving your decisions",
+    "loadDecisions": "Loading your decisions",
+    "applyDecisions": "Applying your decisions",
+    "password": "The change to App lock",
+    "waiting": "{what} is still in progress. The rest of this page can be used when it finishes."
   }
 }

@@ -3,30 +3,34 @@
 // import the statements folder (every file, as the folder import plans it, with the copies the app kept of files imported before
 // that the folder no longer holds, so every saved decision finds its files), refresh all prices until every history is complete
 // (three tries at most), and compare with the snapshot. Every file goes to Documents/statements under a dated name. A step that
-// fails stops the run where it is; the data stays as that step left it.
+// fails stops the run where it is; the data stays as that step left it. A run that did not reach its end, the app closed in the
+// middle included, can be carried on from its step (core/rebuild/unfinished).
 import { useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
-import { useGuardWhileRunning } from "@/app/runGuard";
+import { runJob } from "@/app/jobs";
+import { useJobs } from "@/app/runGuard";
 import { APP_FILE_NAME } from "@/core/appName";
 import { afterPricesFetched } from "@/core/decisions";
 import { RunPasswords, type LineRunState, type PlanLine } from "@/core/importers/folder";
 import { getMarketSettings, instrumentsNeedingPrices, instrumentsToCheckAfterImport, lastCompleteDay, refreshNeededForFinalPrices } from "@/core/market";
 import * as repo from "@/core/repo";
-import { rebuildFromStatements, waitingReport } from "@/core/rebuild/fromStatements";
-import { buildSnapshot, diffSnapshots, lineCount, serializeSnapshot, sectionsNotCompared, type ResultsSnapshot } from "@/core/snapshot";
+import { carryOnRebuild, rebuildEnded, rebuildFromStatements, waitingReport, type MissingCopy, type RebuildIo, type StepDone } from "@/core/rebuild/fromStatements";
+import { forgetUnfinishedRebuild, rebuildReached, spareCopies, unfinishedRebuild, type RebuildStage, type UnfinishedRebuild } from "@/core/rebuild/unfinished";
+import { buildSnapshot, diffSnapshots, lineCount, parseSnapshot, serializeSnapshot, sectionsNotCompared, type ResultsSnapshot } from "@/core/snapshot";
 import { archiveStatement, fileDay, folderEntries, readBytes } from "@/features/import/folderRun";
 import { usePasswordPrompt } from "@/features/import/usePasswordPrompt";
 import { savedPasswords } from "@/features/import/savedPasswords";
 import { marketRunner, replacingData } from "@/features/market/runner";
-import { clearDir, createBackupAt, importsDir, statementsDir, writeBytes } from "@/platform";
+import { createBackupAt, importsDir, listDirRecursive, removeFile, statementsDir, writeBytes } from "@/platform";
 import { useConfirm } from "@/ui/confirm";
 import { asWritten, t, type StringKey } from "@/strings";
+import { dayTime } from "@/strings/format";
 import { Badge, Button, Card, Dialog } from "@/ui/primitives";
 import { ComparisonView, notFinalAfter, type Comparison } from "./RebuildCheck";
 
 type StepId = "snapshot" | "setup" | "startOver" | "load" | "import" | "prices" | "compare";
-type StepState = "pending" | "running" | "done" | "failed";
+type StepState = "pending" | "running" | "done" | "problems" | "before" | "failed";
 
 const STEPS: readonly { id: StepId; label: StringKey }[] = [
   { id: "snapshot", label: "settings.rebuild.steps.snapshot" },
@@ -37,10 +41,11 @@ const STEPS: readonly { id: StepId; label: StringKey }[] = [
   { id: "prices", label: "settings.rebuild.steps.prices" },
   { id: "compare", label: "settings.rebuild.steps.compare" },
 ];
+const STAGE_LABEL = Object.fromEntries(STEPS.map((s) => [s.id, s.label])) as Record<RebuildStage, StringKey>;
 /** The step that saves the backup and deletes the data: a run stopped after it began has changed the data. */
 const BACKUP_STEP = STEPS.findIndex((s) => s.id === "startOver") + 1;
 
-const STEP_STATE: Record<StepState, StringKey> = { pending: "settings.rebuild.state.waiting", running: "settings.rebuild.state.running", done: "settings.rebuild.state.done", failed: "settings.rebuild.state.failed" };
+const STEP_STATE: Record<StepState, StringKey> = { pending: "settings.rebuild.state.waiting", running: "settings.rebuild.state.running", done: "settings.rebuild.state.done", problems: "settings.rebuild.state.problems", before: "settings.rebuild.state.before", failed: "settings.rebuild.state.failed" };
 const LINE_STATE: Record<LineRunState | "waiting", StringKey> = {
   waiting: "settings.rebuild.state.waiting",
   running: "settings.rebuild.state.importing",
@@ -50,7 +55,7 @@ const LINE_STATE: Record<LineRunState | "waiting", StringKey> = {
 };
 
 const PRICE_TRIES = 3;
-const TONE: Record<StepState, "neutral" | "blue" | "green" | "red"> = { pending: "neutral", running: "blue", done: "green", failed: "red" };
+const TONE: Record<StepState, "neutral" | "blue" | "green" | "amber" | "red"> = { pending: "neutral", running: "blue", done: "green", problems: "amber", before: "neutral", failed: "red" };
 
 /** Local date and time for file names: 2026-11-06-2130. */
 function stamp(now = new Date()): string {
@@ -72,17 +77,19 @@ export function RebuildFromStatements() {
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [showComparison, setShowComparison] = useState(false);
   const [waitingLines, setWaitingLines] = useState<string[]>([]);
-  useGuardWhileRunning(t("settings.rebuild.runName"), running);
+  const jobs = useJobs();
+  // a rebuild that did not reach its end, this one or one the app was closed in the middle of
+  const unfinished = useQuery({ queryKey: ["rebuildUnfinished"], queryFn: () => unfinishedRebuild(db) });
   // set the moment step 3 starts deleting: from then on a failure cannot say "nothing was deleted"
   const wipeStarted = useRef(false);
 
   const mark = (id: StepId, state: StepState, text = "") => setSteps((s) => (s ? { ...s, [id]: { state, text } } : s));
 
-  async function step<T>(id: StepId, fn: (say: (text: string) => void) => Promise<{ value: T; text: string }>): Promise<T> {
+  async function step<T>(id: StepId, fn: (say: (text: string) => void) => Promise<StepDone<T>>): Promise<T> {
     mark(id, "running");
     try {
-      const { value, text } = await fn((said) => mark(id, "running", said));
-      mark(id, "done", text);
+      const { value, text, problem } = await fn((said) => mark(id, "running", said));
+      mark(id, problem ? "problems" : "done", text);
       return value;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -95,6 +102,111 @@ export function RebuildFromStatements() {
     }
   }
 
+  /** Clears what the last run said and shows the steps, those before `from` as done before. */
+  function begin(from: StepId) {
+    setRunning(true);
+    wipeStarted.current = from !== "snapshot";
+    setStopped(null);
+    setComparison(null);
+    setWaitingLines([]);
+    setLines([]);
+    const first = STEPS.findIndex((s) => s.id === from);
+    setSteps(Object.fromEntries(STEPS.map((s, i) => [s.id, { state: i < first ? "before" : "pending", text: "" }])) as Record<StepId, { state: StepState; text: string }>);
+  }
+
+  /** What a rebuild reads and writes on this computer; `named` gives the paths this run saves to. */
+  const ioFor = (named: { results: RebuildIo["results"]; setup: string; backup: string }): RebuildIo => ({
+    folderEntries: async () => (await folderEntries()).entries,
+    read: readBytes,
+    readKept: readBytes,
+    fileDay,
+    passwords: new RunPasswords(askPassword, savedPasswords),
+    results: named.results,
+    saveSetup: async (text) => {
+      await writeBytes(named.setup, new TextEncoder().encode(text));
+      return named.setup;
+    },
+    readSetup: async (path) => new TextDecoder().decode(await readBytes(path)),
+    backup: () => createBackupAt(named.backup),
+    wipe: async (note) => {
+      wipeStarted.current = true;
+      await replacingData(db, () => repo.resetAllData(db, { note }));
+      await qc.invalidateQueries();
+    },
+    changed: () => qc.invalidateQueries(),
+    archive: archiveStatement,
+    onPlan: (plan) => setLines(plan.lines.map((line) => ({ line, state: line.status === "new" ? "waiting" : "skipped", text: line.detail }))),
+    onLine: (id, state, text) => setLines((ls) => ls.map((l) => (l.line.id === id ? { ...l, state, text } : l))),
+    afterLine: async (_id, state) => {
+      if (state !== "done") return;
+      const need = await instrumentsNeedingPrices(db, await instrumentsToCheckAfterImport(db));
+      if (need.length === 0) return;
+      const report = await marketRunner(db).fetchMissing(need.map((n) => n.instrument.id));
+      if (report) await afterPricesFetched(db);
+    },
+  });
+
+  // 6. every price, again while any history is incomplete
+  const refreshPrices = () =>
+    step("prices", async (say) => {
+      let incomplete: string[] = [];
+      let errors: string[] = [];
+      for (let i = 1; i <= PRICE_TRIES; i++) {
+        say(i === 1 ? t("settings.rebuild.refreshing") : t("settings.rebuild.refreshingAgain", { number: i, tries: PRICE_TRIES }));
+        const report = await marketRunner(db).refresh({ onProgress: (m) => say(m) });
+        await afterPricesFetched(db);
+        incomplete = report.incompleteHistory.map((h) => h.name);
+        errors = report.errors;
+        if (incomplete.length === 0) break;
+      }
+      await rebuildReached(db, "compare");
+      await qc.invalidateQueries();
+      const bits = [incomplete.length === 0 ? t("settings.rebuild.historiesComplete") : t("settings.rebuild.historiesIncomplete", { tries: PRICE_TRIES, list: incomplete.join(", ") })];
+      if (errors.length) bits.push(t("settings.rebuild.notRefreshed", { list: errors.join("; ") }));
+      return { value: null, text: bits.join(" "), problem: incomplete.length > 0 || errors.length > 0 };
+    });
+
+  // 7. the snapshot again, from the rebuilt data, as of the saved day; then the rebuild has reached its end
+  const compareWith = (path: string, savedResults: () => Promise<ResultsSnapshot>, missing: readonly MissingCopy[]) =>
+    step("compare", async () => {
+      const saved = await savedResults();
+      const now = await buildSnapshot(db, saved.asOf);
+      const c: Comparison = { file: path, saved, differences: diffSnapshots(saved, now), notCompared: sectionsNotCompared(saved, now) };
+      setComparison(c);
+      // decisions still waiting are differences the comparison cannot name: said plainly, with the files they need
+      const waiting = await waitingReport(db, missing);
+      setWaitingLines(waiting.lines);
+      await rebuildEnded(db);
+      await clearSpareCopies();
+      return { value: null, text: [c.differences.length === 0 ? t("settings.rebuild.noDifferences") : t("settings.rebuild.differences", { count: c.differences.length }), ...waiting.lines].join(" ") };
+    });
+
+  /** Each statement was kept again as it was imported: the copies from before the rebuild go. Never a reason to fail the run. */
+  async function clearSpareCopies() {
+    try {
+      const dir = await importsDir();
+      const stored = (await repo.listImportBatches(db)).flatMap((b) => (b.storedPath ? [b.storedPath] : []));
+      for (const spare of spareCopies(await listDirRecursive(dir), stored)) await removeFile(`${dir}/${spare}`);
+    } catch {
+      // a copy left twice takes room and nothing else
+    }
+  }
+
+  async function working(from: StepId, fn: () => Promise<void>) {
+    try {
+      await runJob(t("settings.rebuild.runName"), async () => {
+        begin(from);
+        await fn();
+      });
+    } catch (e) {
+      // a step that failed has said where; anything else stopped the run before its first step
+      if (!(e instanceof StepFailed)) setStopped(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+      await qc.invalidateQueries({ queryKey: ["rebuildUnfinished"] });
+    }
+  }
+
   async function run() {
     const ok = await ask(
       <>
@@ -104,18 +216,12 @@ export function RebuildFromStatements() {
       t("settings.rebuild.confirmAction"),
     );
     if (!ok) return;
-    setRunning(true);
-    wipeStarted.current = false;
-    setStopped(null);
-    setComparison(null);
-    setWaitingLines([]);
-    setLines([]);
-    setSteps(Object.fromEntries(STEPS.map((s) => [s.id, { state: "pending" as StepState, text: "" }])) as Record<StepId, { state: StepState; text: string }>);
     const at = stamp();
-    try {
+    await working("snapshot", async () => {
       const dir = await statementsDir();
       if (!dir || !/[\\/]statements$/.test(dir)) throw new Error(t("settings.rebuild.noFolder"));
       const file = (name: string) => `${dir}/${name}`;
+      const resultsPath = file(`results-snapshot-${at}.json`);
 
       // 1. what the data gives now, as of the last day every price feed has closed
       const saved = await step<ResultsSnapshot>("snapshot", async (say) => {
@@ -127,84 +233,37 @@ export function RebuildFromStatements() {
         }
         say(t("settings.check.working"));
         const snapshot = await buildSnapshot(db, asOf);
-        const path = file(`results-snapshot-${at}.json`);
-        await writeBytes(path, new TextEncoder().encode(serializeSnapshot(snapshot)));
-        return { value: snapshot, text: [t("settings.rebuild.exported", { count: lineCount(snapshot), date: asOf, path }), ...notFinal].join(" ") };
+        await writeBytes(resultsPath, new TextEncoder().encode(serializeSnapshot(snapshot)));
+        return { value: snapshot, text: [t("settings.rebuild.exported", { count: lineCount(snapshot), date: asOf, path: resultsPath }), ...notFinal].join(" ") };
       });
 
       // 2-5. the setup saved; the kept copies of files imported before but no longer in the folder held; a backup, then the
       // wipe; the setup loaded; every statement in the folder and every kept copy imported, in the plan's order, the prices
       // each brings fetched before the next; which decisions are left waiting, and for what (src/core/rebuild)
-      const rebuilt = await rebuildFromStatements(
-        db,
-        {
-          folderEntries: async () => (await folderEntries()).entries,
-          read: readBytes,
-          readKept: readBytes,
-          fileDay,
-          passwords: new RunPasswords(askPassword, savedPasswords),
-          saveSetup: async (text) => {
-            const path = file(`setup-${at}.json`);
-            await writeBytes(path, new TextEncoder().encode(text));
-            return path;
-          },
-          backup: () => createBackupAt(file(`${APP_FILE_NAME}-backup-${at}.zip`)),
-          wipe: async () => {
-            wipeStarted.current = true;
-            await replacingData(db, () => repo.resetAllData(db));
-            await clearDir(await importsDir());
-            await qc.invalidateQueries();
-          },
-          changed: () => qc.invalidateQueries(),
-          archive: archiveStatement,
-          onPlan: (plan) => setLines(plan.lines.map((line) => ({ line, state: line.status === "new" ? "waiting" : "skipped", text: line.detail }))),
-          onLine: (id, state, text) => setLines((ls) => ls.map((l) => (l.line.id === id ? { ...l, state, text } : l))),
-          afterLine: async (_id, state) => {
-            if (state !== "done") return;
-            const need = await instrumentsNeedingPrices(db, await instrumentsToCheckAfterImport(db));
-            if (need.length === 0) return;
-            const report = await marketRunner(db).fetchMissing(need.map((n) => n.instrument.id));
-            if (report) await afterPricesFetched(db);
-          },
-        },
-        step,
-      );
-
-      // 6. every price, again while any history is incomplete
-      await step("prices", async (say) => {
-        let incomplete: string[] = [];
-        let errors: string[] = [];
-        for (let i = 1; i <= PRICE_TRIES; i++) {
-          say(i === 1 ? t("settings.rebuild.refreshing") : t("settings.rebuild.refreshingAgain", { number: i, tries: PRICE_TRIES }));
-          const report = await marketRunner(db).refresh({ onProgress: (m) => say(m) });
-          await afterPricesFetched(db);
-          incomplete = report.incompleteHistory.map((h) => h.name);
-          errors = report.errors;
-          if (incomplete.length === 0) break;
-        }
-        await qc.invalidateQueries();
-        const bits = [incomplete.length === 0 ? t("settings.rebuild.historiesComplete") : t("settings.rebuild.historiesIncomplete", { tries: PRICE_TRIES, list: incomplete.join(", ") })];
-        if (errors.length) bits.push(t("settings.rebuild.notRefreshed", { list: errors.join("; ") }));
-        return { value: null, text: bits.join(" ") };
-      });
-
-      // 7. the snapshot again, from the rebuilt data, as of the saved day
-      await step("compare", async () => {
-        const now = await buildSnapshot(db, saved.asOf);
-        const c: Comparison = { file: file(`results-snapshot-${at}.json`), saved, differences: diffSnapshots(saved, now), notCompared: sectionsNotCompared(saved, now) };
-        setComparison(c);
-        // decisions still waiting are differences the comparison cannot name: said plainly, with the files they need
-        const waiting = await waitingReport(db, rebuilt.missing);
-        setWaitingLines(waiting.lines);
-        return { value: null, text: [c.differences.length === 0 ? t("settings.rebuild.noDifferences") : t("settings.rebuild.differences", { count: c.differences.length }), ...waiting.lines].join(" ") };
-      });
-    } catch (e) {
-      // a step that failed has said where; anything else stopped the run before its first step
-      if (!(e instanceof StepFailed)) setStopped(e instanceof Error ? e.message : String(e));
-    } finally {
-      setRunning(false);
-    }
+      const io = ioFor({ results: { path: resultsPath, asOf: saved.asOf }, setup: file(`setup-${at}.json`), backup: file(`${APP_FILE_NAME}-backup-${at}.zip`) });
+      const rebuilt = await rebuildFromStatements(db, io, step);
+      await refreshPrices();
+      await compareWith(resultsPath, async () => saved, rebuilt.missing);
+    });
   }
+
+  /** The rest of a rebuild that did not reach its end, from the step it was at. */
+  async function carryOn(note: UnfinishedRebuild) {
+    await working(note.stage, async () => {
+      const importing = note.stage === "load" || note.stage === "import";
+      const missing = importing ? (await carryOnRebuild(db, note, ioFor({ results: note.results, setup: note.setupPath, backup: note.backupPath }), step)).missing : note.missing;
+      if (note.stage !== "compare") await refreshPrices();
+      await compareWith(note.results.path, async () => parseSnapshot(new TextDecoder().decode(await readBytes(note.results.path))), missing);
+    });
+  }
+
+  async function leaveAsItIs() {
+    if (!(await ask(t("settings.rebuild.unfinished.leaveConfirm"), t("settings.rebuild.unfinished.leave")))) return;
+    await forgetUnfinishedRebuild(db);
+    await qc.invalidateQueries({ queryKey: ["rebuildUnfinished"] });
+  }
+
+  const note = running ? null : (unfinished.data ?? null);
 
   return (
     <Card className="mt-4 p-4">
@@ -212,7 +271,23 @@ export function RebuildFromStatements() {
       {passwordDialog}
       <h2 className="mb-1 text-sm font-semibold">{t("settings.rebuild.title")}</h2>
       <p className="mb-3 text-xs text-neutral-500">{t("settings.rebuild.intro")}</p>
-      <Button variant="danger" disabled={running} onClick={() => void run()}>
+      {note && (
+        <div role="status" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+          <p className="font-medium">{t("settings.rebuild.unfinished.title", { date: dayTime(note.startedAt) })}</p>
+          <p className="mt-1">{t("settings.rebuild.unfinished.what", { step: t(STAGE_LABEL[note.stage]) })}</p>
+          <p className="mt-1 break-all">{t("settings.rebuild.unfinished.backup", { path: note.backupPath })}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" disabled={jobs.size > 0} onClick={() => void carryOn(note)}>
+              {t("settings.rebuild.unfinished.carryOn")}
+            </Button>
+            <Button size="sm" disabled={jobs.size > 0} onClick={() => void leaveAsItIs()}>
+              {t("settings.rebuild.unfinished.leave")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {/* not while one is unfinished: a second one would save the half-built data as "your data" */}
+      <Button variant="danger" disabled={running || jobs.size > 0 || !unfinished.isSuccess || note !== null} onClick={() => void run()}>
         {running ? t("settings.rebuild.running") : t("settings.rebuild.start")}
       </Button>
       {steps && (

@@ -210,6 +210,8 @@
       "other": "The app already has {count} decisions. A decisions file loads only when there are none, right after Delete all data."
     },
     "noLongerNeeded": "No longer needed: nothing raises \"{title}\" any more.",
+    "chosenAgainSince": "Not applied: you chose this again later, and the later choice stands.",
+    "notCutShort": "This decision is already settled.",
     "payoutAccepted": "{instrument}: its credits from that sender now count as its interest.",
     "payoutRejected": "{instrument}: credits from that sender will not be suggested for it again."
   },

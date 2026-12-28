@@ -8,9 +8,12 @@ import { perform } from "@/core/decisions";
 import { createBackup, restoreBackup } from "@/platform/backup";
 import { isTauri } from "@/platform/env";
 import { clearDir, importsDir } from "@/platform";
-import { useDb } from "@/app/DbProvider";
+import { bringForward, useDb } from "@/app/DbProvider";
+import { runJob } from "@/app/jobs";
+import { useJobs } from "@/app/runGuard";
 import { Button, Card, Dialog, ErrorText, Field, Input, loadGate, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
 import { asWritten, currentLocale, locales, t } from "@/strings";
+import { list } from "@/strings/format";
 import { localeName, saveLocale } from "@/strings/locale";
 import { fmtDateTime } from "@/ui/format";
 import { ExportPanel } from "@/features/export/ExportPanel";
@@ -48,7 +51,7 @@ export function SettingsPage() {
   // Removing an import undoes everything commitImport wrote for that batch (links first, then checkpoints,
   // rows, batch; opening balances re-derived) and rebuilds the account's reconstructed holdings, so the file can be
   // imported again after a parser fix. A decision: the journal keeps it by the file's SHA-256.
-  const deleteBatch = useDbMutation((db, id: string) => perform(db, "import.delete", { batchId: id }));
+  const deleteBatch = useDbMutation((db, id: string) => runJob(t("settings.jobs.deleteImport"), () => perform(db, "import.delete", { batchId: id })));
   const [deleting, setDeleting] = useState<{ id: string; filename: string; rowCount: number; taxDoc: boolean } | null>(null);
   const { db } = useDb();
   const showDev = import.meta.env.DEV || !isTauri();
@@ -58,7 +61,9 @@ export function SettingsPage() {
   const [dbPath, setDbPath] = useState<string>("");
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
+  // one job at a time: while a rebuild, a restore or any other runs, the rest of the page waits
+  const jobs = useJobs();
+  const busy = jobs.size > 0;
 
   useEffect(() => {
     invoke<string>("db_path").then(setDbPath).catch(() => setDbPath(t("settings.backup.dataFileUnknown")));
@@ -66,25 +71,49 @@ export function SettingsPage() {
 
   const save = useDbMutation((db, patch: Partial<repo.AppSettings>) => perform(db, "settings.save", patch));
 
-  /** Runs an action of this page; `done` is what to say when it was not cancelled (null or false is a cancel). */
-  async function run<R extends string | boolean | null>(fn: () => Promise<R>, done: (r: Exclude<R, null | false>) => string, refresh = false) {
-    setBusy(true);
+  /** Runs an action of this page as the app's one job; `done` is what to say when it was not cancelled (null or false is a cancel). */
+  async function run<R>(job: string, fn: () => Promise<R>, done: (r: Exclude<R, null | false>) => string) {
     setErr(null);
     setMsg(null);
     try {
-      const r = await fn();
-      if (r === null || r === false) setMsg(t("app.state.cancelled"));
-      else setMsg(done(r as Exclude<R, null | false>));
-      if (refresh) await qc.invalidateQueries();
+      const r = await runJob(job, fn);
+      setMsg(r === null || r === false ? t("app.state.cancelled") : done(r as Exclude<R, null | false>));
     } catch (e) {
       setErr(e);
-    } finally {
-      setBusy(false);
     }
+  }
+
+  async function restore() {
+    if (!(await ask(t("settings.backup.restoreConfirm"), t("settings.backup.restoreAction")))) return;
+    await run(
+      t("settings.jobs.restore"),
+      async () => {
+        const r = await restoreBackup(askBackupPassword, (fn) => replacingData(db, fn));
+        if (r === false) return false;
+        // the data is the backup's now, whatever follows: every page reads it again, and the side bar's Lock follows its lock
+        const problems = r.unfinished === null ? [] : [r.unfinished];
+        try {
+          // what opening the app does for data of an older version
+          await bringForward(db);
+        } catch (e) {
+          problems.push(e instanceof Error ? e.message : String(e));
+        }
+        await qc.invalidateQueries();
+        await vault.refresh();
+        return { how: r.how, problems };
+      },
+      ({ how, problems }) => {
+        const said = t(how === "adopted" ? "settings.backup.restoredAdopted" : how === "encrypted" ? "settings.backup.restoredEncrypted" : "settings.backup.restored");
+        if (problems.length > 0) setErr(new Error(t("settings.backup.restoredUnfinished", { why: problems.join(" ") })));
+        return said;
+      },
+    );
   }
 
   // The app's own dialog, not the browser's prompt box (the desktop WebView answers prompt() with nothing).
   const [resetOpen, setResetOpen] = useState(false);
+  // said inside the dialog, which covers the page
+  const [resetErr, setResetErr] = useState<unknown>(null);
   const [resetBackup, setResetBackup] = useState<string | null>(null);
   const [resetSkipBackup, setResetSkipBackup] = useState(false);
   const [resetTyped, setResetTyped] = useState("");
@@ -94,38 +123,39 @@ export function SettingsPage() {
     setResetSkipBackup(false);
     setResetTyped("");
     setErr(null);
+    setResetErr(null);
     setMsg(null);
     setResetOpen(true);
   }
   async function resetBackupNow() {
-    setBusy(true);
-    setErr(null);
+    setResetErr(null);
     try {
-      const path = await createBackup();
-      setResetBackup(path);
-      if (path === null) setMsg(t("app.state.cancelled"));
+      setResetBackup(await runJob(t("settings.jobs.backup"), createBackup));
     } catch (e) {
-      setErr(e);
-    } finally {
-      setBusy(false);
+      setResetErr(e);
     }
   }
   async function resetNow() {
     if (!resetReady) return;
-    setBusy(true);
-    setErr(null);
+    setResetErr(null);
     try {
-      // alone: no refresh or rebuild in flight writes into the emptied database
-      await replacingData(db, () => repo.resetAllData(db));
-      // the archived statement copies belong to the imports that no longer exist
-      const archived = await clearDir(await importsDir());
-      await qc.invalidateQueries();
-      setResetOpen(false);
-      setMsg([t("settings.deleteAll.done", { count: archived }), ...(resetBackup ? [t("settings.deleteAll.backupAt", { path: resetBackup })] : []), t("settings.deleteAll.next")].join(" "));
+      await runJob(t("settings.jobs.deleteAll"), async () => {
+        // alone: no refresh or rebuild in flight writes into the emptied database
+        await replacingData(db, () => repo.resetAllData(db));
+        // the data is gone from here on, whatever becomes of the archived statement copies: they belong to imports that no longer
+        // exist, and one that cannot be removed is said, not taken for "nothing was deleted"
+        let archived = 0;
+        try {
+          archived = await clearDir(await importsDir());
+        } catch (e) {
+          setErr(new Error(t("settings.deleteAll.copiesLeft", { why: e instanceof Error ? e.message : String(e) })));
+        }
+        await qc.invalidateQueries();
+        setResetOpen(false);
+        setMsg([t("settings.deleteAll.done", { count: archived }), ...(resetBackup ? [t("settings.deleteAll.backupAt", { path: resetBackup })] : []), t("settings.deleteAll.next")].join(" "));
+      });
     } catch (e) {
-      setErr(e);
-    } finally {
-      setBusy(false);
+      setResetErr(e);
     }
   }
 
@@ -136,7 +166,12 @@ export function SettingsPage() {
       {confirmDialog}
       {backupPasswordDialog}
       <PageHeader title={t("settings.page.title")} />
-      <div className="grid grid-cols-2 gap-4">
+      {busy && (
+        <p role="status" className="mb-3 text-xs text-neutral-500">
+          {t("settings.jobs.waiting", { what: list([...jobs.values()]) })}
+        </p>
+      )}
+      <fieldset disabled={busy} className="grid min-w-0 grid-cols-2 gap-4">
         <Card className="p-4">
           <h2 className="mb-3 text-sm font-semibold">{t("settings.backup.title")}</h2>
           <p className="mb-3 text-xs text-neutral-500">
@@ -144,22 +179,13 @@ export function SettingsPage() {
             {vault.status.state !== "none" && <> {t("settings.backup.lockedNote")}</>}
           </p>
           <div className="flex gap-2">
-            <Button variant="primary" disabled={busy} onClick={() => run(createBackup, (path) => t("settings.backup.saved", { path }))}>
+            <Button variant="primary" disabled={busy} onClick={() => run(t("settings.jobs.backup"), createBackup, (path) => t("settings.backup.saved", { path }))}>
               {t("settings.backup.save")}
             </Button>
             <Button
               variant="danger"
               disabled={busy}
-              onClick={async () => {
-                if (!(await ask(t("settings.backup.restoreConfirm"), t("settings.backup.restoreAction")))) return;
-                await run(
-                  () => replacingData(db, () => restoreBackup(askBackupPassword)),
-                  (how) => t(how === "adopted" ? "settings.backup.restoredAdopted" : how === "encrypted" ? "settings.backup.restoredEncrypted" : "settings.backup.restored"),
-                  true,
-                );
-                // a restore can bring another lock, or the first one: the side bar's Lock and the card below follow it
-                await vault.refresh();
-              }}
+              onClick={() => void restore()}
             >
               {t("settings.backup.restore")}
             </Button>
@@ -227,35 +253,39 @@ export function SettingsPage() {
           )}
           {loadGate([settings], { failed: t("settings.app.loadFailed") })}
         </Card>
-      </div>
+      </fieldset>
 
       <AppLockCard />
 
-      <ScreenCard />
+      <fieldset disabled={busy} className="min-w-0">
+        <ScreenCard />
 
-      <div className="mt-4">
-        <ExportPanel />
-      </div>
+        <div className="mt-4">
+          <ExportPanel />
+        </div>
 
-      {Object.keys(maintenanceFailed.data ?? {}).length > 0 && (
-        <Card className="mt-4 border-amber-300 p-4">
-          <h2 className="mb-1 text-sm font-semibold">{t("settings.maintenance.title")}</h2>
-          <p className="mb-2 text-xs text-neutral-500">{t("settings.maintenance.intro")}</p>
-          <ul className="list-disc pl-5 text-xs">
-            {Object.entries(maintenanceFailed.data ?? {}).map(([k, why]) => (
-              <li key={k}>{why}</li>
-            ))}
-          </ul>
-        </Card>
-      )}
+        {Object.keys(maintenanceFailed.data ?? {}).length > 0 && (
+          <Card className="mt-4 border-amber-300 p-4">
+            <h2 className="mb-1 text-sm font-semibold">{t("settings.maintenance.title")}</h2>
+            <p className="mb-2 text-xs text-neutral-500">{t("settings.maintenance.intro")}</p>
+            <ul className="list-disc pl-5 text-xs">
+              {Object.entries(maintenanceFailed.data ?? {}).map(([k, why]) => (
+                <li key={k}>{why}</li>
+              ))}
+            </ul>
+          </Card>
+        )}
 
-      <SetupCard />
+        <SetupCard />
 
-      <RebuildCheck />
+        <RebuildCheck />
+      </fieldset>
 
       <RebuildFromStatements />
 
-      <StatementPasswords />
+      <fieldset disabled={busy} className="min-w-0">
+        <StatementPasswords />
+      </fieldset>
 
       <Card className="mt-4 p-4">
         <h2 className="mb-1 text-sm font-semibold">{t("settings.deleteAll.title")}</h2>
@@ -279,7 +309,7 @@ export function SettingsPage() {
               <Button
                 type="button"
                 variant="danger"
-                disabled={deleteBatch.isPending}
+                disabled={deleteBatch.isPending || busy}
                 onClick={() => {
                   const id = deleting.id;
                   setDeleting(null);
@@ -293,7 +323,7 @@ export function SettingsPage() {
         )}
       </Dialog>
 
-      <Dialog open={resetOpen} onClose={() => setResetOpen(false)} title={t("settings.deleteAll.title")} width="max-w-md">
+      <Dialog open={resetOpen} onClose={() => setResetOpen(false)} title={t("settings.deleteAll.title")} width="max-w-md" busy={busy}>
         <div className="flex flex-col gap-3 text-sm">
           <p>{t("settings.deleteAll.what")}</p>
           <p className="font-medium">{t("settings.deleteAll.saveDecisionsFirst")}</p>
@@ -310,6 +340,7 @@ export function SettingsPage() {
           <Field label={t("settings.deleteAll.typeToConfirm", { word: t("settings.deleteAll.confirmWord") })}>
             <Input value={resetTyped} onChange={(e) => setResetTyped(e.target.value)} autoComplete="off" />
           </Field>
+          <ErrorText error={resetErr} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setResetOpen(false)} disabled={busy}>
               {t("terms.actions.cancel")}
@@ -329,6 +360,7 @@ export function SettingsPage() {
             disabled={busy}
             onClick={() =>
               run(
+                t("settings.developer.title"),
                 async () => {
                   const { seedDemo } = await import("@/dev/seed");
                   await seedDemo(db);
@@ -377,7 +409,7 @@ export function SettingsPage() {
                     size="sm"
                     variant="ghost"
                     aria-label={t("settings.deleteImport.aria", { file: asWritten(b.filename) })}
-                    disabled={deleteBatch.isPending}
+                    disabled={deleteBatch.isPending || busy}
                     onClick={() => setDeleting({ id: b.id, filename: b.filename, rowCount: b.rowCount, taxDoc: TAX_DOC_READER_IDS.has(b.source) })}
                   >
                     {t("terms.actions.delete")}

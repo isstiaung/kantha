@@ -141,6 +141,7 @@ const TARGETS_KEY: Record<TargetDimension, StringKey> = {
 
 export const targetsReplace = defineAction({
   kind: "targets.replace",
+  retry: true,
   accounts: noAccounts,
   prepare: async (_db, input: { dimension: TargetDimension; rows: { key: string; targetPct: Dec }[] }): Promise<Targets> => ({ dimension: input.dimension, rows: input.rows.map((r) => ({ key: r.key, targetPct: dec(r.targetPct) })) }),
   apply: (db, p: Targets) => replaceTargets(db, p.dimension, p.rows.map((r) => ({ key: r.key, targetPct: D(r.targetPct) }))),
@@ -201,6 +202,7 @@ const SETTING_FIELD: Record<string, StringKey> = {
 
 export const settingsSave = defineAction({
   kind: "settings.save",
+  retry: true,
   accounts: noAccounts,
   prepare: async (_db, patch: Partial<repo.AppSettings>): Promise<{ patch: { [k: string]: Json } }> => ({ patch: JSON.parse(JSON.stringify(patch)) as { [k: string]: Json } }),
   apply: (db, p: { patch: { [k: string]: Json } }) => repo.saveAppSettings(db, p.patch as Partial<repo.AppSettings>),
