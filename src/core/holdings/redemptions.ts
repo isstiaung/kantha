@@ -240,7 +240,7 @@ export async function bookBondRedemptions(db: Db): Promise<RedemptionResult> {
           await repo.createTransaction(db, { accountId, instrumentId: inst.id, type: "INTEREST", tradeDate: credit.tradeDate, quantity: null, price: null, amount: coupon, fees: ZERO, taxes: ZERO, currency: credit.currency, narration: `${name}: coupon of ${coupon.toFixed(2)} paid with the principal`, raw });
         }
         const wd = await repo.createTransaction(db, { accountId, instrumentId: null, type: "WITHDRAWAL", tradeDate: credit.tradeDate, quantity: null, price: null, amount: credit.amount, fees: ZERO, taxes: ZERO, currency: credit.currency, narration: `${name}: principal${coupon.gt(0) ? " and coupon" : ""} paid to the bank`, raw });
-        await confirmTransfer(db, { fromTxnId: wd.id, toTxnId: credit.id, confidence: "high", note: "bond principal paid to the bank" });
+        await confirmTransfer(db, { fromTxnId: wd.id, toTxnId: credit.id, madeBy: "app", note: "bond principal paid to the bank" });
         // rows written outside an import: the account's statement adjustments are sized again
         await resizeAdjustments(db, accountId, credit.tradeDate);
         alreadyRedeemed.add(credit.id);

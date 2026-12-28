@@ -897,6 +897,14 @@
         "other": "{count} more ledger warnings"
       }
     },
+    "closedNoDate": {
+      "title": {
+        "one": "Closed with no closing date: {accounts}",
+        "other": "{count} accounts are closed with no closing date: {accounts}"
+      },
+      "detail": "On Accounts, edit it and enter the date it closed.",
+      "detailLeft": "What is left there still counts in net worth. On Accounts, edit it and enter the date it closed; the balance left is then written off."
+    },
     "noBalance": {
       "title": "{account} has no statement balance",
       "detail": "Import a statement that prints a balance, or enter a statement balance by hand."
@@ -910,7 +918,7 @@
     },
     "noValue": {
       "title": "{name} is valued by hand but has no value",
-      "detail": "Add a dated value so it counts in net worth."
+      "detail": "Net worth counts it at what it cost, or not at all. Add a price for it on Market data."
     },
     "overnight": {
       "title": "{amount} has been in the broker's overnight fund since {date}",
@@ -928,6 +936,10 @@
       "atCostDetail": "No price source or accrual prices it, so net worth counts it at what it cost. Add a price source, its terms (a bond or an FD), or a value entered by hand.",
       "none": "{name} has no price at all",
       "noneDetail": "You hold it, but it cannot be valued."
+    },
+    "maturedUnpaid": {
+      "title": "{name} matured on {date} and still counts as held",
+      "detail": "If it was paid out, choose the bank credit that paid it, or its money is counted twice. If it was renewed, edit its maturity date on Fixed income (or choose “renews automatically”)."
     },
     "accrualStopped": {
       "title": "{name}: still held, but its accrual stopped on {date}",

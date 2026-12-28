@@ -18,6 +18,8 @@ import {
   type RefreshReport,
   type RefreshStatus,
 } from "@/core/market";
+import { today } from "@/core/model/dates";
+import { heldValuedBy } from "@/core/reconcile/load";
 import * as repo from "@/core/repo";
 import { marketRunner } from "./runner";
 import { newestOnly } from "./newestOnly";
@@ -27,6 +29,7 @@ export const marketKeys = {
   latestPrices: ["market", "latestPrices"] as const,
   latestFx: ["market", "latestFx"] as const,
   settings: ["market", "settings"] as const,
+  valuedBy: ["market", "valuedBy"] as const,
 };
 
 export function useLatestPrices() {
@@ -42,6 +45,12 @@ export function useLatestFx() {
 export function useMarketSettings() {
   const { db } = useDb();
   return useQuery({ queryKey: marketKeys.settings, queryFn: () => getMarketSettings(db) });
+}
+
+/** What each held instrument is valued by today, as net worth counts it; held in several accounts, the weakest of them. */
+export function useHeldValuedBy() {
+  const { db } = useDb();
+  return useQuery({ queryKey: marketKeys.valuedBy, queryFn: () => heldValuedBy(db, today()) });
 }
 
 /** Instruments no feed listed at their last fetch that are not held: shown as "no price feed (not held)". */

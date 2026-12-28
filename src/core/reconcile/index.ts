@@ -8,17 +8,18 @@ import { sourceIdsFor } from "@/core/market";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
 import { buildPositionBook, instrumentKey, type LedgerWarning, type PositionBook } from "@/core/engine/positions";
-import { buildValuationContext, CASH_SWEEP, valuePositions, type ValuationContext } from "@/core/engine/valuation";
+import { buildValuationContext, CASH_SWEEP, valuedByInstrument, valuePositions, withoutValue, type ValuationContext } from "@/core/engine/valuation";
+import { closeState } from "@/core/model/closeState";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
 import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
 import { transactionTypeLabel } from "@/core/model/labels";
 import * as repo from "@/core/repo";
-import { isInflowLeg, isOutflowLeg, narrationNamesAccount } from "@/core/transfers/match";
-import { doubtfulTransferLinks, suggestMirrors } from "@/core/transfers";
+import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
+import { doubtfulTransferLinks, namedAccounts, rowIdentity, suggestMirrors, transferMemories, transferState } from "@/core/transfers";
 import { INCOME_WINDOW_DAYS, overdueReportedIncome } from "@/core/income";
 import { fundRailFloat, ledgerBalance } from "./balance";
-import { allDepositChecks, printedValueBasis, termsOf } from "@/core/fixedincome";
+import { allDepositChecks, holdingLife, printedValueBasis, termsOf } from "@/core/fixedincome";
 import { loadEngineInput } from "./load";
 import { estimatesCarryBack, staleDaysFor } from "@/core/engine/market";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
@@ -411,7 +412,8 @@ export type HealthKind =
   | "deposit_check"
   | "assumed_purity"
   | "counted_twice"
-  | "sweep_out";
+  | "sweep_out"
+  | "closed_no_date";
 
 /** A listed price older than this is not a quiet market but a feed that ended: the instrument was wound up, merged or delisted. */
 export const FEED_ENDED_DAYS = 90;
@@ -420,7 +422,7 @@ export { fundHouseWords };
 const addDaysIso = (iso: IsoDate, days: number): IsoDate => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 export type HealthSeverity = "info" | "warn" | "error";
-export type HealthRoute = "/accounts" | "/instruments" | "/market" | "/transfers" | "/transactions" | "/reconcile";
+export type HealthRoute = "/accounts" | "/instruments" | "/market" | "/transfers" | "/transactions" | "/reconcile" | "/fixed-income";
 
 export interface HealthIssue {
   /** Stable per (kind, subject) so the UI can key on it. */
@@ -433,8 +435,13 @@ export interface HealthIssue {
   accountId?: string;
   instrumentId?: string;
   transactionId?: string;
-  /** A finer reason within the kind: a stale_price whose feed ended (the fund was wound up or the share delisted). */
-  subtype?: "feed_ended";
+  /**
+   * A finer reason within the kind: a stale_price whose feed ended (the fund was wound up or the share delisted), or whose
+   * deposit or bond is past its maturity with nothing paying it back (`accountId` holds it).
+   */
+  subtype?: "feed_ended" | "matured_unpaid";
+  /** An unmatched transfer: the accounts of the user's it names, for "Not a transfer" (`transfer.decline`). */
+  namedAccountIds?: string[];
 }
 
 export interface HealthOptions {
@@ -547,39 +554,54 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
 
   // Prices and valuations for what is actually held today.
   const book = buildPositionBook(input.transactions, date, ctx.fx);
-  const heldInstruments = new Set<string>();
-  const heldIn = new Map<string, string[]>();
-  for (const p of book.positions()) {
-    if (p.instrumentId === null || p.quantity.isZero()) continue;
-    heldInstruments.add(p.instrumentId);
-    const list = heldIn.get(p.instrumentId);
-    if (list) list.push(p.accountId);
-    else heldIn.set(p.instrumentId, [p.accountId]);
+
+  // Accounts said to be closed with no closing date: nothing is written off, so what is left on them counts (a write-off needs a day)
+  const undated = input.accounts.filter((a) => closeState(a.status, a.closedAt, date).k === "closed_undated");
+  if (undated.length > 0) {
+    const ids = new Set(undated.map((a) => a.id));
+    const left = [...book.positions()].some((p) => ids.has(p.accountId) && !p.quantity.isZero());
+    issues.push({
+      id: "closed_no_date",
+      kind: "closed_no_date",
+      severity: left ? "warn" : "info",
+      title: t("reconcile.health.closedNoDate.title", { count: undated.length, accounts: undated.map((a) => `${a.institution} · ${a.name}`).join(", ") }),
+      detail: t(left ? "reconcile.health.closedNoDate.detailLeft" : "reconcile.health.closedNoDate.detail"),
+      route: "/accounts",
+      ...(undated.length === 1 ? { accountId: undated[0]!.id } : {}),
+    });
   }
+  // what each is valued by is the engine's word (`ValuedBy`), so nothing here can say "no price" of what net worth has a value for
+  const holdings = valuedByInstrument([...book.positions()], date, { ...ctx, staleDays });
   for (const inst of input.instruments) {
-    const held = heldInstruments.has(inst.id);
+    const holders = holdings.get(inst.id) ?? [];
+    const held = holders.length > 0;
+    const without = holders.filter((h) => withoutValue(h.by));
     if (inst.manualValued && inst.priceSource !== "accrual") {
       if (!held) continue;
-      const missing = (heldIn.get(inst.id) ?? []).filter((acc) => ctx.valuations.latest(acc, inst.id, date, staleDays) === null && ctx.valuations.latest(acc, null, date, staleDays) === null);
-      if (missing.length > 0) {
-        issues.push({ id: `no_valuation:${inst.id}`, kind: "no_valuation", severity: "warn", title: t("reconcile.health.noValue.title", { name: inst.name }), detail: t("reconcile.health.noValue.detail"), route: "/instruments", instrumentId: inst.id });
+      if (without.length > 0) {
+        issues.push({ id: `no_valuation:${inst.id}`, kind: "no_valuation", severity: "warn", title: t("reconcile.health.noValue.title", { name: inst.name }), detail: t("reconcile.health.noValue.detail"), route: "/market", instrumentId: inst.id });
       }
       continue;
     }
     if (held) {
       const p = ctx.prices.latest(inst.id, date, staleDaysFor(inst.kind, staleDays)) ?? (estimatesCarryBack(inst.kind) ? ctx.prices.earliest(inst.id) : null);
-      if (p === null && inst.identifiers?.[CASH_SWEEP] !== undefined) {
+      // a price there is, yet no value (vested options with no strike): the price is not what is missing
+      const missing = p === null && without.length > 0;
+      // a dated value newer than the price is what the holding is counted at: the price's age is not its value's (To settle
+      // lists a value entered by hand once it is old)
+      const old = p !== null && p.stale && holders.some((h) => h.by.kind !== "valuation");
+      if (p === null && inst.identifiers?.[CASH_SWEEP] !== undefined && holders.some((h) => h.by.date === null)) {
         // money in the broker's overnight fund when its last funds statement ends: worth what was put in; the next statement shows
         // it back. A warning only when a later funds statement is already in and it is still out: a statement between
         // them is missing
-        const holders = new Set(heldIn.get(inst.id) ?? []);
+        const holderIds = new Set(holders.map((h) => h.position.accountId));
         const puts = input.transactions.filter((x) => x.instrumentId === inst.id && x.type === "BUY" && x.tradeDate <= date).sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
         const since = puts[puts.length - 1]?.tradeDate ?? date;
         const out = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => sum.plus(x.quantity), ZERO);
         // "later rows": of a funds statement, the kind of import that showed the money going in (a tradebook says nothing of it)
         const sourceOf = new Map((await repo.listImportBatches(db)).map((b) => [b.id, b.source]));
         const fundsStatement = sourceOf.get(puts[puts.length - 1]?.importBatchId ?? "");
-        const laterIn = fundsStatement !== undefined && input.transactions.some((t) => holders.has(t.accountId) && t.importBatchId !== null && sourceOf.get(t.importBatchId) === fundsStatement && t.tradeDate <= date && t.tradeDate > addDaysIso(since, 7));
+        const laterIn = fundsStatement !== undefined && input.transactions.some((t) => holderIds.has(t.accountId) && t.importBatchId !== null && sourceOf.get(t.importBatchId) === fundsStatement && t.tradeDate <= date && t.tradeDate > addDaysIso(since, 7));
         issues.push({
           id: `sweep_out:${inst.id}`,
           kind: "sweep_out",
@@ -589,19 +611,22 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
           route: "/accounts",
           instrumentId: inst.id,
         });
-      } else if (p === null && inst.kind === "real_estate") {
+      } else if (missing && inst.kind === "real_estate") {
         issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t("reconcile.health.property.noEstimate", { name: inst.name }), detail: t("reconcile.health.property.noEstimateDetail"), route: "/accounts", instrumentId: inst.id });
-      } else if (p === null) {
+      } else if (missing) {
         // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
-        const cost = [...book.positions()].filter((x) => x.instrumentId === inst.id && x.quantity.gt(0)).reduce((sum, x) => (x.costInr ? sum.plus(x.costInr) : sum), ZERO);
+        const cost = without.filter((h) => h.position.quantity.gt(0)).reduce((sum, h) => (h.position.costInr ? sum.plus(h.position.costInr) : sum), ZERO);
         issues.push(cost.gt(0)
           ? { id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t("reconcile.health.noPrice.atCost", { name: inst.name, cost: money(cost, INR) }), detail: t("reconcile.health.noPrice.atCostDetail"), route: "/market", instrumentId: inst.id }
           : { id: `no_price:${inst.id}`, kind: "no_price", severity: "error", title: t("reconcile.health.noPrice.none", { name: inst.name }), detail: t("reconcile.health.noPrice.noneDetail"), route: "/market", instrumentId: inst.id });
-      } else if (p.stale && inst.priceSource === "accrual") {
+      } else if (old && inst.priceSource === "accrual" && holdingLife(termsOf(inst), input.transactions.filter((x) => x.instrumentId === inst.id), date) === "matured_unpaid") {
+        const holder = holders.find((h) => h.by.kind !== "valuation")!.position.accountId;
+        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", subtype: "matured_unpaid", severity: "warn", title: t("reconcile.health.maturedUnpaid.title", { name: inst.name, date: termsOf(inst)!.maturityDate }), detail: t("reconcile.health.maturedUnpaid.detail"), route: "/fixed-income", instrumentId: inst.id, accountId: holder });
+      } else if (old && inst.priceSource === "accrual") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: t("reconcile.health.accrualStopped.title", { name: inst.name, date: p.date }), detail: t("reconcile.health.accrualStopped.detail"), route: "/instruments", instrumentId: inst.id });
-      } else if (p.stale && inst.kind === "real_estate") {
+      } else if (old && inst.kind === "real_estate") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "info", title: t("reconcile.health.property.oldEstimate", { name: inst.name, date: p.date }), detail: t("reconcile.health.property.oldEstimateDetail"), route: "/accounts", instrumentId: inst.id });
-      } else if (p.stale) {
+      } else if (old) {
         const age = daysBetween(p.date, date);
         // a feed ended only when a refresh of everything ran long after the last price and still found nothing newer; an app left
         // unrefreshed for months is merely stale
@@ -671,6 +696,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     linked.add(l.inTxnId);
   }
   const accountById = new Map(input.accounts.map((a) => [a.id, a]));
+  const memories = await transferMemories(db, input.transactions);
   for (const row of input.transactions) {
     if (row.tradeDate > date) continue;
     if (!(isOutflowLeg(row) || isInflowLeg(row))) continue;
@@ -684,8 +710,9 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     // Only a leg that names one of the user's other accounts looks like a transfer between them;
     // salary, vendor and family payments are large too, and are not the transfer page's business.
     // only a leg that names one of the user's other institutions looks like a transfer between own accounts
-    const namesOwnAccount = input.accounts.some((o) => o.id !== row.accountId && narrationNamesAccount(row.narration, o));
-    if (!namesOwnAccount) continue;
+    // and not one the user has said went to none of them: asked once (rejected, unlinked, "None of these")
+    const state = transferState({ identity: rowIdentity(row), names: namedAccounts(row, input.accounts).map((o) => o.id) }, memories);
+    if (state.k !== "plain" || state.names.length === 0) continue;
     const a = accountById.get(row.accountId);
     issues.push({
       id: `unmatched_transfer:${row.id}`,
@@ -696,6 +723,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       route: "/transfers",
       accountId: row.accountId,
       transactionId: row.id,
+      namedAccountIds: state.names,
     });
   }
 

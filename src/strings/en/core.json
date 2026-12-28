@@ -287,6 +287,7 @@
     "depositIgnore": "FDs found: ignore …{number}",
     "depositUnignore": "FDs found: stop ignoring …{number}",
     "fixedIncomeCreate": "Fixed income: add {name} in {account}",
+    "fixedIncomePaidOut": "Fixed income: {instrument} was paid out by {transaction}",
     "fixedIncomeUpdate": "Fixed income: edit the terms of {instrument}",
     "settleApply": "To settle: use the suggestion on \"{title}\"",
     "settleAccept": "To settle: accept \"{title}\" ({reason})",

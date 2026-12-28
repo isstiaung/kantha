@@ -96,7 +96,7 @@ export async function settleRedemptionsPaidToBank(db: Db): Promise<SettlementRes
     if (!residual.isZero()) {
       await repo.createTransaction(db, { accountId: sale.accountId, instrumentId: sale.instrumentId, type: "TAX", tradeDate: best.tradeDate, quantity: null, price: null, amount: residual, fees: ZERO, taxes: ZERO, currency: best.currency, narration: residual.gt(0) ? `STT on the redemption of ${name} (${proceeds.toFixed(2)} sold, ${best.amount.toFixed(2)} paid)` : `Rounding on the redemption of ${name} (${proceeds.toFixed(2)} sold, ${best.amount.toFixed(2)} paid)`, raw });
     }
-    await confirmTransfer(db, { fromTxnId: wd.id, toTxnId: best.id, confidence: "high", note: "fund redemption paid to the bank" });
+    await confirmTransfer(db, { fromTxnId: wd.id, toTxnId: best.id, madeBy: "app", note: "fund redemption paid to the bank" });
     // rows written outside an import: the account's statement adjustments are sized again
     await resizeAdjustments(db, sale.accountId, best.tradeDate);
     usedPayout.add(wd.id);
@@ -177,7 +177,7 @@ export async function linkMaturitiesPaidToBank(db: Db): Promise<string[]> {
     const payer = (n: string | null) => MATURITY_PAYER_RE.test(n ?? "") || (code !== "" && (n ?? "").toUpperCase().includes(code));
     const fits = txns.filter((t) => banks.has(t.accountId) && t.type === "DEPOSIT" && t.instrumentId === null && t.flowClass === null && !linked.has(t.id) && t.currency === w.currency && t.amount.eq(w.amount) && t.tradeDate >= w.tradeDate && t.tradeDate <= last && payer(t.narration));
     if (fits.length !== 1) continue;
-    await confirmTransfer(db, { fromTxnId: w.id, toTxnId: fits[0]!.id, confidence: "high", note: "matured security's face paid to the bank" });
+    await confirmTransfer(db, { fromTxnId: w.id, toTxnId: fits[0]!.id, madeBy: "app", note: "matured security's face paid to the bank" });
     linked.add(w.id).add(fits[0]!.id);
     lines.push(t("core.holdings.maturityReachedBank", { what: w.narration ?? t("core.holdings.aMaturity"), date: fits[0]!.tradeDate }));
   }
@@ -329,7 +329,7 @@ export async function linkFolioMoneyWithBank(db: Db): Promise<string[]> {
   const made = new Set(mine.map((l) => pairKey(l.outTxnId, l.inTxnId)));
   for (const p of pairs) {
     if (made.has(pairKey(p.from, p.to))) continue;
-    await confirmTransfer(db, { fromTxnId: p.from, toTxnId: p.to, confidence: "high", note: p.note });
+    await confirmTransfer(db, { fromTxnId: p.from, toTxnId: p.to, madeBy: "app", note: p.note });
     lines.push(p.line);
   }
   return lines;
@@ -455,8 +455,8 @@ export async function linkOvernightFoliosWithBroker(db: Db): Promise<{ lines: st
       narration: `Overnight liquid fund investment of ${put.toFixed(2)}: into the folio the registrar lists it in`,
       raw: { overnightPut: r.id, standsOn: r.id },
     });
-    await confirmTransfer(db, { fromTxnId: out.id, toTxnId: moneyIn.id, confidence: "high", note: OVERNIGHT_FOLIO_NOTE });
-    await confirmTransfer(db, { fromTxnId: moneyOut.id, toTxnId: r.id, confidence: "high", note: OVERNIGHT_FOLIO_NOTE });
+    await confirmTransfer(db, { fromTxnId: out.id, toTxnId: moneyIn.id, madeBy: "app", note: OVERNIGHT_FOLIO_NOTE });
+    await confirmTransfer(db, { fromTxnId: moneyOut.id, toTxnId: r.id, madeBy: "app", note: OVERNIGHT_FOLIO_NOTE });
     for (const id of [r.id, buy.id, sale.id, moneyIn.id, moneyOut.id]) taken.add(id);
     for (const id of [r.id, moneyIn.id, moneyOut.id]) linked.add(id);
     changed.add(r.accountId);
@@ -580,7 +580,7 @@ export async function linkPensionContributionsWithBank(db: Db): Promise<string[]
   for (const { b, c, charge } of pairs) {
     if (!b.amount.eq(c.amount) || !b.fees.eq(charge)) await repo.updateTransaction(db, b.id, { amount: c.amount, fees: charge, raw: { ...rawOf(b), contributionCharge: charge.toFixed() } });
     if (made.has(pairKey(b.id, c.id))) continue;
-    await confirmTransfer(db, { fromTxnId: b.id, toTxnId: c.id, confidence: "high", note: PENSION_LINK_NOTE });
+    await confirmTransfer(db, { fromTxnId: b.id, toTxnId: c.id, madeBy: "app", note: PENSION_LINK_NOTE });
     const values = { amount: money(c.amount, c.currency), date: c.tradeDate, left: b.tradeDate };
     lines.push(charge.gt(0) ? t("core.holdings.pensionContributionCharges", { ...values, charges: money(charge, b.currency) }) : t("core.holdings.pensionContribution", { ...values }));
   }

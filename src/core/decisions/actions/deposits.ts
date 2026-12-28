@@ -14,6 +14,7 @@ import {
   undoAppAddedDeposit,
   adoptDeposit,
   adoptInstalments,
+  bookPaidOut,
   createFixedIncomeHolding,
   parseTerms,
   scanDepositsDetailed,
@@ -50,6 +51,7 @@ import {
   type LedgerRowRef,
 } from "../refs";
 import { accountsNamedIn, defineAction } from "../registry";
+import { clearAppLinks } from "./transfers";
 
 /** A deposit found in a bank account's statements: the account and the number printed. */
 type DepositRef = { account: AccountRef; reference: string };
@@ -223,6 +225,31 @@ export const fixedIncomeCreate = defineAction({
     return booked;
   },
   describe: (p) => t("core.decisions.fixedIncomeCreate", { name: p.name, account: describeAccount(p.account) }),
+});
+
+type PaidOut = { instrument: InstrumentRef; account: AccountRef; credit: LedgerRowRef };
+
+/** "It was paid out": a matured holding closed with the bank credit the user chose (paidOut.ts). */
+export const fixedIncomePaidOut = defineAction({
+  kind: "fixedIncome.paidOut",
+  ledger: true,
+  prepare: async (db, input: { instrumentId: string; accountId: string; creditId: string }): Promise<PaidOut> => ({
+    instrument: await instrumentRefOf(db, input.instrumentId),
+    account: await accountRefOf(db, input.accountId),
+    credit: await ledgerRowRefOf(db, input.creditId),
+  }),
+  async apply(db, p: PaidOut) {
+    const instrumentId = need(await resolveInstrument(db, p.instrument)).id;
+    const accountId = need(await resolveAccount(db, p.account)).id;
+    const creditId = need(await resolveLedgerRow(db, p.credit)).id;
+    // the user's now, never taken back as the app's own
+    await forgetAppAddedDeposit(db, instrumentId);
+    // a transfer the app read in the credit gives way to the user's word
+    await bookPaidOut(db, { instrumentId, accountId, creditId }, () => clearAppLinks(db, creditId, creditId));
+    // its interest in the bank ends with it
+    await attributeInterestPaidToBank(db);
+  },
+  describe: (p) => t("core.decisions.fixedIncomePaidOut", { instrument: describeInstrument(p.instrument), transaction: describeRow(p.credit) }),
 });
 
 type HoldingUpdate = { instrument: InstrumentRef; name: string; isin: string | null; terms: Record<string, string>; notes: string | null };

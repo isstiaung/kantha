@@ -16,6 +16,7 @@ import { D, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
 import type { Price } from "@/core/db/schema";
 import { addMonths, bondValueOn, monthsPerPeriod, periodEnds, yearFraction } from "./accrual";
+import { lastMaturity } from "./life";
 import { markAssumed, termsOf, type CouponFrequency, type FixedIncomeTerms } from "./terms";
 import { isPayoutRow } from "./paidToBank";
 import { t, type StringKey } from "@/strings";
@@ -132,7 +133,7 @@ export function deriveBondTerms(instrument: Pick<Instrument, "kind" | "symbol" |
   const couponFrequency = couponFrequencyOf(coupons, instrument.isin);
   const frequencyAssumed = new Set(coupons).size < 2;
   const startDate = acquisitions[0]!.tradeDate;
-  const redeemed = exits.find((t) => t.type === "MATURITY")?.tradeDate ?? null;
+  const redeemed = lastMaturity(exits);
   let maturityDate = redeemed;
   let assumedMaturity = false;
   if (!maturityDate) {

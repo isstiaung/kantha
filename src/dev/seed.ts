@@ -110,7 +110,7 @@ export async function seedDemo(db: Db): Promise<void> {
 
   const ids: string[] = [];
   for (const x of txns) ids.push((await repo.createTransaction(db, x)).id);
-  for (const [out, into] of pairs) await confirmTransfer(db, { fromTxnId: ids[out]!, toTxnId: ids[into]! });
+  for (const [out, into] of pairs) await confirmTransfer(db, { fromTxnId: ids[out]!, toTxnId: ids[into]!, madeBy: "you" });
   await Promise.all(pendingValuations);
   await repo.upsertPrices(db, priceRows);
   await repo.upsertFxRates(db, fxRows);

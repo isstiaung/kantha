@@ -4,6 +4,7 @@
 
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { Position } from "@/core/engine/positions";
+import { isRunning, type HoldingLife } from "./life";
 
 /** What was paid into the holding so far: the cost of its open lots in every account, in the instrument's currency. */
 export function principalPaid(positions: readonly Pick<Position, "instrumentId" | "quantity" | "costNative">[], instrumentId: string): Dec {
@@ -12,7 +13,7 @@ export function principalPaid(positions: readonly Pick<Position, "instrumentId" 
 
 export interface FixedIncomeTotalsRow {
   currency: string;
-  status: "upcoming" | "active" | "matured" | "closed";
+  status: HoldingLife;
   /** What was paid in so far (`principalPaid`). */
   principal: Dec;
   /** What it is worth today; null when its terms are incomplete. */
@@ -29,7 +30,7 @@ export interface FixedIncomeTotals {
 }
 
 export function fixedIncomeTotals(rows: readonly FixedIncomeTotalsRow[]): FixedIncomeTotals {
-  const live = rows.filter((r) => r.status === "active" || r.status === "matured");
+  const live = rows.filter((r) => isRunning(r.status) || r.status === "matured_unpaid");
   const by = new Map<string, { principal: Dec; value: Dec }>();
   for (const r of live) {
     // no value today: its principal is left out too, so it never reads as negative interest

@@ -4,6 +4,7 @@
 
 import * as XLSX from "xlsx";
 import type { Db } from "@/core/db/drizzle";
+import type { ValuedPosition } from "@/core/engine/valuation";
 import type { Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import { t, type StringKey } from "@/strings";
@@ -22,6 +23,14 @@ type Cell = string | number | null;
 
 function num(v: Dec | null | undefined, dp = 2): number | null {
   return v === null || v === undefined ? null : Number(v.toDecimalPlaces(dp).toFixed());
+}
+
+/** What to know of the figure a holding is counted at: nothing when it is current. */
+function valueNote({ valuedBy: by, fxStale }: ValuedPosition): string {
+  if (by?.kind === "cost") return t("settings.export.atCost");
+  if (by?.kind === "none") return t("settings.export.noPrice");
+  if (by?.stale) return by.kind === "valuation" ? t("settings.export.oldValue") : t("settings.export.oldPrice");
+  return fxStale ? t("settings.export.oldRate") : "";
 }
 
 export function holdingsSheetRows(s: Snapshot): Cell[][] {
@@ -61,8 +70,8 @@ export function holdingsSheetRows(s: Snapshot): Cell[][] {
       num(h.valueInr),
       num(h.unrealisedInr),
       num(h.weightPct),
-      h.valued.priceDate ?? "",
-      h.valued.atCost ? t("settings.export.atCost") : h.valued.stale ? t("settings.export.oldPrice") : "",
+      h.valued.valuedBy?.date ?? "",
+      valueNote(h.valued),
     ]);
   }
   rows.push([]);

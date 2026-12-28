@@ -15,7 +15,7 @@ import { addDays, today, type IsoDate } from "@/core/model/dates";
 import type { FundEventKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { fundHouseWords } from "@/core/reconcile";
-import { confirmTransfer, unlinkTransfer } from "@/core/transfers";
+import { confirmTransfer, FUND_PAYOUT_LINK_NOTE, unlinkTransfer } from "@/core/transfers";
 import { PAID_ROLE, fundEventOf, fundEventRoleOf, planFundEvents, windUpPayouts, type PlannedEvent, type WantedRow } from "./plan";
 import { checkEvent, otherInstrumentOf, parseFundEvent, type FundEvent, type FundEventDraft, type PaidTo } from "./types";
 import { t } from "@/strings";
@@ -200,7 +200,7 @@ export async function applyFundEvents(db: Db, instrumentId?: string): Promise<Ap
         if (link && link.outTxnId === t.id && link.inTxnId === w.linkTo) continue;
         if (link) await unlinkTransfer(db, link.id);
         try {
-          await confirmTransfer(db, { fromTxnId: t.id, toTxnId: w.linkTo, reviewed: true, note: "A fund's payout" });
+          await confirmTransfer(db, { fromTxnId: t.id, toTxnId: w.linkTo, madeBy: "app", reviewed: true, note: FUND_PAYOUT_LINK_NOTE });
         } catch (err) {
           // the credit was linked elsewhere since the plan was made: the money stays out of transfer matching until it is picked again
           result.problems.set(p.event.id, [...(result.problems.get(p.event.id) ?? []), creditNotLinked((err as Error).message)]);

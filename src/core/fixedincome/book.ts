@@ -35,6 +35,7 @@ const instalmentsOver = (count: number, ledger: Dec, expected: Dec, instalment: 
 import { rdInstalmentsToBook } from "./rdBooking";
 import { atPurchaseYield } from "./bondYield";
 import { couponCreditsPerUnit, EVIDENCE_KEY, EVIDENCE_SEEN_KEY, observedCouponSeries } from "./bondEvidence";
+import { lastMaturity } from "./life";
 import { conventionOf, depositTerm, markAssumed, rolledMaturity, serialiseTerms, termsOf, withTerms, type FixedIncomeTerms, parseTerms, referenceMatches } from "./terms";
 
 export type Booking = "opening_balance" | "buy";
@@ -190,9 +191,8 @@ export interface Closure {
 
 /** The deposit's closure from its own ledger rows (a MATURITY row closes it); null while it is open. */
 export function closureOf(own: readonly Transaction[]): Closure | null {
-  const maturities = own.filter((t) => t.type === "MATURITY");
-  if (maturities.length === 0) return null;
-  const date = maturities.reduce((m, t) => (t.tradeDate > m ? t.tradeDate : m), maturities[0]!.tradeDate);
+  const date = lastMaturity(own);
+  if (date === null) return null;
   const credits = own.filter((t) => t.type === "MATURITY" || t.type === "SELL" || t.type === "INTEREST");
   const proceeds = credits.reduce((s, t) => s.plus(t.amount), ZERO);
   // parts withdrawn before the closing day: SELLs of rupee units

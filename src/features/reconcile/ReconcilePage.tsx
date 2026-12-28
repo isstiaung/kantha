@@ -4,6 +4,8 @@ import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { useInstruments } from "@/app/queries";
 import type { Dec } from "@/core/model/decimal";
+import { useSavingDialog } from "@/ui/savingDialog";
+import { PaidOutDialog, type MaturedHolding } from "@/features/fixedincome/PaidOutDialog";
 import { today } from "@/core/model/dates";
 import { perform } from "@/core/decisions";
 import { dataHealth, reconcileAccounts, type AccountReconciliation, type HealthIssue, type ReconciliationLine } from "@/core/reconcile";
@@ -50,6 +52,7 @@ const ROUTE_LABELS: Record<HealthIssue["route"], StringKey> = {
   "/transfers": "reconcile.pages.transfers",
   "/transactions": "reconcile.pages.transactions",
   "/reconcile": "reconcile.pages.reconcile",
+  "/fixed-income": "reconcile.pages.fixedIncome",
 };
 
 /** What a line compares, under the name of what it is about: a statement balance, or a holding by its units or its value. */
@@ -80,6 +83,12 @@ export function ReconcilePage() {
       setRebuilt({ accountId, text: t("reconcile.rebuild.done", { count: r.created, splits: r.fromSplits, sales: r.fromLots, income: r.fromIncome }) });
       void qc.invalidateQueries();
     },
+  });
+  const paidOut = useSavingDialog<MaturedHolding>();
+  // the money went to none of the accounts it names ("None of these"): not asked again
+  const notTransfer = useMutation({
+    mutationFn: (p: { legId: string; accountIds: string[] }) => perform(db, "transfer.decline", p),
+    onSuccess: () => void qc.invalidateQueries(),
   });
   const recon = useQuery({ queryKey: ["reconcile", asOf], queryFn: () => reconcileAccounts(db, asOf) });
   const health = useQuery({ queryKey: ["dataHealth", asOf], queryFn: () => dataHealth(db, asOf) });
@@ -265,10 +274,21 @@ export function ReconcilePage() {
                   {issue.detail && <div className="truncate text-xs text-neutral-500" title={issue.detail}>{issue.detail}</div>}
                   {issue.kind === "reconstructed_holdings" && rebuilt && rebuilt.accountId === issue.accountId && <div className="text-xs text-neutral-600 dark:text-neutral-300">{rebuilt.text}</div>}
                   {issue.kind === "reconstructed_holdings" && rebuild.error && rebuild.variables === issue.accountId ? <ErrorText error={rebuild.error} /> : null}
+                  {notTransfer.error && notTransfer.variables.legId === issue.transactionId ? <ErrorText error={notTransfer.error} /> : null}
                 </div>
                 {issue.kind === "reconstructed_holdings" && issue.accountId && (
                   <Button size="sm" variant="ghost" onClick={() => rebuild.mutate(issue.accountId!)} disabled={rebuild.isPending} title={t("reconcile.rebuild.hint")}>
                     {t("reconcile.rebuild.button")}
+                  </Button>
+                )}
+                {issue.subtype === "matured_unpaid" && issue.instrumentId && issue.accountId && (
+                  <Button size="sm" variant="ghost" onClick={() => paidOut.open({ instrumentId: issue.instrumentId!, accountId: issue.accountId! })}>
+                    {t("fixedincome.matured.button")}
+                  </Button>
+                )}
+                {issue.kind === "unmatched_transfer" && issue.transactionId && issue.namedAccountIds && (
+                  <Button size="sm" variant="ghost" disabled={notTransfer.isPending} onClick={() => notTransfer.mutate({ legId: issue.transactionId!, accountIds: issue.namedAccountIds! })}>
+                    {t("transfers.possible.notATransfer")}
                   </Button>
                 )}
                 <Link to={issue.route} className="whitespace-nowrap text-xs text-sky-700 hover:underline dark:text-sky-400">
@@ -279,6 +299,7 @@ export function ReconcilePage() {
           </ul>
         </Card>
       )}
+      <PaidOutDialog dialog={paidOut} />
     </>
   );
 }

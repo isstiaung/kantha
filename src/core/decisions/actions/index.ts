@@ -1,7 +1,7 @@
 // Every action, by kind.
 
 import { accountCreate, accountDelete, accountStatementBalance, accountUpdate } from "./accounts";
-import { depositAdd, depositClosure, depositIgnore, depositInstalments, depositsAddAll, depositUnignore, fixedIncomeCreate, fixedIncomeUpdate } from "./deposits";
+import { depositAdd, depositClosure, depositIgnore, depositInstalments, depositsAddAll, depositUnignore, fixedIncomeCreate, fixedIncomePaidOut, fixedIncomeUpdate } from "./deposits";
 import { fundEventRemove, fundEventSave, fundEventsSaveAll } from "./fundEvents";
 import { cashflowCredit, cashflowPayer, goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, priceManualRemove, settingsSave, spendingMerchant, spendingOwn, targetsReplace } from "./goals";
 import { importAgain, importAssign, importDelete } from "./imports";
@@ -47,6 +47,7 @@ export const ACTIONS = {
   "deposit.unignore": depositUnignore,
   "fixedIncome.create": fixedIncomeCreate,
   "fixedIncome.update": fixedIncomeUpdate,
+  "fixedIncome.paidOut": fixedIncomePaidOut,
   "settle.apply": settleApply,
   "settle.accept": settleAccept,
   "settle.reopen": settleReopen,

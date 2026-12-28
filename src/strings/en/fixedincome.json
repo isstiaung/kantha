@@ -42,10 +42,18 @@
     "estimated": "(estimated)"
   },
   "status": {
-    "active": "Active",
-    "matured": "Matured",
+    "running": "Active",
+    "part_repaid": "Active, part paid back",
+    "matured_unpaid": "Matured",
     "upcoming": "Starts later",
     "closed": "Closed"
+  },
+  "matured": {
+    "button": "It was paid out",
+    "title": "Which credit paid out {name}?",
+    "about": "Choose the bank credit that paid it. The holding is closed on that day, so its money is not counted twice.",
+    "none": "No bank credit from {from} to {to} is near its maturity amount. Import the bank statement of those days, then come back.",
+    "close": "Close the holding"
   },
   "nextEvent": {
     "maturity": "Maturity {date}",
@@ -344,6 +352,9 @@
     "choiceCoupons": "If you say they are, they count as its coupons, as they arrived, with whatever this payer pays it later. If you say they are not, they stay plain credits and are not suggested for it again."
   },
   "error": {
+    "nothingHeld": "Could not close {name}: nothing of it is held in this account any more.",
+    "creditUsed": "Could not close {name} with this credit: it already closed something else. Choose another.",
+    "creditTaken": "Could not close {name} with this credit: it is already linked to something else. Unlink it on Transfers, or choose another.",
     "instrumentGone": "Could not save: the instrument has been deleted. Nothing was changed.",
     "alreadyAdded": "Could not add FD or RD {reference}: it has already been added as a holding. Nothing was changed.",
     "handBlocked": "Could not replace FD or RD …{reference}, which the app added after an import, with the one added by hand: {reason}",

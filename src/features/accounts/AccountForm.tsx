@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Account } from "@/core/db/schema";
-import { ACCOUNT_STATUSES, ACCOUNT_TYPES } from "@/core/model/enums";
+import { withClosingDate, withStatus } from "@/core/model/closeState";
+import { today } from "@/core/model/dates";
+import { ACCOUNT_STATUSES, ACCOUNT_TYPES, type AccountStatus } from "@/core/model/enums";
 import type { AccountInput } from "@/core/repo";
 import { Button, ErrorText, Field, Input, Select, Textarea, NAME_MAX } from "@/ui/primitives";
 import { t } from "@/strings";
@@ -8,6 +10,8 @@ import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS, countryLabel } from "@/ui/l
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 
 const COUNTRIES = ["IN", "US", "SG"];
+
+const closing = (f: AccountInput) => ({ status: f.status ?? "active", closedAt: f.closedAt ?? null });
 
 export function AccountForm({
   initial,
@@ -69,7 +73,7 @@ export function AccountForm({
           </Select>
         </Field>
         <Field label={t("accounts.columns.status")}>
-          <Select value={f.status ?? "active"} onChange={(e) => set("status", e.target.value as AccountInput["status"])}>
+          <Select value={f.status ?? "active"} onChange={(e) => setF((p) => ({ ...p, ...withStatus(closing(p), e.target.value as AccountStatus) }))}>
             {ACCOUNT_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {ACCOUNT_STATUS_LABELS[s]}
@@ -91,8 +95,8 @@ export function AccountForm({
         <Field label={t("accounts.columns.openedOn")}>
           <Input type="date" value={f.openedAt ?? ""} onChange={(e) => set("openedAt", e.target.value || null)} />
         </Field>
-        <Field label={t("accounts.form.closedOn")}>
-          <Input type="date" value={f.closedAt ?? ""} onChange={(e) => set("closedAt", e.target.value || null)} />
+        <Field label={t("accounts.form.closedOn")} hint={f.status === "closed" ? t("accounts.form.closedOnHint") : undefined}>
+          <Input type="date" required={f.status === "closed"} value={f.closedAt ?? ""} onChange={(e) => setF((p) => ({ ...p, ...withClosingDate(closing(p), e.target.value || null, today()) }))} />
         </Field>
       </div>
       <div className="grid grid-cols-2 gap-3">

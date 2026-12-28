@@ -19,9 +19,11 @@ import { batchesAsOf, coverageAsOf, isCovered, statementCoverage, writtenByApp, 
 import { balanceReader, FUND_RAIL_RE, type BalanceReader } from "@/core/reconcile/balance";
 import { HAND_STATEMENT_SOURCE, resizeAdjustments, trackedFrom } from "@/core/importers/opening";
 import { AUTO_CONFIRM_SCORE, CLEAR_WIN_MARGIN, DEFAULT_FX_TOLERANCE_PCT, DEFAULT_MAX_DAYS, assessLink, bindByReference, isInflowLeg, printedRateFor, isOutflowLeg, penaliseAmbiguity, pickDisjoint, scorePair, type TransferSuggestion, narrationNamesAccount, BILL_CASHBACK_MAX_PCT, isCardBillPaid, paysCardBills, paysCardByNumber } from "./match";
+import { HANDOVER_LINK_NOTE, PLACED_BY_YOU_NOTE, isCreatedSide, linkMadeBy, type TransferMemories } from "./state";
 
 export * from "./match";
 export * from "./coverage";
+export * from "./state";
 
 /** Settings key holding user-rejected pairs as `[fromTxnId, toTxnId][]`. */
 export const REJECTED_SETTINGS_KEY = "transfers.rejected";
@@ -763,7 +765,7 @@ export async function replaceMirrorsWithRows(db: Db, accountId: string, rows: re
     if (link) {
       const other = link.outTxnId === mirror.id ? link.inTxnId : link.outTxnId;
       await unlinkTransfer(db, link.id);
-      await confirmTransfer(db, { ...(link.outTxnId === mirror.id ? { fromTxnId: real.id, toTxnId: other } : { fromTxnId: other, toTxnId: real.id }), note: HANDOVER_LINK_NOTE });
+      await confirmTransfer(db, { ...(link.outTxnId === mirror.id ? { fromTxnId: real.id, toTxnId: other } : { fromTxnId: other, toTxnId: real.id }), madeBy: "app", note: HANDOVER_LINK_NOTE });
     }
     await repo.deleteTransaction(db, mirror.id);
     await resizeAdjustments(db, accountId, mirror.tradeDate < real.tradeDate ? mirror.tradeDate : real.tradeDate);
@@ -837,7 +839,7 @@ async function takeBillsFromOtherCards(db: Db, accountId: string, rows: readonly
     used.add(real.id);
     used.add(mirror.id);
     await unlinkTransfer(db, link.id);
-    if (kind === "same") await confirmTransfer(db, { fromTxnId: source.id, toTxnId: real.id, note: HANDOVER_LINK_NOTE });
+    if (kind === "same") await confirmTransfer(db, { fromTxnId: source.id, toTxnId: real.id, madeBy: "app", note: HANDOVER_LINK_NOTE });
     await repo.deleteTransaction(db, mirror.id);
     await resizeAdjustments(db, mirror.accountId, mirror.tradeDate);
     taken++;
@@ -928,7 +930,7 @@ export async function linkInKindPurchases(db: Db): Promise<number> {
     if (!best) continue;
     const second = fits[1];
     if (second && second.off.eq(best.off) && second.gap === best.gap) continue;
-    await confirmTransfer(db, { fromTxnId: t.id, toTxnId: best.x.id, confidence: "high", note: IN_KIND_LINK_NOTE });
+    await confirmTransfer(db, { fromTxnId: t.id, toTxnId: best.x.id, madeBy: "app", note: IN_KIND_LINK_NOTE });
     taken.add(t.id).add(best.x.id);
     linked++;
   }
@@ -942,36 +944,27 @@ export async function linkInKindPurchases(db: Db): Promise<number> {
     if (paid.length !== 1 || !t || arrivals.some((y) => y.id !== x.id && !taken.has(y.id) && near(y, t))) continue;
     if (accounts.some((o) => o.id !== t.accountId && narrationNamesAccount(t.narration, o)) || refused.has(pairKey(rowIdentity(t), rowIdentity(x)))) continue;
     if (txns.some((y) => y.id !== t.id && y.accountId === t.accountId && isInflowLeg(y) && near(y, t))) continue;
-    await confirmTransfer(db, { fromTxnId: t.id, toTxnId: x.id, confidence: "high", note: IN_KIND_LINK_NOTE });
+    await confirmTransfer(db, { fromTxnId: t.id, toTxnId: x.id, madeBy: "app", note: IN_KIND_LINK_NOTE });
     taken.add(t.id).add(x.id);
     linked++;
   }
   return linked;
 }
 
-/** Write the counterpart leg in `toAccountId` and link the pair; the new row says what it mirrors. */
-export async function mirrorTransfer(db: Db, legId: string, toAccountId: string, extra: { paysForFunds?: boolean } = {}): Promise<TransferLink> {
-  const leg = await repo.getTransaction(db, legId);
-  if (!leg) throw new Error(t("transfers.errors.otherSideTransactionMissing"));
-  const to = (await repo.listAccounts(db)).find((a) => a.id === toAccountId);
-  if (!to) throw new Error(t("transfers.errors.otherSideAccountMissing"));
+/** What the other side of `leg` in `to` reads, or null when none can stand there: a different currency, or no money leg. */
+function otherSideOf(leg: Transaction, to: Account) {
+  if (!(isOutflowLeg(leg) || isInflowLeg(leg)) || to.id === leg.accountId) return null;
   // money sent abroad arrives as the currency the bank bought: the printed amount, at the printed rate
   const remitted = isOutflowLeg(leg) ? remittanceOf(leg) : null;
   const abroad = remitted !== null && remitted.currency === to.currency && to.currency !== leg.currency ? remitted : null;
-  if (to.currency !== leg.currency && !abroad) throw new Error(t("transfers.errors.otherSideCurrency", { account: `${to.institution} · ${to.name}`, accountCurrency: to.currency, currency: leg.currency }));
-  // checked before the counterpart is written, so a refusal leaves no row behind
-  const [taken] = await db.select({ id: transferLinks.id }).from(transferLinks).where(or(eq(transferLinks.outTxnId, leg.id), eq(transferLinks.inTxnId, leg.id)));
-  if (taken) throw new Error(t("transfers.errors.otherSideAlreadyLinked"));
+  if (to.currency !== leg.currency && !abroad) return null;
   const outgoing = isOutflowLeg(leg);
   // a card's inflow is a payment and its outflow a spend; a bank's or broker's are deposits and withdrawals
   const liability = LIABILITY_ACCOUNT_TYPES.has(to.type);
-  const counterpart = await repo.createTransaction(db, {
-    accountId: to.id,
-    instrumentId: null,
-    type: outgoing ? (liability ? "CARD_PAYMENT" : "DEPOSIT") : liability ? "CARD_SPEND" : "WITHDRAWAL",
+  const type: Transaction["type"] = outgoing ? (liability ? "CARD_PAYMENT" : "DEPOSIT") : liability ? "CARD_SPEND" : "WITHDRAWAL";
+  return {
+    type,
     tradeDate: leg.tradeDate,
-    quantity: null,
-    price: null,
     amount: abroad ? abroad.amount : leg.amount,
     fees: ZERO,
     taxes: ZERO,
@@ -979,12 +972,108 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string,
     ...(abroad && leg.currency === "INR" ? { fxRateToInr: abroad.rate } : {}),
     narration: abroad ? remittanceNarration(abroad) : `Other side of: ${leg.narration ?? leg.type}`,
     notes: abroad ? "Created from the bank's outward remittance, on your word that it went here." : "Created from the other account's statement; the counterpart statement was not imported.",
-    raw: { mirrorOf: leg.id, ...(extra.paysForFunds ? { paysForFunds: true } : {}), ...(abroad ? { remittance: { fxRate: abroad.rate.toFixed(), amountHome: leg.amount.toFixed(), homeCurrency: leg.currency } } : {}) },
-  });
+    raw: { mirrorOf: leg.id, ...(abroad ? { remittance: { fxRate: abroad.rate.toFixed(), amountHome: leg.amount.toFixed(), homeCurrency: leg.currency } } : {}) },
+  };
+}
+
+/** Write the counterpart leg in `toAccountId` and link the pair; the new row says what it mirrors. */
+export async function mirrorTransfer(db: Db, legId: string, toAccountId: string, extra: { madeBy: "app" | "you"; paysForFunds?: boolean }): Promise<TransferLink> {
+  const leg = await repo.getTransaction(db, legId);
+  if (!leg) throw new Error(t("transfers.errors.otherSideTransactionMissing"));
+  const to = (await repo.listAccounts(db)).find((a) => a.id === toAccountId);
+  if (!to) throw new Error(t("transfers.errors.otherSideAccountMissing"));
+  const side = otherSideOf(leg, to);
+  if (!side) throw new Error(t("transfers.errors.otherSideCurrency", { account: `${to.institution} · ${to.name}`, accountCurrency: to.currency, currency: leg.currency }));
+  // checked before the counterpart is written, so a refusal leaves no row behind
+  const [taken] = await db.select({ id: transferLinks.id }).from(transferLinks).where(or(eq(transferLinks.outTxnId, leg.id), eq(transferLinks.inTxnId, leg.id)));
+  if (taken) throw new Error(t("transfers.errors.otherSideAlreadyLinked"));
+  const counterpart = await repo.createTransaction(db, { ...side, accountId: to.id, instrumentId: null, quantity: null, price: null, raw: { ...side.raw, ...(extra.paysForFunds ? { paysForFunds: true } : {}) } });
   // a statement gap's adjustment or a closing write-off after it was sized without this row: sized again, so the
   // account still reaches its statement's balance
   await resizeAdjustments(db, to.id, leg.tradeDate);
-  return confirmTransfer(db, outgoing ? { fromTxnId: leg.id, toTxnId: counterpart.id } : { fromTxnId: counterpart.id, toTxnId: leg.id });
+  const pair = isOutflowLeg(leg) ? { fromTxnId: leg.id, toTxnId: counterpart.id } : { fromTxnId: counterpart.id, toTxnId: leg.id };
+  return confirmTransfer(db, { ...pair, madeBy: extra.madeBy, ...(extra.madeBy === "you" ? { note: PLACED_BY_YOU_NOTE } : {}) });
+}
+
+/** The fields of a created side the user may have changed on it since: kept when it is written again. */
+const OWN_FIELDS = ["type", "tradeDate", "amount", "fees", "taxes", "fxRateToInr", "narration", "notes"] as const;
+const isDec = (x: unknown): x is Dec => x !== null && typeof x === "object";
+const sameField = (a: unknown, b: unknown): boolean => (isDec(a) && isDec(b) ? a.eq(b) : (a ?? null) === (b ?? null));
+
+/**
+ * A row by hand changed (`after`) or deleted (null): what stands on it as a transfer follows, at once and as a replay of the
+ * same decisions would leave it.
+ * - The other side the app created for it is taken away and written again for the row as it is now: where the user chose
+ *   its account, there; where the app did, in the same account too (closed since, or not), unless the narration or the row's own
+ *   account changed: then wherever today's rule puts it, if anywhere (a narration that no longer names the account creates
+ *   nothing). What the user changed on the created row itself stays. With the row deleted, or said to be income
+ *   or spending, it goes.
+ * - A link to a row of its own that the user had looked at and kept is judged again: they kept another sum, day or account.
+ * Returns the accounts whose created side changed, for what stands on their cash.
+ */
+export async function afterLegChanged(db: Db, before: Transaction, after: Transaction | null): Promise<string[]> {
+  const [link] = await db.select().from(transferLinks).where(or(eq(transferLinks.outTxnId, before.id), eq(transferLinks.inTxnId, before.id)));
+  const other = link ? await repo.getTransaction(db, link.outTxnId === before.id ? link.inTxnId : link.outTxnId) : undefined;
+  if (!link || !other) return [];
+  const moneyChanged = !after || !after.amount.eq(before.amount) || (["currency", "type", "accountId", "instrumentId", "tradeDate"] as const).some((k) => after[k] !== before[k]);
+  if (!isCreatedSide(other)) {
+    if (!after || !moneyChanged) return [];
+    // by what the row was called before: moved to another account it has another identity
+    const was = (id: string) => rowIdentity(id === before.id ? before : other);
+    await changePairs(db, KEPT_SETTINGS_KEY, [was(link.outTxnId), was(link.inTxnId)], false);
+    // both sides in one account now: nothing moved between accounts
+    if (after.accountId === other.accountId) await unlinkTransfer(db, link.id);
+    return [];
+  }
+  if (after && !moneyChanged && after.narration === before.narration && after.flowClass === "internal") return [];
+  const accountById = new Map((await repo.listAccounts(db)).map((a) => [a.id, a]));
+  const place = accountById.get(other.accountId);
+  const written = place ? otherSideOf(before, place) : null;
+  const byApp = linkMadeBy(link, true) === "app";
+  await unlinkTransfer(db, link.id);
+  // read without its link: a rate it only took from the linked bank row went with it, one the user set is still there
+  const alone = (await repo.getTransaction(db, other.id)) ?? other;
+  const own: Partial<Transaction> = written ? Object.fromEntries(OWN_FIELDS.filter((k) => !sameField(alone[k], (written as Partial<Transaction>)[k])).map((k) => [k, alone[k]])) : {};
+  await repo.deleteTransaction(db, other.id);
+  await resizeAdjustments(db, other.accountId, other.tradeDate);
+  const touched = new Set([other.accountId]);
+  // the user's word on the row itself: income or spending, not a transfer
+  if (!after || (after.flowClass !== null && after.flowClass !== "internal")) return [...touched];
+  // where the money went is asked again only when what said it changed
+  const ask = byApp && (after.narration !== before.narration || after.accountId !== before.accountId);
+  const offered = ask ? (await suggestMirrors(db)).find((m) => m.leg.id === after.id) : undefined;
+  const to = ask ? offered?.toAccount : place;
+  const side = to ? otherSideOf(after, to) : null;
+  if (!to || !side) return [...touched];
+  // money that now moves the other way: the type given to it was about the way it moved then
+  if (side.type !== written?.type) delete own.type;
+  const paysForFunds = ask ? offered?.paysForFunds === true : (other.raw as Record<string, unknown>).paysForFunds === true;
+  const made = await mirrorTransfer(db, after.id, to.id, { madeBy: byApp ? "app" : "you", paysForFunds });
+  touched.add(to.id);
+  if (to.id === other.accountId && Object.keys(own).length > 0) {
+    await repo.updateTransaction(db, made.outTxnId === after.id ? made.inTxnId : made.outTxnId, own);
+    await resizeAdjustments(db, to.id, other.tradeDate < after.tradeDate ? other.tradeDate : after.tradeDate);
+  }
+  return [...touched];
+}
+
+/** What the user said before about transfers, as `transferState` reads it. */
+export async function transferMemories(db: Db, txns: readonly Transaction[]): Promise<TransferMemories> {
+  const [kept, rejected, declined] = await Promise.all([listKeptPairs(db), listRejectedPairs(db), listDeclined(db)]);
+  const accountOf = new Map(txns.map((x) => [rowIdentity(x), x.accountId]));
+  const notIn = new Map<string, Set<string>>();
+  const say = (row: string, accountId: string | undefined) => {
+    if (accountId === undefined) return;
+    const set = notIn.get(row);
+    if (set) set.add(accountId);
+    else notIn.set(row, new Set([accountId]));
+  };
+  for (const [a, b] of [...rejected, ...declined.pairs]) {
+    say(a, accountOf.get(b));
+    say(b, accountOf.get(a));
+  }
+  for (const [leg, accountId] of declined.mirrors) say(leg, accountId);
+  return { kept: new Set(kept.map(([a, b]) => pairKey(a, b))), notIn };
 }
 
 /**
@@ -994,7 +1083,7 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string,
  */
 export async function mirrorAll(db: Db, opts: SuggestOptions = {}): Promise<number> {
   const ms = await suggestMirrors(db, opts);
-  for (const m of ms) await mirrorTransfer(db, m.leg.id, m.toAccount.id, { paysForFunds: m.paysForFunds });
+  for (const m of ms) await mirrorTransfer(db, m.leg.id, m.toAccount.id, { madeBy: "app", ...(m.paysForFunds ? { paysForFunds: true } : {}) });
   return ms.length;
 }
 
@@ -1003,8 +1092,8 @@ export interface ConfirmTransferInput {
   toTxnId: string;
   /** Free text stored on the link itself. */
   note?: string;
-  /** Defaults to "manual". Auto-confirm passes "high". */
-  confidence?: "high" | "medium" | "low" | "manual";
+  /** Who says it is a transfer: a rule of the app's (stored as confidence "high"), or the user ("manual"). */
+  madeBy: "app" | "you";
   /** The user looked at this pair and linked it (one-by-one Confirm, Link manually): it is never listed as doubtful. */
   reviewed?: boolean;
 }
@@ -1034,7 +1123,7 @@ export async function confirmTransfer(db: Db, input: ConfirmTransferInput): Prom
     id,
     outTxnId: from.id,
     inTxnId: to.id,
-    confidence: input.confidence ?? "manual",
+    confidence: input.madeBy === "you" ? "manual" : "high",
     confirmed: true,
     note: input.note?.trim() ? input.note.trim() : null,
     createdAt: now,
@@ -1097,8 +1186,6 @@ export const PENSION_LINK_NOTE = "pension contribution paid by the bank";
 const EVIDENCE_LINK_NOTES: ReadonlySet<string> = new Set([PENSION_LINK_NOTE]);
 /** The note of a payment linked to the holding that arrived on a platform for it; links already made carry this text. */
 export const IN_KIND_LINK_NOTE = "bought on the platform: the holding arrived for this payment";
-/** The note of a link an account's own row took over from the other side the app had created for it. */
-export const HANDOVER_LINK_NOTE = "the account's own statement row took over the other side the app had created";
 
 /** Why a payment's link to the holding that arrived for it no longer fits the rule that made it, or nothing when it does. */
 function inKindLinkMismatch(o: Transaction, i: Transaction, toAccount: Account): string[] {
@@ -1324,7 +1411,7 @@ export async function autoConfirm(db: Db, opts: AutoConfirmOptions = {}): Promis
   const aboveBar = suggestions.filter((s) => s.score >= minScore).length;
   const linked: AutoConfirmResult["linked"] = [];
   for (const s of picked) {
-    const link = await confirmTransfer(db, { fromTxnId: s.from.id, toTxnId: s.to.id, confidence: "high" });
+    const link = await confirmTransfer(db, { fromTxnId: s.from.id, toTxnId: s.to.id, madeBy: "app" });
     linked.push({ link, suggestion: s });
   }
   return { linked, skippedAmbiguous: aboveBar - picked.length };

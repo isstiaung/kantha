@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import { useAppSettings, useInstruments } from "@/app/queries";
-import type { Instrument, Price } from "@/core/db/schema";
 import { priceSourceLabel, sourceIdsFor, type IncompleteHistory } from "@/core/market";
 import { daysBetween, today } from "@/core/model/dates";
 import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState, ProgressBar } from "@/ui/primitives";
 import { fmtDate, fmtDateTime, fmtMoney, fmtPrice } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
-import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useRefreshMarket } from "./hooks";
+import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useHeldValuedBy, useRefreshMarket } from "./hooks";
+import { priceBadge, type PriceBadge } from "./badge";
 import { ManualPriceDialog } from "./ManualPriceDialog";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
@@ -20,15 +20,9 @@ function fmtTimestamp(iso: string | null | undefined): string {
 /** How old a price is, once it is older than the setting allows. */
 const OldBadge = ({ days }: { days: number }) => <Badge tone="amber">{t("market.badge.old", { count: days })}</Badge>;
 
-function StatusBadge({ instr, price, staleDays, asOf, incomplete, noFeed }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string; incomplete: boolean; noFeed: boolean }) {
-  if (instr.manualValued) return <Badge tone="neutral">{t("market.badge.byHand")}</Badge>;
-  // no feed lists it and it is not held: a refresh after an import does not ask again; Refresh all and Refresh do
-  if (noFeed) return <Badge tone="neutral">{t("market.badge.noSourceNotHeld")}</Badge>;
-  if (!price) return <Badge tone="red">{t("market.badge.noPrice")}</Badge>;
-  if (incomplete) return <Badge tone="amber">{t("market.badge.historyIncomplete")}</Badge>;
-  const age = daysBetween(price.date, asOf);
-  if (age > staleDays) return <OldBadge days={age} />;
-  return <Badge tone="green">{t("market.badge.upToDate")}</Badge>;
+function StatusBadge({ badge }: { badge: PriceBadge }) {
+  if (badge.key === "old") return <OldBadge days={badge.days} />;
+  return <Badge tone={badge.tone}>{t(`market.badge.${badge.key}`)}</Badge>;
 }
 
 /** Feeds that served only the latest price: what came before it is valued at cost until the history comes. */
@@ -49,6 +43,7 @@ export function MarketPage() {
   const market = useMarketSettings();
   const refresh = useRefreshMarket();
   const noFeed = useNoFeed();
+  const valuedBy = useHeldValuedBy();
   const byHand = useSavingDialog<string>();
   const manualFor = byHand.target;
 
@@ -75,7 +70,7 @@ export function MarketPage() {
     });
   }, [instruments.data, priceById, sort]);
   // what a row says of its price stands on all of these: none of it is said before they are there
-  const pricesWaiting = loadGate([instruments, prices, settings, market, noFeed], { failed: t("market.prices.loadFailed") });
+  const pricesWaiting = loadGate([instruments, prices, settings, market, noFeed, valuedBy], { failed: t("market.prices.loadFailed") });
   const refreshable = rows.filter((r) => r.sources.length > 0).length;
   const ratesOnly = instruments.data !== undefined && refreshable === 0;
   const { status } = refresh;
@@ -210,7 +205,9 @@ export function MarketPage() {
                 <Td right>{price ? fmtPrice(price.price, price.currency) : fmtMoney(null)}</Td>
                 <Td className="num whitespace-nowrap">{fmtDate(price?.date)}</Td>
                 <Td>
-                  <StatusBadge instr={instr} price={price} staleDays={staleDays} asOf={asOf} incomplete={incomplete[instr.id] !== undefined} noFeed={noFeed.data?.has(instr.id) ?? false} />
+                  <StatusBadge
+                    badge={priceBadge({ instrument: instr, priceDate: price?.date ?? null, valuedBy: valuedBy.data?.get(instr.id) ?? null, noFeed: noFeed.data?.has(instr.id) ?? false, incomplete: incomplete[instr.id] !== undefined, staleDays, asOf })}
+                  />
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
