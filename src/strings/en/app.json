@@ -49,7 +49,7 @@
     "open": "Carry on in Settings"
   },
   "importLeftOut": {
-    "replaced": "{earlier} was removed so that {file} could replace it, but {file} did not go in. What it held is missing from the figures here until you import {file}.",
+    "replaced": "{earlier} was removed to make way for {file}, which did not go in. What it held is missing from the figures here until you import the new file.",
     "same": "{file} was being imported again, and did not go in. What it held is missing from the figures here until you import it.",
     "open": "Go to Import",
     "leave": "Leave it out"
