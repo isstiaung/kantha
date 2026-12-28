@@ -15,10 +15,12 @@ import { fmtDate } from "@/ui/format";
 import { EventForm, WindUpForm } from "./FundEventForms";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { money, percent, quantity } from "@/strings/format";
 
-type Mode = { type: "list" } | { type: "pick" } | { type: "add"; kind: FundEventKind } | { type: "edit"; view: FundEventView } | { type: "windup" };
+/** What the dialog shows in place of the list: closed, it shows the list. */
+type Mode = { type: "pick" } | { type: "add"; kind: FundEventKind } | { type: "edit"; view: FundEventView } | { type: "windup" };
 
 const KIND_HINT_KEY: Record<FundEventKind, StringKey> = {
   payout_extinguish: "instruments.events.kindHint.payoutExtinguish",
@@ -86,7 +88,8 @@ function paidToText(v: FundEventView): string {
 
 export function FundEventsDialog({ instrument, instruments, onClose }: { instrument: Instrument | null; instruments: readonly Instrument[]; onClose: () => void }) {
   const { db } = useDb();
-  const [mode, setMode] = useState<Mode>({ type: "list" });
+  const form = useSavingDialog<Mode>();
+  const mode = form.target;
   const [deleting, setDeleting] = useState<string | null>(null);
   const id = instrument?.id ?? "";
   const views = useQuery({ queryKey: ["fundEvents", id], queryFn: () => fundEventViews(db, id), enabled: id !== "" });
@@ -95,33 +98,31 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
   const holdingOf = (v: FundEventView) => instruments.find((i) => i.id === v.row.instrumentId) ?? instrument;
 
   const close = () => {
-    setMode({ type: "list" });
+    form.close();
     setDeleting(null);
     onClose();
   };
-  const back = () => setMode({ type: "list" });
   // a side pocket's new instrument, or a merger's scheme now held from an earlier date, gets its prices in the background
   const autoPrices = useAutoPrices();
   const saved = () => {
     if (instrument) autoPrices.fetchNew(instrumentsReachedByEvents(db, instrument.id));
-    back();
   };
 
   const title = !instrument
     ? t("instruments.events.title")
-    : mode.type === "add"
+    : mode?.type === "add"
       ? t("instruments.events.titleAdd", { event: fundEventLabel(mode.kind), name: instrument.name })
-      : mode.type === "edit"
+      : mode?.type === "edit"
         ? mode.view.event
           ? t("instruments.events.titleEdit", { event: fundEventLabel(mode.view.event.kind) })
           : t("instruments.events.titleEditUnknown")
-        : mode.type === "windup"
+        : mode?.type === "windup"
           ? t("instruments.events.titleWindUp", { name: instrument.name })
           : t("instruments.events.titleFor", { name: instrument.name });
 
   return (
-    <Dialog open={instrument !== null} onClose={close} title={title} width="max-w-4xl">
-      {instrument && mode.type === "list" && (
+    <Dialog open={instrument !== null} onClose={close} busy={form.busy} title={title} width="max-w-4xl">
+      {instrument && mode === null && (
         <div className="space-y-3 text-sm">
           <p className="text-xs text-neutral-500">{t("instruments.events.intro")}</p>
           <ErrorText error={views.error ?? remove.error} />
@@ -173,7 +174,7 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
                       ) : (
                         <div className="flex justify-end gap-1">
                           {v.event && (
-                            <Button size="sm" variant="ghost" onClick={() => setMode({ type: "edit", view: v })}>
+                            <Button size="sm" variant="ghost" onClick={() => form.open({ type: "edit", view: v })}>
                               {t("instruments.events.edit")}
                             </Button>
                           )}
@@ -190,36 +191,36 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
           )}
           <div className="text-[11px] text-neutral-500">{t("instruments.events.deleteNote")}</div>
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setMode({ type: "windup" })}>{t("instruments.events.windUp")}</Button>
-            <Button variant="primary" onClick={() => setMode({ type: "pick" })}>
+            <Button onClick={() => form.open({ type: "windup" })}>{t("instruments.events.windUp")}</Button>
+            <Button variant="primary" onClick={() => form.open({ type: "pick" })}>
               {t("instruments.events.add")}
             </Button>
           </div>
         </div>
       )}
 
-      {instrument && mode.type === "pick" && (
+      {instrument && mode?.type === "pick" && (
         <div className="space-y-2 text-sm">
           <p className="text-xs text-neutral-500">{t("instruments.events.whatDidTheFundDo")}</p>
           {FUND_EVENT_KINDS.map((k) => (
-            <button key={k} type="button" className="block w-full rounded-md border border-neutral-200 p-2.5 text-left hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-800" onClick={() => setMode({ type: "add", kind: k })}>
+            <button key={k} type="button" className="block w-full rounded-md border border-neutral-200 p-2.5 text-left hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-800" onClick={() => form.open({ type: "add", kind: k })}>
               <div className="font-medium">{fundEventLabel(k)}</div>
               <div className="text-xs text-neutral-500">{t(KIND_HINT_KEY[k])}</div>
             </button>
           ))}
           <div className="flex justify-end">
-            <Button onClick={back}>{t("terms.actions.back")}</Button>
+            <Button onClick={form.close}>{t("terms.actions.back")}</Button>
           </div>
         </div>
       )}
 
-      {instrument && mode.type === "add" && <EventForm key={`add-${mode.kind}`} instrument={instrument} instruments={instruments} kind={mode.kind} onDone={saved} onCancel={back} />}
+      {instrument && mode?.type === "add" && <EventForm key={`add-${mode.kind}`} instrument={instrument} instruments={instruments} kind={mode.kind} dialog={form} onDone={saved} />}
 
-      {instrument && mode.type === "edit" && mode.view.event && (
-        <EventForm key={`edit-${mode.view.row.id}`} instrument={holdingOf(mode.view)!} instruments={instruments} kind={mode.view.event.kind} initial={mode.view.event} onDone={saved} onCancel={back} />
+      {instrument && mode?.type === "edit" && mode.view.event && (
+        <EventForm key={`edit-${mode.view.row.id}`} instrument={holdingOf(mode.view)!} instruments={instruments} kind={mode.view.event.kind} initial={mode.view.event} dialog={form} onDone={saved} />
       )}
 
-      {instrument && mode.type === "windup" && <WindUpForm instrument={instrument} onDone={saved} onCancel={back} />}
+      {instrument && mode?.type === "windup" && <WindUpForm instrument={instrument} dialog={form} onDone={saved} />}
     </Dialog>
   );
 }

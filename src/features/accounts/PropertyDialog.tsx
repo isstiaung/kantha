@@ -13,6 +13,7 @@ import * as repo from "@/core/repo";
 import { useDbMutation } from "@/app/queries";
 import { t } from "@/strings";
 import { Button, ErrorText, Field, Input, Select } from "@/ui/primitives";
+import type { SavingWork } from "@/ui/savingDialog";
 import { ManualPriceList } from "@/features/market/ManualPriceDialog";
 
 // written to the database as the account's institution: a value, not a text of the catalog
@@ -177,7 +178,7 @@ export async function changePropertyShare(db: Db, accountId: string, c: ShareCha
   if (plan) await applyShareChange(db, accountId, plan);
 }
 
-export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+export function NewPropertyForm({ dialog }: { dialog: SavingWork }) {
   const [f, setF] = useState<NewProperty>({ name: "", sharePct: "", value: "", valueDate: today(), how: "bought", cameOn: "", originalDate: "", originalPrice: "", valueThen: "" });
   const set = <K extends keyof NewProperty>(k: K, v: NewProperty[K]) => setF((x) => ({ ...x, [k]: v }));
   const save = useDbMutation((db, input: NewProperty) => addProperty(db, input));
@@ -186,7 +187,7 @@ export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCa
       className="flex flex-col gap-3 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(f, { onSuccess: onDone });
+        dialog.save(() => save.mutateAsync(f));
       }}
     >
       <p className="text-neutral-600 dark:text-neutral-400">{t("accounts.property.intro")}</p>
@@ -228,12 +229,12 @@ export function NewPropertyForm({ onDone, onCancel }: { onDone: () => void; onCa
           </Field>
         </div>
       </details>
-      {save.error ? <ErrorText error={save.error} /> : null}
+      <ErrorText error={dialog.error} />
       <div className="flex justify-end gap-2">
-        <Button type="button" onClick={onCancel} disabled={save.isPending}>
+        <Button type="button" onClick={dialog.close} disabled={dialog.busy}>
           {t("terms.actions.cancel")}
         </Button>
-        <Button type="submit" variant="primary" disabled={save.isPending || !f.name || !f.sharePct}>
+        <Button type="submit" variant="primary" disabled={dialog.busy || !f.name || !f.sharePct}>
           {t("terms.actions.add")}
         </Button>
       </div>
@@ -254,7 +255,7 @@ export async function updateProperty(db: Db, accountId: string, instrumentId: st
 }
 
 /** A new estimate of a property's value, or a new share: each a decision. */
-export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone, onCancel }: { account: Account; instrumentId: string; currentShare: string | null; onDone: () => void; onCancel: () => void }) {
+export function PropertyUpdateForm({ account, instrumentId, currentShare, dialog }: { account: Account; instrumentId: string; currentShare: string | null; dialog: SavingWork }) {
   const [value, setValue] = useState("");
   const [valueDate, setValueDate] = useState(today());
   const was = currentShare ? D(currentShare).times(100).toDecimalPlaces(4).toFixed() : "";
@@ -267,7 +268,7 @@ export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone
       className="flex flex-col gap-3 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate({ value, valueDate, change }, { onSuccess: onDone });
+        dialog.save(() => save.mutateAsync({ value, valueDate, change }));
       }}
     >
       <div className="grid grid-cols-2 gap-3">
@@ -302,12 +303,12 @@ export function PropertyUpdateForm({ account, instrumentId, currentShare, onDone
           )}
         </div>
       )}
-      {save.error ? <ErrorText error={save.error} /> : null}
+      <ErrorText error={dialog.error} />
       <div className="flex justify-end gap-2">
-        <Button type="button" onClick={onCancel} disabled={save.isPending}>
+        <Button type="button" onClick={dialog.close} disabled={dialog.busy}>
           {t("terms.actions.cancel")}
         </Button>
-        <Button type="submit" variant="primary" disabled={save.isPending}>
+        <Button type="submit" variant="primary" disabled={dialog.busy}>
           {t("terms.actions.save")}
         </Button>
       </div>

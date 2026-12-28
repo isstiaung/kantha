@@ -11,6 +11,7 @@ import { cashDirection } from "@/core/engine/cashDirection";
 import { TransactionForm } from "./TransactionForm";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { quantity } from "@/strings/format";
 import { D } from "@/core/model/decimal";
@@ -51,7 +52,7 @@ export function TransactionsPage() {
     setOffset(0);
     setSort(s);
   };
-  const [editing, setEditing] = useState<Transaction | "new" | null>(null);
+  const editing = useSavingDialog<Transaction | "new">();
 
   // each is a decision: the action frees a reported income line the row paid, rebalances a cashless account and rebuilds a
   // reconstruction, as the click always did, and the journal keeps it for a replay
@@ -81,7 +82,7 @@ export function TransactionsPage() {
         title={t("terms.transactions")}
         subtitle={t("transactions.page.count", { count: total, total: quantity(D(total)) })}
         actions={
-          <Button variant="primary" onClick={() => setEditing("new")} disabled={(accounts.data?.length ?? 0) === 0}>
+          <Button variant="primary" onClick={() => editing.open("new")} disabled={(accounts.data?.length ?? 0) === 0}>
             {t("transactions.page.add")}
           </Button>
         }
@@ -209,7 +210,7 @@ export function TransactionsPage() {
                         </span>
                       ) : (
                         <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => setEditing(txn)}>
+                          <Button size="sm" variant="ghost" onClick={() => editing.open(txn)}>
                             {t("transactions.table.edit")}
                           </Button>
                           <Button
@@ -252,19 +253,19 @@ export function TransactionsPage() {
         </>
       ))}
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("transactions.page.newTitle") : t("transactions.page.editTitle")} width="max-w-2xl">
-        {editing !== null && (
+      <Dialog open={editing.target !== null} onClose={editing.close} busy={editing.busy} title={editing.target === "new" ? t("transactions.page.newTitle") : t("transactions.page.editTitle")} width="max-w-2xl">
+        {editing.target !== null && (
           <TransactionForm
-            key={editing === "new" ? "new" : editing.id}
-            initial={editing === "new" ? undefined : editing}
+            key={editing.target === "new" ? "new" : editing.target.id}
+            initial={editing.target === "new" ? undefined : editing.target}
             accounts={accounts.data ?? []}
             instruments={instruments.data ?? []}
-            pending={create.isPending || update.isPending}
-            error={create.error ?? update.error}
-            onCancel={() => setEditing(null)}
+            pending={editing.busy}
+            error={editing.error}
+            onCancel={editing.close}
             onSubmit={(input) => {
-              if (editing === "new") create.mutate(input, { onSuccess: () => setEditing(null) });
-              else update.mutate({ id: editing.id, patch: input }, { onSuccess: () => setEditing(null) });
+              const target = editing.target;
+              if (target !== null) editing.save<unknown>(() => (target === "new" ? create.mutateAsync(input) : update.mutateAsync({ id: target.id, patch: input })));
             }}
           />
         )}

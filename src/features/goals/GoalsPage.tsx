@@ -12,6 +12,7 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import { GoalForm } from "./GoalForm";
 import { useGoalLinks, useGoals } from "./hooks";
 import { useConfirm } from "@/ui/confirm";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
 
@@ -22,7 +23,7 @@ export function GoalsPage() {
   const links = useGoalLinks();
   const accounts = useAccounts();
   const instruments = useInstruments();
-  const [editing, setEditing] = useState<Goal | "new" | null>(null);
+  const editing = useSavingDialog<Goal | "new">();
   const [linking, setLinking] = useState<Goal | null>(null);
   const [growthOverride, setGrowthOverride] = useState("");
 
@@ -64,7 +65,7 @@ export function GoalsPage() {
               {t("goals.expectedReturn")}
               <Input type="number" step="0.5" className="num w-20 py-1" placeholder={t("goals.expectedReturnPlaceholder")} value={growthOverride} onChange={(e) => setGrowthOverride(e.target.value)} />
             </label>
-            <Button variant="primary" onClick={() => setEditing("new")}>
+            <Button variant="primary" onClick={() => editing.open("new")}>
               {t("goals.addGoal")}
             </Button>
           </div>
@@ -73,7 +74,7 @@ export function GoalsPage() {
       {remove.error && <div className="mb-3"><ErrorText error={remove.error} /></div>}
 
       {progress.length === 0 ? (
-        <EmptyState title={t("goals.empty.title")} hint={t("goals.empty.hint")} action={<Button onClick={() => setEditing("new")}>{t("goals.empty.action")}</Button>} />
+        <EmptyState title={t("goals.empty.title")} hint={t("goals.empty.hint")} action={<Button onClick={() => editing.open("new")}>{t("goals.empty.action")}</Button>} />
       ) : (
         <div className="grid grid-cols-2 gap-4">
           {progress.map((p) => (
@@ -81,7 +82,7 @@ export function GoalsPage() {
               key={p.goal.id}
               p={p}
               linkLabel={linkLabel}
-              onEdit={() => setEditing(p.goal)}
+              onEdit={() => editing.open(p.goal)}
               onLinks={() => setLinking(p.goal)}
               onDelete={async () => {
                 if (await ask(t("goals.delete.confirm", { name: p.goal.name }), t("terms.actions.delete"))) remove.mutate(p.goal.id);
@@ -91,17 +92,17 @@ export function GoalsPage() {
         </div>
       )}
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("goals.dialog.new") : t("goals.dialog.edit")}>
-        {editing !== null && (
+      <Dialog open={editing.target !== null} onClose={editing.close} busy={editing.busy} title={editing.target === "new" ? t("goals.dialog.new") : t("goals.dialog.edit")}>
+        {editing.target !== null && (
           <GoalForm
-            key={editing === "new" ? "new" : editing.id}
-            initial={editing === "new" ? undefined : editing}
-            pending={create.isPending || update.isPending}
-            error={create.error ?? update.error}
-            onCancel={() => setEditing(null)}
+            key={editing.target === "new" ? "new" : editing.target.id}
+            initial={editing.target === "new" ? undefined : editing.target}
+            pending={editing.busy}
+            error={editing.error}
+            onCancel={editing.close}
             onSubmit={(input) => {
-              if (editing === "new") create.mutate(input, { onSuccess: () => setEditing(null) });
-              else update.mutate({ id: editing.id, patch: input }, { onSuccess: () => setEditing(null) });
+              const target = editing.target;
+              if (target !== null) editing.save<unknown>(() => (target === "new" ? create.mutateAsync(input) : update.mutateAsync({ id: target.id, patch: input })));
             }}
           />
         )}

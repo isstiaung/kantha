@@ -31,6 +31,7 @@ import {
 import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, Table, Td, Th } from "@/ui/primitives";
 import { useConfirm } from "@/ui/confirm";
 import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
 import { termText } from "./labels";
@@ -68,7 +69,8 @@ export function DepositsFound() {
   const data = useCandidates();
   const [showIgnored, setShowIgnored] = useState(false);
   const [showAdopted, setShowAdopted] = useState(false);
-  const [adopting, setAdopting] = useState<DepositCandidate | null>(null);
+  const adding = useSavingDialog<DepositCandidate>();
+  const adopting = adding.target;
   const [addedAll, setAddedAll] = useState<AdoptAllResult | null>(null);
   const [ask, confirmDialog] = useConfirm();
 
@@ -86,10 +88,7 @@ export function DepositsFound() {
   });
   const adopt = useMutation({
     mutationFn: (r: AdoptRequest) => perform(db, "deposit.add", r),
-    onSuccess: () => {
-      setAdopting(null);
-      void qc.invalidateQueries();
-    },
+    onSuccess: () => void qc.invalidateQueries(),
   });
   // every deposit still to add, each as its dialog would book it left as it opened (the same defaults and submit)
   const addAll = useMutation({
@@ -111,7 +110,7 @@ export function DepositsFound() {
   }, [data.data, showIgnored, showAdopted]);
   const total = data.data?.candidates.length ?? 0;
   const toAdd = data.data ? depositsToAdd(data.data.candidates, data.data.ignored).length : 0;
-  const busy = adopt.isPending || addAll.isPending;
+  const busy = adding.busy || addAll.isPending;
   if (data.error) {
     return (
       <Card className="mb-4 p-4">
@@ -215,7 +214,7 @@ export function DepositsFound() {
                       </div>
                     ) : (
                       <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="primary" disabled={addAll.isPending} onClick={() => setAdopting(c)}>
+                        <Button size="sm" variant="primary" disabled={addAll.isPending} onClick={() => adding.open(c)}>
                           {t("terms.actions.add")}
                         </Button>
                         <Button size="sm" variant="ghost" disabled={addAll.isPending} onClick={() => ignore.mutate({ reference: c.reference, ignored: !ignored })}>
@@ -276,13 +275,10 @@ export function DepositsFound() {
           c={adopting}
           partner={renewalPartner(data.data?.candidates ?? [], adopting)}
           issuer={accounts.data?.find((a) => a.id === adopting.accountId)?.institution ?? ""}
-          pending={adopt.isPending}
-          error={adopt.error}
-          onCancel={() => {
-            adopt.reset();
-            setAdopting(null);
-          }}
-          onSubmit={(r) => adopt.mutate(r)}
+          pending={adding.busy}
+          error={adding.error}
+          onCancel={adding.close}
+          onSubmit={(r) => adding.save(() => adopt.mutateAsync(r))}
         />
       )}
       {confirmDialog}
@@ -338,7 +334,7 @@ function AdoptDialog({
   })();
 
   return (
-    <Dialog open onClose={onCancel} title={second ? t("fixedincome.adopt.titleBoth", { kind: label(first), reference: first.reference.slice(-6) }) : t("fixedincome.adopt.titleOne", { kind: label(first), reference: first.reference.slice(-6) })} width="max-w-lg">
+    <Dialog open onClose={onCancel} busy={pending} title={second ? t("fixedincome.adopt.titleBoth", { kind: label(first), reference: first.reference.slice(-6) }) : t("fixedincome.adopt.titleOne", { kind: label(first), reference: first.reference.slice(-6) })} width="max-w-lg">
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -431,7 +427,7 @@ function AdoptDialog({
         {problem !== null && <div className="text-xs text-amber-700 dark:text-amber-400">{t("fixedincome.adopt.cannotAdd", { problem })}</div>}
         <ErrorText error={error} />
         <div className="flex justify-end gap-2 pt-1">
-          <Button type="button" onClick={onCancel}>
+          <Button type="button" onClick={onCancel} disabled={pending}>
             {t("terms.actions.cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={!valid || pending}>

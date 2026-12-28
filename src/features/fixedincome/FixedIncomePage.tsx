@@ -9,6 +9,7 @@ import { DepositsFound } from "./DepositsFound";
 import { conventionSummary, rateAssumed, renewalSummary } from "./labels";
 import { isAssumed } from "@/core/fixedincome";
 import { fixedIncomeTotals } from "@/core/fixedincome/principal";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { quantity } from "@/strings/format";
 
@@ -48,7 +49,7 @@ export function FixedIncomePage() {
   const data = useFixedIncomeHoldings();
   const create = useCreateFixedIncome();
   const update = useUpdateFixedIncome();
-  const [editing, setEditing] = useState<FixedIncomeHolding | "new" | null>(null);
+  const editing = useSavingDialog<FixedIncomeHolding | "new">();
   const [showClosed, setShowClosed] = useState(false);
 
   const holdings = data.data?.holdings ?? [];
@@ -58,9 +59,10 @@ export function FixedIncomePage() {
   const totals = useMemo(() => fixedIncomeTotals(holdings.map((h) => ({ currency: h.instrument.currency, status: h.status, principal: h.principalPaid, valueToday: h.valueToday }))), [holdings]);
 
   function submit(out: FixedIncomeFormOutput) {
-    if (editing === "new") {
-      create.mutate(
-        {
+    const target = editing.target;
+    if (target === "new") {
+      editing.save(() =>
+        create.mutateAsync({
           accountId: out.accountId,
           name: out.name,
           terms: out.terms,
@@ -68,11 +70,10 @@ export function FixedIncomePage() {
           units: out.units,
           booking: out.booking,
           notes: out.notes,
-        },
-        { onSuccess: () => setEditing(null) },
+        }),
       );
-    } else if (editing) {
-      update.mutate({ instrumentId: editing.instrument.id, name: out.name, isin: out.isin, terms: out.terms, notes: out.notes }, { onSuccess: () => setEditing(null) });
+    } else if (target) {
+      editing.save(() => update.mutateAsync({ instrumentId: target.instrument.id, name: out.name, isin: out.isin, terms: out.terms, notes: out.notes }));
     }
   }
 
@@ -84,7 +85,7 @@ export function FixedIncomePage() {
         actions={
           <>
             <Button onClick={() => setShowClosed((v) => !v)}>{showClosed ? t("fixedincome.page.hideClosed") : t("fixedincome.page.showClosed")}</Button>
-            <Button variant="primary" onClick={() => setEditing("new")}>
+            <Button variant="primary" onClick={() => editing.open("new")}>
               {t("fixedincome.page.add")}
             </Button>
           </>
@@ -132,7 +133,7 @@ export function FixedIncomePage() {
         <EmptyState
           title={holdings.length === 0 ? t("fixedincome.page.empty") : t("fixedincome.page.noneOpen")}
           hint={t("fixedincome.page.emptyHint")}
-          action={<Button onClick={() => setEditing("new")}>{t("fixedincome.page.add")}</Button>}
+          action={<Button onClick={() => editing.open("new")}>{t("fixedincome.page.add")}</Button>}
         />
       ) : (
         <Table>
@@ -204,7 +205,7 @@ export function FixedIncomePage() {
                   <Badge tone={STATUS_TONE[h.status]}>{t(STATUS_KEY[h.status])}</Badge>
                 </Td>
                 <Td right>
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(h)}>
+                  <Button size="sm" variant="ghost" onClick={() => editing.open(h)}>
                     {t("fixedincome.table.edit")}
                   </Button>
                 </Td>
@@ -214,15 +215,15 @@ export function FixedIncomePage() {
         </Table>
       ))}
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("fixedincome.page.titleNew") : t("fixedincome.page.titleEdit")} width="max-w-3xl">
-        {editing !== null && (
+      <Dialog open={editing.target !== null} onClose={editing.close} busy={editing.busy} title={editing.target === "new" ? t("fixedincome.page.titleNew") : t("fixedincome.page.titleEdit")} width="max-w-3xl">
+        {editing.target !== null && (
           <FixedIncomeForm
-            key={editing === "new" ? "new" : editing.instrument.id}
-            initial={editing === "new" ? undefined : editing}
+            key={editing.target === "new" ? "new" : editing.target.instrument.id}
+            initial={editing.target === "new" ? undefined : editing.target}
             accounts={accounts}
-            pending={create.isPending || update.isPending}
-            error={create.error ?? update.error}
-            onCancel={() => setEditing(null)}
+            pending={editing.busy}
+            error={editing.error}
+            onCancel={editing.close}
             onSubmit={submit}
           />
         )}

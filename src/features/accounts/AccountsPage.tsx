@@ -6,6 +6,7 @@ import { useAccounts, useAppSettings, useDbMutation, useEngineInput } from "@/ap
 import { netWorthAt } from "@/core/engine/networth";
 import { today } from "@/core/model/dates";
 import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
 import { fmtDate, fmtMoney } from "@/ui/format";
@@ -40,18 +41,20 @@ export function AccountsPage() {
     }
     return out;
   }, [input.data, settings.data?.staleDays]);
-  const [editing, setEditing] = useState<Account | "new" | null>(null);
+  const editing = useSavingDialog<Account | "new">();
 
   // each is a decision: performed as an action and kept in the journal for a replay
   const create = useDbMutation((db, input: repo.AccountInput) => perform(db, "account.create", input));
   const update = useDbMutation((db, a: { id: string; patch: Partial<repo.AccountInput> }) => perform(db, "account.update", a));
   const remove = useDbMutation((db, id: string) => perform(db, "account.delete", { id }));
-  const [removing, setRemoving] = useState<Account | null>(null);
+  const removing = useSavingDialog<Account>();
   // a statement balance entered by hand: a card started from its latest statement, or any account brought to a printed balance
-  const [balanceFor, setBalanceFor] = useState<Account | null>(null);
+  const balanceOf = useSavingDialog<Account>();
+  const balanceFor = balanceOf.target;
   // a property owned in whole or part
-  const [addingProperty, setAddingProperty] = useState(false);
-  const [propertyFor, setPropertyFor] = useState<Account | null>(null);
+  const addingProperty = useSavingDialog<true>();
+  const propertyOf = useSavingDialog<Account>();
+  const propertyFor = propertyOf.target;
   const propertyHolding = (a: Account) => {
     const h = input.data ? heldProperty(input.data.transactions, a.id) : null;
     return h ? { instrumentId: h.instrumentId, share: h.share.toFixed() } : null;
@@ -72,20 +75,19 @@ export function AccountsPage() {
         subtitle={t("accounts.page.subtitle")}
         actions={
           <div className="flex gap-2">
-            <Button onClick={() => setAddingProperty(true)}>{t("accounts.page.addProperty")}</Button>
-            <Button variant="primary" onClick={() => setEditing("new")}>
+            <Button onClick={() => addingProperty.open(true)}>{t("accounts.page.addProperty")}</Button>
+            <Button variant="primary" onClick={() => editing.open("new")}>
               {t("accounts.page.addAccount")}
             </Button>
           </div>
         }
       />
-      {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
       {note && <div className="mb-3 text-xs text-neutral-600">{note}</div>}
       {loadGate([accounts], { failed: t("accounts.page.loadFailed") }) ?? (rows.length === 0 ? (
         <EmptyState
           title={t("accounts.page.emptyTitle")}
           hint={t("accounts.page.emptyHint")}
-          action={<Button onClick={() => setEditing("new")}>{t("accounts.page.addFirst")}</Button>}
+          action={<Button onClick={() => editing.open("new")}>{t("accounts.page.addFirst")}</Button>}
         />
       ) : (
         <Table>
@@ -137,11 +139,11 @@ export function AccountsPage() {
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => setEditing(a)}>
+                    <Button size="sm" variant="ghost" onClick={() => editing.open(a)}>
                       {t("accounts.row.edit")}
                     </Button>
                     {a.type === "property" && propertyHolding(a) && (
-                      <Button size="sm" variant="ghost" onClick={() => setPropertyFor(a)}>
+                      <Button size="sm" variant="ghost" onClick={() => propertyOf.open(a)}>
                         {t("accounts.row.valueAndShare")}
                       </Button>
                     )}
@@ -149,7 +151,7 @@ export function AccountsPage() {
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        setBalanceFor(a);
+                        balanceOf.open(a);
                         setBalanceDate("");
                         setBalanceAmount("");
                         // a card is usually started from its latest statement; any other account usually has its history in
@@ -158,7 +160,7 @@ export function AccountsPage() {
                     >
                       {t("accounts.row.statementBalance")}
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setRemoving(a)}>
+                    <Button size="sm" variant="ghost" onClick={() => removing.open(a)}>
                       {t("terms.actions.delete")}
                     </Button>
                   </div>
@@ -170,27 +172,27 @@ export function AccountsPage() {
       ))}
       {(accounts.data ?? []).some((a) => a.type === "bank") && <MoneyIn />}
 
-      <Dialog open={removing !== null} onClose={() => setRemoving(null)} title={t("accounts.delete.title")} width="max-w-md">
-        {removing && (
+      <Dialog open={removing.target !== null} onClose={removing.close} busy={removing.busy} title={t("accounts.delete.title")} width="max-w-md">
+        {removing.target && (
           <div className="flex flex-col gap-3 text-sm">
             <p>
               <span className="font-medium">
-                {removing.institution} · {removing.name}
+                {removing.target.institution} · {removing.target.name}
               </span>{" "}
               {t("accounts.delete.after")}
             </p>
-            {remove.error ? <ErrorText error={remove.error} /> : null}
+            <ErrorText error={removing.error} />
             <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => setRemoving(null)} disabled={remove.isPending}>
+              <Button type="button" onClick={removing.close} disabled={removing.busy}>
                 {t("terms.actions.cancel")}
               </Button>
               <Button
                 type="button"
                 variant="danger"
-                disabled={remove.isPending}
+                disabled={removing.busy}
                 onClick={() => {
-                  const id = removing.id;
-                  remove.mutate(id, { onSuccess: () => setRemoving(null) });
+                  const { id } = removing.target!;
+                  removing.save(() => remove.mutateAsync(id));
                 }}
               >
                 {t("accounts.delete.confirm")}
@@ -199,21 +201,21 @@ export function AccountsPage() {
           </div>
         )}
       </Dialog>
-      <Dialog open={addingProperty} onClose={() => setAddingProperty(false)} title={t("accounts.property.title")} width="max-w-lg">
-        {addingProperty && <NewPropertyForm onDone={() => setAddingProperty(false)} onCancel={() => setAddingProperty(false)} />}
+      <Dialog open={addingProperty.target !== null} onClose={addingProperty.close} busy={addingProperty.busy} title={t("accounts.property.title")} width="max-w-lg">
+        {addingProperty.target && <NewPropertyForm dialog={addingProperty} />}
       </Dialog>
-      <Dialog open={propertyFor !== null} onClose={() => setPropertyFor(null)} title={propertyFor ? propertyFor.name : t("accounts.property.fallbackTitle")} width="max-w-md">
+      <Dialog open={propertyFor !== null} onClose={propertyOf.close} busy={propertyOf.busy} title={propertyFor ? propertyFor.name : t("accounts.property.fallbackTitle")} width="max-w-md">
         {propertyFor && propertyHolding(propertyFor) && (
-          <PropertyUpdateForm account={propertyFor} instrumentId={propertyHolding(propertyFor)!.instrumentId} currentShare={propertyHolding(propertyFor)!.share} onDone={() => setPropertyFor(null)} onCancel={() => setPropertyFor(null)} />
+          <PropertyUpdateForm account={propertyFor} instrumentId={propertyHolding(propertyFor)!.instrumentId} currentShare={propertyHolding(propertyFor)!.share} dialog={propertyOf} />
         )}
       </Dialog>
-      <Dialog open={balanceFor !== null} onClose={() => setBalanceFor(null)} title={t("terms.statementBalance")} width="max-w-md">
+      <Dialog open={balanceFor !== null} onClose={balanceOf.close} busy={balanceOf.busy} title={t("terms.statementBalance")} width="max-w-md">
         {balanceFor && (
           <form
             className="flex flex-col gap-3 text-sm"
             onSubmit={(e) => {
               e.preventDefault();
-              statementBalance.mutate({ id: balanceFor.id, date: balanceDate, balance: moneyText(balanceAmount), trackFrom: balanceStarts }, { onSuccess: () => setBalanceFor(null) });
+              balanceOf.save(() => statementBalance.mutateAsync({ id: balanceFor.id, date: balanceDate, balance: moneyText(balanceAmount), trackFrom: balanceStarts }));
             }}
           >
             <p className="text-neutral-600 dark:text-neutral-400">
@@ -232,37 +234,36 @@ export function AccountsPage() {
                 <span className="block text-xs text-neutral-500">{t("accounts.balance.startHereHint")}</span>
               </span>
             </label>
-            {statementBalance.error ? <ErrorText error={statementBalance.error} /> : null}
+            <ErrorText error={balanceOf.error} />
             <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => setBalanceFor(null)} disabled={statementBalance.isPending}>
+              <Button type="button" onClick={balanceOf.close} disabled={balanceOf.busy}>
                 {t("terms.actions.cancel")}
               </Button>
-              <Button type="submit" variant="primary" disabled={statementBalance.isPending || !balanceDate || !balanceAmount}>
+              <Button type="submit" variant="primary" disabled={balanceOf.busy || !balanceDate || !balanceAmount}>
                 {t("terms.actions.save")}
               </Button>
             </div>
           </form>
         )}
       </Dialog>
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("accounts.form.newTitle") : t("accounts.form.editTitle")}>
-        {editing !== null && (
+      <Dialog open={editing.target !== null} onClose={editing.close} busy={editing.busy} title={editing.target === "new" ? t("accounts.form.newTitle") : t("accounts.form.editTitle")}>
+        {editing.target !== null && (
           <AccountForm
-            key={editing === "new" ? "new" : editing.id}
-            initial={editing === "new" ? undefined : editing}
-            pending={create.isPending || update.isPending}
-            error={create.error ?? update.error}
-            onCancel={() => setEditing(null)}
+            key={editing.target === "new" ? "new" : editing.target.id}
+            initial={editing.target === "new" ? undefined : editing.target}
+            pending={editing.busy}
+            error={editing.error}
+            onCancel={editing.close}
             onSubmit={(input) => {
-              if (editing === "new") create.mutate(input, { onSuccess: () => setEditing(null) });
+              const target = editing.target;
+              if (target === null) return;
+              if (target === "new") editing.save(() => create.mutateAsync(input));
               else
-                update.mutate(
-                  { id: editing.id, patch: input },
-                  {
-                    // an account closed on a date ends at zero: the action closes it and writes off what the ledger still holds
-                    onSuccess: ({ account, writtenOff }) => {
-                      setEditing(null);
-                      if (account.status === "closed" && account.closedAt) setNote(writtenOff ? t("accounts.closed.writtenOff", { account: account.name, amount: money(writtenOff.amount.neg(), writtenOff.currency), date: account.closedAt }) : null);
-                    },
+                editing.save(
+                  () => update.mutateAsync({ id: target.id, patch: input }),
+                  // an account closed on a date ends at zero: the action closes it and writes off what the ledger still holds
+                  ({ account, writtenOff }) => {
+                    if (account.status === "closed" && account.closedAt) setNote(writtenOff ? t("accounts.closed.writtenOff", { account: account.name, amount: money(writtenOff.amount.neg(), writtenOff.currency), date: account.closedAt }) : null);
                   },
                 );
             }}

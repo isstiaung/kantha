@@ -23,6 +23,7 @@ import { fmtDate, fmtMoney } from "@/ui/format";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
 import { perform } from "@/core/decisions";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { money, percent, quantity } from "@/strings/format";
 import { D } from "@/core/model/decimal";
@@ -89,7 +90,7 @@ export function TransfersPage() {
   const opts = useMemo<SuggestOptions>(() => ({ maxDays, fxTolerancePct }), [maxDays, fxTolerancePct]);
   const suggestions = useQuery({ queryKey: SUGGESTIONS_KEY(opts), queryFn: () => suggestTransfers(db, opts) });
   const links = useQuery({ queryKey: LINKS_KEY, queryFn: () => listTransferLinks(db) });
-  const [manualOpen, setManualOpen] = useState(false);
+  const byHand = useSavingDialog<true>();
   const [lastAuto, setLastAuto] = useState<string | null>(null);
   const [ask, confirmDialog] = useConfirm();
 
@@ -98,6 +99,8 @@ export function TransfersPage() {
   // a pair confirmed here was looked at: it is never listed as doubtful (bulk confirmation is "Confirm all", ≥ AUTO_CONFIRM_SCORE only)
   // each is a decision: a pair by its two rows; Create all and Confirm all replay as the action
   const confirm = useDbMutation((db, s: { fromTxnId: string; toTxnId: string; note?: string }) => perform(db, "transfer.confirm", s));
+  // the same decision from the "Link by hand" dialog, which shows its own error
+  const linkByHand = useDbMutation((db, s: { fromTxnId: string; toTxnId: string; note?: string }) => perform(db, "transfer.confirm", s));
   const reject = useDbMutation((db, s: { fromTxnId: string; toTxnId: string }) => perform(db, "transfer.reject", s));
   const unlink = useDbMutation((db, linkId: string) => perform(db, "transfer.unlink", { linkId }));
   const auto = useDbMutation((db, o: SuggestOptions) => perform(db, "transfers.autoConfirm", { ...o, minScore: AUTO_CONFIRM_SCORE }));
@@ -122,7 +125,7 @@ export function TransfersPage() {
         subtitle={t("transfers.page.subtitle")}
         actions={
           <>
-            <Button onClick={() => setManualOpen(true)} disabled={(accounts.data?.length ?? 0) < 2}>
+            <Button onClick={() => byHand.open(true)} disabled={(accounts.data?.length ?? 0) < 2}>
               {t("transfers.page.linkByHand")}
             </Button>
             <Button
@@ -437,14 +440,14 @@ export function TransfersPage() {
       )}
 
       {confirmDialog}
-      <Dialog open={manualOpen} onClose={() => setManualOpen(false)} title={t("transfers.byHand.title")} width="max-w-4xl">
-        {manualOpen && (
+      <Dialog open={byHand.target !== null} onClose={byHand.close} busy={byHand.busy} title={t("transfers.byHand.title")} width="max-w-4xl">
+        {byHand.target && (
           <ManualLink
             accounts={accounts.data ?? []}
-            pending={confirm.isPending}
-            error={confirm.error}
-            onCancel={() => setManualOpen(false)}
-            onSubmit={(input) => confirm.mutate(input, { onSuccess: () => setManualOpen(false) })}
+            pending={byHand.busy}
+            error={byHand.error}
+            onCancel={byHand.close}
+            onSubmit={(input) => byHand.save(() => linkByHand.mutateAsync(input))}
           />
         )}
       </Dialog>
@@ -571,7 +574,7 @@ function ManualLink({
       {amountsDiffer && <div className="text-xs text-amber-700">{t("transfers.byHand.amountsDiffer")}</div>}
       <ErrorText error={error} />
       <div className="flex justify-end gap-2">
-        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
+        <Button onClick={onCancel} disabled={pending}>{t("terms.actions.cancel")}</Button>
         <Button
           variant="primary"
           disabled={!out || !inn || sameAccount || pending}

@@ -8,6 +8,7 @@ import { fmtDate, fmtDateTime, fmtMoney } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useRefreshMarket } from "./hooks";
 import { ManualPriceDialog } from "./ManualPriceDialog";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { quantity } from "@/strings/format";
 
@@ -54,7 +55,8 @@ export function MarketPage() {
   const market = useMarketSettings();
   const refresh = useRefreshMarket();
   const noFeed = useNoFeed();
-  const [manualFor, setManualFor] = useState<string | null | "any">(null);
+  const byHand = useSavingDialog<string>();
+  const manualFor = byHand.target;
 
   const asOf = today();
   const staleDays = settings.data?.staleDays ?? 7;
@@ -99,7 +101,7 @@ export function MarketPage() {
         subtitle={t("market.page.subtitle")}
         actions={
           <>
-            <Button onClick={() => setManualFor("any")} disabled={(instruments.data?.length ?? 0) === 0}>
+            <Button onClick={() => byHand.open("any")} disabled={(instruments.data?.length ?? 0) === 0}>
               {t("market.page.addByHand")}
             </Button>
             <Button disabled={refresh.isPending} onClick={() => refresh.mutate({ force: true })} title={t("market.page.refreshHistoryHint")}>
@@ -204,7 +206,7 @@ export function MarketPage() {
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => setManualFor(instr.id)}>
+                    <Button size="sm" variant="ghost" onClick={() => byHand.open(instr.id)}>
                       {t("market.prices.addPrice")}
                     </Button>
                     {sources.length > 0 && (
@@ -256,8 +258,7 @@ export function MarketPage() {
       {manualFor !== null && (
         <ManualPriceDialog
           key={manualFor}
-          open
-          onClose={() => setManualFor(null)}
+          dialog={byHand}
           instruments={instruments.data ?? []}
           {...(manualFor !== "any" ? { initialInstrumentId: manualFor } : {})}
         />
