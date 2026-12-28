@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { vaultReset, vaultUnlock, vaultUnlockTouchId, toVaultError } from "@/platform/vault";
 import { vaultProblemText } from "@/platform/vaultText";
+import { Logo } from "@/ui/Logo";
 import { t } from "@/strings";
 import { PasswordField, type PasswordHandle } from "@/ui/password";
 import { Button, Card, Dialog, Field, Input } from "@/ui/primitives";
@@ -131,8 +132,13 @@ export function LockScreenView({
   return (
     <div className="relative flex h-full items-center justify-center overflow-auto p-6">
       <main className="w-full max-w-sm">
-        <h1 className="text-xl font-semibold tracking-tight">{t("app.name")}</h1>
-        <p className="mt-0.5 text-sm text-neutral-500">{t("app.lock.intro")}</p>
+        <div className="flex items-center gap-4">
+          <Logo size={64} />
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">{t("app.name")}</h1>
+            <p className="mt-0.5 text-sm text-neutral-500">{t("app.lock.intro")}</p>
+          </div>
+        </div>
         <Card className="mt-4 p-4">
           <form
             className="flex flex-col gap-3"

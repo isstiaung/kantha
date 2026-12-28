@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { NavLink, Outlet } from "react-router";
 import { isTauri } from "@/platform/env";
+import { Logo } from "@/ui/Logo";
 import { t, type StringKey } from "@/strings";
 import { useAppSettings } from "./queries";
 import { RunGuard } from "./runGuard";
@@ -39,7 +40,10 @@ export function Layout() {
   return (
     <div className="flex h-full">
       <aside className="flex w-52 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="px-4 py-4 text-sm font-semibold tracking-tight">{t("app.name")}</div>
+        <div className="flex items-center gap-2.5 px-4 py-4 text-sm font-semibold tracking-tight">
+          <Logo size={24} />
+          {t("app.name")}
+        </div>
         <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
           {nav.map((n) => (
             <NavLink
