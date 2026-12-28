@@ -36,6 +36,9 @@ export const accountCreate = defineAction({
   kind: "account.create",
   retry: true,
   accounts: noAccounts,
+  // made with a closing date that has passed: closed from the start, not from the next time the app opens. Written into the
+  // decision, so an older one replays as it was made
+  prepare: async (_db, p: repo.AccountInput): Promise<repo.AccountInput> => (closeState(p.status, p.closedAt, today()).k === "closed" ? { ...p, status: "closed" } : p),
   async apply(db, p: repo.AccountInput, ctx): Promise<Account> {
     // on a replay the account may be here already (made again by hand, or by an import's own step): the nth replayed creation
     // of an account takes the nth exactly alike (institution, name, type, currency) in creation order, so two alike made on
@@ -48,8 +51,7 @@ export const accountCreate = defineAction({
       // an import may have made it first under its guide's spelling ("Wint Wealth" for "WintWealth"): it takes the user's
       if (existing) return existing.institution === p.institution && existing.name === p.name ? existing : repo.updateAccount(db, existing.id, { institution: p.institution, name: p.name });
     }
-    // made with a closing date that has passed: closed from the start, not from the next time the app opens
-    return repo.createAccount(db, closeState(p.status, p.closedAt, ctx.today).k === "closed" ? { ...p, status: "closed" } : p);
+    return repo.createAccount(db, p);
   },
   describe: (p) => t("core.decisions.accountCreate", { account: describeAccount(p) }),
 });

@@ -996,15 +996,17 @@ export async function mirrorTransfer(db: Db, legId: string, toAccountId: string,
 }
 
 /** The fields of a created side the user may have changed on it since: kept when it is written again. */
-const OWN_FIELDS = ["tradeDate", "amount", "fees", "taxes", "narration", "notes"] as const;
-const sameField = (a: unknown, b: unknown): boolean => (a !== null && typeof a === "object" ? (a as Dec).eq(b as Dec) : (a ?? null) === (b ?? null));
+const OWN_FIELDS = ["type", "tradeDate", "amount", "fees", "taxes", "fxRateToInr", "narration", "notes"] as const;
+const isDec = (x: unknown): x is Dec => x !== null && typeof x === "object";
+const sameField = (a: unknown, b: unknown): boolean => (isDec(a) && isDec(b) ? a.eq(b) : (a ?? null) === (b ?? null));
 
 /**
  * A row by hand changed (`after`) or deleted (null): what stands on it as a transfer follows, at once and as a replay of the
  * same decisions would leave it.
  * - The other side the app created for it is taken away and written again for the row as it is now: where the user chose
- *   its account, there; where the app did, wherever today's rule puts it, if anywhere (a narration that no longer names the
- *   account creates nothing). What the user changed on the created row itself stays. With the row deleted, or said to be income
+ *   its account, there; where the app did, in the same account too (closed since, or not), unless the narration or the row's own
+ *   account changed: then wherever today's rule puts it, if anywhere (a narration that no longer names the account creates
+ *   nothing). What the user changed on the created row itself stays. With the row deleted, or said to be income
  *   or spending, it goes.
  * - A link to a row of its own that the user had looked at and kept is judged again: they kept another sum, day or account.
  * Returns the accounts whose created side changed, for what stands on their cash.
@@ -1027,18 +1029,25 @@ export async function afterLegChanged(db: Db, before: Transaction, after: Transa
   const accountById = new Map((await repo.listAccounts(db)).map((a) => [a.id, a]));
   const place = accountById.get(other.accountId);
   const written = place ? otherSideOf(before, place) : null;
-  const own = written ? Object.fromEntries(OWN_FIELDS.filter((k) => !sameField(other[k], written[k])).map((k) => [k, other[k]])) : {};
   const byApp = linkMadeBy(link, true) === "app";
   await unlinkTransfer(db, link.id);
+  // read without its link: a rate it only took from the linked bank row went with it, one the user set is still there
+  const alone = (await repo.getTransaction(db, other.id)) ?? other;
+  const own: Partial<Transaction> = written ? Object.fromEntries(OWN_FIELDS.filter((k) => !sameField(alone[k], (written as Partial<Transaction>)[k])).map((k) => [k, alone[k]])) : {};
   await repo.deleteTransaction(db, other.id);
   await resizeAdjustments(db, other.accountId, other.tradeDate);
   const touched = new Set([other.accountId]);
   // the user's word on the row itself: income or spending, not a transfer
   if (!after || (after.flowClass !== null && after.flowClass !== "internal")) return [...touched];
-  const offered = byApp ? (await suggestMirrors(db)).find((m) => m.leg.id === after.id) : undefined;
-  const to = byApp ? offered?.toAccount : place;
-  if (!to || !otherSideOf(after, to)) return [...touched];
-  const paysForFunds = byApp ? offered?.paysForFunds === true : (other.raw as Record<string, unknown>).paysForFunds === true;
+  // where the money went is asked again only when what said it changed
+  const ask = byApp && (after.narration !== before.narration || after.accountId !== before.accountId);
+  const offered = ask ? (await suggestMirrors(db)).find((m) => m.leg.id === after.id) : undefined;
+  const to = ask ? offered?.toAccount : place;
+  const side = to ? otherSideOf(after, to) : null;
+  if (!to || !side) return [...touched];
+  // money that now moves the other way: the type given to it was about the way it moved then
+  if (side.type !== written?.type) delete own.type;
+  const paysForFunds = ask ? offered?.paysForFunds === true : (other.raw as Record<string, unknown>).paysForFunds === true;
   const made = await mirrorTransfer(db, after.id, to.id, { madeBy: byApp ? "app" : "you", paysForFunds });
   touched.add(to.id);
   if (to.id === other.accountId && Object.keys(own).length > 0) {

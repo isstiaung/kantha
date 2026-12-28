@@ -353,6 +353,7 @@
   },
   "error": {
     "nothingHeld": "Could not close {name}: nothing of it is held in this account any more.",
+    "creditUsed": "Could not close {name} with this credit: it already closed something else. Choose another.",
     "creditTaken": "Could not close {name} with this credit: it is already linked to something else. Unlink it on Transfers, or choose another.",
     "instrumentGone": "Could not save: the instrument has been deleted. Nothing was changed.",
     "alreadyAdded": "Could not add FD or RD {reference}: it has already been added as a holding. Nothing was changed.",

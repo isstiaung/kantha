@@ -275,6 +275,23 @@ export interface DeleteImportResult {
 }
 
 /**
+ * The rows the app wrote that stand on rows that are going (raw.standsOn: a payout booked from its bank credit; raw.mirrorOf: the
+ * other side created for one) go with them, links too. Those of `batchId` are left to the import that takes them.
+ */
+export async function deleteRowsStandingOn(db: Db, goneIds: ReadonlySet<string>, batchId?: string): Promise<Transaction[]> {
+  const gone: Transaction[] = [];
+  for (const t of await repo.allTransactions(db)) {
+    const raw = t.raw as Record<string, unknown> | null;
+    const on = typeof raw?.standsOn === "string" ? raw.standsOn : raw?.mirrorOf;
+    if (typeof on !== "string" || !goneIds.has(on) || (batchId !== undefined && t.importBatchId === batchId)) continue;
+    await repo.deleteTransferLinksForTransactions(db, [t.id]);
+    await repo.deleteTransaction(db, t.id);
+    gone.push(t);
+  }
+  return gone;
+}
+
+/**
  * Remove an import batch and everything it wrote: transfer links touching its rows first (they
  * reference them, and the database refuses otherwise), then its checkpoints, its rows and the
  * batch itself. The opening-balance plugs the remaining statements lean on are re-derived,
@@ -305,15 +322,7 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   await deleteTaxDocsOfBatch(db, batchId);
   const checkpoints = await repo.deleteCheckpointsByBatch(db, batchId);
   // rows the app wrote that stand on one of these (a redemption's payout: raw.standsOn) say nothing once it is gone
-  const goneIds = new Set(rows.map((r) => r.id));
-  for (const t of await repo.allTransactions(db)) {
-    // so does the other side created for one of them (raw.mirrorOf): it goes with the row it was created from
-    const raw = t.raw as Record<string, unknown> | null;
-    const on = typeof raw?.standsOn === "string" ? raw.standsOn : raw?.mirrorOf;
-    if (typeof on !== "string" || !goneIds.has(on) || t.importBatchId === batchId) continue;
-    await repo.deleteTransferLinksForTransactions(db, [t.id]);
-    await repo.deleteTransaction(db, t.id);
-  }
+  await deleteRowsStandingOn(db, new Set(rows.map((r) => r.id)), batchId);
   const transactions = await repo.deleteTransactionsByBatch(db, batchId);
   const batch = (await repo.listImportBatches(db)).find((b) => b.id === batchId);
   await repo.deleteImportBatch(db, batchId);
