@@ -47,7 +47,7 @@ export function GoalForm({ initial, onSubmit, onCancel, pending, error }: { init
       {problems.length > 0 && <div className="text-xs text-red-700 dark:text-red-400">{problems.join(" ")}</div>}
       <ErrorText error={error} />
       <div className="flex justify-end gap-2 pt-1">
-        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
+        <Button onClick={onCancel} disabled={pending}>{t("terms.actions.cancel")}</Button>
         <Button variant="primary" type="submit" disabled={pending || !valid}>
           {initial ? t("terms.actions.save") : t("terms.actions.add")}
         </Button>

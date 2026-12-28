@@ -1,5 +1,7 @@
 import { t } from "@/strings";
 import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { onDialogClosed } from "./dialogClose";
+import { loadState, type Loadable } from "./loadState";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -113,19 +115,19 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
  * read as "you have nothing". Null when every query has its data. `what` is the whole text shown when a query failed
  * (`{ failed: "Could not load the accounts" }`); with none it says the page could not be loaded. A bare string is the old way, the
  * end of "Could not load …", kept until every page gives its whole text. */
-export function loadGate(queries: readonly { isPending: boolean; error: unknown }[], what?: { failed: string }): ReactNode {
-  const failed = queries.find((q) => q.error);
-  if (failed) {
+export function loadGate(queries: readonly Loadable[], what?: { failed: string }): ReactNode {
+  const state = loadState(queries);
+  if (state.step === "failed") {
     const title = what?.failed ?? t("app.load.failedPage");
     return (
       <div className="flex flex-col gap-2">
         <div className="text-sm font-medium">{title}</div>
-        <ErrorText error={failed.error} />
+        <ErrorText error={state.error} />
         <div className="text-xs text-neutral-500">{t("app.load.hint")}</div>
       </div>
     );
   }
-  if (queries.some((q) => q.isPending)) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
+  if (state.step === "loading") return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   return null;
 }
 
@@ -223,7 +225,7 @@ export function Td({ children, right = false, className = "", colSpan }: { child
 
 /**
  * Native <dialog> wrapper. `busy` is for a dialog whose work is under way and must not be walked away from (setting the app's
- * password): Esc and ✕ do nothing until it ends.
+ * password): Esc and ✕ do nothing until it ends. A dialog opened inside this one closes alone.
  */
 export function Dialog({ open, onClose, title, children, width = "max-w-xl", busy = false }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: string; busy?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -249,19 +251,13 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl", bus
     <dialog
       ref={ref}
       onCancel={(e) => {
-        if (busy) e.preventDefault();
+        if (busy && e.target === e.currentTarget) e.preventDefault();
       }}
-      onClose={() => {
-        if (pendingCloses.current > 0) {
-          pendingCloses.current -= 1;
-          return;
-        }
-        // closed in spite of `busy` (a WebView lets a second Esc through): it comes back, its work is still under way
-        if (busy && open) {
-          ref.current?.showModal();
-          return;
-        }
-        onClose();
+      onClose={(e) => {
+        const act = onDialogClosed({ own: e.target === e.currentTarget, pendingCloses: pendingCloses.current, busy, open });
+        if (act === "swallow") pendingCloses.current -= 1;
+        else if (act === "reopen") ref.current?.showModal();
+        else if (act === "close") onClose();
       }}
       // A click on the backdrop does nothing: a dialog closes only on ✕, Esc or the form's
       // own Cancel, so a stray click never throws away what was typed.
@@ -281,4 +277,14 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl", bus
 export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
   return <div className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{error instanceof Error ? error.message : String(error)}</div>;
+}
+
+/** Why a row's own action failed, under the row's buttons: of one width, so a long reason does not push the table about. */
+export function RowError({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <div className="ml-auto mt-1 w-64 whitespace-normal text-left">
+      <ErrorText error={error} />
+    </div>
+  );
 }

@@ -9,12 +9,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { DEFAULT_SETTINGS } from "@/core/repo/settings";
 import { whenQuiet } from "@/core/quiet";
 import { lockHeld } from "@/platform/lockHold";
-import { vaultLock, vaultStatus, type VaultStatus } from "@/platform/vault";
+import { lockView, vaultLock, vaultStatus, type VaultStatus } from "@/platform/vault";
 import { vaultProblemText } from "@/platform/vaultText";
 import { t } from "@/strings";
 import { Button, Dialog } from "@/ui/primitives";
 import { isLockShortcut, startIdleLock } from "./idleLock";
-import { LockScreen } from "./LockScreen";
+import { DamagedLock, LockScreen } from "./LockScreen";
 
 export interface VaultContextValue {
   status: VaultStatus;
@@ -43,8 +43,12 @@ export const VaultProvider = VaultContext.Provider;
 
 export type GateState = { phase: "checking" } | { phase: "failed"; why: string } | { phase: "ready"; status: VaultStatus };
 
-/** Whether the app itself is shown: only once the lock's state is known and it is not locked. */
-export const gateShowsApp = (state: GateState): boolean => state.phase === "ready" && state.status.state !== "locked";
+/** Whether the app itself is shown: only once the lock's state is known and the data is open. */
+export const gateShowsApp = (state: GateState): boolean => {
+  if (state.phase !== "ready") return false;
+  const view = lockView(state.status);
+  return view === "none" || view === "unlocked";
+};
 
 let locking = false;
 
@@ -53,7 +57,8 @@ const WAIT_FOR_WRITE_MS = 10_000;
 
 /**
  * Locks: the Rust side closes the data and forgets the key, then the window loads again and comes up at the lock screen with
-nothing of the data left in memory. A write under way is let finish first. Should closing fail, the window still loads again and shows the state it is really in.
+ * nothing of the data left in memory. A write under way is let finish first. Should closing fail, the window still loads
+ * again and shows the state it is really in.
  */
 export async function lockAndReload(lock: () => Promise<void> = vaultLock, reload: () => void = () => window.location.reload()): Promise<void> {
   if (locking) return;
@@ -133,7 +138,8 @@ export function VaultGate({ children }: { children: ReactNode }) {
   );
 }
 
-/** What the gate shows for a state: the app only when `gateShowsApp`; locked, the lock screen alone. */
+/** What the gate shows for a state: the app only when `gateShowsApp`; locked, the lock screen alone; damaged, what was found and the
+ * way on, and no password field, for none can open it. */
 export function VaultGateView({ state, children, onRetry, onUnlocked }: { state: GateState; children: ReactNode; onRetry?: () => void; onUnlocked?: () => Promise<void> | void }) {
   if (gateShowsApp(state)) return <>{children}</>;
   if (state.phase === "checking") return <div className="h-full" aria-busy="true" />;
@@ -148,7 +154,8 @@ export function VaultGateView({ state, children, onRetry, onUnlocked }: { state:
     );
   }
   const { touchId, problem } = state.status;
-  return <LockScreen touchId={touchId.available && touchId.enabled} found={problem} onUnlocked={() => onUnlocked?.()} />;
+  if (lockView(state.status) === "damaged") return <DamagedLock found={problem ?? ""} onChanged={() => onUnlocked?.()} />;
+  return <LockScreen touchId={touchId.available && touchId.enabled} onChanged={() => onUnlocked?.()} />;
 }
 
 /** "Lock" at the foot of the side bar: there only while a password is set (and so the app is open behind it). */

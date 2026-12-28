@@ -18,11 +18,13 @@ import {
   type SuggestOptions,
   type TransferSuggestion,
 } from "@/core/transfers";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, Select, RowError, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
 import { perform } from "@/core/decisions";
+import { lastError, rowAction } from "@/ui/rowAction";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { money, percent, quantity } from "@/strings/format";
 import { D } from "@/core/model/decimal";
@@ -89,7 +91,7 @@ export function TransfersPage() {
   const opts = useMemo<SuggestOptions>(() => ({ maxDays, fxTolerancePct }), [maxDays, fxTolerancePct]);
   const suggestions = useQuery({ queryKey: SUGGESTIONS_KEY(opts), queryFn: () => suggestTransfers(db, opts) });
   const links = useQuery({ queryKey: LINKS_KEY, queryFn: () => listTransferLinks(db) });
-  const [manualOpen, setManualOpen] = useState(false);
+  const byHand = useSavingDialog<true>();
   const [lastAuto, setLastAuto] = useState<string | null>(null);
   const [ask, confirmDialog] = useConfirm();
 
@@ -98,6 +100,8 @@ export function TransfersPage() {
   // a pair confirmed here was looked at: it is never listed as doubtful (bulk confirmation is "Confirm all", ≥ AUTO_CONFIRM_SCORE only)
   // each is a decision: a pair by its two rows; Create all and Confirm all replay as the action
   const confirm = useDbMutation((db, s: { fromTxnId: string; toTxnId: string; note?: string }) => perform(db, "transfer.confirm", s));
+  // the same decision from the "Link by hand" dialog, which shows its own error
+  const linkByHand = useDbMutation((db, s: { fromTxnId: string; toTxnId: string; note?: string }) => perform(db, "transfer.confirm", s));
   const reject = useDbMutation((db, s: { fromTxnId: string; toTxnId: string }) => perform(db, "transfer.reject", s));
   const unlink = useDbMutation((db, linkId: string) => perform(db, "transfer.unlink", { linkId }));
   const auto = useDbMutation((db, o: SuggestOptions) => perform(db, "transfers.autoConfirm", { ...o, minScore: AUTO_CONFIRM_SCORE }));
@@ -113,7 +117,11 @@ export function TransfersPage() {
 
   const rows = suggestions.data ?? [];
   const highCount = rows.filter((s) => s.score >= AUTO_CONFIRM_SCORE).length;
-  const error = confirm.error ?? reject.error ?? unlink.error ?? auto.error ?? keep.error ?? mirror.error ?? declineOtherSide.error ?? mirrorEvery.error ?? suggestions.error ?? links.error ?? doubtful.error ?? mirrors.error ?? unplaced.error;
+
+  // each row says how its own buttons went
+  const ofLink = (linkId: string) => rowAction((id: string) => id === linkId, [unlink, keep]);
+  const ofLeg = (legId: string) => rowAction((m: { legId: string }) => m.legId === legId, [mirror, declineOtherSide]);
+  const ofPair = (s: TransferSuggestion) => rowAction((p: { fromTxnId: string; toTxnId: string }) => p.fromTxnId === s.from.id && p.toTxnId === s.to.id, [confirm, reject]);
 
   return (
     <>
@@ -122,7 +130,7 @@ export function TransfersPage() {
         subtitle={t("transfers.page.subtitle")}
         actions={
           <>
-            <Button onClick={() => setManualOpen(true)} disabled={(accounts.data?.length ?? 0) < 2}>
+            <Button onClick={() => byHand.open(true)} disabled={(accounts.data?.length ?? 0) < 2}>
               {t("transfers.page.linkByHand")}
             </Button>
             <Button
@@ -140,7 +148,10 @@ export function TransfersPage() {
           </>
         }
       />
-      <ErrorText error={error} />
+      <ErrorText error={lastError([auto, mirrorEvery])} />
+      {[doubtful, mirrors, unplaced].map((q, i) => (
+        <ErrorText key={i} error={q.error} />
+      ))}
 
       <div className="mb-3 flex flex-wrap items-end gap-3 text-sm">
         <Field label={t("transfers.page.daysApartAtMost")} className="w-28">
@@ -174,7 +185,7 @@ export function TransfersPage() {
           />
         </Field>
         <div className="pb-2 text-xs text-neutral-500">
-          {suggestions.isFetching ? t("transfers.page.looking") : t("transfers.page.found", { count: rows.length })}
+          {suggestions.isFetching ? t("transfers.page.looking") : suggestions.error ? null : t("transfers.page.found", { count: rows.length })}
           {lastAuto && <span className="ml-3 text-emerald-700 dark:text-emerald-400">{lastAuto}</span>}
         </div>
       </div>
@@ -219,15 +230,16 @@ export function TransfersPage() {
                   </Td>
                   <Td right>
                     <div className="flex justify-end gap-1">
-                      <Button size="sm" variant="primary" disabled={unlink.isPending} onClick={() => unlink.mutate(d.link.id)}>
+                      <Button size="sm" variant="primary" disabled={ofLink(d.link.id).busy} onClick={() => unlink.mutate(d.link.id)}>
                         {t("terms.actions.unlink")}
                       </Button>
                       {d.keepable && (
-                        <Button size="sm" variant="ghost" disabled={keep.isPending} onClick={() => keep.mutate(d.link.id)} title={t("transfers.doubtful.keepHint")}>
+                        <Button size="sm" variant="ghost" disabled={ofLink(d.link.id).busy} onClick={() => keep.mutate(d.link.id)} title={t("transfers.doubtful.keepHint")}>
                           {t("terms.actions.keep")}
                         </Button>
                       )}
                     </div>
+                    <RowError error={ofLink(d.link.id).error} />
                   </Td>
                 </tr>
               ))}
@@ -273,9 +285,10 @@ export function TransfersPage() {
                     {m.toAccount.institution} · {m.toAccount.name}
                   </Td>
                   <Td right>
-                    <Button size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
+                    <Button size="sm" disabled={ofLeg(m.leg.id).busy} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
                       {t("terms.actions.add")}
                     </Button>
+                    <RowError error={ofLeg(m.leg.id).error} />
                   </Td>
                 </tr>
               ))}
@@ -320,16 +333,17 @@ export function TransfersPage() {
                   <Td right>
                     <div className="flex justify-end gap-1">
                       {u.candidates.map((c) => (
-                        <Button key={c.id} size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: u.leg.id, toAccountId: c.id })}>
+                        <Button key={c.id} size="sm" disabled={ofLeg(u.leg.id).busy} onClick={() => mirror.mutate({ legId: u.leg.id, toAccountId: c.id })}>
                           {u.remittance ? `${c.institution} · ${c.name}` : c.name}
                         </Button>
                       ))}
                       {u.remittance && (
-                        <Button size="sm" variant="ghost" disabled={declineOtherSide.isPending} onClick={() => declineOtherSide.mutate({ legId: u.leg.id, accountIds: u.candidates.map((c) => c.id) })}>
+                        <Button size="sm" variant="ghost" disabled={ofLeg(u.leg.id).busy} onClick={() => declineOtherSide.mutate({ legId: u.leg.id, accountIds: u.candidates.map((c) => c.id) })}>
                           {t("transfers.whichAccount.noneOfThese")}
                         </Button>
                       )}
                     </div>
+                    <RowError error={ofLeg(u.leg.id).error} />
                   </Td>
                 </tr>
               ))}
@@ -340,7 +354,7 @@ export function TransfersPage() {
       )}
 
       <h2 className="mb-2 text-sm font-semibold">{t("transfers.possible.title")}</h2>
-      {rows.length === 0 ? (
+      {loadGate([suggestions], { failed: t("transfers.possible.loadFailed") }) ?? (rows.length === 0 ? (
         <EmptyState title={t("transfers.possible.emptyTitle")} hint={t("transfers.possible.emptyHint")} />
       ) : (
         <Table>
@@ -377,22 +391,23 @@ export function TransfersPage() {
                 <Td className="max-w-56 text-xs text-neutral-500">{s.hints.length ? s.hints.join("; ") : t("transfers.possible.noHints")}</Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
-                    <Button size="sm" variant="primary" disabled={confirm.isPending} onClick={() => confirm.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
+                    <Button size="sm" variant="primary" disabled={ofPair(s).busy} onClick={() => confirm.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
                       {t("terms.actions.link")}
                     </Button>
-                    <Button size="sm" variant="ghost" disabled={reject.isPending} onClick={() => reject.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
+                    <Button size="sm" variant="ghost" disabled={ofPair(s).busy} onClick={() => reject.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
                       {t("transfers.possible.notATransfer")}
                     </Button>
                   </div>
+                  <RowError error={ofPair(s).error} />
                 </Td>
               </tr>
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       <h2 className="mb-2 mt-6 text-sm font-semibold">{t("transfers.links.title")}</h2>
-      {(links.data?.length ?? 0) === 0 ? (
+      {loadGate([links, accounts], { failed: t("transfers.links.loadFailed") }) ?? ((links.data?.length ?? 0) === 0 ? (
         <div className="text-xs text-neutral-500">{t("transfers.links.empty")}</div>
       ) : (
         <Table>
@@ -422,29 +437,30 @@ export function TransfersPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={unlink.isPending}
+                    disabled={ofLink(link.id).busy}
                     onClick={async () => {
                       if (await ask(t("transfers.links.unlinkAsk"), t("terms.actions.unlink"))) unlink.mutate(link.id);
                     }}
                   >
                     {t("terms.actions.unlink")}
                   </Button>
+                  <RowError error={ofLink(link.id).error} />
                 </Td>
               </tr>
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       {confirmDialog}
-      <Dialog open={manualOpen} onClose={() => setManualOpen(false)} title={t("transfers.byHand.title")} width="max-w-4xl">
-        {manualOpen && (
+      <Dialog open={byHand.target !== null} onClose={byHand.close} busy={byHand.busy} title={t("transfers.byHand.title")} width="max-w-4xl">
+        {byHand.target && (
           <ManualLink
             accounts={accounts.data ?? []}
-            pending={confirm.isPending}
-            error={confirm.error}
-            onCancel={() => setManualOpen(false)}
-            onSubmit={(input) => confirm.mutate(input, { onSuccess: () => setManualOpen(false) })}
+            pending={byHand.busy}
+            error={byHand.error}
+            onCancel={byHand.close}
+            onSubmit={(input) => byHand.save(() => linkByHand.mutateAsync(input))}
           />
         )}
       </Dialog>
@@ -571,7 +587,7 @@ function ManualLink({
       {amountsDiffer && <div className="text-xs text-amber-700">{t("transfers.byHand.amountsDiffer")}</div>}
       <ErrorText error={error} />
       <div className="flex justify-end gap-2">
-        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
+        <Button onClick={onCancel} disabled={pending}>{t("terms.actions.cancel")}</Button>
         <Button
           variant="primary"
           disabled={!out || !inn || sameAccount || pending}

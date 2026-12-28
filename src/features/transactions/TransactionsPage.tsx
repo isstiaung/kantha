@@ -5,12 +5,14 @@ import { perform } from "@/core/decisions";
 import type * as repo from "@/core/repo";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, Select, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, Input, loadGate, PageHeader, Select, RowError, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { cashDirection } from "@/core/engine/cashDirection";
 import { TransactionForm } from "./TransactionForm";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
+import { rowAction } from "@/ui/rowAction";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { quantity } from "@/strings/format";
 import { D } from "@/core/model/decimal";
@@ -51,7 +53,7 @@ export function TransactionsPage() {
     setOffset(0);
     setSort(s);
   };
-  const [editing, setEditing] = useState<Transaction | "new" | null>(null);
+  const editing = useSavingDialog<Transaction | "new">();
 
   // each is a decision: the action frees a reported income line the row paid, rebalances a cashless account and rebuilds a
   // reconstruction, as the click always did, and the journal keeps it for a replay
@@ -71,17 +73,17 @@ export function TransactionsPage() {
   const total = txns.data?.total ?? 0;
   // Deleting the last rows of the final page leaves the offset past the end; pull it back onto the last page.
   useEffect(() => {
-    if (txns.data && total > 0 && offset >= total) setOffset(Math.floor((total - 1) / PAGE) * PAGE);
-  }, [txns.data, total, offset]);
+    if (txns.data && !txns.isPlaceholderData && total > 0 && offset >= total) setOffset(Math.floor((total - 1) / PAGE) * PAGE);
+  }, [txns.data, txns.isPlaceholderData, total, offset]);
 
   return (
     <>
       {confirmDialog}
       <PageHeader
         title={t("terms.transactions")}
-        subtitle={t("transactions.page.count", { count: total, total: quantity(D(total)) })}
+        subtitle={txns.data && !txns.error ? t("transactions.page.count", { count: total, total: quantity(D(total)) }) : undefined}
         actions={
-          <Button variant="primary" onClick={() => setEditing("new")} disabled={(accounts.data?.length ?? 0) === 0}>
+          <Button variant="primary" onClick={() => editing.open("new")} disabled={(accounts.data?.length ?? 0) === 0}>
             {t("transactions.page.add")}
           </Button>
         }
@@ -124,18 +126,16 @@ export function TransactionsPage() {
           </Button>
         </div>
       ) : null}
-      {remove.error ? (
-        <div className="mb-3">
-          <ErrorText error={remove.error} />
-        </div>
-      ) : null}
-      {loadGate([txns, accounts, instruments], { failed: t("transactions.page.loadingWhat") }) ?? (rows.length === 0 ? (
+      {loadGate([txns, accounts, instruments], { failed: t("transactions.page.loadingWhat") }) ?? (rows.length === 0 && txns.isPlaceholderData ? (
+        <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>
+      ) : rows.length === 0 ? (
         <EmptyState
           title={t("transactions.page.emptyTitle")}
           hint={(accounts.data?.length ?? 0) === 0 ? t("transactions.page.emptyNoAccounts") : t("transactions.page.empty")}
         />
       ) : (
-        <>
+        // the last page of rows stays, faint, until the next one is there
+        <div aria-busy={txns.isPlaceholderData} className={txns.isPlaceholderData ? "opacity-60" : ""}>
           <Table>
             <thead>
               <tr>
@@ -163,6 +163,7 @@ export function TransactionsPage() {
                 const i = txn.instrumentId ? instrumentById.get(txn.instrumentId) : undefined;
                 const credit = CREDIT_TYPES.has(txn.type);
                 const cash = cashDirection(txn);
+                const removal = rowAction((id: string) => id === txn.id, [remove]);
                 return (
                   <tr key={txn.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                     <Td className="num whitespace-nowrap">{fmtDate(txn.tradeDate)}</Td>
@@ -208,21 +209,25 @@ export function TransactionsPage() {
                           {t("transactions.table.rebuilt")}
                         </span>
                       ) : (
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => setEditing(txn)}>
-                            {t("transactions.table.edit")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={t("transactions.table.delete")}
-                            onClick={async () => {
-                              if (await ask(t("transactions.table.deleteAsk"), t("terms.actions.delete"))) remove.mutate(txn.id);
-                            }}
-                          >
-                            ✕
-                          </Button>
-                        </div>
+                        <>
+                          <div className="flex justify-end gap-1">
+                            <Button size="sm" variant="ghost" onClick={() => editing.open(txn)}>
+                              {t("transactions.table.edit")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={t("transactions.table.delete")}
+                              disabled={removal.busy}
+                              onClick={async () => {
+                                if (await ask(t("transactions.table.deleteAsk"), t("terms.actions.delete"))) remove.mutate(txn.id);
+                              }}
+                            >
+                              ✕
+                            </Button>
+                          </div>
+                          <RowError error={removal.error} />
+                        </>
                       )}
                     </Td>
                   </tr>
@@ -249,22 +254,22 @@ export function TransactionsPage() {
               </Button>
             </div>
           </div>
-        </>
+        </div>
       ))}
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("transactions.page.newTitle") : t("transactions.page.editTitle")} width="max-w-2xl">
-        {editing !== null && (
+      <Dialog open={editing.target !== null} onClose={editing.close} busy={editing.busy} title={editing.target === "new" ? t("transactions.page.newTitle") : t("transactions.page.editTitle")} width="max-w-2xl">
+        {editing.target !== null && (
           <TransactionForm
-            key={editing === "new" ? "new" : editing.id}
-            initial={editing === "new" ? undefined : editing}
+            key={editing.target === "new" ? "new" : editing.target.id}
+            initial={editing.target === "new" ? undefined : editing.target}
             accounts={accounts.data ?? []}
             instruments={instruments.data ?? []}
-            pending={create.isPending || update.isPending}
-            error={create.error ?? update.error}
-            onCancel={() => setEditing(null)}
+            pending={editing.busy}
+            error={editing.error}
+            onCancel={editing.close}
             onSubmit={(input) => {
-              if (editing === "new") create.mutate(input, { onSuccess: () => setEditing(null) });
-              else update.mutate({ id: editing.id, patch: input }, { onSuccess: () => setEditing(null) });
+              const target = editing.target;
+              if (target !== null) editing.save<unknown>(() => (target === "new" ? create.mutateAsync(input) : update.mutateAsync({ id: target.id, patch: input })));
             }}
           />
         )}

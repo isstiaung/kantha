@@ -69,7 +69,7 @@ type View = "portfolio" | "bought";
 type Kind = PeriodKind | "CUSTOM";
 
 export function ReturnsPage() {
-  const { analytics, isLoading, error: analyticsError } = useAnalytics();
+  const { analytics, queries } = useAnalytics();
   const accounts = useAccounts();
   const instruments = useInstruments();
   const [kind, setKind] = useState<Kind>("1Y");
@@ -96,8 +96,8 @@ export function ReturnsPage() {
   const accountName = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, `${a.institution} · ${a.name}`])), [accounts.data]);
   const instrumentName = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i.name])), [instruments.data]);
 
-  if (analyticsError) return loadGate([{ isPending: false, error: analyticsError }], { failed: t("returns.loadWhat") });
-  if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
+  const waiting = loadGate([...queries, accounts, instruments], { failed: t("returns.loadWhat") });
+  if (waiting) return waiting;
   if (!analytics || analytics.earliest === null) {
     return (
       <>

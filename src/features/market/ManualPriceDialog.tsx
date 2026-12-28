@@ -7,17 +7,17 @@ import { useConfirm } from "@/ui/confirm";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { useAddManualPrice, useManualPrices, useRemoveManualPrice } from "./hooks";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
+import type { SavingWork } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
 
 export function ManualPriceDialog({
-  open,
-  onClose,
+  dialog,
   instruments,
   initialInstrumentId,
 }: {
-  open: boolean;
-  onClose: () => void;
+  /** The page's: this is drawn only while it is open. */
+  dialog: SavingWork;
   instruments: Instrument[];
   initialInstrumentId?: string;
 }) {
@@ -35,20 +35,12 @@ export function ManualPriceDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title={t("market.byHand.title")} width="max-w-md">
+    <Dialog open onClose={dialog.close} busy={dialog.busy} title={t("market.byHand.title")} width="max-w-md">
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          add.mutate(
-            { instrumentId, date, price: moneyText(price), currency },
-            {
-              onSuccess: () => {
-                setPrice("");
-                onClose();
-              },
-            },
-          );
+          dialog.save(() => add.mutateAsync({ instrumentId, date, price: moneyText(price), currency }));
         }}
       >
         <Field label={t("terms.instrument")}>
@@ -74,10 +66,12 @@ export function ManualPriceDialog({
         </div>
         <p className="text-[11px] text-neutral-500">{t("market.byHand.note")}</p>
         <ManualPriceList instrumentId={instrumentId} />
-        <ErrorText error={add.error} />
+        <ErrorText error={dialog.error} />
         <div className="flex justify-end gap-2 pt-1">
-          <Button onClick={onClose}>{t("terms.actions.cancel")}</Button>
-          <Button variant="primary" type="submit" disabled={add.isPending || !instrumentId}>
+          <Button onClick={dialog.close} disabled={dialog.busy}>
+            {t("terms.actions.cancel")}
+          </Button>
+          <Button variant="primary" type="submit" disabled={dialog.busy || !instrumentId}>
             {t("terms.actions.add")}
           </Button>
         </div>

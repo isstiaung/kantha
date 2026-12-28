@@ -82,6 +82,7 @@
     "paidInto": "Paid into",
     "incoming": "Incoming",
     "edit": "Edit",
+    "loadFailed": "Could not load the events",
     "deleteQuestion": "Delete this event?",
     "deleteNote": "Deleting an event deletes the transactions the app wrote for it, and their links to bank credits.",
     "windUp": "Wind-up payments…",

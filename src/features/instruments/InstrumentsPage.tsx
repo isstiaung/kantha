@@ -7,13 +7,14 @@ import type { Instrument } from "@/core/db/schema";
 import type * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { useDbMutation, useInstruments } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
 import { InstrumentForm, type GrantFairValue } from "./InstrumentForm";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
 import { FundEventsDialog } from "./FundEventsDialog";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 
 const PURITY_KEY: Record<string, StringKey> = { "24k": "instruments.source.carat24", "22k": "instruments.source.carat22", "18k": "instruments.source.carat18" };
@@ -32,9 +33,9 @@ export function InstrumentsPage() {
   const { db } = useDb();
   // funds get the Events button, and so does any holding an event already names
   const withEvents = useQuery({ queryKey: ["fundEvents", "instruments"], queryFn: () => instrumentsWithEvents(db) });
-  const [editing, setEditing] = useState<Instrument | "new" | null>(null);
+  const editing = useSavingDialog<Instrument | "new">();
   const [q, setQ] = useState("");
-  const [deleting, setDeleting] = useState<Instrument | null>(null);
+  const deleting = useSavingDialog<Instrument>();
   // /instruments?events=<id> opens that holding's Events list (a To settle item links there)
   const [params, setParams] = useSearchParams();
   const eventsFor = params.get("events");
@@ -79,14 +80,14 @@ export function InstrumentsPage() {
         actions={
           <>
             <Input placeholder={t("instruments.page.search")} value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
-            <Button variant="primary" onClick={() => setEditing("new")}>
+            <Button variant="primary" onClick={() => editing.open("new")}>
               {t("instruments.page.add")}
             </Button>
           </>
         }
       />
-      {remove.error && <div className="mb-3 text-xs text-red-600">{String((remove.error as Error).message)}</div>}
       <AutoPricesLine status={autoPrices.status} className="mb-3" />
+      <ErrorText error={withEvents.error} />
       {loadGate([instruments], { failed: t("instruments.page.loadingWhat") }) ?? (rows.length === 0 ? (
         <EmptyState title={q ? t("instruments.page.noMatches") : t("instruments.page.empty")} hint={t("instruments.page.emptyHint")} />
       ) : (
@@ -135,10 +136,10 @@ export function InstrumentsPage() {
                         {t("instruments.table.events")}
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" onClick={() => setEditing(i)}>
+                    <Button size="sm" variant="ghost" onClick={() => editing.open(i)}>
                       {t("instruments.table.edit")}
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setDeleting(i)}>
+                    <Button size="sm" variant="ghost" onClick={() => deleting.open(i)}>
                       {t("terms.actions.delete")}
                     </Button>
                   </div>
@@ -151,14 +152,24 @@ export function InstrumentsPage() {
 
       <FundEventsDialog instrument={eventsInstrument} instruments={instruments.data ?? []} onClose={() => openEvents(null)} />
 
-      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title={t("instruments.delete.title")}>
-        {deleting && (
+      <Dialog open={deleting.target !== null} onClose={deleting.close} busy={deleting.busy} title={t("instruments.delete.title")}>
+        {deleting.target && (
           <div className="space-y-3 text-sm">
-            <p>{t("instruments.delete.question", { name: deleting.name })}</p>
+            <p>{t("instruments.delete.question", { name: deleting.target.name })}</p>
             <p className="text-xs text-neutral-500">{t("instruments.delete.note")}</p>
+            <ErrorText error={deleting.error} />
             <div className="flex justify-end gap-2">
-              <Button onClick={() => setDeleting(null)}>{t("terms.actions.cancel")}</Button>
-              <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(deleting.id, { onSettled: () => setDeleting(null) })}>
+              <Button onClick={deleting.close} disabled={deleting.busy}>
+                {t("terms.actions.cancel")}
+              </Button>
+              <Button
+                variant="danger"
+                disabled={deleting.busy}
+                onClick={() => {
+                  const { id } = deleting.target!;
+                  deleting.save(() => remove.mutateAsync(id));
+                }}
+              >
                 {t("terms.actions.delete")}
               </Button>
             </div>
@@ -166,34 +177,20 @@ export function InstrumentsPage() {
         )}
       </Dialog>
 
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? t("instruments.form.titleNew") : t("instruments.form.titleEdit")} width="max-w-2xl">
-        {editing !== null && (
+      <Dialog open={editing.target !== null} onClose={editing.close} busy={editing.busy} title={editing.target === "new" ? t("instruments.form.titleNew") : t("instruments.form.titleEdit")} width="max-w-2xl">
+        {editing.target !== null && (
           <InstrumentForm
-            key={editing === "new" ? "new" : editing.id}
-            initial={editing === "new" ? undefined : editing}
-            pending={create.isPending || update.isPending}
-            error={create.error ?? update.error}
-            onCancel={() => setEditing(null)}
+            key={editing.target === "new" ? "new" : editing.target.id}
+            initial={editing.target === "new" ? undefined : editing.target}
+            pending={editing.busy}
+            error={editing.error}
+            onCancel={editing.close}
             onSubmit={(input, fair) => {
-              if (editing === "new")
-                create.mutate({ input, ...(fair ? { fair } : {}) }, {
-                  onSuccess: (created) => {
-                    setEditing(null);
-                    autoPrices.fetchNew([created.id]);
-                  },
-                });
-              else {
-                const before = editing;
-                update.mutate(
-                  { id: editing.id, patch: input, ...(fair ? { fair } : {}) },
-                  {
-                    onSuccess: (after) => {
-                      setEditing(null);
-                      autoPrices.refetchEdited(before, after);
-                    },
-                  },
-                );
-              }
+              const before = editing.target;
+              if (before === null) return;
+              const withFair = fair ? { fair } : {};
+              if (before === "new") editing.save(() => create.mutateAsync({ input, ...withFair }), (created) => autoPrices.fetchNew([created.id]));
+              else editing.save(() => update.mutateAsync({ id: before.id, patch: input, ...withFair }), (after) => autoPrices.refetchEdited(before, after));
             }}
           />
         )}

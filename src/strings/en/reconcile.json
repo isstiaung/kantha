@@ -1,5 +1,6 @@
 {
   "title": "Reconcile",
+  "loadFailed": "Could not compare the accounts with their statements",
   "subtitle": "Statement balances against the ledger, and anything that would make the figures untrustworthy.",
   "asOf": "As of",
   "pages": {

@@ -37,7 +37,7 @@ function keyLabel(dimension: TargetDimension, key: string): string {
 }
 
 export function AllocationPage() {
-  const { analytics, isLoading, error: analyticsError } = useAnalytics();
+  const { analytics, queries } = useAnalytics();
   const targets = useTargets();
   const dark = usePrefersDark();
   const [dimension, setDimension] = useState<TargetDimension>("asset_class");
@@ -51,8 +51,8 @@ export function AllocationPage() {
   const outside = useMemo(() => (universe === "portfolio" ? outsidePortfolio(valued) : null), [valued, universe]);
   const moves = useMemo(() => (alloc ? rebalanceMoves(alloc) : []), [alloc]);
 
-  if (analyticsError || targets.error) return loadGate([{ isPending: false, error: analyticsError ?? targets.error }], { failed: t("allocation.loadWhat") });
-  if (isLoading || targets.isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
+  const waiting = loadGate([...queries, targets], { failed: t("allocation.loadWhat") });
+  if (waiting) return waiting;
   if (!analytics || !alloc) return <EmptyState title={t("allocation.empty.title")} hint={t("allocation.empty.hint")} />;
 
   const rowByKey = new Map(alloc.rows.map((r) => [r.key, r]));

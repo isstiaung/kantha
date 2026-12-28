@@ -59,7 +59,7 @@ const fmtChange = (n: number): string => percentChange(n);
 export function SpendingPage() {
   const { db } = useDb();
   const navigate = useNavigate();
-  const { analytics, isLoading, error } = useAnalytics();
+  const { analytics, queries } = useAnalytics();
   const links = useQuery({ queryKey: ["cashflow", "transferLinks"] as const, queryFn: () => allTransferLinks(db) });
   const payers = useQuery({ queryKey: ["cashflow", "payers"] as const, queryFn: () => payerMarks(db) });
   const credits = useQuery({ queryKey: ["cashflow", "credits"] as const, queryFn: () => creditMarks(db) });
@@ -126,10 +126,8 @@ export function SpendingPage() {
     };
   }, [spent, range, openCategory]);
 
-  if (error) return loadGate([{ isPending: false, error }], { failed: t("spending.page.loadWhat") });
-  const waiting = loadGate([links, payers, credits, marks], { failed: t("spending.page.loadWhat") });
+  const waiting = loadGate([...queries, links, payers, credits, marks], { failed: t("spending.page.loadWhat") });
   if (waiting) return waiting;
-  if (isLoading) return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   if (!spent || !range || !view || !first || (spent.items.length === 0 && spent.aside.length === 0)) {
     return (
       <>

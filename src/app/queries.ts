@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDb } from "./DbProvider";
 import * as repo from "@/core/repo";
 import type { Db } from "@/core/db/drizzle";
@@ -26,11 +26,13 @@ export function useInstruments() {
   return useQuery({ queryKey: keys.instruments, queryFn: () => repo.listInstruments(db) });
 }
 
+/** A page of rows. While the next one loads (another page, a letter typed in the search) the last one stays, marked `isPlaceholderData`. */
 export function useTransactions(filter: repo.TransactionFilter, page: { limit: number; offset: number; sort?: repo.TransactionSort }) {
   const { db } = useDb();
   return useQuery({
     queryKey: keys.transactions(filter, page),
     queryFn: () => repo.listTransactions(db, filter, page),
+    placeholderData: keepPreviousData,
   });
 }
 

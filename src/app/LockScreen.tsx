@@ -43,12 +43,12 @@ export async function attemptTouchId(unlock: () => Promise<void> = () => vaultUn
 /** Touch ID is offered by itself once a window, not once a render (React mounts twice in development). */
 let touchIdOffered = false;
 
-export function LockScreen({ touchId, found, onUnlocked }: { touchId: boolean; found?: string; onUnlocked: () => Promise<void> | void }) {
+/** `onChanged`: the lock may be in another state now (opened, or a delete that stopped half-way), and is to be asked again. */
+export function LockScreen({ touchId, onChanged }: { touchId: boolean; onChanged: () => Promise<void> | void }) {
   const field = useRef<PasswordHandle>(null);
   const [filled, setFilled] = useState(false);
   const [busy, setBusy] = useState(false);
-  // what is on disk is a state the app does not leave: said at once, before a password is tried against it
-  const [problem, setProblem] = useState<string | null>(found ? t("app.lock.damaged", { found }) : null);
+  const [problem, setProblem] = useState<string | null>(null);
   const [withTouchId, setWithTouchId] = useState(touchId);
   const [resetOpen, setResetOpen] = useState(false);
   const running = useRef(false);
@@ -62,7 +62,7 @@ export function LockScreen({ touchId, found, onUnlocked }: { touchId: boolean; f
     running.current = false;
     if (result.ok) {
       // the gate asks the state again and shows the app; should it still be locked, this screen is usable again
-      await onUnlocked();
+      await onChanged();
       setBusy(false);
       return;
     }
@@ -100,8 +100,43 @@ export function LockScreen({ touchId, found, onUnlocked }: { touchId: boolean; f
         onTouchId={() => void go(() => attemptTouchId())}
         onForgot={() => setResetOpen(true)}
       />
-      <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} />
+      <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} what={t("app.lock.reset.what")} onFailed={onChanged} />
     </>
+  );
+}
+
+/** The app's name and one line under it, at the top of everything shown before the app is open. */
+function LockHeader({ line }: { line: string }) {
+  return (
+    <div className="flex items-center gap-4">
+      <Logo size={64} />
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight">{t("app.name")}</h1>
+        <p className="mt-0.5 text-sm text-neutral-500">{line}</p>
+      </div>
+    </div>
+  );
+}
+
+/** The lock's files are not as the app left them: no password opens this, so none is asked for. What was found is said, and the one
+ * way on that the app has is offered. */
+export function DamagedLock({ found, onChanged }: { found: string; onChanged: () => Promise<void> | void }) {
+  const [resetOpen, setResetOpen] = useState(false);
+  return (
+    <div className="relative flex h-full items-center justify-center overflow-auto p-6">
+      <main className="w-full max-w-sm">
+        <LockHeader line={t("app.lock.damaged.intro")} />
+        <Card className="mt-4 flex flex-col gap-3 p-4 text-sm">
+          <p>{t("app.lock.damaged.what")}</p>
+          {found !== "" && <pre className="whitespace-pre-wrap text-xs text-red-700 dark:text-red-300">{found}</pre>}
+          <p>{t("app.lock.damaged.next")}</p>
+        </Card>
+        <button type="button" onClick={() => setResetOpen(true)} className="mt-4 text-xs text-neutral-500 underline underline-offset-2 hover:text-red-700 dark:hover:text-red-400">
+          {t("app.lock.damaged.action")}
+        </button>
+      </main>
+      <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} what={t("app.lock.damaged.resetWhat")} onFailed={onChanged} />
+    </div>
   );
 }
 
@@ -132,13 +167,7 @@ export function LockScreenView({
   return (
     <div className="relative flex h-full items-center justify-center overflow-auto p-6">
       <main className="w-full max-w-sm">
-        <div className="flex items-center gap-4">
-          <Logo size={64} />
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">{t("app.name")}</h1>
-            <p className="mt-0.5 text-sm text-neutral-500">{t("app.lock.intro")}</p>
-          </div>
-        </div>
+        <LockHeader line={t("app.lock.intro")} />
         <Card className="mt-4 p-4">
           <form
             className="flex flex-col gap-3"
@@ -172,8 +201,8 @@ export function LockScreenView({
 /** Whether what was typed is the word that confirms deleting everything. */
 export const isResetConfirmed = (typed: string): boolean => typed.trim() === t("settings.deleteAll.confirmWord");
 
-/** The way on from a forgotten password: everything is deleted, after the word is typed. The window then loads again, empty. */
-function ResetDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** The way on from a forgotten password, or a lock that is damaged: everything is deleted, after the word is typed. The window then loads again, empty. */
+function ResetDialog({ open, onClose, what, onFailed }: { open: boolean; onClose: () => void; what: string; onFailed: () => Promise<void> | void }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -196,6 +225,8 @@ function ResetDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
     } catch (e) {
       setProblem(t("app.lock.reset.failed", { why: vaultProblemText(e) }));
       setBusy(false);
+      // a delete that stopped half-way leaves the lock in another state than this screen was drawn for
+      await onFailed();
     }
   }
 
@@ -209,7 +240,7 @@ function ResetDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
             void reset();
           }}
         >
-          <p>{t("app.lock.reset.what")}</p>
+          <p>{what}</p>
           <p>{t("app.lock.reset.kept")}</p>
           <p>{t("app.lock.reset.next")}</p>
           <Field label={t("app.lock.reset.typeToConfirm", { word })}>

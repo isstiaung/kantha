@@ -3,11 +3,12 @@ import { useAppSettings, useInstruments } from "@/app/queries";
 import type { Instrument, Price } from "@/core/db/schema";
 import { priceSourceLabel, sourceIdsFor, type IncompleteHistory } from "@/core/market";
 import { daysBetween, today } from "@/core/model/dates";
-import { Badge, Button, Card, EmptyState, ErrorText, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useRefreshMarket } from "./hooks";
 import { ManualPriceDialog } from "./ManualPriceDialog";
+import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { quantity } from "@/strings/format";
 
@@ -54,7 +55,8 @@ export function MarketPage() {
   const market = useMarketSettings();
   const refresh = useRefreshMarket();
   const noFeed = useNoFeed();
-  const [manualFor, setManualFor] = useState<string | null | "any">(null);
+  const byHand = useSavingDialog<string>();
+  const manualFor = byHand.target;
 
   const asOf = today();
   const staleDays = settings.data?.staleDays ?? 7;
@@ -78,8 +80,13 @@ export function MarketPage() {
       }
     });
   }, [instruments.data, priceById, sort]);
+  // what a row says of its price stands on all of these: none of it is said before they are there
+  const pricesWaiting = loadGate([instruments, prices, settings, market, noFeed], { failed: t("market.prices.loadFailed") });
   const refreshable = rows.filter((r) => r.sources.length > 0).length;
-  const report = refresh.report;
+  const ratesOnly = instruments.data !== undefined && refreshable === 0;
+  const { status } = refresh;
+  const report = status.state === "settled" ? status.report : null;
+  const progress = status.state === "queued" ? t("market.status.waiting") : status.state === "running" ? status.progress : null;
   // what the last run left incomplete, for when this session has no report of its own
   const incomplete = market.data?.incompleteHistory ?? {};
   const incompleteSaved = useMemo(() => {
@@ -99,14 +106,14 @@ export function MarketPage() {
         subtitle={t("market.page.subtitle")}
         actions={
           <>
-            <Button onClick={() => setManualFor("any")} disabled={(instruments.data?.length ?? 0) === 0}>
+            <Button onClick={() => byHand.open("any")} disabled={(instruments.data?.length ?? 0) === 0}>
               {t("market.page.addByHand")}
             </Button>
-            <Button disabled={refresh.isPending} onClick={() => refresh.mutate({ force: true })} title={t("market.page.refreshHistoryHint")}>
+            <Button disabled={refresh.underWay} onClick={() => refresh.start({ force: true })} title={t("market.page.refreshHistoryHint")}>
               {t("market.page.refreshHistory")}
             </Button>
-            <Button variant="primary" disabled={refresh.isPending} onClick={() => refresh.mutate({})} title={refreshable === 0 ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
-              {refresh.isPending ? t("market.page.refreshing") : refreshable === 0 ? t("market.page.refreshAllRatesOnly") : t("market.page.refreshAll")}
+            <Button variant="primary" disabled={refresh.underWay} onClick={() => refresh.start({})} title={ratesOnly ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
+              {refresh.underWay ? t("market.page.refreshing") : ratesOnly ? t("market.page.refreshAllRatesOnly") : t("market.page.refreshAll")}
             </Button>
           </>
         }
@@ -114,14 +121,22 @@ export function MarketPage() {
 
       <Card className="mb-4 px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-neutral-600 dark:text-neutral-400">
-          <span className="num">{t("market.status.lastFullRefresh", { when: fmtTimestamp(market.data?.lastFullRefreshAt) })}</span>
-          <span className="num">{t("market.status.oldAfter", { count: staleDays })}</span>
-          <span className="num">{t("market.status.withSource", { priced: refreshable, count: rows.length })}</span>
-          {refresh.progress && <span className="text-neutral-900 dark:text-neutral-100">{refresh.progress}</span>}
+          {!pricesWaiting && (
+            <>
+              <span className="num">{t("market.status.lastFullRefresh", { when: fmtTimestamp(market.data?.lastFullRefreshAt) })}</span>
+              <span className="num">{t("market.status.oldAfter", { count: staleDays })}</span>
+              <span className="num">{t("market.status.withSource", { priced: refreshable, count: rows.length })}</span>
+            </>
+          )}
+          {progress && (
+            <span role="status" className="text-neutral-900 dark:text-neutral-100">
+              {progress}
+            </span>
+          )}
         </div>
-        {refresh.error && (
+        {status.state === "settled" && status.error !== null && (
           <div className="mt-2">
-            <ErrorText error={refresh.error} />
+            <ErrorText error={status.error} />
           </div>
         )}
         {report && (
@@ -166,7 +181,7 @@ export function MarketPage() {
       </Card>
 
       <h2 className="mb-2 text-sm font-semibold">{t("market.prices.title")}</h2>
-      {rows.length === 0 ? (
+      {pricesWaiting ?? (rows.length === 0 ? (
         <EmptyState title={t("market.prices.empty")} hint={t("market.prices.emptyHint")} />
       ) : (
         <Table>
@@ -204,11 +219,11 @@ export function MarketPage() {
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => setManualFor(instr.id)}>
+                    <Button size="sm" variant="ghost" onClick={() => byHand.open(instr.id)}>
                       {t("market.prices.addPrice")}
                     </Button>
                     {sources.length > 0 && (
-                      <Button size="sm" variant="ghost" disabled={refresh.isPending} onClick={() => refresh.mutate({ instrumentIds: [instr.id] })}>
+                      <Button size="sm" variant="ghost" disabled={refresh.underWay} onClick={() => refresh.start({ instrumentIds: [instr.id] })}>
                         {t("market.prices.refresh")}
                       </Button>
                     )}
@@ -218,10 +233,10 @@ export function MarketPage() {
             ))}
           </tbody>
         </Table>
-      )}
+      ))}
 
       <h2 className="mb-2 mt-6 text-sm font-semibold">{t("market.fx.title")}</h2>
-      {(fx.data?.length ?? 0) === 0 ? (
+      {loadGate([fx, settings], { failed: t("market.fx.loadFailed") }) ?? ((fx.data?.length ?? 0) === 0 ? (
         <div className="text-xs text-neutral-500">{t("market.fx.empty")}</div>
       ) : (
         <Table className="max-w-xl">
@@ -251,13 +266,12 @@ export function MarketPage() {
             })}
           </tbody>
         </Table>
-      )}
+      ))}
 
       {manualFor !== null && (
         <ManualPriceDialog
           key={manualFor}
-          open
-          onClose={() => setManualFor(null)}
+          dialog={byHand}
           instruments={instruments.data ?? []}
           {...(manualFor !== "any" ? { initialInstrumentId: manualFor } : {})}
         />

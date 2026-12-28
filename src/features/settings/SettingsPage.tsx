@@ -16,6 +16,7 @@ import { asWritten, currentLocale, locales, t } from "@/strings";
 import { list } from "@/strings/format";
 import { localeName, saveLocale } from "@/strings/locale";
 import { fmtDateTime } from "@/ui/format";
+import { SaidLine } from "@/ui/TaskLine";
 import { ExportPanel } from "@/features/export/ExportPanel";
 import { RebuildCheck } from "./RebuildCheck";
 import { RebuildFromStatements } from "./RebuildFromStatements";
@@ -190,7 +191,7 @@ export function SettingsPage() {
               {t("settings.backup.restore")}
             </Button>
           </div>
-          {msg && <div className="mt-3 text-xs text-emerald-700">{msg}</div>}
+          <SaidLine text={msg} className="mt-3" />
           <ErrorText error={err} />
           <div className="mt-4 text-[11px] text-neutral-500">
             {t("settings.backup.dataFile")} <span className="num break-all">{dbPath}</span>

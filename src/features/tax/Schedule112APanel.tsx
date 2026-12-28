@@ -20,6 +20,8 @@ import { t } from "@/strings";
 import { dayTime, financialYear, money, price, quantity } from "@/strings/format";
 import { fmtMoney } from "@/ui/format";
 import { Badge, Button, Card, EmptyState, ErrorText, Input, Select, Table, Td, Th } from "@/ui/primitives";
+import { CANCELLED, useTask } from "@/ui/task";
+import { TaskLine } from "@/ui/TaskLine";
 import type { TaxPanelProps } from "./TaxPage";
 import type { TaxData } from "./useTax";
 import { reasonText } from "./reasons";
@@ -175,33 +177,21 @@ function RowsSection({ schedule, names }: { schedule: Schedule112A; names: Names
 // -- the file -----------------------------------------------------------------------------------------------------------------
 
 function DownloadSection({ schedule, names }: { schedule: Schedule112A; names: Names }) {
-  const [busy, setBusy] = useState<Itr112AForm | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  const task = useTask();
+  const busy = task.workingOn;
   const layout = schedule112ALayout(schedule.fy);
 
   // as Settings → Export saves a file: ask where first, so a cancel costs nothing, then write the bytes
-  async function save(form: Itr112AForm) {
-    const out = schedule112ACsv(schedule, form);
-    if (out.file === null) return;
-    setBusy(form);
-    setError(null);
-    setStatus(null);
-    try {
+  const save = (form: Itr112AForm) =>
+    task.run(async () => {
+      const out = schedule112ACsv(schedule, form);
+      if (out.file === null) return;
       const what = t("tax.schedule.download.what", { form, year: financialYear(schedule.fy) });
       const path = await pickSavePath({ defaultName: out.file.name, extensions: ["csv"], title: what });
-      if (path === null) {
-        setStatus(t("app.state.cancelled"));
-        return;
-      }
+      if (path === null) return CANCELLED;
       await writeBytes(path, out.file.bytes);
-      setStatus(t("settings.export.saved", { what, path }));
-    } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(null);
-    }
-  }
+      return t("settings.export.saved", { what, path });
+    }, form);
 
   return (
     <Section title={t("tax.schedule.download.title")} note={t("tax.schedule.download.note")}>
@@ -229,8 +219,7 @@ function DownloadSection({ schedule, names }: { schedule: Schedule112A; names: N
               </Button>
             ))}
           </div>
-          {status && <div className="break-all text-xs text-emerald-700 dark:text-emerald-400">{status}</div>}
-          <ErrorText error={error} />
+          <TaskLine state={task.state} className="break-all" />
         </div>
       )}
     </Section>

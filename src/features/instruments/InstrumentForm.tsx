@@ -196,7 +196,7 @@ export function InstrumentForm({
       </Field>
       <ErrorText error={fairError ?? error} />
       <div className="flex justify-end gap-2 pt-1">
-        <Button onClick={onCancel}>{t("terms.actions.cancel")}</Button>
+        <Button onClick={onCancel} disabled={pending}>{t("terms.actions.cancel")}</Button>
         <Button variant="primary" type="submit" disabled={pending}>
           {initial ? t("terms.actions.save") : t("terms.actions.add")}
         </Button>

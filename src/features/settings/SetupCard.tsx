@@ -13,6 +13,7 @@ import { pickFiles, pickSavePath, readBytes, statementsDir, writeBytes } from "@
 import { useConfirm } from "@/ui/confirm";
 import { asWritten, t } from "@/strings";
 import { Button, Card, ErrorText } from "@/ui/primitives";
+import { SaidLine } from "@/ui/TaskLine";
 
 /** What a load did, a sentence for each outcome. */
 function outcomeLine(r: ReplayResult): string {
@@ -231,7 +232,7 @@ export function SetupCard() {
           )}
         </div>
       )}
-      {msg && <div className="mt-3 break-all text-xs text-emerald-700 dark:text-emerald-400">{msg}</div>}
+      <SaidLine text={msg} className="mt-3" />
       <AutoPricesLine status={autoPrices.status} className="mt-1" />
       <div className="mt-2">
         <ErrorText error={error ?? status.error} />
