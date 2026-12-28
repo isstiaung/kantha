@@ -243,6 +243,7 @@
     "placedBy": "by {reason}",
     "importing": "Importing…",
     "replanning": "Reading this file again with your choice…",
+    "readAgainFirst": "Your choice is saved, but the file could not be read again with it. Choose again, or press Read again, before you import.",
     "notReadNow": "The files you added were not read, because the app was busy. Add them again when it is done.",
     "imported": "Imported",
     "skipped": "Skipped",
@@ -479,8 +480,9 @@
     "skipped": "Skipped: {reason}.",
     "stepsFailed": "Imported, but the steps after it failed: {reason}. They run again once every statement is imported.",
     "stepsRan": "The steps after {file} ran.",
-    "stepsFailedAgain": "The steps after {file} failed again: {reason}. Delete that import and import the statement again.",
-    "stepsStopped": "The steps after the imports stopped: {reason}"
+    "stepsFailedAgain": "The steps after {file} failed again: {reason}. They run again the next time you open the app.",
+    "stepsStopped": "The steps after the imports stopped: {reason}",
+    "notFinished": "The import went in, but this did not finish:"
   },
   "follow": {
     "incomeLinked": {

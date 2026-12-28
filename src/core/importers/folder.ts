@@ -1206,6 +1206,8 @@ export interface FolderRunResult {
   accountsCreated: string[];
   /** What the app's own steps did once every file was in (Confirm all, Create all, Add all), and decisions they let through. */
   after: string[];
+  /** Of `after`, what did not finish: closing steps that stopped or failed, saved decisions that could not be applied. */
+  problems: string[];
   /** Why the run stopped before its last line: the data was replaced under it (Start over, Restore). */
   stopped?: string;
 }
@@ -1241,7 +1243,11 @@ function pickKey(line: PlanLine): string {
  * file (a price fetch's rebuilds run between files, never during one). A failure stops only its line.
  */
 export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: FolderRunIo): Promise<FolderRunResult> {
-  const result: FolderRunResult = { done: 0, skipped: 0, failed: [], accountsCreated: [], after: [] };
+  const result: FolderRunResult = { done: 0, skipped: 0, failed: [], accountsCreated: [], after: [], problems: [] };
+  const problem = (text: string) => {
+    result.after.push(text);
+    result.problems.push(text);
+  };
   let changedAny: string | null = null;
   // the data the plan was made against: replaced mid-run, the rest of the plan is not written into what replaced it
   const generation = dataGeneration(db);
@@ -1393,7 +1399,7 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
           result.after.push(t("imports.run.stepsRan", { file: due.filename }));
         } catch (e) {
           const message = t("imports.run.stepsFailedAgain", { file: due.filename, reason: e instanceof Error ? e.message : String(e) });
-          result.after.push(message);
+          problem(message);
           result.failed.push({ lineId: due.lineId, filename: due.filename, message });
           stillDue.add(accountId);
         }
@@ -1403,10 +1409,10 @@ export async function runFolderPlan(db: Db, lines: readonly PlanLine[], io: Fold
       releaseReplays();
       const replay = await afterImportCommitted(db);
       if (replay.applied > 0) result.after.push(t("imports.decisions.applied", { count: replay.applied }));
-      for (const o of replay.outcomes) if (o.status === "failed") result.after.push(o.message ? t("imports.decisions.couldNotApplyWhy", { what: o.what, reason: o.message }) : t("imports.decisions.couldNotApply", { what: o.what }));
+      for (const o of replay.outcomes) if (o.status === "failed") problem(o.message ? t("imports.decisions.couldNotApplyWhy", { what: o.what, reason: o.message }) : t("imports.decisions.couldNotApply", { what: o.what }));
       await markFollowed(db, [...wentInto].filter((id) => !stillDue.has(id)));
     } catch (e) {
-      result.after.push(t("imports.run.stepsStopped", { reason: e instanceof Error ? e.message : String(e) }));
+      problem(t("imports.run.stepsStopped", { reason: e instanceof Error ? e.message : String(e) }));
     } finally {
       releaseReplays();
       unlock();

@@ -6,7 +6,7 @@ import { t, type StringKey } from "@/strings";
 import { useAppSettings } from "./queries";
 import { RunGuard } from "./runGuard";
 import { HideFiguresControl } from "./HideFiguresControl";
-import { UnfinishedNotice } from "./UnfinishedNotice";
+import { ImportLeftOutNotice, UnfinishedNotice } from "./UnfinishedNotice";
 import { LockControl, useVault } from "./VaultGate";
 
 // the menu, in sentence case; "Reconcile" is the page's name everywhere
@@ -75,6 +75,7 @@ export function Layout() {
           </div>
         )}
         <UnfinishedNotice />
+        <ImportLeftOutNotice />
         <div className="mx-auto max-w-7xl px-6 py-6">
           <RunGuard>
             <Outlet />

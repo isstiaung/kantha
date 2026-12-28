@@ -46,6 +46,7 @@ import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { commitImport, deleteImport } from "@/core/importers/commit";
 import { hashRows, legacyHashRows } from "@/core/importers/hash";
 import { RECONSTRUCTION_SOURCE } from "@/core/importers/derived";
+import { markRebuilding, markRebuilt, unfinishedImports } from "@/core/importers/unfinished";
 import type { CanonicalRow } from "@/core/importers/types";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, today, type IsoDate } from "@/core/model/dates";
@@ -332,12 +333,16 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
   const account = await repo.getAccount(db, accountId);
   if (!account) throw new Error(t("core.errors.notFound.account"));
   // what the user did to the previous run's rows is kept: same evidence gives the same hash, and an edited amount, type, quantity or note wins
-  const previous = new Map<string, Transaction>();
-  for (const b of await repo.listImportBatches(db)) {
-    if (b.source !== RECONSTRUCTION_SOURCE || b.accountId !== accountId) continue;
-    for (const t of (await repo.listTransactions(db, { importBatchId: b.id }, { limit: 100_000, offset: 0 })).rows) if (t.sourceRowHash) previous.set(t.sourceRowHash, t);
-    await deleteImport(db, b.id);
-  }
+  const previous = new Map<string, Pick<Transaction, "type" | "amount" | "quantity" | "price" | "notes">>();
+  const earlier = (await repo.listImportBatches(db)).filter((b) => b.source === RECONSTRUCTION_SOURCE && b.accountId === accountId);
+  for (const b of earlier) for (const t of (await repo.listTransactions(db, { importBatchId: b.id }, { limit: 100_000, offset: 0 })).rows) if (t.sourceRowHash) previous.set(t.sourceRowHash, t);
+  // a run cut off after the earlier rows went kept them here
+  const cut = (await unfinishedImports(db)).rebuilding.find((r) => r.accountId === accountId);
+  for (const k of cut?.previous ?? []) previous.set(k.hash, { type: k.type, amount: D(k.amount), quantity: k.quantity === null ? null : D(k.quantity), price: k.price === null ? null : D(k.price), notes: k.notes });
+  // marked until the new rows are in: cut off in between, the next open works them out again (importers/finishImports.ts)
+  const marked = earlier.length > 0 || cut !== undefined;
+  if (marked) await markRebuilding(db, accountId, [...previous].map(([hash, r]) => ({ hash, type: r.type, amount: r.amount.toFixed(), quantity: r.quantity?.toFixed() ?? null, price: r.price?.toFixed() ?? null, notes: r.notes })));
+  for (const b of earlier) await deleteImport(db, b.id);
 
   const [lots, incomeAll, instruments, storedActions] = await Promise.all([repo.listReportedLots(db, { accountId }), repo.listReportedIncome(db, { accountId }), repo.listInstruments(db), repo.allCorporateActions(db)]);
   const instById = new Map(instruments.map((i) => [i.id, i]));
@@ -865,7 +870,10 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     // a purchase placed at a year-end before a split adds units the split had not seen: every split is re-read from the final ledger
   for (const s of splits) applySplit(s);
 
-  if (rows.length === 0) return { batchId: null, created: 0, fromLots, fromIncome, fromSplits, lines };
+  if (rows.length === 0) {
+    if (marked) await markRebuilt(db, accountId);
+    return { batchId: null, created: 0, fromLots, fromIncome, fromSplits, lines };
+  }
   const hashes = await hashRows(RECONSTRUCTION_SOURCE, accountId, rows);
   const legacy = await legacyHashRows(RECONSTRUCTION_SOURCE, accountId, rows);
   // an earlier run's row the user changed keeps the change: amount, type, quantity, price and note
@@ -895,5 +903,6 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     instrumentIdFor: (ref) => idFor.get(`${ref.isin ?? ""}|${ref.symbol ?? ""}`) ?? null,
   });
   if (notes.size > 0) for (const t of (await repo.listTransactions(db, { importBatchId: r.batchId }, { limit: 100_000, offset: 0 })).rows) if (t.sourceRowHash && notes.has(t.sourceRowHash)) await repo.updateTransaction(db, t.id, { notes: notes.get(t.sourceRowHash)! });
+  if (marked) await markRebuilt(db, accountId);
   return { batchId: r.batchId, created: r.inserted, fromLots, fromIncome, fromSplits, lines };
 }
