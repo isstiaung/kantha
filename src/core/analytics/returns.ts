@@ -116,7 +116,19 @@ function activeScopes(a: AnalyticsContext, from: IsoDate, to: IsoDate): { accoun
   };
 }
 
+const reports = new WeakMap<AnalyticsContext, Map<string, ReturnsReport>>();
+
+/** The report of one window, worked out once for a ledger: going back to a period shows it at once. Shared: not to be changed. */
 export function returnsReport(a: AnalyticsContext, from: IsoDate, to: IsoDate): ReturnsReport {
+  let mine = reports.get(a);
+  if (!mine) reports.set(a, (mine = new Map()));
+  const key = `${from}|${to}`;
+  let report = mine.get(key);
+  if (!report) mine.set(key, (report = workOutReturns(a, from, to)));
+  return report;
+}
+
+function workOutReturns(a: AnalyticsContext, from: IsoDate, to: IsoDate): ReturnsReport {
   const dates = sampleDates(from, to);
   const { accounts, instruments } = activeScopes(a, from, to);
   const portfolio: Scope = { kind: "portfolio" };

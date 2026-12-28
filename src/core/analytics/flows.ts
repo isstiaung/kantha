@@ -472,17 +472,52 @@ function pairFigure(ctx: ValuationContext, out: Transaction, into: Transaction):
   return null;
 }
 
+/**
+ * What every scope's flows start from and no scope changes: who holds what, each row's movement, and the pairs of a window.
+ * Worked out once for a ledger, not once for each account and holding on the Returns page.
+ */
+interface FlowBasis {
+  cls: LegClassifier;
+  moves: (t: Transaction) => Movement | null;
+  pairedIn: (from: IsoDate, to: IsoDate) => ReadonlyMap<string, Transaction>;
+}
+const flowBases = new WeakMap<AnalyticsContext, FlowBasis>();
+function flowBasis(a: AnalyticsContext): FlowBasis {
+  let basis = flowBases.get(a);
+  if (!basis) {
+    const cls = new LegClassifier(a.ctx, a.txns);
+    const moved = new Map<Transaction, Movement | null>();
+    const windows = new Map<string, ReadonlyMap<string, Transaction>>();
+    basis = {
+      cls,
+      moves: (t) => {
+        let mv = moved.get(t);
+        if (mv === undefined) moved.set(t, (mv = cls.atItsHolder(t, movementOf(t))));
+        return mv;
+      },
+      pairedIn: (from, to) => {
+        const key = `${from}|${to}`;
+        let paired = windows.get(key);
+        if (!paired) windows.set(key, (paired = pairedMoves(a.txns, from, to)));
+        return paired;
+      },
+    };
+    flowBases.set(a, basis);
+  }
+  return basis;
+}
+
 export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, to: IsoDate): FlowExtraction {
-  const cls = new LegClassifier(a.ctx, a.txns);
+  const { cls, moves, pairedIn } = flowBasis(a);
   const flows: ExternalFlow[] = [];
   const unconverted: UnconvertedFlow[] = [];
   const warnings: string[] = [];
-  const paired = pairedMoves(a.txns, from, to);
+  const paired = pairedIn(from, to);
 
   for (const t of a.txns) {
     if (t.tradeDate <= from) continue;
     if (t.tradeDate > to) break;
-    const mv = cls.atItsHolder(t, movementOf(t));
+    const mv = moves(t);
     if (!mv) continue;
     const fromIn = legInScope(mv.from, scope, cls);
     const toIn = legInScope(mv.to, scope, cls);
