@@ -87,7 +87,7 @@
         "other": "{count} characters or more"
       },
       "again": "Type it again",
-      "warning": "If you forget this password, the data in this app cannot be opened again. You would delete it and import your statements again.",
+      "warning": "If you forget this password, the data in this app cannot be opened again. You would delete it and import your statements again. What you entered or decided in the app (entries made by hand, marks, settings) comes back only from a decisions file: save one with Save decisions… on this page, keep it with your statements, and save it again after changes.",
       "noOtherWay": "There is no other way in, and nobody can reset it for you.",
       "understand": "I understand that a forgotten password cannot be recovered",
       "action": "Set password",

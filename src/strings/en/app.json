@@ -166,7 +166,7 @@
     "damaged": "The app's lock files are not as the app left them, so it may not open. Nothing has been deleted. What was found: {found}",
     "wrong": "That is not the password. Try again.",
     "couldNotUnlock": "Could not unlock the app. {why}",
-    "forgotten": "A forgotten password cannot be recovered. The only way back is to delete all data and import your statements again.",
+    "forgotten": "A forgotten password cannot be recovered. The only way back is to delete all data, import your statements again and load the decisions file you saved.",
     "forgottenAction": "Delete all data and import the statements again…",
     "checkFailed": "Could not check whether the app is locked",
     "checkHint": "Nothing was changed. Close the app and open it again. If it keeps failing, keep a note of the message above.",
