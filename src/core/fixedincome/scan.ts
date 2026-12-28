@@ -1194,11 +1194,13 @@ export async function adoptClosure(db: Db, o: OrphanClosure, instrumentId: strin
  * reproduce the payment (a printed rate on a deposit that ran its term) are kept; payout deposits are
  * valued from their credits instead. Returns true when the terms changed.
  */
-export async function settleClosedRate(db: Db, instrument: Instrument, opts: { force?: boolean } = {}): Promise<boolean> {
+export async function settleClosedRate(db: Db, instrument: Instrument, opts: { force?: boolean; paid?: Dec } = {}): Promise<boolean> {
   const t = termsOf(instrument);
   if (!t || t.kind === "bond" || (t.kind === "fd" && t.payout !== "cumulative" && t.payout !== "at_maturity")) return false;
   const own = (await repo.listTransactions(db, { instrumentId: instrument.id }, { limit: 100_000, offset: 0 })).rows;
-  const closure = closureOf(own);
+  const booked = closureOf(own);
+  // `paid`: what it is known to have paid in all, where its closing row carries only a part of it
+  const closure = booked && opts.paid ? { ...booked, proceeds: opts.paid, paid: opts.paid } : booked;
   if (!closure || (!opts.force && reproducesEvidence(t, closure))) return false;
   const settled = settleRate({ ...t, maturityDate: closure.date }, closure.paid);
   if (!settled) return false;

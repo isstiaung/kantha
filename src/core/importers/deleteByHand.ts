@@ -8,13 +8,15 @@ import { attributeInterestPaidToBank, holdingsOfRows, revalueAfterDeletion } fro
 import { reconstructAfterLedgerChange, reconstructHoldings, RECONSTRUCTION_SOURCE } from "@/core/holdings/reconstruct";
 import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, settleOvernightFunds } from "@/core/holdings/settlement";
 import * as repo from "@/core/repo";
-import { deleteImport, type DeleteImportResult } from "./commit";
+import { deleteImport, othersStandingOn, type DeleteImportResult } from "./commit";
 import { markRemoved, markRemoving, type RemovedImport } from "./unfinished";
 
 export async function deleteImportByHand(db: Db, batch: ImportBatch): Promise<DeleteImportResult> {
   // deposits and bonds whose rows (their bank credits included) go with the import: valued again afterwards
-  const holdings = await holdingsOfRows(db, (await repo.allTransactions(db)).filter((t) => t.importBatchId === batch.id));
-  const going = { batchId: batch.id, accountId: batch.accountId, source: batch.source, sha256: batch.sha256, filename: batch.filename, holdings, replacedBy: null };
+  const all = await repo.allTransactions(db);
+  const own = all.filter((t) => t.importBatchId === batch.id);
+  const holdings = await holdingsOfRows(db, own);
+  const going = { batchId: batch.id, accountId: batch.accountId, source: batch.source, sha256: batch.sha256, filename: batch.filename, holdings, others: othersStandingOn(all, own, batch.accountId), replacedBy: null };
   await markRemoving(db, going);
   const result = await deleteImport(db, batch.id);
   await afterImportDeleted(db, going);

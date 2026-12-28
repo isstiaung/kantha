@@ -173,6 +173,12 @@ function isCashPlug(t: Transaction): boolean {
   return t.type === "OPENING_BALANCE" && t.instrumentId === null;
 }
 
+/** What was left on an account when it closed, written off. */
+const isCloseWriteOff = (t: Transaction): boolean => isCashPlug(t) && (t.raw as Record<string, unknown> | null)?.adjustment === "closed";
+
+/** The write-off of an account that is closed: worked out last, from every other row (`settleCloseWriteOff`), so no other plug is sized over it. */
+const takenLast = (account: Pick<Account, "status" | "closedAt">, t: Transaction): boolean => account.status === "closed" && account.closedAt !== null && isCloseWriteOff(t);
+
 /** Cash plugs on the account dated on/after `from`: the ones rows from `from` onwards would precede. Oldest first. */
 export async function openingPlugsFrom(db: Db, accountId: string, from: IsoDate): Promise<OpeningPlug[]> {
   const { rows } = await repo.listTransactions(db, { accountId, type: "OPENING_BALANCE", from }, { limit: 10_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } });
@@ -255,8 +261,8 @@ type PlugItem = { kind: "plug"; row: Transaction } | { kind: "start"; key: strin
  * Re-derive every cash plug on the account dated on/after `from`, oldest first, so that the ledger just before each plug plus
  * the plug equals the balance its statement showed. The statements' starts recorded with the imports are plugged where
  * the ledger does not reach them and nowhere else: a plug is written where a difference appears and removed where it is gone.
- * Plugs written otherwise (an adjustment to a printed balance; a closing write-off; a plug of an earlier version; one the
- * user set) are sized again and kept. Of plugs on one day, those are sized first and the statements' starts after them, by
+ * Plugs written otherwise (an adjustment to a printed balance; an older plug that carries no start; one the user set) are sized again
+ * and kept. A closed account's write-off is no part of this: it is what is left once every other row is in, taken again last. Of plugs on one day, those are sized first and the statements' starts after them, by
  * their balance: each over what precedes it, so the result does not depend on the order the rows were written in.
  * Returns what changed; untouched plugs are not listed.
  */
@@ -278,7 +284,7 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
     const key = startKey(h.start);
     if (h.start.date >= from && !starts.has(key)) starts.set(key, h);
   }
-  let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
+  let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows.filter((t) => !takenLast(account, t));
   const plugRows = txns.filter((t) => isCashPlug(t) && t.tradeDate >= from);
   if (plugRows.length === 0 && starts.size === 0) return [];
   const changes: PlugChange[] = [];
@@ -397,11 +403,20 @@ export async function rederiveOpeningPlugs(db: Db, accountId: string, from: IsoD
  */
 export async function resizeAdjustments(db: Db, accountId: string, from: IsoDate): Promise<void> {
   await rederiveOpeningPlugs(db, accountId, from);
+  await settleCloseWriteOff(db, accountId);
+}
+
+/** An account's opening balances, adjustments and write-off as its rows are now, whichever rows went before the app closed. */
+export async function workedOutFromTheStart(db: Db, accountId: string): Promise<void> {
+  await rederiveOpeningPlugs(db, accountId, "0000-01-01");
+  if (await hasStatementStarts(db, accountId)) await adjustToStatementCheckpoints(db, accountId);
+  await settleCloseWriteOff(db, accountId);
+}
+
+/** A closed account's write-off worked out again after its rows changed, by whatever means; nothing for an account that is open. */
+export async function settleCloseWriteOff(db: Db, accountId: string): Promise<void> {
   const account = await repo.getAccount(db, accountId);
-  if (account?.status === "closed" && account.closedAt) {
-    await removeCloseWriteOff(db, accountId);
-    await writeOffOnClose(db, accountId, account.closedAt);
-  }
+  if (account?.status === "closed" && account.closedAt) await writeOffOnClose(db, accountId, account.closedAt);
 }
 
 /**
@@ -413,7 +428,7 @@ export async function pinPlug(db: Db, id: string): Promise<void> {
   if (!t || !isCashPlug(t)) return;
   const account = await repo.getAccount(db, t.accountId);
   if (!account) return;
-  const txns = (await repo.listTransactions(db, { accountId: t.accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  const txns = (await repo.listTransactions(db, { accountId: t.accountId }, { limit: 1_000_000, offset: 0 })).rows.filter((x) => x.id === t.id || !takenLast(account, x));
   const ledger = ledgerOn(txns, account, t.currency, t.tradeDate, t.id);
   // the inverse of plugToReach: a card's plug is counted as amount owed
   const implied = LIABILITY_ACCOUNT_TYPES.has(account.type) ? ledger.minus(t.amount) : ledger.plus(t.amount);
@@ -491,7 +506,7 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   if (checkpoints.length === 0) return [];
   const out: StatementAdjustment[] = [];
-  let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
+  let txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows.filter((t) => !takenLast(account, t));
 
   // each day's printed balances, and where they say the day ends (the rows they follow are not plugs: this does not move them)
   type Day = { date: IsoDate; currency: string; printed: Dec; end: Dec; rowsAfter: number; batch: string | null; all: Dec[] };
@@ -526,7 +541,7 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
   for (let pass = 0; ; pass++) {
     await rederiveOpeningPlugs(db, accountId, checkpoints[0]!.date);
     if (pass === 8) break;
-    txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows;
+    txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0, sort: { by: "tradeDate", dir: "asc" } })).rows.filter((t) => !takenLast(account, t));
     // a statement's opening plug on the same day is sized after the day's other plugs (rederiveOpeningPlugs): it neither stands in
     // for an adjustment nor counts under one, so the result does not depend on which statement came first
     const plugOn = new Set(txns.filter((t) => isCashPlug(t) && startOfRow(t) === null).map((t) => t.tradeDate));
@@ -573,6 +588,7 @@ export async function adjustToStatementCheckpoints(db: Db, accountId: string): P
   const zero = (await repo.listTransactions(db, { accountId, type: "OPENING_BALANCE" }, { limit: 1_000_000, offset: 0 })).rows.filter((t) => isCashPlug(t) && (t.raw as Record<string, unknown> | null)?.adjustment === "statement_gap" && t.amount.isZero());
   for (const t of zero) await repo.deleteTransaction(db, t.id);
   const gone = new Set(zero.map((t) => t.tradeDate));
+  await settleCloseWriteOff(db, accountId);
   return out.filter((a) => !gone.has(a.date));
 }
 
@@ -588,7 +604,7 @@ export async function hasStatementStarts(db: Db, accountId: string): Promise<boo
  */
 export async function removeCloseWriteOff(db: Db, accountId: string): Promise<number> {
   const txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
-  const plugs = txns.filter((t) => isCashPlug(t) && (t.raw as Record<string, unknown> | null)?.adjustment === "closed");
+  const plugs = txns.filter(isCloseWriteOff);
   for (const t of plugs) await repo.deleteTransaction(db, t.id);
   return plugs.length;
 }
@@ -596,25 +612,30 @@ export async function removeCloseWriteOff(db: Db, accountId: string): Promise<nu
 /**
  * An account closed on `date` (an expired prepaid card, a shut savings account) ends at zero:
  * whatever cash the ledger still shows on that day is written off with a dated cash plug.
- * Returns the amount written off, or null when the balance was already zero.
+ * The rows may come after the closing (a rebuild replays it first): run again, it takes the write-off again for the rows there
+ * are now, so it ends the same as closing the account last. Returns the amount written off, or null when nothing was left or the
+ * write-off there already says it.
  */
 export async function writeOffOnClose(db: Db, accountId: string, date: IsoDate): Promise<{ currency: string; amount: Dec } | null> {
   const account = (await repo.listAccounts(db)).find((a) => a.id === accountId);
   if (!account) throw new Error("Account not found");
-  const txns = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
-  if (txns.some((t) => isCashPlug(t) && (t.raw as Record<string, unknown> | null)?.adjustment === "closed")) return null;
+  const all = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  const written = all.filter(isCloseWriteOff);
+  const txns = all.filter((t) => !isCloseWriteOff(t));
   // the ledger may go on past the closing date (the leftover encashed after the card expired): the account ends after its
   // last row, and only what is left then is written off
-  const lastRow = txns.filter((t) => !isCashPlug(t)).reduce<IsoDate | null>((m, t) => (m === null || t.tradeDate > m ? t.tradeDate : m), null);
+  const lastRow = txns.reduce<IsoDate | null>((m, t) => (m === null || t.tradeDate > m ? t.tradeDate : m), null);
   if (lastRow !== null && lastRow > date) date = lastRow;
   // the closing day still shows the balance (its statement does too); from the next day there is nothing
   const next = new Date(`${date}T00:00:00Z`);
   next.setUTCDate(next.getUTCDate() + 1);
   const nextDay = next.toISOString().slice(0, 10);
   const balance = ledgerOn(txns, account, account.currency, nextDay, "");
-  if (balance.isZero()) return null;
   // a plug that reads "the account is at zero from here": tagged with impliedBalance 0, so any later re-derivation keeps it at zero
   const amount = plugToReach(account, ZERO, balance);
+  if (written.length === 1 && !balance.isZero() && written[0]!.tradeDate === nextDay && written[0]!.amount.eq(amount) && written[0]!.currency === account.currency) return null;
+  for (const t of written) await repo.deleteTransaction(db, t.id);
+  if (balance.isZero()) return null;
   await repo.createTransaction(db, {
     accountId,
     instrumentId: null,

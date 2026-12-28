@@ -9,6 +9,7 @@ import { carriesPayoutMark } from "@/core/fixedincome/paidToBank";
 import { attributeInterestPaidToBank, revalueAfterDeletion } from "@/core/fixedincome/payouts";
 import { isFixedIncomeKind, termsOf } from "@/core/fixedincome/terms";
 import { rebuildAccrualPrices } from "@/core/fixedincome/book";
+import { forgetPaidOut, settlePaidOut } from "@/core/fixedincome/paidOut";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { linkOvernightFoliosWithBroker } from "@/core/holdings/settlement";
@@ -180,7 +181,9 @@ export const txnCreate = defineAction({
     // that side: it takes the created row's place and link, as a statement's row does, and money is not counted twice
     if (t.flowClass === null) await replaceMirrorsWithRows(db, t.accountId, [t]);
     await followLedger(db, undefined, t);
-    return t;
+    // the money of a deposit marked paid out, leaving its account: it takes the place of the app's own row
+    await settlePaidOut(db);
+    return (await repo.getTransaction(db, t.id)) ?? t;
   },
   describe: (p) => t("core.decisions.transactionCreate", { transaction: describeRow(p) }),
 });
@@ -261,12 +264,14 @@ export const txnDelete = defineAction({
     if (link) await unlinkTransfer(db, link.id);
     const mirrorOf = (before.raw as Record<string, unknown> | null)?.mirrorOf;
     if (typeof mirrorOf === "string") await declineMirror(db, mirrorOf, before.accountId);
+    await forgetPaidOut(db, before);
     await repo.deleteTransaction(db, before.id);
     // what the app booked from this row (a deposit it paid out, a redemption) says nothing without it, as when its import goes
     const stood = p.otherSide === "follows" ? await deleteRowsStandingOn(db, new Set([before.id])) : [];
     for (const r of stood) await resizeAdjustments(db, r.accountId, r.tradeDate);
     await followLedger(db, before, undefined);
     await rebuildBrokersOf(db, [...new Set([...followed, ...stood.map((r) => r.accountId)])]);
+    await settlePaidOut(db);
     // a deposit's or a bond's own row (its opening, its purchase): the bank credits typed as its interest follow now
     const held = new Set([before, ...stood].map((r) => r.instrumentId).filter((x): x is string => !!x));
     const fixed = (await repo.listInstruments(db)).filter((i) => held.has(i.id) && isFixedIncomeKind(i.kind)).map((i) => i.id);

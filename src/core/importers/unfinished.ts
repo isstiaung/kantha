@@ -35,6 +35,8 @@ export interface RemovedImport extends FileNamed {
   source: string;
   /** Deposits and bonds whose rows go with it: valued again afterwards. */
   holdings: string[];
+  /** Other accounts whose rows stand on its rows: worked out again without them. Not in a mark written by an older version. */
+  others?: string[];
   /** The file it makes way for; null when it was deleted by hand. */
   replacedBy: FileNamed | null;
   /** Whether it is out, with everything that follows from that. */
@@ -130,6 +132,13 @@ export async function markCovered(db: Db, accountId: string, sha256: string): Pr
 /** Forget these: finished, or the user leaves them as they are. */
 export function forgetRemoved(db: Db, batchIds: readonly string[]): Promise<void> {
   return change(db, (u) => ({ ...u, removing: u.removing.filter((r) => !batchIds.includes(r.batchId)) }));
+}
+
+/** The account is deleted: none of its files is missed, and nothing is due for it. */
+export async function forgetAccount(db: Db, accountId: string): Promise<void> {
+  const u = await unfinishedImports(db);
+  if (!u.due.includes(accountId) && !u.removing.some((r) => r.accountId === accountId) && !u.rebuilding.some((r) => r.accountId === accountId)) return;
+  await change(db, (n) => ({ ...n, due: n.due.filter((id) => id !== accountId), removing: n.removing.filter((r) => r.accountId !== accountId), rebuilding: n.rebuilding.filter((r) => r.accountId !== accountId) }));
 }
 
 /** Imports taken out for a file that never went in: what they held is missing until one of the two is imported. */

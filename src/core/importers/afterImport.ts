@@ -9,7 +9,9 @@
 
 import type { Db } from "@/core/db/drizzle";
 import { adoptAllWithDefaults } from "@/core/fixedincome/adoptForm";
+import { settlePaidOut } from "@/core/fixedincome/paidOut";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
+import { settleCloseWriteOff } from "@/core/importers/opening";
 import type { IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { t } from "@/strings";
@@ -54,6 +56,8 @@ export interface AfterImportInput {
  */
 export async function afterImport(db: Db, input: AfterImportInput): Promise<AfterImportResult> {
   const off: AfterImportResult = { ran: false, linked: 0, created: 0, deposits: 0, pairsLeft: 0, depositsLeft: [], lines: [] };
+  // the user's own word, not one of the app's steps: a deposit marked paid out takes the rows a statement shows for it
+  await settlePaidOut(db);
   if (!(await repo.getAppSettings(db)).autoAfterImport) return off;
   if (!(await repo.getAccount(db, input.accountId))) return off;
 
@@ -68,6 +72,8 @@ export async function afterImport(db: Db, input: AfterImportInput): Promise<Afte
   if (created > 0) for (const a of await repo.listAccounts(db)) if (a.type === "broker") await reconstructAfterLedgerChange(db, a.id);
   const dataDay = await repo.importedDataDay(db);
   const added = dataDay ? await adoptAllWithDefaults(db, dataDay, { skipUnfit: true, appAdded: true }) : { deposits: 0, holdings: 0, skipped: [] };
+  // a step above may have written to an account that has closed: what was left on it is worked out again
+  for (const a of await repo.listAccounts(db)) await settleCloseWriteOff(db, a.id);
   const pairsLeft = (await suggestTransfers(db, OPTIONS)).length;
   const depositsLeft = added.skipped ?? [];
 

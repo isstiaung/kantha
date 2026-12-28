@@ -1,12 +1,10 @@
 // Accounts: create, edit (closing included), delete with everything in it.
 
 import type { Account } from "@/core/db/schema";
-import { attributeInterestPaidToBank, holdingsOfRows, revalueAfterDeletion } from "@/core/fixedincome/payouts";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
-import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank } from "@/core/holdings/settlement";
-import { deleteAccountWithData } from "@/core/importers/commit";
+import { deleteAccountByHand } from "@/core/importers/deleteAccount";
 import { recordStatementBalance, writeOffOnClose, removeCloseWriteOff } from "@/core/importers/opening";
-import { dropMirrorsDisprovedByStatements } from "@/core/transfers";
+import { dropMirrorsAfterClosing, dropMirrorsDisprovedByStatements } from "@/core/transfers";
 import { closeState } from "@/core/model/closeState";
 import { D } from "@/core/model/decimal";
 import { today, type IsoDate } from "@/core/model/dates";
@@ -88,7 +86,11 @@ export const accountUpdate = defineAction({
     const state = closeState(account.status, account.closedAt, ctx.today);
     if (state.k === "closed") {
       if (account.status !== "closed") account = await repo.updateAccount(db, id, { status: "closed" });
+      // only when this edit is about the closing: a new name changes no money
+      const dropped = "status" in p.patch || "closedAt" in p.patch ? await dropMirrorsAfterClosing(db, id) : 0;
       writtenOff = await writeOffOnClose(db, id, state.on);
+      // a broker's holdings stand on its cash
+      if (dropped > 0 && account.type === "broker") await reconstructAfterLedgerChange(db, id);
     }
     return { account, writtenOff };
   },
@@ -103,20 +105,9 @@ export const accountDelete = defineAction({
   kind: "account.delete",
   accounts: accountsNamedIn,
   ledger: true,
-  prepare: async (db, input: { id: string }): Promise<{ account: AccountRef }> => ({ account: await accountRefOf(db, input.id) }),
-  async apply(db, p: { account: AccountRef }) {
-    const accountId = need(await resolveAccount(db, p.account)).id;
-    // deposits and bonds whose rows (their bank credits included) go with the account: valued again afterwards
-    const holdings = await holdingsOfRows(db, (await repo.allTransactions(db)).filter((t) => t.accountId === accountId));
-    const result = await deleteAccountWithData(db, accountId);
-    // a pairing one side of which went with the account is undone now, not on the next open
-    for (const brokerId of (await linkOvernightFoliosWithBroker(db)).accounts) await reconstructAfterLedgerChange(db, brokerId);
-    await linkPensionContributionsWithBank(db);
-    // a deposit or bond held there is gone with its rows: the bank credits typed as its interest are what the bank printed again
-    await attributeInterestPaidToBank(db);
-    await revalueAfterDeletion(db, holdings);
-    return result;
-  },
+  /** `standing: "goes"`: what the app wrote elsewhere from the account's rows goes too. A decision from before it did says nothing, and replays as it was made. */
+  prepare: async (db, input: { id: string }): Promise<{ account: AccountRef; standing?: "goes" }> => ({ account: await accountRefOf(db, input.id), standing: "goes" }),
+  apply: async (db, p: { account: AccountRef; standing?: "goes" }, ctx) => deleteAccountByHand(db, need(await resolveAccount(db, p.account)).id, { keepStanding: p.standing !== "goes", recordedAt: ctx.recordedAt }),
   describe: (p) => t("core.decisions.accountDelete", { account: describeAccount(p.account) }),
 });
 

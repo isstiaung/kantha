@@ -6,6 +6,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import { afterImportCommitted } from "@/core/decisions";
+import { accountDelete } from "@/core/decisions/actions/accounts";
 import { importDelete } from "@/core/decisions/actions/imports";
 import { NoLongerNeeded, resolveAccount, type ImportRef } from "@/core/decisions/refs";
 import { isFixedIncomeKind, rebuildAccrualPrices } from "@/core/fixedincome";
@@ -14,13 +15,11 @@ import { localDate, nowIso } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { afterImport } from "./afterImport";
 import { deleteImport, undoCommit } from "./commit";
+import { DELETING_ACCOUNT_KEY, finishAccountDelete } from "./deleteAccount";
 import { afterImportDeleted } from "./deleteByHand";
-import { adjustToStatementCheckpoints, hasStatementStarts, rederiveOpeningPlugs } from "./opening";
+import { workedOutFromTheStart } from "./opening";
 import { afterStatements } from "./statementImport";
 import { forgetRemoved, markFollowed, markRebuilt, markRemoved, markUndone, unfinishedImports, type RemovedImport } from "./unfinished";
-
-/** Before any row's date. */
-const FROM_THE_START = "0000-01-01";
 
 export async function finishImports(db: Db): Promise<void> {
   const { writing, removing, rebuilding } = await unfinishedImports(db);
@@ -30,10 +29,11 @@ export async function finishImports(db: Db): Promise<void> {
   }
   for (const going of removing) if (!going.out) await takeOut(db, going);
   await finishDeletes(db);
+  await finishAccountDeletes(db);
   for (const { accountId } of rebuilding) {
     // worked out from the reports, not a file to import again (what the user changed of the earlier rows is in the mark)
     if (await repo.getAccount(db, accountId)) {
-      await fromTheStart(db, accountId);
+      await workedOutFromTheStart(db, accountId);
       await reconstructHoldings(db, accountId);
     }
     await markRebuilt(db, accountId);
@@ -41,16 +41,11 @@ export async function finishImports(db: Db): Promise<void> {
   await followUp(db, (await unfinishedImports(db)).due);
 }
 
-/** What an account's opening balances and adjustments are, whichever rows went before the app closed. */
-async function fromTheStart(db: Db, accountId: string): Promise<void> {
-  await rederiveOpeningPlugs(db, accountId, FROM_THE_START);
-  if (await hasStatementStarts(db, accountId)) await adjustToStatementCheckpoints(db, accountId);
-}
-
 async function takeOut(db: Db, going: RemovedImport): Promise<void> {
   await deleteImport(db, going.batchId);
   const account = going.accountId ? await repo.getAccount(db, going.accountId) : null;
-  if (account) await fromTheStart(db, account.id);
+  if (account) await workedOutFromTheStart(db, account.id);
+  for (const id of going.others ?? []) if (await repo.getAccount(db, id)) await workedOutFromTheStart(db, id);
   // deleted by hand: what the uncut delete does next, and no more; replaced by a file: the steps that follow an import
   if (going.replacedBy === null) await afterImportDeleted(db, going);
   await markRemoved(db, going.batchId, going.replacedBy === null ? null : (account?.id ?? null));
@@ -78,6 +73,22 @@ async function finishDeletes(db: Db): Promise<void> {
   }
   const done = (await unfinishedImports(db)).removing.filter((r) => r.out && r.replacedBy === null);
   if (done.length > 0) await forgetRemoved(db, done.map((r) => r.batchId));
+}
+
+/** The accounts the user deleted, the same way: one begun is ended, one only written down is carried out, and nothing is asked. */
+async function finishAccountDeletes(db: Db): Promise<void> {
+  const ended = await finishAccountDelete(db);
+  for (const d of await repo.listDecisions(db)) {
+    if (d.kind !== "account.delete" || d.status !== "applying") continue;
+    if (d.recordedAt !== ended) {
+      const payload = d.payload as Parameters<typeof accountDelete.apply>[1];
+      // an account that cannot be found was not deleted by this decision: the user is asked, as before
+      if (!("found" in (await resolveAccount(db, payload.account)))) continue;
+      await accountDelete.apply(db, payload, { recordedAt: d.recordedAt, today: localDate(new Date(d.recordedAt)), replay: true });
+    }
+    await repo.markDecision(db, d.id, { status: "applied", message: null, appliedAt: nowIso() });
+  }
+  if (await repo.getSetting(db, DELETING_ACCOUNT_KEY)) await repo.deleteSetting(db, DELETING_ACCOUNT_KEY);
 }
 
 /** The steps that follow the imports of these accounts, as a folder run closes with them. */

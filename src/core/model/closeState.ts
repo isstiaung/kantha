@@ -19,6 +19,13 @@ export function closeState(status: AccountStatus | null | undefined, closedAt: I
   return status === "dormant" ? { k: "dormant" } : { k: "open" };
 }
 
+/**
+ * Whether money dated `date` could have reached or left the account: a closed one took money up to its closing day, and one closed
+ * with no day none that can be told. By the row's day and never by today, so the answer is the same whether the statements came
+ * in before the closing or, on a rebuild, after it.
+ */
+export const tookMoneyOn = (a: { status: AccountStatus; closedAt: IsoDate | null }, date: IsoDate): boolean => (a.closedAt !== null ? date <= a.closedAt : a.status !== "closed");
+
 type Fields = { status: AccountStatus; closedAt: IsoDate | null };
 
 /** The status picked in the form: an account that is not closed has no closing date. */
