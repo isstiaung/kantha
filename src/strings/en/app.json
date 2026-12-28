@@ -150,5 +150,60 @@
       "locked": "Locked",
       "illiquid": "Illiquid"
     }
+  },
+  "hideFigures": {
+    "hide": "Hide figures",
+    "show": "Show figures",
+    "hint": "Draw every number on screen as dots, for when someone can see your screen (Cmd+Shift+H). Nothing in your data changes."
+  },
+  "lock": {
+    "intro": "The app is locked. Type your password to open it.",
+    "password": "Password",
+    "unlock": "Unlock",
+    "unlocking": "Unlocking…",
+    "touchId": "Unlock with Touch ID",
+    "touchIdReason": "open your data",
+    "damaged": "The app's lock files are not as the app left them, so it may not open. Nothing has been deleted. What was found: {found}",
+    "wrong": "That is not the password. Try again.",
+    "couldNotUnlock": "Could not unlock the app. {why}",
+    "forgotten": "A forgotten password cannot be recovered. The only way back is to delete all data and import your statements again.",
+    "forgottenAction": "Delete all data and import the statements again…",
+    "checkFailed": "Could not check whether the app is locked",
+    "checkHint": "Nothing was changed. Close the app and open it again. If it keeps failing, keep a note of the message above.",
+    "checkAgain": "Try again",
+    "menu": "Lock",
+    "menuHint": "Lock the app now (Cmd+Shift+L)",
+    "held": {
+      "title": "Cannot lock yet",
+      "message": "An import, a rebuild, a backup or a restore is still running, and locking would stop it part-way. Lock the app when it has finished."
+    },
+    "reset": {
+      "title": "Delete all data",
+      "what": "Without the password, the data in this app cannot be opened. This deletes all of it: every account, transaction, setting and decision, and the copy the app keeps of every statement you imported. The password is removed with it.",
+      "kept": "The folder you import your statements from and the backups you saved are not touched. A backup made with this password still needs it.",
+      "next": "Afterwards the app is empty and has no password: add your accounts and import your statements again.",
+      "typeToConfirm": "Type {word} to confirm",
+      "action": "Delete all data",
+      "deleting": "Deleting…",
+      "failed": "Could not delete the data. {why}"
+    },
+    "problems": {
+      "locked": "The app is locked. Unlock it and try again.",
+      "wrongPassword": "That is not the password.",
+      "alreadySet": "A password is already set.",
+      "notSet": "No password is set.",
+      "weakPassword": {
+        "one": "Password must be {count} character or more.",
+        "other": "Password must be {count} characters or more."
+      },
+      "touchIdUnavailable": "Touch ID is not available on this computer right now.",
+      "touchIdCancelled": "Touch ID was cancelled.",
+      "touchIdStale": "Touch ID can no longer open the app. Unlock with your password, then turn Touch ID on again in Settings.",
+      "io": "The app could not read or write its data on this computer.",
+      "ioWhy": "The app could not read or write its data on this computer: {why}",
+      "corrupt": "The file that keeps the app's lock is damaged or missing.",
+      "corruptWhy": "The file that keeps the app's lock is damaged or missing: {why}",
+      "unknown": "Something went wrong."
+    }
   }
 }

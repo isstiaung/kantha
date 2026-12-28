@@ -3,6 +3,7 @@
 // every move to another page while any run is, and says why in the app's own dialog.
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { useBlocker } from "react-router";
+import { holdLock } from "@/platform/lockHold";
 import { t } from "@/strings";
 import { list } from "@/strings/format";
 import { Button, Dialog } from "@/ui/primitives";
@@ -17,7 +18,12 @@ export function useGuardWhileRunning(label: string, running: boolean): void {
   const id = useId();
   useEffect(() => {
     register(id, running ? label : null);
-    return () => register(id, null);
+    // locking would cut the run short and load the window again: the app does not lock itself until the run ends
+    const release = running ? holdLock() : null;
+    return () => {
+      register(id, null);
+      release?.();
+    };
   }, [register, id, label, running]);
 }
 

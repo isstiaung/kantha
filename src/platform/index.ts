@@ -18,6 +18,6 @@ export {
 export { readBytes, writeBytes, listDirRecursive, clearDir, filesUnder, fileDay } from "./fs";
 export { pickFiles, pickFolder, pickSavePath } from "./dialog";
 export type { PickFilesOptions, PickSavePathOptions } from "./dialog";
-export { createBackup, createBackupAt, restoreBackup } from "./backup";
+export { createBackup, createBackupAt, exportUnlockedCopy, restoreBackup } from "./backup";
 export { onFilesDropped } from "./drop";
 export { passwordStore } from "./passwords";

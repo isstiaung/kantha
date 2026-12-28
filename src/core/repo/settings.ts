@@ -10,6 +10,11 @@ export interface AppSettings {
   benchmarks: string[];
   /** After each import the app runs Transfers' Confirm all and Create all and adds the found deposits its values fill. */
   autoAfterImport: boolean;
+  /**
+   * App lock: the minutes with no pointer or key after which the app locks itself while a password is set; 0 is never.
+   * It means nothing while no password is set.
+   */
+  lockAfterMinutes: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -18,6 +23,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   staleDays: 7,
   benchmarks: ["^NSEI", "^GSPC"],
   autoAfterImport: true,
+  lockAfterMinutes: 15,
 };
 
 export async function getSetting<T>(db: Db, key: string): Promise<T | undefined> {

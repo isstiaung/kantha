@@ -221,8 +221,11 @@ export function Td({ children, right = false, className = "", colSpan }: { child
   );
 }
 
-/** Native <dialog> wrapper. */
-export function Dialog({ open, onClose, title, children, width = "max-w-xl" }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: string }) {
+/**
+ * Native <dialog> wrapper. `busy` is for a dialog whose work is under way and must not be walked away from (setting the app's
+ * password): Esc and ✕ do nothing until it ends.
+ */
+export function Dialog({ open, onClose, title, children, width = "max-w-xl", busy = false }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: string; busy?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   // `dialog.close()` queues its `close` event instead of firing it synchronously. If the
   // dialog is re-opened before that event lands (e.g. a retry prompt), the stale event
@@ -245,9 +248,17 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl" }: {
   return (
     <dialog
       ref={ref}
+      onCancel={(e) => {
+        if (busy) e.preventDefault();
+      }}
       onClose={() => {
         if (pendingCloses.current > 0) {
           pendingCloses.current -= 1;
+          return;
+        }
+        // closed in spite of `busy` (a WebView lets a second Esc through): it comes back, its work is still under way
+        if (busy && open) {
+          ref.current?.showModal();
           return;
         }
         onClose();
@@ -258,7 +269,7 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl" }: {
     >
       <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3 dark:border-neutral-800">
         <h2 className="text-sm font-semibold">{title}</h2>
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label={t("app.dialog.close")}>
+        <Button variant="ghost" size="sm" onClick={onClose} disabled={busy} aria-label={t("app.dialog.close")}>
           ✕
         </Button>
       </div>

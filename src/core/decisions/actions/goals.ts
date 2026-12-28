@@ -196,6 +196,7 @@ const SETTING_FIELD: Record<string, StringKey> = {
   staleDays: "core.fields.settings.staleDays",
   benchmarks: "core.fields.settings.benchmarks",
   autoAfterImport: "core.fields.settings.autoAfterImport",
+  lockAfterMinutes: "core.fields.settings.lockAfterMinutes",
 };
 
 export const settingsSave = defineAction({

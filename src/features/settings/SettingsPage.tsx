@@ -19,12 +19,30 @@ import { RebuildFromStatements } from "./RebuildFromStatements";
 import { SetupCard } from "./SetupCard";
 import { StatementPasswords } from "./StatementPasswords";
 import { useConfirm } from "@/ui/confirm";
+import { useAskPassword } from "@/ui/password";
+import { useVault } from "@/app/VaultGate";
+import { AppLockCard } from "./AppLockCard";
+import { ScreenCard } from "./ScreenCard";
 import { replacingData } from "@/features/market/runner";
 import { readerLabel } from "@/ui/readerLabel";
 import { TAX_DOC_READER_IDS } from "@/core/taxdocs/types";
 
 export function SettingsPage() {
   const [ask, confirmDialog] = useConfirm();
+  // App lock: a backup made while a password was set opens with that password, asked for in the app's own dialog
+  const vault = useVault();
+  const [askBackupPassword, backupPasswordDialog] = useAskPassword({
+    title: t("settings.backup.password.title"),
+    message: (
+      <>
+        <p>{t("settings.backup.password.message")}</p>
+        <p className="mt-2 font-medium">{t("settings.backup.password.becomes")}</p>
+      </>
+    ),
+    label: t("settings.backup.password.label"),
+    action: t("settings.backup.password.action"),
+    wrong: t("settings.backup.password.wrong"),
+  });
   const settings = useAppSettings();
   const batches = useImportBatches();
   // Removing an import undoes everything commitImport wrote for that batch (links first, then checkpoints,
@@ -116,11 +134,15 @@ export function SettingsPage() {
   return (
     <>
       {confirmDialog}
+      {backupPasswordDialog}
       <PageHeader title={t("settings.page.title")} />
       <div className="grid grid-cols-2 gap-4">
         <Card className="p-4">
           <h2 className="mb-3 text-sm font-semibold">{t("settings.backup.title")}</h2>
-          <p className="mb-3 text-xs text-neutral-500">{t("settings.backup.intro")}</p>
+          <p className="mb-3 text-xs text-neutral-500">
+            {t("settings.backup.intro")}
+            {vault.status.state !== "none" && <> {t("settings.backup.lockedNote")}</>}
+          </p>
           <div className="flex gap-2">
             <Button variant="primary" disabled={busy} onClick={() => run(createBackup, (path) => t("settings.backup.saved", { path }))}>
               {t("settings.backup.save")}
@@ -129,7 +151,14 @@ export function SettingsPage() {
               variant="danger"
               disabled={busy}
               onClick={async () => {
-                if (await ask(t("settings.backup.restoreConfirm"), t("settings.backup.restoreAction"))) await run(() => replacingData(db, restoreBackup), () => t("settings.backup.restored"), true);
+                if (!(await ask(t("settings.backup.restoreConfirm"), t("settings.backup.restoreAction")))) return;
+                await run(
+                  () => replacingData(db, () => restoreBackup(askBackupPassword)),
+                  (how) => t(how === "adopted" ? "settings.backup.restoredAdopted" : how === "encrypted" ? "settings.backup.restoredEncrypted" : "settings.backup.restored"),
+                  true,
+                );
+                // a restore can bring another lock, or the first one: the side bar's Lock and the card below follow it
+                await vault.refresh();
               }}
             >
               {t("settings.backup.restore")}
@@ -199,6 +228,10 @@ export function SettingsPage() {
           {loadGate([settings], { failed: t("settings.app.loadFailed") })}
         </Card>
       </div>
+
+      <AppLockCard />
+
+      <ScreenCard />
 
       <div className="mt-4">
         <ExportPanel />

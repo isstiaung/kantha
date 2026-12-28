@@ -2,9 +2,46 @@ import { dirname, join } from "@tauri-apps/api/path";
 import { exists, mkdir, readDir, readFile, remove, stat, writeFile } from "@tauri-apps/plugin-fs";
 import { isTauri } from "./env";
 import { browserReadBytes, browserWriteBytes } from "./browser/browserFiles";
+import { importsDir } from "./paths";
+import { vaultReadFile, vaultWriteFile } from "./vault";
 
-/** Read a whole file. `path` is absolute. */
+/**
+ * Whether `path` is a file inside `dir`, by how the two are written (either kind of slash). A path that climbs out with `..`
+ * still reads as inside here: the Rust side resolves it and refuses.
+ */
+export function isInside(path: string, dir: string): boolean {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const d = norm(dir);
+  return d !== "" && norm(path).startsWith(`${d}/`);
+}
+
+/**
+ * Whether `path` is one of the app's kept statement copies (inside the imports folder). Those are encrypted on disk while a
+ * password is set, so they are read and written by the Rust side, which holds the key; every other file is the
+ * user's own and goes through the file plugin as before.
+ */
+async function isKeptCopy(path: string): Promise<boolean> {
+  // the folder never moves while the app runs: asked for once
+  keptDir ??= importsDir().catch((e: unknown) => {
+    keptDir = null;
+    throw e;
+  });
+  return isInside(path, await keptDir);
+}
+let keptDir: Promise<string> | null = null;
+
+/** Read a whole file. `path` is absolute. A kept statement copy comes back as it was imported, encrypted on disk or not. */
 export async function readBytes(path: string): Promise<Uint8Array> {
+  if (!isTauri()) return browserReadBytes(path);
+  if (await isKeptCopy(path)) return vaultReadFile(path);
+  return readFile(path);
+}
+
+/**
+ * Read a whole file exactly as it is on disk: for a backup, which holds the kept copies as they are stored (encrypted while a
+ * password is set) and never asks for them to be opened.
+ */
+export async function readBytesAsStored(path: string): Promise<Uint8Array> {
   if (!isTauri()) return browserReadBytes(path);
   return readFile(path);
 }
@@ -25,8 +62,21 @@ export async function fileDay(path: string): Promise<string | null> {
   }
 }
 
-/** Write (create or overwrite) a whole file, creating parent directories. `path` is absolute. */
+/**
+ * Write (create or overwrite) a whole file, creating parent directories. `path` is absolute. A kept statement copy is
+ * encrypted on its way to disk while a password is set.
+ */
 export async function writeBytes(path: string, bytes: Uint8Array): Promise<void> {
+  if (!isTauri()) return browserWriteBytes(path, bytes);
+  if (await isKeptCopy(path)) return vaultWriteFile(path, bytes);
+  return writeBytesAsStored(path, bytes);
+}
+
+/**
+ * Write a whole file with exactly these bytes, creating parent directories: for a restore putting back kept copies that a
+ * backup holds already encrypted, which must not be encrypted a second time.
+ */
+export async function writeBytesAsStored(path: string, bytes: Uint8Array): Promise<void> {
   if (!isTauri()) return browserWriteBytes(path, bytes);
   // A path chosen in a save dialog is allowed as a file only; probing its parent directory is
   // forbidden outside the fs scope, and unnecessary because the directory exists.

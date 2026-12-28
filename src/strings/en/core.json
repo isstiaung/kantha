@@ -87,7 +87,8 @@
       "esopVestedInNetWorth": "whether vested options count in net worth",
       "staleDays": "days after which a price is old",
       "benchmarks": "benchmarks",
-      "autoAfterImport": "what the app does by itself after an import"
+      "autoAfterImport": "what the app does by itself after an import",
+      "lockAfterMinutes": "how long the app waits before it locks itself"
     }
   },
   "refs": {

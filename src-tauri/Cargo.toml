@@ -22,11 +22,21 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.41.0", features = ["bundled"] }
 tauri-plugin-fs = "2.7.1"
 tauri-plugin-dialog = "2.8.3"
 # Outbound HTTP for market data (src/core/market); hosts are allow-listed in capabilities/default.json.
 tauri-plugin-http = "2"
+# The app lock (src/vault.rs): the password is stretched with Argon2id, the data key is wrapped and every kept
+# statement copy encrypted with XChaCha20-Poly1305, the database's and the files' keys are drawn from the data key with
+# HKDF-SHA256. Keys are wiped from memory when dropped.
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+hkdf = "0.12"
+sha2 = "0.10"
+zeroize = { version = "1", features = ["serde"] }
+getrandom = "0.3"
+base64 = "0.22"
+percent-encoding = "2"
 
 # Saved statement passwords (src/secrets.rs): the operating system's own password store, one keyring feature per system.
 # Any other system compiles to "cannot be saved on this kind of device".
@@ -44,6 +54,49 @@ keyring = { version = "3", default-features = false, features = ["windows-native
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
 
+
+# The database is SQLCipher (src/vault.rs), so it can be encrypted on disk while a password is set; with no key given it
+# reads and writes plain SQLite files exactly as before. SQLCipher needs an encryption library under it:
+# Apple systems: CommonCrypto, which the system has. libsqlite3-sys picks it unless an OpenSSL is pointed at through the
+# OPENSSL_DIR / OPENSSL_LIB_DIR / OPENSSL_INCLUDE_DIR environment variables, so build with none of them set.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rusqlite = { version = "0.41.0", features = ["bundled-sqlcipher"] }
+
+# Everywhere else: OpenSSL built from source and linked in, so the app carries its own (building needs perl and make).
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+rusqlite = { version = "0.41.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+# Touch ID for the app lock (src/vault.rs): the system's own question, asked through LocalAuthentication.
+[target.'cfg(target_os = "macos")'.dependencies.objc2-local-authentication]
+version = "0.3"
+default-features = false
+features = ["std", "block2", "LAContext", "LAError"]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2]
+version = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3"
+default-features = false
+features = ["std", "NSString", "NSError"]
+
+[target.'cfg(target_os = "macos")'.dependencies.block2]
+version = "0.6"
+
+
+# The password stretching is meant to cost a few hundred milliseconds of optimised code; unoptimised it takes many
+# seconds, which would make every unlock in a development build (and the tests) crawl. These crates alone are optimised
+# in development builds. The release profile below is unchanged.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

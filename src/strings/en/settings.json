@@ -15,7 +15,123 @@
     "saved": "Backup saved to {path}.",
     "restored": "Restored from the backup.",
     "dataFile": "Your data is kept in:",
-    "dataFileUnknown": "not available"
+    "dataFileUnknown": "not available",
+    "lockedNote": "While App lock is on, a backup is locked too: it opens with the password that was set on the day it was made. Restoring it brings that password back as the app's password.",
+    "restoredAdopted": "Restored from the backup. The app is now locked with that backup's password: use it from now on. Unlocking with Touch ID was turned off.",
+    "restoredEncrypted": "Restored from the backup. The backup had no password, so what was restored is locked with your current password.",
+    "dialogs": {
+      "save": "Save backup",
+      "saveUnlocked": "Save an unlocked copy",
+      "choose": "Choose a backup to restore"
+    },
+    "password": {
+      "title": "This backup has a password",
+      "message": "This backup was made while App lock was on. Type the password that was set when it was made.",
+      "becomes": "After the restore, that password is the app's password.",
+      "label": "Backup's password",
+      "wrong": "That is not this backup's password. Try again.",
+      "action": "Restore"
+    },
+    "errors": {
+      "backupFailed": "Could not save the backup. {why}",
+      "restoreFailed": "Could not restore the backup. {why}",
+      "exportFailed": "Could not export the unlocked copy. {why}",
+      "notABackup": "The file is not a backup of this app: there is no {file} in it.",
+      "lockFileUnread": "The file that keeps the app's lock could not be read, and a backup without it could never be opened.",
+      "scratchLeft": "The unlocked copy was saved, but a working copy with no password was left at {path}. Delete that file.",
+      "previewRestore": "Restore is not available in the browser preview."
+    }
+  },
+  "screen": {
+    "title": "When someone can see your screen",
+    "hideFigures": "Hide figures",
+    "hideFiguresHint": "Every number on screen is drawn as dots and charts are blurred; the words stay. Cmd+Shift+H switches it from anywhere. Nothing in your data changes.",
+    "shield": "Keep the app out of screen sharing",
+    "shieldHint": "The window shows as blank in a shared screen, a recording or a screenshot, and as usual on your own screen. Your Mac decides which apps honour this, so check once with the app you share from.",
+    "shieldFailed": "Could not change this. {why}"
+  },
+  "appLock": {
+    "title": "App lock",
+    "preview": "App lock is not available in the browser preview.",
+    "off": {
+      "intro": "Set a password and the app opens only with it. The app's data file and the copy it keeps of every statement you imported are then encrypted on this computer, so they cannot be read without the password. The folder you import your statements from is yours and is not changed.",
+      "set": "Set a password…"
+    },
+    "on": {
+      "intro": "App lock is on. The app asks for your password each time it opens, and its data file and the statement copies it keeps are encrypted on this computer.",
+      "lockNow": "Lock now",
+      "change": "Change password…",
+      "turnOff": "Turn off App lock…",
+      "touchId": "Unlock with Touch ID",
+      "touchIdHint": "A quicker way in on this Mac. Your password still opens the app, and it is what protects your data. With Touch ID on, the key to your data is kept in your Mac's login keychain, so it is only as safe as your Mac's own login.",
+      "touchIdReason": "turn on Touch ID for the app",
+      "touchIdUnavailable": "Touch ID is not available on this computer.",
+      "touchIdOn": "Touch ID can now unlock the app.",
+      "touchIdOff": "Touch ID no longer unlocks the app.",
+      "lockAfter": "Lock after",
+      "lockAfterHint": "How long the app waits with no mouse or keyboard use before it locks itself. It does not lock while an import, a rebuild, a backup or a restore is running: it locks when that ends.",
+      "minutes": {
+        "one": "{count} minute",
+        "other": "{count} minutes"
+      },
+      "hour": "1 hour",
+      "never": "Never",
+      "exportUnlocked": "Export an unlocked copy…"
+    },
+    "set": {
+      "title": "Set a password",
+      "what": "With a password set, the app's data file and the copy it keeps of every statement you imported are encrypted on this computer, and the app asks for the password each time it opens. The folder you import your statements from is yours and is not changed.",
+      "password": "Password",
+      "passwordHint": {
+        "one": "{count} character or more",
+        "other": "{count} characters or more"
+      },
+      "again": "Type it again",
+      "warning": "If you forget this password, the data in this app cannot be opened again. You would delete it and import your statements again.",
+      "noOtherWay": "There is no other way in, and nobody can reset it for you.",
+      "understand": "I understand that a forgotten password cannot be recovered",
+      "action": "Set password",
+      "working": "Encrypting your data… This can take a few minutes. Keep the app open.",
+      "done": {
+        "zero": "App lock is on.",
+        "one": "App lock is on. {count} statement copy was encrypted.",
+        "other": "App lock is on. {count} statement copies were encrypted."
+      }
+    },
+    "change": {
+      "title": "Change password",
+      "current": "Current password",
+      "next": "New password",
+      "again": "Type the new password again",
+      "note": "A backup you already saved still opens with the password that was set when it was made.",
+      "action": "Change password",
+      "working": "Changing the password…",
+      "done": "Password changed."
+    },
+    "turnOff": {
+      "title": "Turn off App lock",
+      "what": "The app's data file and the statement copies it keeps will be stored without a password again, and the app will open without asking for one. Anyone who can use this computer will be able to read them.",
+      "backups": "A backup saved while the password was set still needs that password.",
+      "password": "Password",
+      "action": "Turn off App lock",
+      "working": "Removing the lock… This can take a few minutes. Keep the app open.",
+      "done": "App lock is off."
+    },
+    "exportUnlocked": {
+      "title": "Export an unlocked copy",
+      "warning": "An unlocked copy is a backup with no password. Anyone who has the file can read all your data and every statement in it. Keep it somewhere safe, and delete it when you no longer need it.",
+      "action": "Export an unlocked copy",
+      "done": "Unlocked copy saved to {path}. Anyone who has this file can read it."
+    },
+    "errors": {
+      "mismatch": "The two passwords must be the same.",
+      "wrong": "That is not the password. Nothing was changed.",
+      "wrongCurrent": "That is not the current password. Nothing was changed.",
+      "setFailed": "Could not set the password. {why}",
+      "changeFailed": "Could not change the password. {why}",
+      "turnOffFailed": "Could not turn off App lock. {why}",
+      "touchIdFailed": "Could not change Touch ID. {why}"
+    }
   },
   "app": {
     "language": "Language",

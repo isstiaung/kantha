@@ -1,7 +1,11 @@
+import { useEffect } from "react";
 import { NavLink, Outlet } from "react-router";
 import { isTauri } from "@/platform/env";
 import { t, type StringKey } from "@/strings";
+import { useAppSettings } from "./queries";
 import { RunGuard } from "./runGuard";
+import { HideFiguresControl } from "./HideFiguresControl";
+import { LockControl, useVault } from "./VaultGate";
 
 // the menu, in sentence case; "Reconcile" is the page's name everywhere
 const nav: readonly { to: string; label: StringKey }[] = [
@@ -25,11 +29,18 @@ const nav: readonly { to: string; label: StringKey }[] = [
 ];
 
 export function Layout() {
+  const settings = useAppSettings();
+  // App lock: how long the app waits before it locks itself is a setting, read once the data is open
+  const lockAfter = settings.data?.lockAfterMinutes;
+  const { setLockAfter } = useVault();
+  useEffect(() => {
+    if (lockAfter !== undefined) setLockAfter(lockAfter);
+  }, [lockAfter, setLockAfter]);
   return (
     <div className="flex h-full">
       <aside className="flex w-52 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <div className="px-4 py-4 text-sm font-semibold tracking-tight">{t("app.name")}</div>
-        <nav className="flex flex-col gap-0.5 px-2">
+        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
           {nav.map((n) => (
             <NavLink
               key={n.to}
@@ -47,6 +58,8 @@ export function Layout() {
             </NavLink>
           ))}
         </nav>
+        <HideFiguresControl />
+        <LockControl />
       </aside>
       <main className="min-w-0 flex-1 overflow-auto">
         {!isTauri() && (

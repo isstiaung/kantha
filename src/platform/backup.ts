@@ -1,5 +1,15 @@
+// Backup and restore (and what a password changes in them). A backup is one zip: the data file, every kept statement copy
+// under `imports/`, and, when a password is set, the lock's own file (`vault.json`).
+//
+// While a password is set a backup holds everything as it is on disk, encrypted, so it opens only with the password of the day
+// it was made. A restore brings back the backup's own lock:
+//   - the backup has the same lock as the app (same key id): restored as it is;
+//   - the backup has another lock, or the app has none: the backup's password is asked for, and it becomes the app's password;
+//   - the backup has no lock and the app has one: restored and encrypted with the app's current password.
+// "Export an unlocked copy" writes the same zip with nothing encrypted.
 import { invoke } from "@tauri-apps/api/core";
 import { runMigrations } from "@/core/db/migrate";
+import { asWritten, t } from "@/strings";
 import { loadMigrations } from "./migrations";
 import { tauriExecutor } from "./tauriExecutor";
 import { join } from "@tauri-apps/api/path";
@@ -7,15 +17,23 @@ import { exists, readDir, remove } from "@tauri-apps/plugin-fs";
 import { unzipSync, zipSync } from "fflate";
 import { pickFiles, pickSavePath } from "./dialog";
 import { isTauri } from "./env";
-import { listDirRecursive, readBytes, writeBytes } from "./fs";
-import { ensureBackupsDir, ensureImportsDir, importsDir } from "./paths";
+import { clearDir, listDirRecursive, readBytes, readBytesAsStored, writeBytes, writeBytesAsStored } from "./fs";
+import { withLockHeld } from "./lockHold";
+import { appDataDir, ensureBackupsDir, ensureImportsDir, importsDir } from "./paths";
+import { toVaultError, VaultError, vaultAdopt, vaultExportPlain, vaultStatus } from "./vault";
+import { vaultProblemText } from "./vaultText";
 
 const DB_ENTRY = "finance.sqlite";
 const IMPORTS_PREFIX = "imports/";
+/** The lock's own file: beside the data file on disk, and at the top of a backup made while a password was set. */
+const VAULT_ENTRY = "vault.json";
+/** How an encrypted kept copy starts on disk (src-tauri/src/vault.rs); a file without it is stored as it was imported. */
+const ENCRYPTED_MAGIC = [0x50, 0x46, 0x56, 0x31]; // "PFV1"
 
 function errorMessage(error: unknown): string {
+  if (error instanceof VaultError) return vaultProblemText(error);
   if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
+  if (typeof error === "string") return /^vault:/.test(error) ? vaultProblemText(toVaultError(error)) : error;
   try {
     return JSON.stringify(error);
   } catch {
@@ -56,6 +74,59 @@ function isSafeRelativePath(rel: string): boolean {
   return rel.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
+/** Whether these bytes are a database anyone can open: SQLite's own first sixteen bytes. An encrypted one has none. */
+export function isPlainDatabase(bytes: Uint8Array): boolean {
+  const head = "SQLite format 3\u0000";
+  return bytes.length >= head.length && [...head].every((c, i) => bytes[i] === c.charCodeAt(0));
+}
+
+/** The key id a lock's file names, or null when the file does not read as one. */
+export function keyIdOf(vaultFile: Uint8Array): string | null {
+  try {
+    const v = JSON.parse(new TextDecoder().decode(vaultFile)) as { keyId?: unknown } | null;
+    return v !== null && typeof v === "object" && typeof v.keyId === "string" && v.keyId !== "" ? v.keyId : null;
+  } catch {
+    return null;
+  }
+}
+
+const isEncrypted = (bytes: Uint8Array): boolean => ENCRYPTED_MAGIC.every((b, i) => bytes[i] === b);
+
+/** The app's own lock right now: whether a password is set and, when one is, the lock's file as it is on disk. */
+async function liveLock(): Promise<{ set: boolean; file: Uint8Array | null; keyId: string | null }> {
+  if ((await vaultStatus()).state === "none") return { set: false, file: null, keyId: null };
+  try {
+    const file = await readBytesAsStored(await join(await appDataDir(), VAULT_ENTRY));
+    return { set: true, file, keyId: keyIdOf(file) };
+  } catch {
+    return { set: true, file: null, keyId: null };
+  }
+}
+
+/**
+ * How a backup is restored:
+ * - `plain`: neither the backup nor the app has a lock: as it always was;
+ * - `same`: the backup's lock is the app's own (the same key id): restored as it is, the password stays;
+ * - `adopt`: the backup has a lock that is not the app's (another key id, or the app has no password): the backup's
+ *   password is asked for and becomes the app's;
+ * - `encrypt`: the backup has no lock and the app has one: restored, then encrypted with the app's current password.
+ */
+export type RestoreCase = "plain" | "same" | "adopt" | "encrypt";
+
+export function restoreCase(backup: { locked: boolean; keyId: string | null }, live: { set: boolean; keyId: string | null }): RestoreCase {
+  if (!backup.locked) return live.set ? "encrypt" : "plain";
+  return live.set && backup.keyId !== null && backup.keyId === live.keyId ? "same" : "adopt";
+}
+
+/** What a restore did, for the words said after it: `adopted` and `encrypted` are the two cases that changed a lock. */
+export type RestoreOutcome = "restored" | "adopted" | "encrypted";
+
+/**
+ * Asks, in the app's own dialog, for the password of the backup being restored. `wrong` is true when the one just given was
+ * not that backup's. Resolves to null when the user gives up, which cancels the restore.
+ */
+export type AskBackupPassword = (wrong: boolean) => Promise<string | null>;
+
 /**
  * Zip the database plus every imported statement file and let the user choose
  * where to save it. Resolves to the saved path, or `null` if the user cancelled.
@@ -65,7 +136,7 @@ export async function createBackup(): Promise<string | null> {
   const dest = await pickSavePath({
     defaultName: `kantha-backup-${localDateStamp()}.zip`,
     extensions: ["zip"],
-    title: "Save backup",
+    title: t("settings.backup.dialogs.save"),
   });
   if (dest === null) return null;
   return createBackupAt(dest);
@@ -73,41 +144,94 @@ export async function createBackup(): Promise<string | null> {
 
 /** The same backup, written to `dest` without asking (a rebuild saves it beside the statements). Resolves to `dest`. */
 export async function createBackupAt(dest: string): Promise<string> {
-  const backups = await ensureBackupsDir();
-  const tmp = await join(backups, `tmp-${Date.now()}.sqlite`);
-  try {
-    await invoke<void>("db_backup", { dest: tmp });
-    const entries: Record<string, Uint8Array> = { [DB_ENTRY]: await readBytes(tmp) };
-    const imports = await importsDir();
-    for (const rel of await listDirRecursive(imports)) {
-      entries[`${IMPORTS_PREFIX}${rel}`] = await readBytes(await join(imports, rel));
+  return withLockHeld(async () => {
+    const backups = await ensureBackupsDir();
+    const tmp = await join(backups, `tmp-${Date.now()}.sqlite`);
+    try {
+      const lock = await liveLock();
+      // a locked backup without its lock's file could never be opened again: better no backup than that one
+      if (lock.set && lock.file === null) throw new Error(t("settings.backup.errors.lockFileUnread"));
+      // the snapshot is encrypted by the Rust side while a password is set; the kept copies go in as they are on disk
+      await invoke<void>("db_backup", { dest: tmp });
+      const entries: Record<string, Uint8Array> = { [DB_ENTRY]: await readBytesAsStored(tmp) };
+      const imports = await importsDir();
+      for (const rel of await listDirRecursive(imports)) {
+        entries[`${IMPORTS_PREFIX}${rel}`] = await readBytesAsStored(await join(imports, rel));
+      }
+      if (lock.file !== null) entries[VAULT_ENTRY] = lock.file;
+      const zip = zipSync(entries, { level: 6 });
+      await writeBytes(dest, zip);
+      return dest;
+    } catch (error) {
+      throw new Error(t("settings.backup.errors.backupFailed", { why: errorMessage(error) }));
+    } finally {
+      await removeQuietly(tmp);
     }
-    const zip = zipSync(entries, { level: 6 });
-    await writeBytes(dest, zip);
+  });
+}
+
+/**
+ * "Export an unlocked copy": a backup with nothing encrypted, whatever the app's lock. The user chooses where it goes.
+ * Resolves to the saved path, or `null` if the user cancelled. Anyone who has the file can read it; the screen says so.
+ */
+export async function exportUnlockedCopy(): Promise<string | null> {
+  const dest = await pickSavePath({
+    defaultName: `kantha-unlocked-copy-${localDateStamp()}.zip`,
+    extensions: ["zip"],
+    title: t("settings.backup.dialogs.saveUnlocked"),
+  });
+  if (dest === null) return null;
+  return withLockHeld(async () => {
+    const backups = await ensureBackupsDir();
+    const tmp = await join(backups, `tmp-unlocked-${Date.now()}.sqlite`);
+    let saved = false;
+    try {
+      await vaultExportPlain(tmp);
+      const entries: Record<string, Uint8Array> = { [DB_ENTRY]: await readBytesAsStored(tmp) };
+      const imports = await importsDir();
+      // through the lock: each kept copy comes back as it was imported
+      for (const rel of await listDirRecursive(imports)) {
+        entries[`${IMPORTS_PREFIX}${rel}`] = await readBytes(await join(imports, rel));
+      }
+      await writeBytes(dest, zipSync(entries, { level: 6 }));
+      saved = true;
+    } catch (error) {
+      throw new Error(t("settings.backup.errors.exportFailed", { why: errorMessage(error) }));
+    } finally {
+      // the scratch copy is the whole database with no password: it must not stay behind
+      let left = false;
+      try {
+        if (await exists(tmp)) await remove(tmp);
+      } catch {
+        left = true;
+      }
+      // said only when nothing else went wrong: an error already on its way says why the export failed
+      if (left && saved) throw new Error(t("settings.backup.errors.scratchLeft", { path: asWritten(tmp) }));
+    }
     return dest;
-  } catch (error) {
-    throw new Error(`Backup failed: ${errorMessage(error)}`);
-  } finally {
-    await removeQuietly(tmp);
-  }
+  });
 }
 
 /**
  * Pick a backup zip and restore it: the database is swapped for the archived
  * one and every `imports/*` file is written back (overwriting). The database
  * that was live before the restore is kept at `<backups>/pre-restore-<ts>.sqlite`.
- * Resolves `false` if the user cancelled, `true` on success; throws with a
- * readable message on failure.
+ * Resolves `false` if the user cancelled (at the file dialog or at the backup's password), else to what was done;
+ * throws with a readable message on failure.
  */
-export async function restoreBackup(): Promise<boolean> {
-  if (!isTauri()) throw new Error("Restore is not available in the browser preview");
+export async function restoreBackup(askPassword: AskBackupPassword): Promise<RestoreOutcome | false> {
+  if (!isTauri()) throw new Error(t("settings.backup.errors.previewRestore"));
   const [picked] = await pickFiles({
     multiple: false,
     extensions: ["zip"],
-    title: "Choose a backup to restore",
+    title: t("settings.backup.dialogs.choose"),
   });
   if (picked === undefined) return false;
+  return withLockHeld(() => restoreFrom(picked, askPassword));
+}
 
+/** The restore itself, from the zip at `picked`. */
+export async function restoreFrom(picked: string, askPassword: AskBackupPassword): Promise<RestoreOutcome | false> {
   const backups = await ensureBackupsDir();
   const stamp = Date.now();
   const staged = await join(backups, `restore-${stamp}.sqlite`);
@@ -115,28 +239,59 @@ export async function restoreBackup(): Promise<boolean> {
     const archive = unzipSync(await readBytes(picked));
     const dbBytes = archive[DB_ENTRY];
     if (dbBytes === undefined) {
-      throw new Error(`archive does not contain ${DB_ENTRY}`);
+      throw new Error(t("settings.backup.errors.notABackup", { file: asWritten(DB_ENTRY) }));
     }
+    const backupLock = archive[VAULT_ENTRY];
+    // a locked backup holds an encrypted database: a lock file beside a plain one says nothing about it
+    const locked = backupLock !== undefined && !isPlainDatabase(dbBytes);
+    const how = restoreCase({ locked, keyId: locked ? keyIdOf(backupLock) : null }, await liveLock());
 
     // Safety net: snapshot what is live right now before replacing it.
     await invoke<void>("db_backup", { dest: await join(backups, `pre-restore-${stamp}.sqlite`) });
-
     await writeBytes(staged, dbBytes);
+
+    if (how === "adopt" && locked) {
+      // The backup's own password, checked by the Rust side against the backup's lock before anything is replaced. A wrong
+      // one is asked for again; giving up cancels the restore with nothing changed.
+      const vault = new TextDecoder().decode(backupLock);
+      for (let wrong = false; ; wrong = true) {
+        const password = await askPassword(wrong);
+        if (password === null) {
+          await prunePreRestoreSnapshots(backups, 3);
+          return false;
+        }
+        try {
+          await vaultAdopt(vault, password);
+          break;
+        } catch (e) {
+          if (toVaultError(e).code !== "wrong_password") throw e;
+        }
+      }
+    }
+
+    // The Rust side opens what it is given with the right key: the app's own, the adopted backup's, or, for a backup with no
+    // lock restored into a locked app, none, after which it encrypts the restored data file with the app's key.
     await invoke<void>("db_restore", { src: staged });
     // A backup taken before a schema change must be brought forward before the UI reads it.
     await runMigrations(tauriExecutor, loadMigrations());
     await prunePreRestoreSnapshots(backups, 3);
 
     const imports = await ensureImportsDir();
+    // the kept copies of the lock that was replaced open with no password any more (or were never encrypted): none stays
+    if (how === "adopt") await clearDir(imports);
     for (const [name, bytes] of Object.entries(archive)) {
       if (!name.startsWith(IMPORTS_PREFIX) || name.endsWith("/")) continue;
       const rel = name.slice(IMPORTS_PREFIX.length);
       if (!isSafeRelativePath(rel)) continue;
-      await writeBytes(await join(imports, rel), bytes);
+      const path = await join(imports, rel);
+      // A copy the backup holds already encrypted goes back exactly as it is: its key is the app's key now. Any other is
+      // written through the lock, which encrypts it when a password is set and leaves it as it is when none is.
+      if (backupLock !== undefined && isEncrypted(bytes)) await writeBytesAsStored(path, bytes);
+      else await writeBytes(path, bytes);
     }
-    return true;
+    return how === "adopt" ? "adopted" : how === "encrypt" ? "encrypted" : "restored";
   } catch (error) {
-    throw new Error(`Restore failed: ${errorMessage(error)}`);
+    throw new Error(t("settings.backup.errors.restoreFailed", { why: errorMessage(error) }));
   } finally {
     await removeQuietly(staged);
   }

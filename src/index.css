@@ -55,3 +55,26 @@ button:disabled,
 tr:has(> td button) {
   transition: background-color 120ms ease;
 }
+
+/*
+ * Hide figures: a font whose only glyphs are the ten digits, each a dot (scripts/hidden-digits-font.py), put first in
+ * every font list while the switch is on. Every number on a page reads as dots and the words stay; what the app holds, exports
+ * and copies is untouched. A chart is drawn on a canvas, which no font reaches, so it is blurred.
+ */
+@font-face {
+  font-family: "Hidden Digits";
+  src: url("./assets/hidden-digits.ttf") format("truetype");
+  unicode-range: U+30-39;
+}
+
+html.hide-figures * {
+  font-family: "Hidden Digits", var(--font-sans) !important;
+}
+
+html.hide-figures :is(.font-mono, .mono, code, pre, kbd, samp) {
+  font-family: "Hidden Digits", var(--font-mono) !important;
+}
+
+html.hide-figures canvas {
+  filter: blur(12px);
+}

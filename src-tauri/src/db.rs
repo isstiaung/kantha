@@ -7,9 +7,13 @@
 //!
 //! The commands are thin wrappers over `Db` methods so the SQL plumbing can be
 //! unit-tested without a Tauri runtime (`cargo test`).
+//!
+//! The library underneath is SQLCipher. With no key it reads and writes plain SQLite files, as before. While
+//! a password is set (`src/vault.rs`) the connection is opened with a raw 256-bit key and the file is encrypted; while the
+//! app is locked there is no connection at all and every command here answers `vault:locked`.
 
 use std::{
-    fs,
+    fmt, fs,
     io::Read,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
@@ -23,13 +27,62 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use tauri::{Manager, State};
+use zeroize::Zeroizing;
+
+use crate::vault::Vault;
 
 pub const DB_FILE_NAME: &str = "finance.sqlite";
 
-/// Managed state: the live connection (None only while a restore swaps files)
-/// and the path of the database file.
+/// The key an encrypted database is opened with: 32 bytes that SQLCipher uses as they are (a "raw key", so it runs no
+/// password stretching of its own). Wiped from memory when dropped; never printed.
+#[derive(Clone)]
+pub struct DbKey(Zeroizing<[u8; 32]>);
+
+impl DbKey {
+    pub fn new(bytes: Zeroizing<[u8; 32]>) -> Self {
+        Self(bytes)
+    }
+
+    /// SQLCipher's spelling of a raw key: `x'<64 hex digits>'`.
+    pub(crate) fn literal(&self) -> Zeroizing<String> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = Zeroizing::new(String::with_capacity(67));
+        out.push_str("x'");
+        for byte in self.0.iter() {
+            out.push(HEX[usize::from(byte >> 4)] as char);
+            out.push(HEX[usize::from(byte & 15)] as char);
+        }
+        out.push('\'');
+        out
+    }
+}
+
+impl fmt::Debug for DbKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DbKey(..)")
+    }
+}
+
+/// Why there is no connection, when that is on purpose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shut {
+    /// A password is set and the app is locked.
+    Locked,
+    /// What is on disk is not a state the app can open; the text says what was found.
+    Corrupt(String),
+}
+
+/// What the mutex guards: the live connection (None while locked, and briefly while files are swapped), the key it was
+/// opened with (None for a plain database) and, when it is closed on purpose, why.
+pub struct Slot {
+    conn: Option<Connection>,
+    key: Option<DbKey>,
+    shut: Option<Shut>,
+}
+
+/// Managed state: the connection slot and the path of the database file.
 pub struct Db {
-    pub conn: Mutex<Option<Connection>>,
+    slot: Mutex<Slot>,
     pub path: PathBuf,
 }
 
@@ -48,31 +101,44 @@ pub struct BatchStatement {
 }
 
 impl Db {
-    /// Open (creating if needed) the database at `path`, creating its parent directory.
+    /// Open (creating if needed) the plain database at `path`, creating its parent directory.
     pub fn open(path: PathBuf) -> Result<Self, String> {
-        let conn = open_connection(&path)?;
+        let conn = open_connection(&path, None)?;
         Ok(Self {
-            conn: Mutex::new(Some(conn)),
+            slot: Mutex::new(Slot { conn: Some(conn), key: None, shut: None }),
             path,
         })
+    }
+
+    /// The database at `path` with no connection yet: the app starts like this while a password is set.
+    pub fn closed(path: PathBuf, why: Shut) -> Self {
+        Self {
+            slot: Mutex::new(Slot { conn: None, key: None, shut: Some(why) }),
+            path,
+        }
+    }
+
+    /// The slot, held: for the app lock, which closes, swaps and reopens the database under it (`src/vault.rs`).
+    pub(crate) fn hold(&self) -> Result<Held<'_>, String> {
+        Ok(Held { slot: self.lock()?, path: &self.path })
     }
 
     /// Run a statement that returns rows. Rows come back as arrays in column order.
     pub fn query(&self, sql: &str, params: &[Json]) -> Result<Vec<Vec<Json>>, String> {
         let guard = self.lock()?;
-        query_rows(live(&guard)?, sql, params)
+        query_rows(guard.live()?, sql, params)
     }
 
     /// Run a single statement and report affected rows + last inserted rowid.
     pub fn execute(&self, sql: &str, params: &[Json]) -> Result<ExecResult, String> {
         let guard = self.lock()?;
-        run_statement(live(&guard)?, sql, params)
+        run_statement(guard.live()?, sql, params)
     }
 
     /// Run every statement inside one transaction; any failure rolls all of them back.
     pub fn batch(&self, statements: &[BatchStatement]) -> Result<(), String> {
         let mut guard = self.lock()?;
-        let conn = guard.as_mut().ok_or_else(not_open)?;
+        let conn = guard.live_mut()?;
         let tx = conn.transaction().map_err(sql_err)?;
         for (index, statement) in statements.iter().enumerate() {
             run_statement(
@@ -86,8 +152,12 @@ impl Db {
         tx.commit().map_err(sql_err)
     }
 
-    /// Write a consistent snapshot of the database to `dest` (replacing it if present).
+    /// Write a consistent snapshot of the database to `dest` (replacing it if present). The snapshot of an encrypted
+    /// database is encrypted with the same key (SQLCipher's `VACUUM INTO` keys the new file like the one it copies).
     pub fn backup(&self, dest: &Path) -> Result<(), String> {
+        let guard = self.lock()?;
+        // while locked nothing is written, not even the removal of an older file
+        let conn = guard.live()?;
         if dest.exists() {
             fs::remove_file(dest).map_err(|e| format!("cannot replace {}: {e}", dest.display()))?;
         }
@@ -97,53 +167,167 @@ impl Db {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
-        let guard = self.lock()?;
-        let conn = live(&guard)?;
         conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])
             .map_err(|e| format!("backup to {} failed: {e}", dest.display()))?;
         Ok(())
     }
 
-    /// Replace the live database with the SQLite file at `src`.
+    /// Replace the live database with the database file at `src`, which must be one the live key opens: a plain SQLite
+    /// file while no password is set, a file encrypted with the same key while one is. (A backup of another kind goes
+    /// through `Vault::restore`, which converts it or takes over its lock first.)
     ///
-    /// Closes the connection, removes `finance.sqlite` (+ `-wal`, `-shm`), copies
-    /// `src` into place and reopens. Whatever happens, the connection is reopened
-    /// on the file that ends up on disk so the app keeps working.
+    /// Closes the connection, puts a copy of `src` in the database's place, removes `-wal` / `-shm` and reopens.
+    /// Whatever happens, the connection is reopened on the file that ends up on disk so the app keeps working.
     pub fn restore(&self, src: &Path) -> Result<(), String> {
-        validate_sqlite_file(src)?;
-
-        let mut guard = self.lock()?;
-        if let Some(conn) = guard.take()
-            && let Err((conn, e)) = conn.close()
-        {
-            *guard = Some(conn);
-            return Err(format!("cannot close database: {e}"));
+        let mut held = self.hold()?;
+        held.live()?;
+        let key = held.key().cloned();
+        match &key {
+            None => validate_sqlite_file(src)?,
+            Some(key) => check_database(src, Some(key))?,
         }
-
-        let replaced = replace_database_files(&self.path, src);
-        let reopened = open_connection(&self.path);
-        match (replaced, reopened) {
-            (Ok(()), Ok(conn)) => {
-                *guard = Some(conn);
-                Ok(())
-            }
-            (Err(e), Ok(conn)) => {
-                *guard = Some(conn);
-                Err(e)
-            }
-            (Ok(()), Err(e)) => Err(format!(
-                "restored file copied but the database could not be reopened: {e}"
+        // Copy next to the live file first so a failed copy (disk full, source gone) leaves the
+        // current database untouched; the rename is atomic on the same volume.
+        let staged = with_suffix(&self.path, RESTORE_SUFFIX);
+        if let Err(e) = copy_synced(src, &staged) {
+            let _ = fs::remove_file(&staged);
+            return Err(e);
+        }
+        match held.swap_in(&staged, key.clone()) {
+            Ok(()) => Ok(()),
+            Err(failed) if failed.swapped => Err(format!(
+                "restored file copied but the database could not be reopened: {}",
+                failed.why
             )),
-            (Err(e1), Err(e2)) => Err(format!(
-                "{e1}; additionally the database could not be reopened: {e2}"
-            )),
+            Err(failed) => {
+                let _ = fs::remove_file(&staged);
+                match held.open(key) {
+                    Ok(()) => Err(failed.why),
+                    Err(e) => Err(format!(
+                        "{}; additionally the database could not be reopened: {e}",
+                        failed.why
+                    )),
+                }
+            }
         }
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, Option<Connection>>, String> {
-        self.conn
+    fn lock(&self) -> Result<MutexGuard<'_, Slot>, String> {
+        self.slot
             .lock()
             .map_err(|_| "database lock poisoned".to_string())
+    }
+}
+
+impl Slot {
+    fn live(&self) -> Result<&Connection, String> {
+        match &self.conn {
+            Some(conn) => Ok(conn),
+            None => Err(self.why_not()),
+        }
+    }
+
+    fn live_mut(&mut self) -> Result<&mut Connection, String> {
+        if self.conn.is_none() {
+            return Err(self.why_not());
+        }
+        self.conn.as_mut().ok_or_else(not_open)
+    }
+
+    fn why_not(&self) -> String {
+        match &self.shut {
+            Some(Shut::Locked) => "vault:locked".to_string(),
+            Some(Shut::Corrupt(what)) => format!("vault:corrupt: {what}"),
+            None => not_open(),
+        }
+    }
+}
+
+/// A swap that did not go through. `swapped` says whether the new file is already in the database's place (then it
+/// only failed to reopen); when it is false the old file is untouched and still closed.
+pub(crate) struct SwapFailed {
+    pub swapped: bool,
+    pub why: String,
+}
+
+/// The connection slot, held by the app lock for as long as it works on the database files: nothing else can query,
+/// write or reopen meanwhile.
+pub(crate) struct Held<'a> {
+    slot: MutexGuard<'a, Slot>,
+    path: &'a Path,
+}
+
+impl Held<'_> {
+    /// The live connection, or why there is none (`vault:locked`, ...).
+    pub(crate) fn live(&self) -> Result<&Connection, String> {
+        self.slot.live()
+    }
+
+    /// The key the live connection was opened with; None for a plain database or when closed.
+    pub(crate) fn key(&self) -> Option<&DbKey> {
+        self.slot.key.as_ref()
+    }
+
+    /// Fold the write-ahead log into the file and close the connection, so the file alone is the whole database.
+    /// Nothing to do when already closed. On failure the connection stays as it was.
+    pub(crate) fn close(&mut self) -> Result<(), String> {
+        let Some(conn) = self.slot.conn.take() else {
+            return Ok(());
+        };
+        let busy: Result<i64, _> = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0));
+        match busy {
+            Ok(0) => {}
+            Ok(_) => {
+                self.slot.conn = Some(conn);
+                return Err("cannot close database: its write-ahead log is in use".to_string());
+            }
+            Err(e) => {
+                self.slot.conn = Some(conn);
+                return Err(format!("cannot close database: {e}"));
+            }
+        }
+        if let Err((conn, e)) = conn.close() {
+            self.slot.conn = Some(conn);
+            return Err(format!("cannot close database: {e}"));
+        }
+        Ok(())
+    }
+
+    /// Close for locking: the same, but a connection that will not close tidily is dropped all the same (SQLite still
+    /// closes it), because the app must end up locked. The key is forgotten.
+    pub(crate) fn shut(&mut self, why: Shut) {
+        if self.close().is_err() {
+            self.slot.conn = None;
+        }
+        self.slot.key = None;
+        self.slot.shut = Some(why);
+    }
+
+    /// Open the database file with `key` (None: plain). On failure there is no connection and no key.
+    pub(crate) fn open(&mut self, key: Option<DbKey>) -> Result<(), String> {
+        self.slot.conn = None;
+        self.slot.key = None;
+        let conn = open_connection(self.path, key.as_ref())?;
+        self.slot.conn = Some(conn);
+        self.slot.key = key;
+        self.slot.shut = None;
+        Ok(())
+    }
+
+    /// Put `staged` (a whole, synced database file beside the live one) in the database's place and open it with `key`.
+    ///
+    /// The rename is the one step that changes the database, and it is atomic: before it the old file is whole, after
+    /// it the new one is. The old file's `-wal` / `-shm` go first: after a clean close they are empty or gone, and left
+    /// behind they would be replayed into the new file. A log that still holds changes stops the swap instead.
+    pub(crate) fn swap_in(&mut self, staged: &Path, key: Option<DbKey>) -> Result<(), SwapFailed> {
+        let untouched = |why: String| SwapFailed { swapped: false, why };
+        self.close().map_err(untouched)?;
+        self.slot.key = None;
+        remove_journals(self.path).map_err(untouched)?;
+        fs::rename(staged, self.path)
+            .map_err(|e| untouched(format!("cannot replace {}: {e}", self.path.display())))?;
+        sync_parent(self.path);
+        self.open(key).map_err(|why| SwapFailed { swapped: true, why })
     }
 }
 
@@ -178,7 +362,7 @@ pub async fn db_batch(db: State<'_, Db>, statements: Vec<BatchStatement>) -> Res
 /// from there and stages restores there). Confining the commands to that directory means a
 /// compromised webview cannot vacuum the database to an arbitrary path or copy an arbitrary
 /// SQLite file over the live one.
-fn confined_to_backups(app: &tauri::AppHandle, requested: &str) -> Result<PathBuf, String> {
+pub(crate) fn confined_to_backups(app: &tauri::AppHandle, requested: &str) -> Result<PathBuf, String> {
     let backups = app
         .path()
         .app_data_dir()
@@ -211,10 +395,18 @@ pub async fn db_backup(app: tauri::AppHandle, db: State<'_, Db>, dest: String) -
     db.backup(&dest)
 }
 
+/// Restore under the app lock's rules (`Vault::restore`): a backup the live key opens goes in as it is, a plain backup
+/// is encrypted with the live key while a password is set, and a backup locked with another password goes in only
+/// after `vault_adopt` was given that password, and brings its lock with it.
 #[tauri::command]
-pub async fn db_restore(app: tauri::AppHandle, db: State<'_, Db>, src: String) -> Result<(), String> {
+pub async fn db_restore(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    vault: State<'_, Vault>,
+    src: String,
+) -> Result<(), String> {
     let src = confined_to_backups(&app, &src)?;
-    db.restore(&src)
+    vault.restore(&db, &src)
 }
 
 /// Absolute path of the database file.
@@ -227,16 +419,42 @@ pub fn db_path(db: State<'_, Db>) -> Result<String, String> {
 // Internals
 // ---------------------------------------------------------------------------
 
-fn open_connection(path: &Path) -> Result<Connection, String> {
+/// The suffix of the copy a restore stages beside the live database before the swap.
+pub(crate) const RESTORE_SUFFIX: &str = ".restore-tmp";
+
+/// Open the file at `path` as a database and read its schema once, which is where a wrong key, a missing key or a file
+/// that is no database shows. No setting of the file is changed. `key`: None for a plain file.
+///
+/// The key goes in with `PRAGMA key` before anything else. That statement's own error text is never passed on, because
+/// rusqlite's errors can repeat the statement.
+pub(crate) fn open_raw(path: &Path, key: Option<&DbKey>) -> Result<Connection, String> {
+    let conn = Connection::open(path)
+        .map_err(|e| format!("cannot open database {}: {e}", path.display()))?;
+    if let Some(key) = key {
+        let mut sql = Zeroizing::new(String::with_capacity(84));
+        sql.push_str("PRAGMA key = \"");
+        sql.push_str(&key.literal());
+        sql.push_str("\";");
+        conn.execute_batch(&sql)
+            .map_err(|_| format!("cannot set the key of database {}", path.display()))?;
+    }
+    conn.busy_timeout(Duration::from_millis(5000))
+        .map_err(sql_err)?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0))
+        .map_err(|e| match key {
+            Some(_) => format!("database {} does not open with this key: {e}", path.display()),
+            None => format!("cannot open database {}: {e}", path.display()),
+        })?;
+    Ok(conn)
+}
+
+fn open_connection(path: &Path, key: Option<&DbKey>) -> Result<Connection, String> {
     if let Some(dir) = path.parent()
         && !dir.as_os_str().is_empty()
     {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    let conn = Connection::open(path)
-        .map_err(|e| format!("cannot open database {}: {e}", path.display()))?;
-    conn.busy_timeout(Duration::from_millis(5000))
-        .map_err(sql_err)?;
+    let conn = open_raw(path, key)?;
     // `PRAGMA journal_mode` returns the resulting mode as a row, so read it back.
     let mode: String = conn
         .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
@@ -249,8 +467,18 @@ fn open_connection(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
-fn live(guard: &Option<Connection>) -> Result<&Connection, String> {
-    guard.as_ref().ok_or_else(not_open)
+/// Whether the file at `path` is a database that `key` opens, read to the end: every page of an encrypted file carries
+/// a check value that only the right key makes, and all of them are checked.
+pub(crate) fn check_database(path: &Path, key: Option<&DbKey>) -> Result<(), String> {
+    let conn = open_raw(path, key)?;
+    if key.is_some() {
+        let mut stmt = conn.prepare("PRAGMA cipher_integrity_check").map_err(sql_err)?;
+        let mut rows = stmt.query([]).map_err(sql_err)?;
+        if rows.next().map_err(sql_err)?.is_some() {
+            return Err(format!("database {} is damaged (a page fails its check)", path.display()));
+        }
+    }
+    Ok(())
 }
 
 fn not_open() -> String {
@@ -322,39 +550,54 @@ fn from_sql(value: ValueRef<'_>) -> Json {
     }
 }
 
-fn replace_database_files(path: &Path, src: &Path) -> Result<(), String> {
-    // Copy next to the live file first so a failed copy (disk full, source gone) leaves the
-    // current database untouched; the rename is atomic on the same volume.
-    let staged = with_suffix(path, ".restore-tmp");
-    fs::copy(src, &staged).map_err(|e| {
-        format!(
-            "cannot copy {} to {}: {e}",
-            src.display(),
-            staged.display()
-        )
-    })?;
-    fs::rename(&staged, path).map_err(|e| {
-        let _ = fs::remove_file(&staged);
-        format!("cannot replace {}: {e}", path.display())
-    })?;
-    // Stale journal files would be replayed against the restored file; drop them after the swap.
-    for suffix in ["-wal", "-shm"] {
-        let file = with_suffix(path, suffix);
-        if file.exists() {
-            fs::remove_file(&file).map_err(|e| format!("cannot remove {}: {e}", file.display()))?;
+/// Remove the `-wal` / `-shm` beside a closed database. A write-ahead log that still holds changes is not removed: it
+/// is part of the database, and the caller must not go on.
+pub(crate) fn remove_journals(path: &Path) -> Result<(), String> {
+    let wal = with_suffix(path, "-wal");
+    if let Ok(meta) = fs::metadata(&wal)
+        && meta.len() > 0
+    {
+        return Err(format!("{} still holds changes that are not in the database file", wal.display()));
+    }
+    for file in [wal, with_suffix(path, "-shm")] {
+        match fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot remove {}: {e}", file.display())),
         }
     }
     Ok(())
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+/// Copy `src` to `dest` and have the copy on disk before returning.
+pub(crate) fn copy_synced(src: &Path, dest: &Path) -> Result<(), String> {
+    fs::copy(src, dest)
+        .map_err(|e| format!("cannot copy {} to {}: {e}", src.display(), dest.display()))?;
+    fs::File::open(dest)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| format!("cannot write {}: {e}", dest.display()))
+}
+
+/// Have a rename or a removal inside `path`'s directory on disk (where the system can; best effort elsewhere).
+pub(crate) fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && let Ok(dir) = fs::File::open(dir)
+    {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut os = path.as_os_str().to_owned();
     os.push(suffix);
     PathBuf::from(os)
 }
 
 /// Cheap sanity check so a restore never swaps in a non-SQLite file.
-fn validate_sqlite_file(path: &Path) -> Result<(), String> {
+pub(crate) fn validate_sqlite_file(path: &Path) -> Result<(), String> {
     let mut file =
         fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let mut header = [0u8; 16];
