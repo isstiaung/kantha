@@ -5,7 +5,7 @@ import { RouterProvider } from "react-router";
 import { router } from "./app/router";
 import { DbProvider } from "./app/DbProvider";
 import { VaultGate } from "./app/VaultGate";
-import { KEEP_UNSHOWN_MS, staleTime } from "./app/freshness";
+import { KEEP_UNSHOWN_MS, staleTime, watchReadings } from "./app/freshness";
 import { startHideFigures } from "./app/hideFigures";
 import { startScreenShield } from "./app/screenShield";
 import "./index.css";
@@ -17,6 +17,8 @@ void startScreenShield();
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime, gcTime: KEEP_UNSHOWN_MS, retry: false } },
 });
+
+watchReadings(queryClient);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

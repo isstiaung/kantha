@@ -3,7 +3,6 @@
 // One counter for every database in the process: a write to any of them forgets what was kept of all, never too little.
 
 let writes = 0;
-let lastWriteAt = 0;
 /** Tests keep what is read frozen, so code that changes a kept answer in place fails there and not in front of the user. */
 let frozen = false;
 
@@ -12,12 +11,11 @@ const kept = new WeakMap<object, { writes: number; reads: Map<string, Promise<un
 /** Something was written, or the whole database was replaced: nothing kept so far is used again. */
 export function noteWrite(): void {
   writes++;
-  lastWriteAt = Date.now();
 }
 
-/** When the data last changed in this run of the app (0: not yet). */
-export function dataChangedAt(): number {
-  return lastWriteAt;
+/** How many times the data has changed in this run of the app: the same number later means nothing was written in between. */
+export function dataVersion(): number {
+  return writes;
 }
 
 export function freezeKeptReads(on: boolean): void {
