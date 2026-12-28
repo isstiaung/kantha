@@ -157,7 +157,7 @@ export function AppLockCard() {
       <div role="alert" className={err ? "mt-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300" : "sr-only"}>
         {err ?? ""}
       </div>
-      <SetPasswordDialog open={open === "set"} onClose={() => setOpen(null)} onDone={(files) => done(t("settings.appLock.set.done", { count: files }))} />
+      <SetPasswordDialog open={open === "set"} onClose={() => setOpen(null)} onDone={({ files, notYet }) => done([t("settings.appLock.set.done", { count: files }), ...(notYet > 0 ? [t("settings.appLock.set.notYet", { count: notYet })] : [])].join(" "))} />
       <ChangePasswordDialog open={open === "change"} onClose={() => setOpen(null)} onDone={() => done(t("settings.appLock.change.done"))} />
       <TurnOffDialog open={open === "turnOff"} onClose={() => setOpen(null)} onDone={() => done(t("settings.appLock.turnOff.done"))} />
     </Card>
@@ -168,13 +168,21 @@ export function AppLockCard() {
 function useDialogWork<F extends string>() {
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<FieldProblem<F> | null>(null);
+  const vault = useVault();
+  /** The call failed: said in the dialog, and the lock's state is asked again, for a change that stopped half-way may have locked
+   * the app, and the window must not go on showing it as open. */
+  const failed = (p: FieldProblem<F>) => {
+    setWorking(false);
+    setProblem(p);
+    void vault.refresh();
+  };
   const at = (field: F | "form"): string | null => (problem?.at === field ? problem.text : null);
   /** Closing the dialog by Cancel, Esc or ✕: what was said about the last try goes with it. */
   const closing = (onClose: () => void) => () => {
     setProblem(null);
     onClose();
   };
-  return { working, setWorking, problem, setProblem, at, closing };
+  return { working, setWorking, problem, setProblem, failed, at, closing };
 }
 
 function FormProblem({ text }: { text: string | null }) {
@@ -193,6 +201,9 @@ function Working({ text }: { text: string }) {
   );
 }
 
+/** How many files setting a password encrypted, and how many it could not yet. */
+type Encrypted = { files: number; notYet: number };
+
 interface DialogProps<R> {
   open: boolean;
   onClose: () => void;
@@ -200,7 +211,7 @@ interface DialogProps<R> {
 }
 
 /** Set a password: typed twice, what it encrypts, and the warning that must be ticked before the button works. */
-function SetPasswordDialog({ open, onClose, onDone }: DialogProps<number>) {
+function SetPasswordDialog({ open, onClose, onDone }: DialogProps<Encrypted>) {
   const work = useDialogWork<"password" | "again">();
   return (
     <Dialog open={open} onClose={work.closing(onClose)} title={t("settings.appLock.set.title")} width="max-w-md" busy={work.working}>
@@ -209,7 +220,7 @@ function SetPasswordDialog({ open, onClose, onDone }: DialogProps<number>) {
   );
 }
 
-function SetPasswordForm({ work, onClose, onDone }: { work: ReturnType<typeof useDialogWork<"password" | "again">>; onClose: () => void; onDone: (files: number) => Promise<void> | void }) {
+function SetPasswordForm({ work, onClose, onDone }: { work: ReturnType<typeof useDialogWork<"password" | "again">>; onClose: () => void; onDone: (done: Encrypted) => Promise<void> | void }) {
   const { db } = useDb();
   const password = useRef<PasswordHandle>(null);
   const again = useRef<PasswordHandle>(null);
@@ -232,13 +243,12 @@ function SetPasswordForm({ work, onClose, onDone }: { work: ReturnType<typeof us
     work.setWorking(true);
     try {
       // alone: no refresh, rebuild or decision writes while the data file is replaced by its encrypted copy
-      const { files } = await replacingData(db, () => withLockHeld(() => vaultSetPassword(a)));
+      const { files, notYet } = await replacingData(db, () => withLockHeld(() => vaultSetPassword(a)));
       work.setWorking(false);
-      await onDone(files);
+      await onDone({ files, notYet });
     } catch (e) {
-      work.setWorking(false);
       const problem = commandProblem<"password" | "again">(e, { wrongAt: "password", wrongText: "settings.appLock.errors.wrong", weakAt: "password", failed: (why) => t("settings.appLock.errors.setFailed", { why }) });
-      work.setProblem(problem);
+      work.failed(problem);
       password.current?.focus();
     }
   }
@@ -315,9 +325,8 @@ function ChangePasswordForm({ work, onClose, onDone }: { work: ReturnType<typeof
       work.setWorking(false);
       await onDone();
     } catch (e) {
-      work.setWorking(false);
       const problem = commandProblem<"current" | "password" | "again">(e, { wrongAt: "current", wrongText: "settings.appLock.errors.wrongCurrent", weakAt: "password", failed: (why) => t("settings.appLock.errors.changeFailed", { why }) });
-      work.setProblem(problem);
+      work.failed(problem);
       (problem.at === "password" ? password : current).current?.focus();
     }
   }
@@ -376,8 +385,7 @@ function TurnOffForm({ work, onClose, onDone }: { work: ReturnType<typeof useDia
       work.setWorking(false);
       await onDone();
     } catch (e) {
-      work.setWorking(false);
-      work.setProblem(commandProblem<"password">(e, { wrongAt: "password", wrongText: "settings.appLock.errors.wrong", weakAt: "password", failed: (why) => t("settings.appLock.errors.turnOffFailed", { why }) }));
+      work.failed(commandProblem<"password">(e, { wrongAt: "password", wrongText: "settings.appLock.errors.wrong", weakAt: "password", failed: (why) => t("settings.appLock.errors.turnOffFailed", { why }) }));
       password.current?.focus();
     }
   }

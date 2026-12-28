@@ -96,6 +96,10 @@
         "zero": "App lock is on.",
         "one": "App lock is on. {count} statement copy was encrypted.",
         "other": "App lock is on. {count} statement copies were encrypted."
+      },
+      "notYet": {
+        "one": "{count} file could not be encrypted yet. The app tries again the next time you unlock it.",
+        "other": "{count} files could not be encrypted yet. The app tries again the next time you unlock it."
       }
     },
     "change": {

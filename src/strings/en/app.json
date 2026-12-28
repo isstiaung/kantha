@@ -163,7 +163,13 @@
     "unlocking": "Unlocking…",
     "touchId": "Unlock with Touch ID",
     "touchIdReason": "open your data",
-    "damaged": "The app's lock files are not as the app left them, so it may not open. Nothing has been deleted. What was found: {found}",
+    "damaged": {
+      "intro": "The app cannot open its data.",
+      "what": "The files that keep the app's lock are not as the app left them, so no password can open the data. Nothing has been deleted. What was found:",
+      "next": "Close the app and open it again. If this stays, keep a note of the message above, then delete all data here and restore a backup in Settings, or import your statements again.",
+      "action": "Delete all data and start again…",
+      "resetWhat": "This deletes everything in the app: every account, transaction, setting and decision, and the copy the app keeps of every statement you imported. The lock is removed with it."
+    },
     "wrong": "That is not the password. Try again.",
     "couldNotUnlock": "Could not unlock the app. {why}",
     "forgotten": "A forgotten password cannot be recovered. The only way back is to delete all data, import your statements again and load the decisions file you saved.",
