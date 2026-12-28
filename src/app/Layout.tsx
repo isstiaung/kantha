@@ -61,7 +61,9 @@ export function Layout() {
         <HideFiguresControl />
         <LockControl />
       </aside>
-      <main className="min-w-0 flex-1 overflow-auto">
+      {/* positioned: text kept only for a screen reader (sr-only) is absolute, and unless this box holds it, it stretches the window
+          itself far down the page and the whole layout scrolls away */}
+      <main className="relative min-w-0 flex-1 overflow-auto">
         {!isTauri() && (
           <div className="border-b border-amber-200 bg-amber-50 px-6 py-1.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
             {t("app.preview.before")} <code>{t("app.preview.command")}</code> {t("app.preview.after")}

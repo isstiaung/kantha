@@ -129,7 +129,7 @@ export function LockScreenView({
   onForgot?: () => void;
 }) {
   return (
-    <div className="flex h-full items-center justify-center overflow-auto p-6">
+    <div className="relative flex h-full items-center justify-center overflow-auto p-6">
       <main className="w-full max-w-sm">
         <h1 className="text-xl font-semibold tracking-tight">{t("app.name")}</h1>
         <p className="mt-0.5 text-sm text-neutral-500">{t("app.lock.intro")}</p>
