@@ -2116,7 +2116,7 @@ impl Vault {
         match held.swap_in(&staged, Some(key.clone())) {
             Ok(()) => Ok(()),
             Err(failed) if failed.swapped => {
-                Err(format!("restored file copied but the database could not be reopened: {}", failed.why))
+                Err(db::swapped(&failed.why))
             }
             Err(failed) => {
                 let _ = fs::remove_file(&staged);
@@ -2176,7 +2176,7 @@ impl Vault {
                 };
                 return Err(back_out(e));
             }
-            Err(failed) => Err(format!("restored file copied but the database could not be reopened: {}", failed.why)),
+            Err(failed) => Err(db::swapped(&failed.why)),
         };
         self.crash("adopt:swapped");
         // The backup's database is in place: its lock is the app's from here on. If writing vault.json fails the
@@ -2197,7 +2197,7 @@ impl Vault {
         } else {
             inner.phase = Phase::Unlocked(file, new_keys);
         }
-        reopened.and(written)
+        reopened.and(written.map_err(|e| db::swapped(&e.to_string())))
     }
 }
 

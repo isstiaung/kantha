@@ -118,7 +118,8 @@ export function parseSetup(text: string): SetupFile {
 /**
  * Load a setup into a database with no decisions yet (right after Start over): every decision is stored as waiting, then those
  * whose files are already imported apply, in order, up to the first that waits. The rest follow as their files are imported.
+ * `rebuild`: see `loadDecisions`.
  */
-export function loadSetup(db: Db, setup: SetupFile): Promise<ReplayResult> {
-  return loadDecisions(db, setup.decisions, setup.files);
+export function loadSetup(db: Db, setup: SetupFile, rebuild?: { note: { key: string; value: unknown } | null }): Promise<ReplayResult> {
+  return loadDecisions(db, setup.decisions, setup.files, rebuild);
 }

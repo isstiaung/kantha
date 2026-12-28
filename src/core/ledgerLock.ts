@@ -32,8 +32,9 @@ export async function acquireLedgerLock(db: Db): Promise<() => void> {
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
   tails.set(db, before.then(() => held));
-  await before;
+  // under way while it waits its turn too: a lock of the app between two queued writes would cut the second
   const ended = writeUnderWay();
+  await before;
   let done = false;
   return () => {
     if (done) return;

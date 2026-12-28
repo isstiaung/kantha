@@ -251,7 +251,7 @@ export function RebuildFromStatements() {
   async function carryOn(note: UnfinishedRebuild) {
     await working(note.stage, async () => {
       const importing = note.stage === "load" || note.stage === "import";
-      const missing = importing ? (await carryOnRebuild(db, note, ioFor({ results: note.results, setup: note.setupPath, backup: note.backupPath }), step)).missing : note.missing;
+      const missing = importing ? (await carryOnRebuild(db, note, ioFor({ results: note.results, setup: note.setupPath, backup: note.backupPath }), step)).missing : (note.missing ?? []);
       if (note.stage !== "compare") await refreshPrices();
       await compareWith(note.results.path, async () => parseSnapshot(new TextDecoder().decode(await readBytes(note.results.path))), missing);
     });

@@ -12,7 +12,7 @@ import { reconstructHoldings } from "@/core/holdings/reconstruct";
 import { adjustToStatementCheckpoints } from "@/core/importers/opening";
 import type { IsoDate } from "@/core/model/dates";
 import { acceptItem, applySuggestion, openItems, reopenItem, type OpenItem } from "@/core/settle";
-import { amountToKeep, loadAccepted, type AcceptedAmount } from "@/core/settle/state";
+import { amountToKeep, loadAccepted, unitsToKeep, type AcceptedAmount } from "@/core/settle/state";
 import { accountRefOf, describeAccount, need, NoLongerNeeded, resolveAccount, settleKeys, TargetNotFound, type AccountRef, type SettleItemRef } from "../refs";
 import { accountsNamedIn, defineAction } from "../registry";
 import { t, type StringKey } from "@/strings";
@@ -48,17 +48,18 @@ export const settleApply = defineAction({
   describe: (p) => t("core.decisions.settleApply", { title: p.item.title }),
 });
 
-/** `amount`: the money the item had when it was accepted (an older decision has none, and accepts whatever the item has). */
-type Accept = { item: SettleItemRef; reason: string; asOf: IsoDate; amount?: AcceptedAmount };
+/** `amount`: the money the item had when it was accepted, `units`: the units off (an older decision has neither, and accepts whatever the item has). */
+type Accept = { item: SettleItemRef; reason: string; asOf: IsoDate; amount?: AcceptedAmount; units?: string };
 
 export const settleAccept = defineAction({
   kind: "settle.accept",
   retry: true,
   prepare: async (db, input: { item: OpenItem; reason: string; asOf: IsoDate }): Promise<Accept> => {
     const amount = amountToKeep(input.item);
-    return { item: await itemRefOf(db, input.item), reason: input.reason, asOf: input.asOf, ...(amount ? { amount } : {}) };
+    const units = unitsToKeep(input.item);
+    return { item: await itemRefOf(db, input.item), reason: input.reason, asOf: input.asOf, ...(amount ? { amount } : {}), ...(units ? { units } : {}) };
   },
-  apply: async (db, p: Accept, ctx) => acceptItem(db, await itemOf(db, p.item, p.asOf, ctx.today), p.reason, listDay(p.asOf, ctx.today), p.amount),
+  apply: async (db, p: Accept, ctx) => acceptItem(db, await itemOf(db, p.item, p.asOf, ctx.today), p.reason, listDay(p.asOf, ctx.today), p.amount, p.units),
   describe: (p) => t("core.decisions.settleAccept", { title: p.item.title, reason: p.reason }),
 });
 

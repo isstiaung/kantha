@@ -21,8 +21,9 @@ import { importedStatementBatches, isStatementBatch, presentFiles, rememberedFil
 const queues = new WeakMap<Db, Promise<unknown>>();
 export function exclusive<T>(db: Db, fn: () => Promise<T>): Promise<T> {
   const prev = queues.get(db) ?? Promise.resolve();
+  // under way from when it is asked for: a lock of the app between two queued writes would cut the second
+  const ended = writeUnderWay();
   const run = async () => {
-    const ended = writeUnderWay();
     try {
       return await fn();
     } finally {
@@ -70,6 +71,8 @@ export function describeDecision(kind: string, payload: unknown): string {
 export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Actions[K]>): Promise<ResultOf<Actions[K]>> {
   const def = ACTIONS[kind] as AnyAction;
   const run = () => exclusive(db, async () => {
+    // what the app was closed in the middle of comes first: finished later, it would go over what is chosen now
+    await finishCutShort(db, def.ledger === true);
     // a file imported again since its import was deleted is noted first, in its place before this decision
     await noteImportsAgain(db);
     const prepared: unknown = def.prepare ? await def.prepare(db, input) : input;
@@ -89,6 +92,20 @@ export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Ac
     return result;
   });
   return def.ledger ? withLedgerLock(db, run) : run();
+}
+
+/**
+ * Finishes the decisions the app was closed in the middle of that are safe to apply twice, in their order, before anything newer
+ * is decided. One that writes the ledger only where the caller holds the ledger lock. Inside `exclusive`.
+ */
+async function finishCutShort(db: Db, ledgerHeld: boolean): Promise<void> {
+  const all = await repo.listDecisions(db);
+  for (const d of all) if (d.status === "applying" && safeTwice(d) && (ledgerHeld || actionOf(d.kind)?.ledger !== true)) await applyOne(db, d, all);
+}
+
+/** The same on its own, for when the app opens. The caller holds the ledger lock, or nothing else runs yet. */
+export function finishCutShortDecisions(db: Db): Promise<void> {
+  return exclusive(db, () => finishCutShort(db, true));
 }
 
 /**
@@ -191,7 +208,10 @@ export interface ReplayResult {
   /** Still waiting after this run. */
   waiting: number;
   outcomes: DecisionOutcome[];
-  /** The first decision still waiting, and the files it waits for. */
+  /**
+   * The first decision still waiting, and the files it waits for: none when the app was closed in the middle of it and the user
+   * has not said yet whether it was made (`settleCutShort`).
+   */
   blocked: { seq: number; what: string; files: RequiredFile[] } | null;
 }
 
@@ -241,6 +261,19 @@ function settingsNotChosenSince(d: DecisionRow, all: readonly DecisionRow[]): Pa
   return Object.keys(patch).length > 0 ? ({ ...d.payload, patch } as Payload) : null;
 }
 
+/** What a decision chooses whole, so that of two the later stands: one dimension's targets, one tax setting. Null for any other. */
+function choiceOf(d: DecisionRow): string | null {
+  const p = d.payload as { dimension?: unknown; what?: unknown; key?: unknown; fy?: unknown };
+  if (d.kind === "targets.replace") return JSON.stringify([d.kind, p.dimension]);
+  if (d.kind === "tax.setting") return JSON.stringify([d.kind, p.what, p.key ?? null, p.fy ?? null]);
+  return null;
+}
+
+function chosenAgainSince(d: DecisionRow, all: readonly DecisionRow[]): boolean {
+  const choice = choiceOf(d);
+  return choice !== null && all.some((later) => later.seq > d.seq && later.status === "applied" && choiceOf(later) === choice);
+}
+
 async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<ReplayResult> {
   await noteImportsAgain(db);
   const all = await repo.listDecisions(db);
@@ -249,7 +282,8 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
   // there now (a link the app's steps make, a price, a later statement); one that fails again keeps its newest reason
   // only an action that is safe to apply twice (`retry`), and never one whose files are gone: that one stays failed and does not
   // hold the decisions after it back
-  const waiting = all.filter((d) => d.status === "waiting" || ((d.status === "failed" || d.status === "applying") && safeTwice(d)));
+  const waiting = all.filter((d) => d.status === "waiting" || d.status === "applying" || (d.status === "failed" && safeTwice(d)));
+  let accountsBlocked = false;
   /** What the decisions passed over are about: a later one about the same thing keeps its place behind them. */
   const heldAbout = new Set<string>();
   const waived = waivedFiles(all);
@@ -258,6 +292,15 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
   let done = 0;
   for (const d of waiting) {
     const accountKind = ACCOUNT_KINDS.has(d.kind);
+    // the app was closed in the middle of it, and only the user can say whether it was made: what came after it may stand on it,
+    // so that waits for the answer in its place (`settleCutShort` goes on from there)
+    if (d.status === "applying" && !safeTwice(d)) {
+      if (accountKind) accountsBlocked = true;
+      if (ABOUT[d.kind]) heldAbout.add(ABOUT[d.kind]!);
+      if (!opts.accountsOnly) blocked ??= { seq: d.seq, what: describeDecision(d.kind, d.payload), files: [] };
+      continue;
+    }
+    if (accountKind && accountsBlocked) continue;
     // a delete of a file imported again after it does nothing (see noteImportsAgain): settled, whatever waits before it
     const again = d.kind === "import.delete" && d.status === "waiting" ? superseded.get(d.seq) : undefined;
     if (again !== undefined && !opts.accountsOnly) {
@@ -281,9 +324,10 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
     for (const sha of d.requires) if (!(await present(sha))) missing.push(sha);
     if (missing.length > 0 && d.status !== "waiting") continue;
     if (missing.length > 0) {
+      // passed over, whether or not it is the first: a later one about the same thing stays behind it
+      if (about) heldAbout.add(about);
       if (!blocked && !opts.accountsOnly) {
         const names = await fileNames(db);
-        if (about) heldAbout.add(about);
         blocked = { seq: d.seq, what: describeDecision(d.kind, d.payload), files: missing.map((sha) => ({ sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) })) };
       }
       continue;
@@ -306,7 +350,7 @@ async function applyOne(db: Db, d: DecisionRow, all: readonly DecisionRow[] = []
   const what = describeDecision(d.kind, d.payload);
   let message: string | null = null;
   let done = false;
-  const payload = d.kind === "settings.save" ? settingsNotChosenSince(d, all) : d.payload;
+  const payload = d.kind === "settings.save" ? settingsNotChosenSince(d, all) : chosenAgainSince(d, all) ? null : d.payload;
   if (!def) message = t("core.journal.unknownDecision", { kind: d.kind });
   else if (payload === null) {
     message = t("core.journal.chosenAgainSince");
@@ -363,33 +407,45 @@ export function afterImportCommitted(db: Db, opts: { accountsOnly?: boolean } = 
   return opts.accountsOnly ? exclusive(db, () => replay(db, { accountsOnly: true })) : replayWaiting(db);
 }
 
-/** Loading a setup: stored as waiting, then replayed as far as the files already imported allow. The caller holds the ledger lock. */
+/**
+ * Loading a setup: stored as waiting, then replayed as far as the files already imported allow. The caller holds the ledger lock.
+ *
+ * `rebuild`: a rebuild's own decisions, put back after its wipe. What was decided since the wipe (the app was closed in between,
+ * opened and used) is newer than all of them and is numbered after them; `note` is written in the same step as they are, so a
+ * run cut short right here knows they are in.
+ */
 export function loadDecisions(
   db: Db,
   decisions: readonly { seq: number; kind: string; payload: Payload; requires: string[]; recordedAt: IsoTimestamp }[],
   files: readonly RequiredFile[],
+  rebuild?: { note: { key: string; value: unknown } | null },
 ): Promise<ReplayResult> {
   return exclusive(db, async () => {
     const n = await repo.countDecisions(db);
-    if (n > 0) throw new Error(t("core.journal.alreadyHasDecisions", { count: n }));
+    if (n > 0 && !rebuild) throw new Error(t("core.journal.alreadyHasDecisions", { count: n }));
     await rememberFileInfo(db, Object.fromEntries(files.map(({ sha256, ...f }) => [sha256, f])));
-    await repo.insertDecisions(db, decisions.map((d) => ({ ...d, status: "waiting" as const })));
+    await repo.insertDecisions(db, decisions.map((d) => ({ ...d, status: "waiting" as const })), { before: n > 0, note: rebuild?.note ?? null });
     return replay(db);
   });
 }
 
 /**
  * What the user says of a decision the app was closed in the middle of: it is there (it is marked applied), or it is not (it is
- * applied now). Decisions safe to apply twice never ask: the next replay finishes them.
+ * applied now). Then what waited behind it goes on. Decisions safe to apply twice never ask: the app finishes them itself.
  */
 export function settleCutShort(db: Db, seq: number, isThere: boolean): Promise<DecisionOutcome> {
   return withLedgerLock(db, () =>
     exclusive(db, async () => {
-      const d = (await repo.listDecisions(db)).find((x) => x.seq === seq);
+      const all = await repo.listDecisions(db);
+      const d = all.find((x) => x.seq === seq);
       if (!d || d.status !== "applying") throw new Error(t("core.journal.notCutShort"));
-      if (!isThere) return applyOne(db, d);
-      await repo.markDecision(db, d.id, { status: "applied", message: null, appliedAt: nowIso() });
-      return { seq: d.seq, kind: d.kind, what: describeDecision(d.kind, d.payload), status: "applied", message: null };
+      let outcome: DecisionOutcome;
+      if (isThere) {
+        await repo.markDecision(db, d.id, { status: "applied", message: null, appliedAt: nowIso() });
+        outcome = { seq: d.seq, kind: d.kind, what: describeDecision(d.kind, d.payload), status: "applied", message: null };
+      } else outcome = await applyOne(db, d, all);
+      await replay(db, { accountsOnly: (deferredRuns.get(db) ?? 0) > 0 });
+      return outcome;
     }),
   );
 }
@@ -400,7 +456,10 @@ export interface SetupStatus {
   waiting: number;
   /** The files the waiting decisions need, in the order they are first needed. */
   waitingFor: RequiredFile[];
-  /** Waiting though every statement they need is in: the app closed before it came to them. */
+  /**
+   * Waiting though every statement they need is in: the app closed before it came to them. None while one is `cutShort`:
+   * they wait for that answer, and go on by themselves after it.
+   */
   ready: number;
   /** The app closed while they were being applied, and they are not safe to apply twice: the user says whether each is there. */
   cutShort: { seq: number; what: string }[];
@@ -420,17 +479,25 @@ async function readSetupStatus(db: Db): Promise<SetupStatus> {
   const present = await presentFiles(db, waivedFiles(all));
   const names = await fileNames(db);
   const waitingFor = new Map<string, RequiredFile>();
+  const cutShort = all.filter((d) => d.status === "applying" && !safeTwice(d));
+  let ready = 0;
   for (const d of all) {
-    if (d.status !== "waiting") continue;
-    for (const sha of d.requires) if (!waitingFor.has(sha) && !(await present(sha))) waitingFor.set(sha, { sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) });
+    if (d.status !== "waiting" && !(d.status === "applying" && safeTwice(d))) continue;
+    let whole = true;
+    for (const sha of d.requires) {
+      if (await present(sha)) continue;
+      whole = false;
+      if (d.status === "waiting" && !waitingFor.has(sha)) waitingFor.set(sha, { sha256: sha, filename: names.get(sha) ?? sha.slice(0, 12) });
+    }
+    if (whole) ready += 1;
   }
   return {
     total: all.length,
     applied: all.filter((d) => d.status === "applied").length,
     waiting: all.filter((d) => d.status === "waiting").length,
     waitingFor: [...waitingFor.values()],
-    ready: waitingFor.size === 0 ? all.filter((d) => d.status === "waiting" || (d.status === "applying" && safeTwice(d))).length : 0,
-    cutShort: all.filter((d) => d.status === "applying" && !safeTwice(d)).map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload) })),
+    ready: waitingFor.size === 0 && cutShort.length === 0 ? ready : 0,
+    cutShort: cutShort.map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload) })),
     failed: all.filter((d) => d.status === "failed").map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload), message: d.message ?? "" })),
     notNeeded: all.filter((d) => d.status === "applied" && d.message).map((d) => ({ seq: d.seq, what: describeDecision(d.kind, d.payload), message: d.message ?? "" })),
   };

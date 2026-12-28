@@ -294,11 +294,18 @@ async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Ar
     await writeBytes(staged, dbBytes);
     // The Rust side opens what it is given with the right key: the app's own, the adopted backup's, or, for a backup with no
     // lock restored into a locked app, none, after which it encrypts the restored data file with the app's key.
-    await invoke<void>("db_restore", { src: staged });
+    const failed: string[] = [];
+    try {
+      await invoke<void>("db_restore", { src: staged });
+    } catch (e) {
+      // an error from after the backup's file went in: nothing goes back, so the rest is done and this is said with it
+      const after = /^restore:swapped:\s*([\s\S]*)$/.exec(errorMessage(e));
+      if (!after) throw e;
+      failed.push(after[1]!);
+    }
 
     // From here on the data is the backup's. Each step is tried whatever became of the one before, and what failed is said.
     noteWrite();
-    const failed: string[] = [];
     const attempt = async (step: () => Promise<unknown>) => {
       try {
         await step();
