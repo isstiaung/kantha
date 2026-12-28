@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Account } from "@/core/db/schema";
 import { ACCOUNT_STATUSES, ACCOUNT_TYPES } from "@/core/model/enums";
 import type { AccountInput } from "@/core/repo";
-import { Button, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
+import { Button, ErrorText, Field, Input, Select, Textarea, NAME_MAX } from "@/ui/primitives";
 import { t } from "@/strings";
 import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS, countryLabel } from "@/ui/labels";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
@@ -53,10 +53,10 @@ export function AccountForm({
     >
       <div className="grid grid-cols-2 gap-3">
         <Field label={t("terms.institution")}>
-          <Input required value={f.institution} onChange={(e) => set("institution", e.target.value)} placeholder={t("accounts.form.institutionPlaceholder")} />
+          <Input maxLength={NAME_MAX} required value={f.institution} onChange={(e) => set("institution", e.target.value)} placeholder={t("accounts.form.institutionPlaceholder")} />
         </Field>
         <Field label={t("accounts.form.name")}>
-          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("accounts.form.namePlaceholder")} />
+          <Input maxLength={NAME_MAX} required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("accounts.form.namePlaceholder")} />
         </Field>
         <Field label={t("accounts.columns.type")} hint={initial?.type === "property" ? undefined : t("accounts.form.typeHint")}>
           <Select value={f.type} onChange={(e) => set("type", e.target.value as AccountInput["type"])}>

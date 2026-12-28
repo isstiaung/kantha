@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Instrument } from "@/core/db/schema";
 import { ASSET_CLASSES, GEOGRAPHIES, INSTRUMENT_KINDS, LIQUIDITIES, type InstrumentKind } from "@/core/model/enums";
 import type { InstrumentInput } from "@/core/repo";
-import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
+import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea, NAME_MAX } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { parseMoneyInput } from "@/core/model/moneyInput";
@@ -114,7 +114,7 @@ export function InstrumentForm({
           </Select>
         </Field>
         <Field label={t("instruments.fields.name")} className="col-span-2">
-          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("instruments.form.namePlaceholder")} />
+          <Input maxLength={NAME_MAX} required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("instruments.form.namePlaceholder")} />
         </Field>
         <Field label={t("instruments.fields.symbol")}>
           <Input value={f.symbol ?? ""} onChange={(e) => set("symbol", e.target.value.toUpperCase())} placeholder={t("instruments.form.symbolPlaceholder")} />

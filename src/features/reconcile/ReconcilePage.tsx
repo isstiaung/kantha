@@ -261,7 +261,7 @@ export function ReconcilePage() {
               <li key={issue.id} className="flex items-start gap-3 px-4 py-2 text-sm">
                 <Badge tone={severityTone(issue.severity)}>{t(SEVERITY_LABELS[issue.severity])}</Badge>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate">{issue.title}</div>
+                  <div className="truncate" title={issue.title}>{issue.title}</div>
                   {issue.detail && <div className="truncate text-xs text-neutral-500" title={issue.detail}>{issue.detail}</div>}
                   {issue.kind === "reconstructed_holdings" && rebuilt && rebuilt.accountId === issue.accountId && <div className="text-xs text-neutral-600 dark:text-neutral-300">{rebuilt.text}</div>}
                   {issue.kind === "reconstructed_holdings" && rebuild.error && rebuild.variables === issue.accountId ? <ErrorText error={rebuild.error} /> : null}

@@ -5,7 +5,7 @@ import type * as repo from "@/core/repo";
 import { useAccounts, useAppSettings, useDbMutation, useEngineInput } from "@/app/queries";
 import { netWorthAt } from "@/core/engine/networth";
 import { today } from "@/core/model/dates";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState, LongName } from "@/ui/primitives";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
@@ -64,7 +64,7 @@ export function AccountsPage() {
   const [balanceStarts, setBalanceStarts] = useState(false);
   const statementBalance = useDbMutation((db, b: { id: string; date: string; balance: string; trackFrom: boolean }) => perform(db, "account.statementBalance", b));
 
-  type Col = "institution" | "name" | "type" | "currency" | "country" | "status" | "openedAt";
+  type Col = "institution" | "name" | "type" | "status" | "openedAt";
   const [sort, setSort] = useState<SortState<Col>>({ by: "institution", dir: "asc" });
   const rows = sortRows(accounts.data ?? [], sort, (a, by) => a[by]);
 
@@ -92,14 +92,12 @@ export function AccountsPage() {
           action={<Button onClick={() => editing.open("new")}>{t("accounts.page.addFirst")}</Button>}
         />
       ) : (
-        <Table>
+        <Table pinned>
           <thead>
             <tr>
               <SortTh col="institution" sort={sort} onSort={setSort}>{t("terms.institution")}</SortTh>
               <SortTh col="name" sort={sort} onSort={setSort}>{t("terms.account")}</SortTh>
               <SortTh col="type" sort={sort} onSort={setSort}>{t("accounts.columns.type")}</SortTh>
-              <SortTh col="currency" sort={sort} onSort={setSort}>{t("terms.currency")}</SortTh>
-              <SortTh col="country" sort={sort} onSort={setSort}>{t("accounts.columns.country")}</SortTh>
               <SortTh col="status" sort={sort} onSort={setSort}>{t("accounts.columns.status")}</SortTh>
               <SortTh col="openedAt" sort={sort} onSort={setSort}>{t("accounts.columns.openedOn")}</SortTh>
               <Th right>{t("accounts.columns.cash")}</Th>
@@ -110,15 +108,20 @@ export function AccountsPage() {
           <tbody>
             {rows.map((a) => (
               <tr key={a.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
-                <Td>{a.institution}</Td>
-                <Td className="font-medium">{a.name}</Td>
+                <Td>
+                  <LongName text={a.institution} className="min-w-24" />
+                </Td>
+                <Td>
+                  <LongName text={a.name} className="font-medium" />
+                  <div className="text-[11px] text-neutral-500">
+                    {a.currency} · {countryLabel(a.country)}
+                  </div>
+                </Td>
                 <Td>{ACCOUNT_TYPE_LABELS[a.type]}</Td>
-                <Td className="num">{a.currency}</Td>
-                <Td>{countryLabel(a.country)}</Td>
                 <Td>
                   <Badge tone={a.status === "active" ? "green" : a.status === "dormant" ? "amber" : "neutral"}>{ACCOUNT_STATUS_LABELS[a.status]}</Badge>
                 </Td>
-                <Td className="num">{fmtDate(a.openedAt)}</Td>
+                <Td className="num whitespace-nowrap">{fmtDate(a.openedAt)}</Td>
                 <Td right className="num">
                   {values === null ? t(input.error ? "terms.format.none" : "app.format.pending") : values.get(a.id)?.cash ? fmtMoney(values.get(a.id)!.cash!, "INR") : values.get(a.id)?.cashNoFx ? <span className="text-amber-700 dark:text-amber-300">{t("accounts.row.noExchangeRate", { currency: a.currency })}</span> : <span className="text-neutral-400">{t("terms.format.none")}</span>}
                 </Td>

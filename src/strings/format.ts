@@ -4,7 +4,7 @@
 //
 // A text given a day as "2026-12-24" shows it by itself (strings/index.ts); money has a currency, so the caller says it.
 
-import type { Dec } from "@/core/model/decimal";
+import { D, type Dec } from "@/core/model/decimal";
 import { currentLocale, monthName, showDay, t } from "./index";
 
 const none = (): string => t("terms.format.none");
@@ -65,7 +65,12 @@ export function quantity(v: Dec | null | undefined, maxDigits = 8): string {
 export function percent(v: number | Dec | null | undefined, digits = 1): string {
   if (v === null || v === undefined) return none();
   const n = typeof v === "number" ? v : v.toNumber();
-  return Number.isFinite(n) ? `${n.toFixed(digits)}%` : none();
+  if (!Number.isFinite(n)) return none();
+  const shown = n.toFixed(digits);
+  if (Math.abs(n) < 1000) return `${shown}%`;
+  // a share in the thousands (a goal funded many times over) has its digits grouped as every other number does
+  const [whole, part] = shown.split(".");
+  return `${quantity(D(whole!))}${part === undefined ? "" : `.${part}`}%`;
 }
 
 /** A percentage to the decimals it has, at most two: "50%", "33.33%", "4.68%": a share or a rate that must not be rounded to one. */

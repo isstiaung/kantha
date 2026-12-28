@@ -66,13 +66,13 @@ export class RefreshDropped extends Error {
 
 /**
  * How the refreshes asked for (Refresh all, a row's Refresh, the one before a check) stand, for any page to show: `queued` behind
- * something else, `running` with what it last said, or `settled` with the last one's outcome until the next is asked. Prices
+ * something else, `running` with what it last said and how many instruments are done, or `settled` with the last one's outcome until the next is asked. Prices
  * fetched in the background (`fetchMissing`) are told of where they were asked from, not here.
  */
 export type RefreshStatus =
   | { state: "idle" }
   | { state: "queued" }
-  | { state: "running"; progress: string | null }
+  | { state: "running"; progress: string | null; at?: { done: number; total: number } }
   | { state: "settled"; report: RefreshReport; error: null }
   | { state: "settled"; report: null; error: unknown };
 
@@ -132,15 +132,30 @@ export class RefreshRunner {
       async () => {
         this.waiting--;
         this.publish({ state: "running", progress: null });
+        let said: string | null = null;
+        let at: { done: number; total: number } | undefined;
+        let over = false;
+        // a word said after the end does not bring a finished refresh back to running
+        const publish = () => {
+          if (!over) this.publish({ state: "running", progress: said, ...(at ? { at } : {}) });
+        };
         const onProgress = (progress: string) => {
-          this.publish({ state: "running", progress });
+          said = progress;
+          publish();
           opts.onProgress?.(progress);
         };
+        const onStep = (done: number, total: number) => {
+          at = { done, total };
+          publish();
+          opts.onStep?.(done, total);
+        };
         try {
-          const report = await this.run({ ...opts, onProgress });
+          const report = await this.run({ ...opts, onProgress, onStep });
+          over = true;
           this.settle({ state: "settled", report, error: null });
           return report;
         } catch (error) {
+          over = true;
           this.settle({ state: "settled", report: null, error });
           throw error;
         }

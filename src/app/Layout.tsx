@@ -9,25 +9,40 @@ import { HideFiguresControl } from "./HideFiguresControl";
 import { UnfinishedNotice } from "./UnfinishedNotice";
 import { LockControl, useVault } from "./VaultGate";
 
-// the menu, in sentence case; "Reconcile" is the page's name everywhere
-const nav: readonly { to: string; label: StringKey }[] = [
-  { to: "/", label: "app.menu.dashboard" },
-  { to: "/returns", label: "app.menu.returns" },
-  { to: "/cash-flow", label: "app.menu.cashFlow" },
-  { to: "/spending", label: "app.menu.spending" },
-  { to: "/tax", label: "app.menu.tax" },
-  { to: "/allocation", label: "app.menu.allocation" },
-  { to: "/goals", label: "app.menu.goals" },
-  { to: "/transactions", label: "app.menu.transactions" },
-  { to: "/transfers", label: "app.menu.transfers" },
-  { to: "/accounts", label: "app.menu.accounts" },
-  { to: "/instruments", label: "app.menu.instruments" },
-  { to: "/fixed-income", label: "app.menu.fixedIncome" },
-  { to: "/market", label: "app.menu.marketData" },
-  { to: "/import", label: "app.menu.import" },
-  { to: "/sources", label: "app.menu.sources" },
-  { to: "/reconcile", label: "app.menu.reconcile" },
-  { to: "/settings", label: "app.menu.settings" },
+// the menu, in sentence case; "Reconcile" is the page's name everywhere. In groups, in the order the pages always had
+const nav: readonly { group: StringKey | null; pages: readonly { to: string; label: StringKey }[] }[] = [
+  {
+    group: "app.menuGroups.overview",
+    pages: [
+      { to: "/", label: "app.menu.dashboard" },
+      { to: "/returns", label: "app.menu.returns" },
+      { to: "/cash-flow", label: "app.menu.cashFlow" },
+      { to: "/spending", label: "app.menu.spending" },
+      { to: "/tax", label: "app.menu.tax" },
+      { to: "/allocation", label: "app.menu.allocation" },
+      { to: "/goals", label: "app.menu.goals" },
+    ],
+  },
+  {
+    group: "app.menuGroups.records",
+    pages: [
+      { to: "/transactions", label: "app.menu.transactions" },
+      { to: "/transfers", label: "app.menu.transfers" },
+      { to: "/accounts", label: "app.menu.accounts" },
+      { to: "/instruments", label: "app.menu.instruments" },
+      { to: "/fixed-income", label: "app.menu.fixedIncome" },
+    ],
+  },
+  {
+    group: "app.menuGroups.data",
+    pages: [
+      { to: "/market", label: "app.menu.marketData" },
+      { to: "/import", label: "app.menu.import" },
+      { to: "/sources", label: "app.menu.sources" },
+      { to: "/reconcile", label: "app.menu.reconcile" },
+    ],
+  },
+  { group: null, pages: [{ to: "/settings", label: "app.menu.settings" }] },
 ];
 
 export function Layout() {
@@ -45,22 +60,31 @@ export function Layout() {
           <Logo size={24} />
           {t("app.name")}
         </div>
-        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
-          {nav.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              end={n.to === "/"}
-              className={({ isActive }) =>
-                `rounded-md px-2 py-1.5 text-sm ${
-                  isActive
-                    ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900"
-                    : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                }`
-              }
-            >
-              {t(n.label)}
-            </NavLink>
+        <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2">
+          {nav.map((g) => (
+            <div key={g.group ?? "rest"} role="group" aria-label={g.group ? t(g.group) : undefined} className="mb-2.5 flex flex-col gap-px">
+              {g.group && (
+                <div aria-hidden className="px-2 pb-0.5 text-[11px] font-medium text-neutral-500">
+                  {t(g.group)}
+                </div>
+              )}
+              {g.pages.map((n) => (
+                <NavLink
+                  key={n.to}
+                  to={n.to}
+                  end={n.to === "/"}
+                  className={({ isActive }) =>
+                    `rounded-md px-2 py-1 text-sm ${
+                      isActive
+                        ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900"
+                        : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    }`
+                  }
+                >
+                  {t(n.label)}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <HideFiguresControl />

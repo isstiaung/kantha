@@ -4,8 +4,8 @@ import type { ValuedPosition } from "@/core/engine/valuation";
 import { D, type Dec } from "@/core/model/decimal";
 import { addDays, eachDay, eachMonthEnd, today, type IsoDate } from "@/core/model/dates";
 import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/app/queries";
-import { Badge, Button, Card, EmptyState, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
-import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty } from "@/ui/format";
+import { Badge, Button, Card, EmptyState, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState, LongName } from "@/ui/primitives";
+import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty, fmtPrice } from "@/ui/format";
 import { OUTSIDE_PART_LABELS, outsidePortfolio } from "@/core/analytics/networthSplit";
 import { describeLedgerWarning } from "@/core/reconcile";
 import { ACCOUNT_TYPE_LABELS, ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
@@ -134,7 +134,7 @@ export function DashboardPage() {
         }
       />
 
-      <div className="mb-4 grid grid-cols-4 gap-3">
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile label={t("terms.netWorth")} value={point.totalInr}>
           <OutsideLine valued={now.valued} />
         </Tile>
@@ -236,8 +236,8 @@ function Attention({
         <li key={i} className="flex items-start gap-2 border-b border-neutral-100 py-1.5 last:border-0 dark:border-neutral-800/60">
           <Badge tone={it.tone}>{it.badge}</Badge>
           <div className="min-w-0">
-            <div className="truncate font-medium">{it.label}</div>
-            <div className="truncate text-xs text-neutral-500">{it.detail}</div>
+            <div className="truncate font-medium" title={it.label}>{it.label}</div>
+            <div className="truncate text-xs text-neutral-500" title={it.detail}>{it.detail}</div>
           </div>
         </li>
       ))}
@@ -324,12 +324,14 @@ function HoldingsTable({
           const name = v.accountLevel ? t("dashboard.holdings.wholeAccount") : p.instrumentId ? instrumentName(p.instrumentId) : t("dashboard.attention.cash", { currency: p.currency });
           return (
             <tr key={p.key}>
-              <Td className="whitespace-nowrap text-xs text-neutral-600 dark:text-neutral-400">{accountName.get(p.accountId) ?? t("dashboard.names.anAccount")}</Td>
-              <Td className="w-full max-w-0">
-                <div className="truncate font-medium">{name}</div>
+              <Td className="text-xs text-neutral-600 dark:text-neutral-400">
+                <LongName text={accountName.get(p.accountId) ?? t("dashboard.names.anAccount")} />
+              </Td>
+              <Td className="w-full">
+                <LongName text={name} className="max-w-none font-medium" />
               </Td>
               <Td right className="whitespace-nowrap">{p.instrumentId && !v.accountLevel ? fmtQty(p.quantity, 4) : t("terms.format.none")}</Td>
-              <Td right className="whitespace-nowrap">{fmtMoney(v.priceNative, v.currency, 2)}</Td>
+              <Td right className="whitespace-nowrap">{fmtPrice(v.priceNative, v.currency)}</Td>
               <Td right className="whitespace-nowrap">{fmtMoney(v.valueNative, v.currency)}</Td>
               <Td right className="whitespace-nowrap font-medium">{fmtMoney(v.valueInr, "INR", 0)}</Td>
               <Td className="whitespace-nowrap">

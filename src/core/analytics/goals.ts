@@ -15,6 +15,11 @@ export interface GoalLinkValue {
   valueInr: Dec;
   /** Positions behind the link that could not be valued. */
   unpriced: number;
+  /**
+   * The most that all goals together claim of any one thing behind this link, in per cent. Above 100, the same money is counted
+   * more than once: two goals each given the whole of one account, or an account in one and a holding inside it in another.
+   */
+  claimedPct: Dec;
 }
 
 export interface GoalProgress {
@@ -38,15 +43,29 @@ export interface GoalProgress {
   monthsLeft: number;
 }
 
+/** Whether a link counts a position: any in its account, its instrument in any account, or the one inside the other. */
+function pointsAt(link: GoalLink, v: ValuedPosition): boolean {
+  if (v.assetClass === "projected" || (link.accountId === null && link.instrumentId === null)) return false;
+  return (link.accountId === null || v.position.accountId === link.accountId) && (link.instrumentId === null || v.position.instrumentId === link.instrumentId);
+}
+
+/** See `GoalLinkValue.claimedPct`: over every goal's links, not only this goal's. */
+export function claimedPct(link: GoalLink, all: readonly GoalLink[], valued: readonly ValuedPosition[]): Dec {
+  let most = link.allocationPct;
+  for (const v of valued) {
+    if (!pointsAt(link, v)) continue;
+    const claimed = all.reduce((sum, l) => (pointsAt(l, v) ? sum.plus(l.allocationPct) : sum), ZERO);
+    if (claimed.gt(most)) most = claimed;
+  }
+  return most;
+}
+
 /** INR value a link refers to: an account (all its positions), an instrument (across accounts), or one inside the other. */
 export function linkValue(link: GoalLink, valued: readonly ValuedPosition[]): { grossInr: Dec; unpriced: number } {
   let gross = ZERO;
   let unpriced = 0;
   for (const v of valued) {
-    if (v.assetClass === "projected") continue;
-    if (link.accountId !== null && v.position.accountId !== link.accountId) continue;
-    if (link.instrumentId !== null && v.position.instrumentId !== link.instrumentId) continue;
-    if (link.accountId === null && link.instrumentId === null) continue;
+    if (!pointsAt(link, v)) continue;
     if (v.valueInr === null) unpriced++;
     else gross = gross.plus(v.valueInr);
   }
@@ -84,7 +103,7 @@ export function goalProgress(goal: Goal, links: readonly GoalLink[], valued: rea
     .filter((l) => l.goalId === goal.id)
     .map((link) => {
       const { grossInr, unpriced } = linkValue(link, valued);
-      return { link, grossInr, valueInr: grossInr.times(link.allocationPct).div(100), unpriced };
+      return { link, grossInr, valueInr: grossInr.times(link.allocationPct).div(100), unpriced, claimedPct: claimedPct(link, links, valued) };
     });
   let linked = ZERO;
   for (const l of linkValues) linked = linked.plus(l.valueInr);

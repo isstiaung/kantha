@@ -12,8 +12,9 @@ import { bringForward, useDb } from "@/app/DbProvider";
 import { runJob } from "@/app/jobs";
 import { useJobs } from "@/app/runGuard";
 import { Button, Card, Dialog, ErrorText, Field, Input, loadGate, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
+import { D } from "@/core/model/decimal";
 import { asWritten, currentLocale, locales, t } from "@/strings";
-import { list } from "@/strings/format";
+import { list, quantity } from "@/strings/format";
 import { localeName, saveLocale } from "@/strings/locale";
 import { fmtDateTime } from "@/ui/format";
 import { SaidLine } from "@/ui/TaskLine";
@@ -179,7 +180,7 @@ export function SettingsPage() {
             {t("settings.backup.intro")}
             {vault.status.state !== "none" && <> {t("settings.backup.lockedNote")}</>}
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="primary" disabled={busy} onClick={() => run(t("settings.jobs.backup"), createBackup, (path) => t("settings.backup.saved", { path }))}>
               {t("settings.backup.save")}
             </Button>
@@ -386,7 +387,7 @@ export function SettingsPage() {
       {loadGate([batches], { failed: t("settings.history.loadFailed") }) ?? ((batches.data?.length ?? 0) === 0 ? (
         <div className="text-xs text-neutral-500">{t("settings.history.none")}</div>
       ) : (
-        <Table>
+        <Table pinned>
           <thead>
             <tr>
               <Th>{t("settings.history.when")}</Th>
@@ -403,8 +404,10 @@ export function SettingsPage() {
               <tr key={b.id}>
                 <Td className="num whitespace-nowrap">{fmtDateTime(b.importedAt)}</Td>
                 <Td>{readerLabel(b.source)}</Td>
-                <Td className="text-xs">{b.filename}</Td>
-                <Td right>{TAX_DOC_READER_IDS.has(b.source) ? t("settings.history.figures", { count: b.rowCount }) : b.rowCount}</Td>
+                <Td className="min-w-48 text-xs">
+                  <span className="break-all">{b.filename}</span>
+                </Td>
+                <Td right>{TAX_DOC_READER_IDS.has(b.source) ? t("settings.history.figures", { count: b.rowCount }) : quantity(D(b.rowCount))}</Td>
                 <Td right>
                   <Button
                     size="sm"

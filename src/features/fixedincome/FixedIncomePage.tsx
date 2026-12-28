@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { today, daysBetween } from "@/core/model/dates";
-import { Badge, Button, Dialog, EmptyState, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, loadGate, PageHeader, Table, Td, Th, LongName } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { FixedIncomeForm, type FixedIncomeFormOutput } from "./FixedIncomeForm";
@@ -136,7 +136,7 @@ export function FixedIncomePage() {
           action={<Button onClick={() => editing.open("new")}>{t("fixedincome.page.add")}</Button>}
         />
       ) : (
-        <Table>
+        <Table pinned>
           <thead>
             <tr>
               <Th>{t("terms.holding")}</Th>
@@ -156,7 +156,7 @@ export function FixedIncomePage() {
             {rows.map((h) => (
               <tr key={h.instrument.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                 <Td>
-                  <div className="font-medium">{h.instrument.name}</div>
+                  <LongName text={h.instrument.name} className="font-medium" />
                   <div className="text-[11px] text-neutral-500">
                     {h.terms?.issuer ?? h.instrument.symbol ?? ""}
                     {h.terms?.platform ? ` · ${h.terms.platform}` : ""}
@@ -164,7 +164,9 @@ export function FixedIncomePage() {
                   </div>
                 </Td>
                 <Td className="whitespace-nowrap">{KIND_LABELS[h.instrument.kind]}</Td>
-                <Td className="whitespace-nowrap">{h.account ? `${h.account.institution} · ${h.account.name}` : "—"}</Td>
+                <Td>
+                  <LongName text={h.account ? `${h.account.institution} · ${h.account.name}` : t("terms.format.none")} />
+                </Td>
                 <Td right>{h.status === "closed" ? <span className="text-neutral-400">—</span> : fmtMoney(h.principalPaid, h.instrument.currency, 0)}</Td>
                 <Td right>
                   {h.terms ? fmtPct(h.terms.rate.toNumber(), 2) : "—"}

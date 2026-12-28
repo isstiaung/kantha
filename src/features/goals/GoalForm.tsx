@@ -5,7 +5,7 @@ import { addYears } from "@/core/analytics";
 import { today } from "@/core/model/dates";
 import { parseMoneyInput } from "@/core/model/moneyInput";
 import type { GoalInput } from "@/core/repo/goals";
-import { Button, ErrorText, Field, Input } from "@/ui/primitives";
+import { Button, ErrorText, Field, Input, NAME_MAX } from "@/ui/primitives";
 import { t } from "@/strings";
 
 export function GoalForm({ initial, onSubmit, onCancel, pending, error }: { initial?: Goal; onSubmit: (input: GoalInput) => void; onCancel: () => void; pending?: boolean; error?: unknown }) {
@@ -31,7 +31,7 @@ export function GoalForm({ initial, onSubmit, onCancel, pending, error }: { init
       }}
     >
       <Field label={t("goals.form.name")}>
-        <Input required value={name} onChange={(e) => setName(e.target.value)} placeholder={t("goals.form.namePlaceholder")} />
+        <Input maxLength={NAME_MAX} required value={name} onChange={(e) => setName(e.target.value)} placeholder={t("goals.form.namePlaceholder")} />
       </Field>
       <div className="grid grid-cols-3 gap-3">
         <Field label={t("goals.form.targetAmount")}>

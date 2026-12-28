@@ -3,8 +3,8 @@ import { useAppSettings, useInstruments } from "@/app/queries";
 import type { Instrument, Price } from "@/core/db/schema";
 import { priceSourceLabel, sourceIdsFor, type IncompleteHistory } from "@/core/market";
 import { daysBetween, today } from "@/core/model/dates";
-import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
-import { fmtDate, fmtDateTime, fmtMoney } from "@/ui/format";
+import { Badge, Button, Card, EmptyState, ErrorText, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState, ProgressBar } from "@/ui/primitives";
+import { fmtDate, fmtDateTime, fmtMoney, fmtPrice } from "@/ui/format";
 import { KIND_LABELS } from "@/ui/labels";
 import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useRefreshMarket } from "./hooks";
 import { ManualPriceDialog } from "./ManualPriceDialog";
@@ -19,12 +19,6 @@ function fmtTimestamp(iso: string | null | undefined): string {
 
 /** How old a price is, once it is older than the setting allows. */
 const OldBadge = ({ days }: { days: number }) => <Badge tone="amber">{t("market.badge.old", { count: days })}</Badge>;
-
-function fmtPrice(p: Price): string {
-  // NAVs carry four decimals and small prices need more; big numbers read better with two.
-  const digits = p.price.gte(1000) ? 2 : p.price.gte(1) ? 4 : 6;
-  return fmtMoney(p.price, p.currency, digits);
-}
 
 function StatusBadge({ instr, price, staleDays, asOf, incomplete, noFeed }: { instr: Instrument; price: Price | undefined; staleDays: number; asOf: string; incomplete: boolean; noFeed: boolean }) {
   if (instr.manualValued) return <Badge tone="neutral">{t("market.badge.byHand")}</Badge>;
@@ -134,6 +128,7 @@ export function MarketPage() {
             </span>
           )}
         </div>
+        {status.state === "running" && status.at && <ProgressBar done={status.at.done} total={status.at.total} className="mt-2" />}
         {status.state === "settled" && status.error !== null && (
           <div className="mt-2">
             <ErrorText error={status.error} />
@@ -184,7 +179,7 @@ export function MarketPage() {
       {pricesWaiting ?? (rows.length === 0 ? (
         <EmptyState title={t("market.prices.empty")} hint={t("market.prices.emptyHint")} />
       ) : (
-        <Table>
+        <Table pinned>
           <thead>
             <tr>
               <SortTh col="name" sort={sort} onSort={setSort}>{t("terms.instrument")}</SortTh>
@@ -212,7 +207,7 @@ export function MarketPage() {
                     <span className="text-neutral-500">{t("market.prices.noSource")}</span>
                   )}
                 </Td>
-                <Td right>{price ? fmtPrice(price) : fmtMoney(null)}</Td>
+                <Td right>{price ? fmtPrice(price.price, price.currency) : fmtMoney(null)}</Td>
                 <Td className="num whitespace-nowrap">{fmtDate(price?.date)}</Td>
                 <Td>
                   <StatusBadge instr={instr} price={price} staleDays={staleDays} asOf={asOf} incomplete={incomplete[instr.id] !== undefined} noFeed={noFeed.data?.has(instr.id) ?? false} />

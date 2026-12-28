@@ -52,7 +52,8 @@
     "oneInstrument": "One instrument",
     "share": "Share, %",
     "shareHint": "One holding can be shared between goals",
-    "add": "Add link"
+    "add": "Add link",
+    "overClaimed": "Your goals together count {share} of this, so some of it is counted more than once"
   },
   "form": {
     "name": "Name",

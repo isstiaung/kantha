@@ -11,6 +11,16 @@ import { day, dayTime, moneyFixed, percent, rupeesShort } from "@/strings/format
  */
 export const fmtMoney = (v: Dec | null | undefined, currency = "INR", digits = 2): string => moneyFixed(v, currency, digits);
 
+/**
+ * The price of one unit, for a column: two decimals, four where the price has them (a NAV), and for a price below one as many as
+ * show its first four figures, so one at 0.00254 is never "0.00".
+ */
+export function fmtPrice(v: Dec | null | undefined, currency = "INR"): string {
+  if (v === null || v === undefined) return t("terms.format.none");
+  const most = v.isZero() || v.abs().gte(1000) ? 2 : v.abs().gte(1) ? 4 : Math.min(12, 3 - v.e);
+  return moneyFixed(v, currency, Math.max(2, v.toDecimalPlaces(most).decimalPlaces()));
+}
+
 /** Compact INR: ₹12.3L, ₹4.56Cr. Rounds to whole rupees before picking the unit, so ₹99,999.5 reads ₹1L and ₹99,99,999.9 reads ₹1Cr. */
 export const fmtInrCompact = (v: Dec | null | undefined): string => rupeesShort(v);
 

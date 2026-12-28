@@ -28,7 +28,7 @@ import {
   type DepositCandidate,
   type OrphanClosure,
 } from "@/core/fixedincome";
-import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, Checkbox, Dialog, ErrorText, Field, Input, Table, Td, Th, NAME_MAX } from "@/ui/primitives";
 import { useConfirm } from "@/ui/confirm";
 import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
 import { useSavingDialog } from "@/ui/savingDialog";
@@ -358,7 +358,7 @@ function AdoptDialog({
                   : t("fixedincome.adopt.openUnknown")}
         </div>
         <Field label={t("fixedincome.form.name")}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} />
+          <Input maxLength={NAME_MAX} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         {second ? (
           <div className="grid grid-cols-2 gap-3">

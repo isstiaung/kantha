@@ -6,7 +6,7 @@ import type * as repo from "@/core/repo";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
 import { Badge, Button, Dialog, EmptyState, Input, loadGate, PageHeader, Select, RowError, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
-import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
+import { fmtDate, fmtMoney, fmtPrice, fmtQty } from "@/ui/format";
 import { cashDirection } from "@/core/engine/cashDirection";
 import { TransactionForm } from "./TransactionForm";
 import { useConfirm } from "@/ui/confirm";
@@ -127,16 +127,16 @@ export function TransactionsPage() {
         </div>
       ) : null}
       {loadGate([txns, accounts, instruments], { failed: t("transactions.page.loadingWhat") }) ?? (rows.length === 0 && txns.isPlaceholderData ? (
-        <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>
+        <div className="after-a-wait text-sm text-neutral-500">{t("terms.state.loading")}</div>
       ) : rows.length === 0 ? (
         <EmptyState
           title={t("transactions.page.emptyTitle")}
           hint={(accounts.data?.length ?? 0) === 0 ? t("transactions.page.emptyNoAccounts") : t("transactions.page.empty")}
         />
       ) : (
-        // the last page of rows stays, faint, until the next one is there
-        <div aria-busy={txns.isPlaceholderData} className={txns.isPlaceholderData ? "opacity-60" : ""}>
-          <Table>
+        // the last page of rows stays until the next one is there, faint only when that takes a while: not at every letter searched
+        <div aria-busy={txns.isPlaceholderData} className={`transition-opacity duration-150 ${txns.isPlaceholderData ? "opacity-60 delay-[120ms]" : ""}`}>
+          <Table pinned>
             <thead>
               <tr>
                 <SortTh col="tradeDate" sort={sort} onSort={changeSort} defaultDir="desc">
@@ -187,7 +187,7 @@ export function TransactionsPage() {
                       {txn.narration && <div className="truncate text-xs text-neutral-500" title={txn.narration}>{txn.narration}</div>}
                     </Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(txn.quantity)}</Td>
-                    <Td right className="hidden whitespace-nowrap lg:table-cell">{txn.price ? fmtMoney(txn.price, txn.currency, 2) : "—"}</Td>
+                    <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtPrice(txn.price, txn.currency)}</Td>
                     <Td right className={`whitespace-nowrap ${cash === "in" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>
                       {cash === "none" ? (
                         // a holding moved in or out in kind (or a split, a reward): its cost, and no money moved

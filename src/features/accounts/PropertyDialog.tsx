@@ -12,7 +12,7 @@ import { parseMoneyInput } from "@/core/model/moneyInput";
 import * as repo from "@/core/repo";
 import { useDbMutation } from "@/app/queries";
 import { t } from "@/strings";
-import { Button, ErrorText, Field, Input, Select } from "@/ui/primitives";
+import { Button, ErrorText, Field, Input, Select, NAME_MAX } from "@/ui/primitives";
 import type { SavingWork } from "@/ui/savingDialog";
 import { ManualPriceList } from "@/features/market/ManualPriceDialog";
 
@@ -192,7 +192,7 @@ export function NewPropertyForm({ dialog }: { dialog: SavingWork }) {
     >
       <p className="text-neutral-600 dark:text-neutral-400">{t("accounts.property.intro")}</p>
       <Field label={t("accounts.property.name")}>
-        <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("accounts.property.namePlaceholder")} />
+        <Input maxLength={NAME_MAX} required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("accounts.property.namePlaceholder")} />
       </Field>
       <Field label={t("accounts.property.share")} hint={t("accounts.property.shareHint")}>
         <Input required inputMode="decimal" value={f.sharePct} onChange={(e) => set("sharePct", e.target.value)} placeholder={t("accounts.property.sharePlaceholder")} />

@@ -26,7 +26,7 @@ import { createBackupAt, importsDir, listDirRecursive, removeFile, statementsDir
 import { useConfirm } from "@/ui/confirm";
 import { asWritten, t, type StringKey } from "@/strings";
 import { dayTime } from "@/strings/format";
-import { Badge, Button, Card, Dialog } from "@/ui/primitives";
+import { Badge, Button, Card, Dialog, ProgressBar } from "@/ui/primitives";
 import { ComparisonView, notFinalAfter, type Comparison } from "./RebuildCheck";
 
 type StepId = "snapshot" | "setup" | "startOver" | "load" | "import" | "prices" | "compare";
@@ -264,6 +264,7 @@ export function RebuildFromStatements() {
   }
 
   const note = running ? null : (unfinished.data ?? null);
+  const toImport = lines.filter((l) => l.line.status === "new");
 
   return (
     <Card className="mt-4 p-4">
@@ -300,10 +301,13 @@ export function RebuildFromStatements() {
                 <Badge tone={TONE[steps[s.id].state]}>{t(STEP_STATE[steps[s.id].state])}</Badge>
               </div>
               {steps[s.id].text && <div className="ml-6 break-all text-neutral-600 dark:text-neutral-400">{steps[s.id].text}</div>}
+              {s.id === "import" && steps.import.state === "running" && toImport.length > 0 && (
+                <ProgressBar done={toImport.filter((l) => l.state !== "waiting" && l.state !== "running").length} total={toImport.length} className="ml-6 mt-1 max-w-md" />
+              )}
               {s.id === "import" && lines.length > 0 && (
                 <details className="ml-6 mt-1">
                   <summary className="cursor-pointer text-neutral-500">
-                    {t("settings.rebuild.importedOf", { done: lines.filter((l) => l.state === "done").length, total: lines.filter((l) => l.line.status === "new").length })}
+                    {t("settings.rebuild.importedOf", { done: lines.filter((l) => l.state === "done").length, total: toImport.length })}
                   </summary>
                   <ul className="mt-1 max-h-64 space-y-0.5 overflow-auto">
                     {lines.map((l) => (

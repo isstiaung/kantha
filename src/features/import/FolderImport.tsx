@@ -14,7 +14,7 @@ import { catalogueAccounts } from "@/core/settle/catalogue";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { useAutoPrices } from "@/features/market/hooks";
 import { pickFolder, statementsDir } from "@/platform";
-import { Badge, Button, Card, ErrorText, Select, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, ErrorText, Select, Table, Td, Th, ProgressBar } from "@/ui/primitives";
 import { t } from "@/strings";
 import { withDays } from "@/strings/format";
 import { archiveStatement, fileDay, folderEntries, readBytes } from "./folderRun";
@@ -182,6 +182,8 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
 
   const todo = useMemo(() => (plan?.lines ?? []).filter((l) => l.status === "new"), [plan]);
   const todoFiles = new Set(todo.map((l) => l.file.sha256)).size;
+
+  const ended = todo.filter((l) => progress[l.id] && progress[l.id]!.state !== "running").length;
 
   async function run() {
     const s = now.current;
@@ -368,6 +370,7 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
           </Table>
         </Card>
       )}
+      {running && <ProgressBar done={ended} total={todo.length} />}
       {plan && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-neutral-500">

@@ -3,10 +3,27 @@
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* the app's one curve for something that comes in or answers a press */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 :root {
   color-scheme: light dark;
+  /* what a table lies on: a column kept in view must cover the ones that pass under it */
+  --surface: var(--color-neutral-50);
+}
+
+.surface-card {
+  --surface: var(--color-white);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: var(--color-neutral-950);
+  }
+  .surface-card {
+    --surface: var(--color-neutral-900);
+  }
 }
 
 html,
@@ -33,6 +50,68 @@ dialog::backdrop {
   background: rgb(0 0 0 / 0.45);
 }
 
+/* Motion: a dialog comes in, and closes at once. Charts, the menu and rows under the pointer do not move or fade. */
+dialog[open],
+dialog[open]::backdrop {
+  transition:
+    opacity 200ms var(--ease-out),
+    scale 200ms var(--ease-out);
+}
+
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+    scale: 0.97;
+  }
+  dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @starting-style {
+    dialog[open] {
+      scale: 1;
+    }
+  }
+}
+
+/* A word about waiting comes only when there is a wait: a page that is there within 150 ms never shows it. */
+.after-a-wait {
+  animation: come-in 1ms 150ms backwards;
+}
+
+@keyframes come-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A table no wider than its place keeps its headings in view while the page scrolls. */
+.table-fits > table > thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+/* A wider one scrolls sideways, and keeps the last column, its rows' buttons, in view. */
+.table-wide.table-pinned > table > :is(thead, tbody) > tr > :last-child:not([colspan]) {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  box-shadow: -1px 0 var(--color-neutral-200);
+}
+
+.table-wide.table-pinned > table > tbody > tr > :last-child:not([colspan]) {
+  background: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  .table-wide.table-pinned > table > :is(thead, tbody) > tr > :last-child:not([colspan]) {
+    box-shadow: -1px 0 var(--color-neutral-800);
+  }
+}
+
 /* Tailwind v4's preflight drops cursor:pointer on buttons; restore affordance for anything clickable. */
 button,
 [role="button"],
@@ -50,10 +129,6 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 button:disabled,
 [aria-disabled="true"] {
   cursor: not-allowed;
-}
-
-tr:has(> td button) {
-  transition: background-color 120ms ease;
 }
 
 /*

@@ -7,7 +7,7 @@ import type { Instrument } from "@/core/db/schema";
 import type * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { useDbMutation, useInstruments } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState, LongName } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
 import { InstrumentForm, type GrantFairValue } from "./InstrumentForm";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
@@ -91,7 +91,7 @@ export function InstrumentsPage() {
       {loadGate([instruments], { failed: t("instruments.page.loadingWhat") }) ?? (rows.length === 0 ? (
         <EmptyState title={q ? t("instruments.page.noMatches") : t("instruments.page.empty")} hint={t("instruments.page.emptyHint")} />
       ) : (
-        <Table>
+        <Table pinned>
           <thead>
             <tr>
               <SortTh col="name" sort={sort} onSort={setSort}>{t("instruments.fields.name")}</SortTh>
@@ -108,11 +108,13 @@ export function InstrumentsPage() {
           <tbody>
             {rows.map((i) => (
               <tr key={i.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
-                <Td className="font-medium">{i.name}</Td>
+                <Td>
+                  <LongName text={i.name} className="font-medium" />
+                </Td>
                 <Td className="whitespace-nowrap">{KIND_LABELS[i.kind]}</Td>
                 <Td className="num">{i.symbol ?? "—"}</Td>
                 <Td className="mono">{i.isin ?? "—"}</Td>
-                <Td>
+                <Td className="min-w-36">
                   {ASSET_CLASS_LABELS[i.assetClass]}
                   {i.subClass && <span className="text-neutral-500"> · {i.subClass}</span>}
                 </Td>

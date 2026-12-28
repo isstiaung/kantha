@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Goal, GoalLink } from "@/core/db/schema";
-import { goalProgress, type GoalProgress } from "@/core/analytics";
+import { goalProgress, type GoalLinkValue, type GoalProgress } from "@/core/analytics";
 import { D } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import type { GoalInput, GoalLinkInput } from "@/core/repo/goals";
@@ -15,7 +15,7 @@ import { useConfirm } from "@/ui/confirm";
 import { lastError, rowAction } from "@/ui/rowAction";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
-import { money } from "@/strings/format";
+import { exactPercent, money } from "@/strings/format";
 
 export function GoalsPage() {
   const [ask, confirmDialog] = useConfirm();
@@ -123,7 +123,9 @@ function GoalCard({ p, linkLabel, removal, onEdit, onLinks, onDelete }: { p: Goa
     <Card className="flex flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-base font-semibold">{p.goal.name}</div>
+          <div className="line-clamp-2 text-base font-semibold break-words" title={p.goal.name}>
+            {p.goal.name}
+          </div>
           <div className="text-xs text-neutral-500">
             {[
               t("goals.card.target", { amount: money(p.goal.targetAmount, "INR"), date: p.goal.targetDate }),
@@ -163,7 +165,7 @@ function GoalCard({ p, linkLabel, removal, onEdit, onLinks, onDelete }: { p: Goa
           sub={onTrack ? t("goals.card.over", { amount: fmtInrCompact(p.projectedShortfallInr.neg()) }) : t("goals.card.short", { amount: fmtInrCompact(p.projectedShortfallInr) })}
           tone={onTrack ? "green" : "amber"}
         />
-        <Stat label={t("goals.card.reached")} value={p.projectedDate ? fmtDate(p.projectedDate) : t("goals.card.never")} sub={p.projectedDate && p.projectedDate <= p.goal.targetDate ? t("goals.card.beforeTarget") : t("goals.card.afterTarget")} />
+        <Stat label={t("goals.card.reached")} value={p.projectedDate ? fmtDate(p.projectedDate) : t("goals.card.never")} sub={p.projectedDate === null ? undefined : p.projectedDate <= p.goal.targetDate ? t("goals.card.beforeTarget") : t("goals.card.afterTarget")} />
         <Stat label={t("goals.card.monthly")} value={p.monthlyContributionInr === null ? "—" : fmtMoney(p.monthlyContributionInr, "INR", 0)} sub={p.monthlyContributionInr === null ? t("goals.card.monthlyPassed") : t("goals.card.monthlyHint")} />
       </div>
 
@@ -173,11 +175,17 @@ function GoalCard({ p, linkLabel, removal, onEdit, onLinks, onDelete }: { p: Goa
         ) : (
           <ul className="flex flex-col gap-0.5">
             {p.links.map((l) => (
-              <li key={l.link.id} className="flex justify-between gap-2">
-                <span className="truncate text-neutral-700 dark:text-neutral-300">
-                  {linkLabel(l.link)} <span className="text-neutral-500">× {fmtPct(l.link.allocationPct.toNumber(), 0)}</span>
-                </span>
-                <span className="num whitespace-nowrap">{fmtMoney(l.valueInr, "INR", 0)}</span>
+              <li key={l.link.id}>
+                <div className="flex justify-between gap-2">
+                  <span className="flex min-w-0 gap-1 text-neutral-700 dark:text-neutral-300">
+                    <span className="truncate" title={linkLabel(l.link)}>
+                      {linkLabel(l.link)}
+                    </span>
+                    <span className="shrink-0 text-neutral-500">× {fmtPct(l.link.allocationPct.toNumber(), 0)}</span>
+                  </span>
+                  <span className="num whitespace-nowrap">{fmtMoney(l.valueInr, "INR", 0)}</span>
+                </div>
+                <OverClaimed value={l} />
               </li>
             ))}
           </ul>
@@ -190,6 +198,12 @@ function GoalCard({ p, linkLabel, removal, onEdit, onLinks, onDelete }: { p: Goa
       </div>
     </Card>
   );
+}
+
+/** The same money counted by more than one goal: said, and left to the user (it may be meant). */
+function OverClaimed({ value }: { value: GoalLinkValue | undefined }) {
+  if (!value || value.claimedPct.lte(100)) return null;
+  return <div className="text-[11px] text-amber-700 dark:text-amber-400">{t("goals.link.overClaimed", { share: exactPercent(value.claimedPct) })}</div>;
 }
 
 function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "green" | "amber" }) {
@@ -225,7 +239,12 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
         <ul className="flex flex-col gap-1 text-sm">
           {links.map((l) => (
             <li key={l.id} className="flex items-center justify-between gap-3 rounded-md border border-neutral-200 px-3 py-2 dark:border-neutral-800">
-              <div className="min-w-0 flex-1 truncate">{linkLabel(l)}</div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate" title={linkLabel(l)}>
+                  {linkLabel(l)}
+                </div>
+                <OverClaimed value={valueOf(l.id)} />
+              </div>
               <label className="flex items-center gap-1 text-xs text-neutral-500">
                 <Input
                   type="number"

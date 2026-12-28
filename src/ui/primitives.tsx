@@ -1,5 +1,5 @@
 import { t } from "@/strings";
-import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { onDialogClosed } from "./dialogClose";
 import { loadState, type Loadable } from "./loadState";
 
@@ -23,7 +23,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${sz} ${variants[variant]} ${className}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[color,background-color,border-color,opacity,scale] duration-[160ms] ease-out motion-safe:enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 ${sz} ${variants[variant]} ${className}`}
       {...props}
     />
   );
@@ -84,7 +84,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900 ${className}`}>
+    <div className={`surface-card rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900 ${className}`}>
       {children}
     </div>
   );
@@ -98,7 +98,7 @@ export function Badge({ children, tone = "neutral" }: { children: ReactNode; ton
     amber: "bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
     blue: "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
   };
-  return <span className={`inline-flex rounded px-1.5 py-0.5 text-[11px] font-medium ${tones[tone]}`}>{children}</span>;
+  return <span className={`inline-flex shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ${tones[tone]}`}>{children}</span>;
 }
 
 export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
@@ -127,17 +127,59 @@ export function loadGate(queries: readonly Loadable[], what?: { failed: string }
       </div>
     );
   }
-  if (state.step === "loading") return <div className="text-sm text-neutral-500">{t("terms.state.loading")}</div>;
+  if (state.step === "loading") return <div className="after-a-wait text-sm text-neutral-500">{t("terms.state.loading")}</div>;
   return null;
 }
 
-export function Table({ children, className = "" }: { children: ReactNode; className?: string }) {
+/**
+ * A table in its frame. While it fits, its headings stay in view as the page scrolls; when it is wider than its place it scrolls
+ * sideways, and `pinned` keeps its last column (the rows' buttons) in view. One box cannot do both: a box that scrolls sideways
+ * is also what its headings would stick to.
+ */
+export function Table({ children, className = "", pinned = false }: { children: ReactNode; className?: string; pinned?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const table = el?.querySelector("table");
+    if (!el || !table) return;
+    const measure = () => setWide(table.offsetWidth > el.clientWidth + 1);
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    seen.observe(table);
+    return () => seen.disconnect();
+  }, []);
+  // positioned: text kept only for a screen reader is absolute, and must be held by this box or it widens the page (as in Layout)
   return (
-    <div className={`overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800 ${className}`}>
-      <table className="w-full text-sm">{children}</table>
+    <div ref={box} className={`relative ${wide ? "table-wide overflow-x-auto" : "table-fits overflow-clip"} ${pinned ? "table-pinned" : ""} rounded-lg border border-neutral-200 dark:border-neutral-800 ${className}`}>
+      {/* separate: a collapsed border does not travel with a heading that stays in view */}
+      <table className="w-full border-separate border-spacing-0 text-sm">{children}</table>
     </div>
   );
 }
+
+/** A name a bank or a fund wrote, of any length: two lines at most, the whole of it on hover. */
+export function LongName({ text, className = "" }: { text: string; className?: string }) {
+  return (
+    <div title={text} className={`line-clamp-2 min-w-32 max-w-64 whitespace-normal break-words ${className}`}>
+      {text}
+    </div>
+  );
+}
+
+/** How far a long job is, where its end is known. The words beside it say the same, so a screen reader is not told twice. */
+export function ProgressBar({ done, total, className = "" }: { done: number; total: number; className?: string }) {
+  const part = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
+  return (
+    <div aria-hidden className={`h-1 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800 ${className}`}>
+      <div className="h-full w-full origin-left rounded-full bg-emerald-600 transition-transform duration-200 ease-out motion-reduce:transition-none dark:bg-emerald-500" style={{ transform: `scaleX(${part})` }} />
+    </div>
+  );
+}
+
+/** The longest name a form takes. Only for what is typed: a name from a statement is kept as it is written there. */
+export const NAME_MAX = 120;
 
 export type SortDir = "asc" | "desc";
 export interface SortState<K extends string = string> {
@@ -261,7 +303,7 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl", bus
       }}
       // A click on the backdrop does nothing: a dialog closes only on ✕, Esc or the form's
       // own Cancel, so a stray click never throws away what was typed.
-      className={`m-auto w-full ${width} rounded-xl border border-neutral-200 bg-white p-0 text-neutral-900 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100`}
+      className={`surface-card m-auto w-full ${width} rounded-xl border border-neutral-200 bg-white p-0 text-neutral-900 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100`}
     >
       <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3 dark:border-neutral-800">
         <h2 className="text-sm font-semibold">{title}</h2>

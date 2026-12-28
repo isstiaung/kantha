@@ -108,6 +108,8 @@ export interface RefreshOptions {
    */
   replaceFeedPrices?: boolean;
   onProgress?: (msg: string) => void;
+  /** How many instruments are done, of all this refresh asks for. */
+  onStep?: (done: number, total: number) => void;
   /** Refresh FX pairs (default: true for a full run, false when `instrumentIds` is given). */
   fx?: boolean;
   // Test seams.
@@ -215,9 +217,11 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
   const settings = await getMarketSettings(db);
   const memo: RefreshMemo = { backfilled: { ...(settings.backfilled ?? {}) }, eventsFrom: { ...(settings.eventsFrom ?? {}) }, incomplete: { ...(settings.incompleteHistory ?? {}) } };
   const instruments: InstrumentRefreshResult[] = [];
+  opts.onStep?.(0, wanted.length);
   for (const instr of wanted) {
     instruments.push(await refreshInstrument(ctx, instr, sources, memo));
     await fillEarlyNav(ctx, instr, memo);
+    opts.onStep?.(instruments.length, wanted.length);
   }
   // a feed that served only its latest price (the mirror stalled on the history) is asked once more, after all the others: it
   // is often fine minutes later. A plain error (a symbol the feed does not list) is not retried

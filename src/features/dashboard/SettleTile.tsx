@@ -20,7 +20,7 @@ export function SettleTile() {
         {totals.count === 0 ? t("dashboard.settle.nothing") : t("dashboard.settle.summary", { count: totals.count, measured: fmtInrCompact(totals.measuredInr), unverified: fmtInrCompact(totals.unverifiedInr) })}
         {next ? ` · ${t("dashboard.settle.nextImport", { source: next })}` : ""}
       </Link>
-      <span className="flex shrink-0 gap-3">
+      <span className="flex flex-wrap gap-x-3">
         {due.data && due.data.length > 0 && (
           <Link to="/sources" className="text-amber-700 hover:underline dark:text-amber-400">
             {t("dashboard.settle.statementsDue", { count: due.data.length })}

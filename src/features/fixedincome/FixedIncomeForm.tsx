@@ -29,7 +29,7 @@ import {
   type MaturityRounding,
   type Payout,
 } from "@/core/fixedincome";
-import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea } from "@/ui/primitives";
+import { Button, Checkbox, ErrorText, Field, Input, Select, Textarea, NAME_MAX } from "@/ui/primitives";
 import { fmtMoney } from "@/ui/format";
 import { money } from "@/strings/format";
 import type { FixedIncomeHolding } from "./hooks";
@@ -271,10 +271,10 @@ export function FixedIncomeForm({
           </Select>
         </Field>
         <Field label={t("fixedincome.form.name")} className="col-span-2">
-          <Input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={isBond ? t("fixedincome.form.namePlaceholderBond") : t("fixedincome.form.namePlaceholderDeposit")} />
+          <Input maxLength={NAME_MAX} required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={isBond ? t("fixedincome.form.namePlaceholderBond") : t("fixedincome.form.namePlaceholderDeposit")} />
         </Field>
         <Field label={t("fixedincome.form.issuer")} hint={t("fixedincome.form.issuerHint")}>
-          <Input value={f.issuer} onChange={(e) => set("issuer", e.target.value)} />
+          <Input maxLength={NAME_MAX} value={f.issuer} onChange={(e) => set("issuer", e.target.value)} />
         </Field>
         <Field label={t("fixedincome.form.platform")} hint={t("fixedincome.form.platformHint")}>
           <Input value={f.platform} onChange={(e) => set("platform", e.target.value)} />

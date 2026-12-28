@@ -4,7 +4,7 @@ import { today } from "@/core/model/dates";
 import { moneyText } from "@/core/model/moneyInput";
 import { Button, Dialog, ErrorText, Field, Input, Select } from "@/ui/primitives";
 import { useConfirm } from "@/ui/confirm";
-import { fmtDate, fmtMoney } from "@/ui/format";
+import { fmtDate, fmtPrice } from "@/ui/format";
 import { useAddManualPrice, useManualPrices, useRemoveManualPrice } from "./hooks";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
 import type { SavingWork } from "@/ui/savingDialog";
@@ -96,7 +96,7 @@ export function ManualPriceList({ instrumentId, what = t("market.byHand.priceWor
         {rows.map((p) => (
           <li key={p.date} className="flex items-center justify-between gap-2 px-2 py-1">
             <span className="num">{fmtDate(p.date)}</span>
-            <span className="num flex-1 text-right">{fmtMoney(p.price, p.currency)}</span>
+            <span className="num flex-1 text-right">{fmtPrice(p.price, p.currency)}</span>
             <Button
               size="sm"
               variant="ghost"

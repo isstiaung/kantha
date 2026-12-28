@@ -19,6 +19,11 @@
     "reconcile": "Reconcile",
     "settings": "Settings"
   },
+  "menuGroups": {
+    "overview": "Overview",
+    "records": "Records",
+    "data": "Data"
+  },
   "preview": {
     "before": "Browser preview: nothing is saved, and the data is lost when the page is loaded again. Run",
     "command": "npm run tauri dev",

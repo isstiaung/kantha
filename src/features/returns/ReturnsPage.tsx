@@ -23,7 +23,7 @@ import { BENCHMARK_IDS, resolveBenchmarks } from "@/core/analytics/benchmarks";
 import { compareWith, stopComparing } from "@/core/analytics/benchmarkChoice";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
-import { Badge, Button, Card, EmptyState, ErrorText, Input, loadGate, PageHeader, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Card, EmptyState, ErrorText, Input, loadGate, PageHeader, Table, Td, Th, LongName } from "@/ui/primitives";
 import { fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS } from "@/ui/labels";
 import { t, type StringKey } from "@/strings";
@@ -378,7 +378,7 @@ function Tile({ label, hint, children }: { label: string; hint?: string; childre
     <Card className="p-4">
       <div className="text-xs text-neutral-500">{label}</div>
       <div className="num mt-1 text-2xl font-semibold">{children}</div>
-      {hint && <div className="mt-0.5 truncate text-[11px] text-neutral-500">{hint}</div>}
+      {hint && <div className="mt-0.5 text-[11px] text-neutral-500">{hint}</div>}
     </Card>
   );
 }
@@ -488,8 +488,8 @@ function ScopeTable({ rows, name }: { rows: ScopeReturns[]; name: (s: ScopeRetur
           const shown = twrPct(s.twr);
           return (
             <tr key={s.key}>
-              <Td className="w-full max-w-0">
-                <div className="truncate font-medium">{name(s)}</div>
+              <Td className="w-full">
+                <LongName text={name(s)} className="max-w-none font-medium" />
               </Td>
               <Td right className="whitespace-nowrap">{fmtMoney(s.startValueInr, "INR", 0)}</Td>
               <Td right className="whitespace-nowrap">{fmtMoney(s.endValueInr, "INR", 0)}</Td>
@@ -656,8 +656,8 @@ function CohortTable({ rows, name }: { rows: CohortRow[]; name: (r: CohortRow) =
       <tbody>
         {sorted.map((r) => (
           <tr key={r.key}>
-            <Td className="w-full max-w-0">
-              <div className="truncate font-medium">{name(r)}</div>
+            <Td className="w-full">
+              <LongName text={name(r)} className="max-w-none font-medium" />
             </Td>
             <Td right className="whitespace-nowrap">{fmtMoney(r.investedInr, "INR", 0)}</Td>
             <Td right className="whitespace-nowrap">{fmtMoney(r.receivedInr, "INR", 0)}</Td>

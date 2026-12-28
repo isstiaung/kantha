@@ -60,7 +60,8 @@ export function useSavingDialog<T>(): SavingDialog<T> {
     <R>(work: () => Promise<R>, saved?: (result: R) => void) => {
       if (!send({ type: "save" })) return;
       const opening = now().openings;
-      void work().then(
+      // inside a promise: work that throws before it returns one is a failed save too, not a dialog that never closes
+      void new Promise<R>((done) => done(work())).then(
         (result) => {
           send({ type: "saved", opening });
           saved?.(result);

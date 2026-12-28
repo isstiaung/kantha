@@ -22,7 +22,7 @@ import {
   type FundEventProposal,
   type PaidTo,
 } from "@/core/fundevents";
-import { Badge, Button, Checkbox, ErrorText, Field, Input, Select, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Checkbox, ErrorText, Field, Input, Select, Table, Td, Th, NAME_MAX } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import type { SavingWork } from "@/ui/savingDialog";
 import { t } from "@/strings";
@@ -319,7 +319,7 @@ export function EventForm({ instrument, instruments, kind, initial, dialog, onDo
           {side === "new" ? (
             <div className="grid grid-cols-2 gap-2">
               <Field label={t("instruments.fields.name")}>
-                <Input value={newName} onChange={(e) => setNewName(e.target.value)} />
+                <Input maxLength={NAME_MAX} value={newName} onChange={(e) => setNewName(e.target.value)} />
               </Field>
               <Field label={t("instruments.fields.isin")}>
                 <Input value={newIsin} onChange={(e) => setNewIsin(e.target.value)} placeholder={t("instruments.eventForm.newIsinPlaceholder")} />

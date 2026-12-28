@@ -18,7 +18,7 @@ import {
   type SuggestOptions,
   type TransferSuggestion,
 } from "@/core/transfers";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, Select, RowError, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, Select, RowError, Table, Td, Th, LongName } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
@@ -196,7 +196,7 @@ export function TransfersPage() {
             <h2 className="text-sm font-semibold">{t("transfers.doubtful.title", { count: doubtful.data!.length })}</h2>
             <span className="text-xs text-neutral-500">{t("transfers.doubtful.about")}</span>
           </div>
-          <Table>
+          <Table pinned>
             <thead>
               <tr>
                 <Th>{t("terms.from")}</Th>
@@ -257,7 +257,7 @@ export function TransfersPage() {
               {t("transfers.otherSide.addAll", { count: mirrors.data!.length })}
             </Button>
           </div>
-          <Table>
+          <Table pinned>
             <thead>
               <tr>
                 <Th>{t("terms.date")}</Th>
@@ -273,7 +273,7 @@ export function TransfersPage() {
                 <tr key={m.leg.id}>
                   <Td className="num whitespace-nowrap">{fmtDate(m.leg.tradeDate)}</Td>
                   <Td className="text-xs">
-                    {m.fromAccount.institution} · {m.fromAccount.name}
+                    <LongName text={`${m.fromAccount.institution} · ${m.fromAccount.name}`} />
                   </Td>
                   <Td className="w-full max-w-0">
                     <div className="truncate text-xs" title={m.leg.narration ?? ""}>
@@ -282,7 +282,7 @@ export function TransfersPage() {
                   </Td>
                   <Td right className="whitespace-nowrap">{fmtMoney(m.leg.amount, m.leg.currency)}</Td>
                   <Td className="text-xs">
-                    {m.toAccount.institution} · {m.toAccount.name}
+                    <LongName text={`${m.toAccount.institution} · ${m.toAccount.name}`} />
                   </Td>
                   <Td right>
                     <Button size="sm" disabled={ofLeg(m.leg.id).busy} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
@@ -304,7 +304,7 @@ export function TransfersPage() {
             <h2 className="text-sm font-semibold">{t("transfers.whichAccount.title")}</h2>
             <span className="text-xs text-neutral-500">{t("transfers.whichAccount.about")}</span>
           </div>
-          <Table>
+          <Table pinned>
             <thead>
               <tr>
                 <Th>{t("terms.date")}</Th>
@@ -357,7 +357,7 @@ export function TransfersPage() {
       {loadGate([suggestions], { failed: t("transfers.possible.loadFailed") }) ?? (rows.length === 0 ? (
         <EmptyState title={t("transfers.possible.emptyTitle")} hint={t("transfers.possible.emptyHint")} />
       ) : (
-        <Table>
+        <Table pinned>
           <thead>
             <tr>
               <Th>{t("terms.from")}</Th>
@@ -410,7 +410,7 @@ export function TransfersPage() {
       {loadGate([links, accounts], { failed: t("transfers.links.loadFailed") }) ?? ((links.data?.length ?? 0) === 0 ? (
         <div className="text-xs text-neutral-500">{t("transfers.links.empty")}</div>
       ) : (
-        <Table>
+        <Table pinned>
           <thead>
             <tr>
               <Th>{t("terms.from")}</Th>
