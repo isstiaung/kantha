@@ -277,3 +277,13 @@ export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
   return <div className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{error instanceof Error ? error.message : String(error)}</div>;
 }
+
+/** Why a row's own action failed, under the row's buttons: of one width, so a long reason does not push the table about. */
+export function RowError({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <div className="ml-auto mt-1 w-64 whitespace-normal text-left">
+      <ErrorText error={error} />
+    </div>
+  );
+}

@@ -1,6 +1,5 @@
 // A holding's Events list: what the fund did to it that no trade shows. Each event's ledger rows are written by the
 // app from it and rewritten when it is edited.
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
 import { useDbMutation } from "@/app/queries";
@@ -10,11 +9,13 @@ import { D } from "@/core/model/decimal";
 import { FUND_EVENT_KINDS, type FundEventKind } from "@/core/model/enums";
 import { fundEventLabel, fundEventViews, instrumentsReachedByEvents, type FundEventView } from "@/core/fundevents";
 import { perform } from "@/core/decisions";
-import { Badge, Button, Dialog, ErrorText, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, ErrorText, RowError, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate } from "@/ui/format";
 import { EventForm, WindUpForm } from "./FundEventForms";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
+import { useConfirm } from "@/ui/confirm";
+import { rowAction } from "@/ui/rowAction";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { money, percent, quantity } from "@/strings/format";
@@ -90,7 +91,7 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
   const { db } = useDb();
   const form = useSavingDialog<Mode>();
   const mode = form.target;
-  const [deleting, setDeleting] = useState<string | null>(null);
+  const [ask, confirmDialog] = useConfirm();
   const id = instrument?.id ?? "";
   const views = useQuery({ queryKey: ["fundEvents", id], queryFn: () => fundEventViews(db, id), enabled: id !== "" });
   const remove = useDbMutation((dbx: Db, eventId: string) => perform(dbx, "fundEvent.remove", { id: eventId }));
@@ -99,7 +100,6 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
 
   const close = () => {
     form.close();
-    setDeleting(null);
     onClose();
   };
   // a side pocket's new instrument, or a merger's scheme now held from an earlier date, gets its prices in the background
@@ -122,10 +122,11 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
 
   return (
     <Dialog open={instrument !== null} onClose={close} busy={form.busy} title={title} width="max-w-4xl">
+      {confirmDialog}
       {instrument && mode === null && (
         <div className="space-y-3 text-sm">
           <p className="text-xs text-neutral-500">{t("instruments.events.intro")}</p>
-          <ErrorText error={views.error ?? remove.error} />
+          <ErrorText error={views.error} />
           <AutoPricesLine status={autoPrices.status} />
           {views.isLoading && <div className="text-neutral-500">{t("terms.state.loading")}</div>}
           {views.data && views.data.length === 0 && <div className="text-neutral-500">{t("instruments.events.none")}</div>}
@@ -141,51 +142,50 @@ export function FundEventsDialog({ instrument, instruments, onClose }: { instrum
                 </tr>
               </thead>
               <tbody>
-                {views.data.map((v) => (
-                  <tr key={v.row.id}>
-                    <Td className="whitespace-nowrap">{fmtDate(v.row.date)}</Td>
-                    <Td>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {fundEventLabel(v.row.kind)}
-                        {v.incoming && <Badge tone="blue">{t("instruments.events.incoming")}</Badge>}
-                      </div>
-                    </Td>
-                    <Td>
-                      <div>{figures(v, nameOf, instrument.currency)}</div>
-                      {v.row.note && <div className="text-xs text-neutral-500">{v.row.note}</div>}
-                      {v.problems.map((p) => (
-                        <div key={p} className="text-xs text-amber-700 dark:text-amber-400">
-                          {p}
+                {views.data.map((v) => {
+                  const removal = rowAction((id: string) => id === v.row.id, [remove]);
+                  return (
+                    <tr key={v.row.id}>
+                      <Td className="whitespace-nowrap">{fmtDate(v.row.date)}</Td>
+                      <Td>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {fundEventLabel(v.row.kind)}
+                          {v.incoming && <Badge tone="blue">{t("instruments.events.incoming")}</Badge>}
                         </div>
-                      ))}
-                    </Td>
-                    <Td className="text-xs">{paidToText(v)}</Td>
-                    <Td right>
-                      {deleting === v.row.id ? (
-                        <div className="flex items-center justify-end gap-1 text-xs">
-                          <span>{t("instruments.events.deleteQuestion")}</span>
-                          <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(v.row.id, { onSuccess: () => setDeleting(null) })}>
-                            {t("terms.actions.yes")}
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setDeleting(null)}>
-                            {t("terms.actions.no")}
-                          </Button>
-                        </div>
-                      ) : (
+                      </Td>
+                      <Td>
+                        <div>{figures(v, nameOf, instrument.currency)}</div>
+                        {v.row.note && <div className="text-xs text-neutral-500">{v.row.note}</div>}
+                        {v.problems.map((p) => (
+                          <div key={p} className="text-xs text-amber-700 dark:text-amber-400">
+                            {p}
+                          </div>
+                        ))}
+                      </Td>
+                      <Td className="text-xs">{paidToText(v)}</Td>
+                      <Td right>
                         <div className="flex justify-end gap-1">
                           {v.event && (
                             <Button size="sm" variant="ghost" onClick={() => form.open({ type: "edit", view: v })}>
                               {t("instruments.events.edit")}
                             </Button>
                           )}
-                          <Button size="sm" variant="ghost" onClick={() => setDeleting(v.row.id)}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={removal.busy}
+                            onClick={async () => {
+                              if (await ask(t("instruments.events.deleteQuestion"), t("terms.actions.delete"))) remove.mutate(v.row.id);
+                            }}
+                          >
                             {t("terms.actions.delete")}
                           </Button>
                         </div>
-                      )}
-                    </Td>
-                  </tr>
-                ))}
+                        <RowError error={removal.error} />
+                      </Td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </Table>
           )}

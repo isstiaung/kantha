@@ -18,11 +18,12 @@ import {
   type SuggestOptions,
   type TransferSuggestion,
 } from "@/core/transfers";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select, Table, Td, Th } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, PageHeader, Select, RowError, Table, Td, Th } from "@/ui/primitives";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
 import { perform } from "@/core/decisions";
+import { lastError, rowAction } from "@/ui/rowAction";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { money, percent, quantity } from "@/strings/format";
@@ -116,7 +117,12 @@ export function TransfersPage() {
 
   const rows = suggestions.data ?? [];
   const highCount = rows.filter((s) => s.score >= AUTO_CONFIRM_SCORE).length;
-  const error = confirm.error ?? reject.error ?? unlink.error ?? auto.error ?? keep.error ?? mirror.error ?? declineOtherSide.error ?? mirrorEvery.error ?? suggestions.error ?? links.error ?? doubtful.error ?? mirrors.error ?? unplaced.error;
+  const error = lastError([auto, mirrorEvery]) ?? suggestions.error ?? links.error ?? doubtful.error ?? mirrors.error ?? unplaced.error;
+
+  // each row says how its own buttons went
+  const ofLink = (linkId: string) => rowAction((id: string) => id === linkId, [unlink, keep]);
+  const ofLeg = (legId: string) => rowAction((m: { legId: string }) => m.legId === legId, [mirror, declineOtherSide]);
+  const ofPair = (s: TransferSuggestion) => rowAction((p: { fromTxnId: string; toTxnId: string }) => p.fromTxnId === s.from.id && p.toTxnId === s.to.id, [confirm, reject]);
 
   return (
     <>
@@ -222,15 +228,16 @@ export function TransfersPage() {
                   </Td>
                   <Td right>
                     <div className="flex justify-end gap-1">
-                      <Button size="sm" variant="primary" disabled={unlink.isPending} onClick={() => unlink.mutate(d.link.id)}>
+                      <Button size="sm" variant="primary" disabled={ofLink(d.link.id).busy} onClick={() => unlink.mutate(d.link.id)}>
                         {t("terms.actions.unlink")}
                       </Button>
                       {d.keepable && (
-                        <Button size="sm" variant="ghost" disabled={keep.isPending} onClick={() => keep.mutate(d.link.id)} title={t("transfers.doubtful.keepHint")}>
+                        <Button size="sm" variant="ghost" disabled={ofLink(d.link.id).busy} onClick={() => keep.mutate(d.link.id)} title={t("transfers.doubtful.keepHint")}>
                           {t("terms.actions.keep")}
                         </Button>
                       )}
                     </div>
+                    <RowError error={ofLink(d.link.id).error} />
                   </Td>
                 </tr>
               ))}
@@ -276,9 +283,10 @@ export function TransfersPage() {
                     {m.toAccount.institution} · {m.toAccount.name}
                   </Td>
                   <Td right>
-                    <Button size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
+                    <Button size="sm" disabled={ofLeg(m.leg.id).busy} onClick={() => mirror.mutate({ legId: m.leg.id, toAccountId: m.toAccount.id })}>
                       {t("terms.actions.add")}
                     </Button>
+                    <RowError error={ofLeg(m.leg.id).error} />
                   </Td>
                 </tr>
               ))}
@@ -323,16 +331,17 @@ export function TransfersPage() {
                   <Td right>
                     <div className="flex justify-end gap-1">
                       {u.candidates.map((c) => (
-                        <Button key={c.id} size="sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ legId: u.leg.id, toAccountId: c.id })}>
+                        <Button key={c.id} size="sm" disabled={ofLeg(u.leg.id).busy} onClick={() => mirror.mutate({ legId: u.leg.id, toAccountId: c.id })}>
                           {u.remittance ? `${c.institution} · ${c.name}` : c.name}
                         </Button>
                       ))}
                       {u.remittance && (
-                        <Button size="sm" variant="ghost" disabled={declineOtherSide.isPending} onClick={() => declineOtherSide.mutate({ legId: u.leg.id, accountIds: u.candidates.map((c) => c.id) })}>
+                        <Button size="sm" variant="ghost" disabled={ofLeg(u.leg.id).busy} onClick={() => declineOtherSide.mutate({ legId: u.leg.id, accountIds: u.candidates.map((c) => c.id) })}>
                           {t("transfers.whichAccount.noneOfThese")}
                         </Button>
                       )}
                     </div>
+                    <RowError error={ofLeg(u.leg.id).error} />
                   </Td>
                 </tr>
               ))}
@@ -380,13 +389,14 @@ export function TransfersPage() {
                 <Td className="max-w-56 text-xs text-neutral-500">{s.hints.length ? s.hints.join("; ") : t("transfers.possible.noHints")}</Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
-                    <Button size="sm" variant="primary" disabled={confirm.isPending} onClick={() => confirm.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
+                    <Button size="sm" variant="primary" disabled={ofPair(s).busy} onClick={() => confirm.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
                       {t("terms.actions.link")}
                     </Button>
-                    <Button size="sm" variant="ghost" disabled={reject.isPending} onClick={() => reject.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
+                    <Button size="sm" variant="ghost" disabled={ofPair(s).busy} onClick={() => reject.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
                       {t("transfers.possible.notATransfer")}
                     </Button>
                   </div>
+                  <RowError error={ofPair(s).error} />
                 </Td>
               </tr>
             ))}
@@ -425,13 +435,14 @@ export function TransfersPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={unlink.isPending}
+                    disabled={ofLink(link.id).busy}
                     onClick={async () => {
                       if (await ask(t("transfers.links.unlinkAsk"), t("terms.actions.unlink"))) unlink.mutate(link.id);
                     }}
                   >
                     {t("terms.actions.unlink")}
                   </Button>
+                  <RowError error={ofLink(link.id).error} />
                 </Td>
               </tr>
             ))}

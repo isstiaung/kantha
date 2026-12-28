@@ -5,12 +5,13 @@ import { perform } from "@/core/decisions";
 import type * as repo from "@/core/repo";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
 import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, Select, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, Input, loadGate, PageHeader, Select, RowError, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtQty } from "@/ui/format";
 import { cashDirection } from "@/core/engine/cashDirection";
 import { TransactionForm } from "./TransactionForm";
 import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
+import { rowAction } from "@/ui/rowAction";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { quantity } from "@/strings/format";
@@ -125,11 +126,6 @@ export function TransactionsPage() {
           </Button>
         </div>
       ) : null}
-      {remove.error ? (
-        <div className="mb-3">
-          <ErrorText error={remove.error} />
-        </div>
-      ) : null}
       {loadGate([txns, accounts, instruments], { failed: t("transactions.page.loadingWhat") }) ?? (rows.length === 0 ? (
         <EmptyState
           title={t("transactions.page.emptyTitle")}
@@ -164,6 +160,7 @@ export function TransactionsPage() {
                 const i = txn.instrumentId ? instrumentById.get(txn.instrumentId) : undefined;
                 const credit = CREDIT_TYPES.has(txn.type);
                 const cash = cashDirection(txn);
+                const removal = rowAction((id: string) => id === txn.id, [remove]);
                 return (
                   <tr key={txn.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                     <Td className="num whitespace-nowrap">{fmtDate(txn.tradeDate)}</Td>
@@ -209,21 +206,25 @@ export function TransactionsPage() {
                           {t("transactions.table.rebuilt")}
                         </span>
                       ) : (
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => editing.open(txn)}>
-                            {t("transactions.table.edit")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={t("transactions.table.delete")}
-                            onClick={async () => {
-                              if (await ask(t("transactions.table.deleteAsk"), t("terms.actions.delete"))) remove.mutate(txn.id);
-                            }}
-                          >
-                            ✕
-                          </Button>
-                        </div>
+                        <>
+                          <div className="flex justify-end gap-1">
+                            <Button size="sm" variant="ghost" onClick={() => editing.open(txn)}>
+                              {t("transactions.table.edit")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={t("transactions.table.delete")}
+                              disabled={removal.busy}
+                              onClick={async () => {
+                                if (await ask(t("transactions.table.deleteAsk"), t("terms.actions.delete"))) remove.mutate(txn.id);
+                              }}
+                            >
+                              ✕
+                            </Button>
+                          </div>
+                          <RowError error={removal.error} />
+                        </>
                       )}
                     </Td>
                   </tr>

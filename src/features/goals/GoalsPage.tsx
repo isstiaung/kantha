@@ -12,6 +12,7 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import { GoalForm } from "./GoalForm";
 import { useGoalLinks, useGoals } from "./hooks";
 import { useConfirm } from "@/ui/confirm";
+import { lastError, rowAction } from "@/ui/rowAction";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
@@ -71,7 +72,6 @@ export function GoalsPage() {
           </div>
         }
       />
-      {remove.error && <div className="mb-3"><ErrorText error={remove.error} /></div>}
 
       {progress.length === 0 ? (
         <EmptyState title={t("goals.empty.title")} hint={t("goals.empty.hint")} action={<Button onClick={() => editing.open("new")}>{t("goals.empty.action")}</Button>} />
@@ -82,6 +82,7 @@ export function GoalsPage() {
               key={p.goal.id}
               p={p}
               linkLabel={linkLabel}
+              removal={rowAction((id: string) => id === p.goal.id, [remove])}
               onEdit={() => editing.open(p.goal)}
               onLinks={() => setLinking(p.goal)}
               onDelete={async () => {
@@ -115,7 +116,7 @@ export function GoalsPage() {
   );
 }
 
-function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress; linkLabel: (l: GoalLink) => string; onEdit: () => void; onLinks: () => void; onDelete: () => void }) {
+function GoalCard({ p, linkLabel, removal, onEdit, onLinks, onDelete }: { p: GoalProgress; linkLabel: (l: GoalLink) => string; removal: { busy: boolean; error: unknown }; onEdit: () => void; onLinks: () => void; onDelete: () => void }) {
   const funded = Math.max(0, Math.min(100, p.fundedPct.toNumber()));
   const onTrack = p.projectedShortfallInr.lte(0);
   const unpriced = p.links.reduce((acc, l) => acc + l.unpriced, 0);
@@ -139,11 +140,12 @@ function GoalCard({ p, linkLabel, onEdit, onLinks, onDelete }: { p: GoalProgress
           <Button size="sm" variant="ghost" onClick={onEdit}>
             {t("goals.card.edit")}
           </Button>
-          <Button size="sm" variant="ghost" onClick={onDelete}>
+          <Button size="sm" variant="ghost" onClick={onDelete} disabled={removal.busy}>
             {t("terms.actions.delete")}
           </Button>
         </div>
       </div>
+      <ErrorText error={removal.error} />
 
       <div>
         <div className="mb-1 flex items-baseline justify-between text-sm">
@@ -245,7 +247,7 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
                 %
               </label>
               <div className="num w-24 text-right">{fmtMoney(valueOf(l.id)?.valueInr ?? D(0), "INR", 0)}</div>
-              <Button size="sm" variant="ghost" onClick={() => remove.mutate(l.id)}>
+              <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(l.id)}>
                 {t("terms.actions.remove")}
               </Button>
             </li>
@@ -306,7 +308,7 @@ function LinkEditor({ goal, links, valued, linkLabel }: { goal: Goal; links: Goa
           {t("goals.link.add")}
         </Button>
       </form>
-      <ErrorText error={add.error ?? update.error ?? remove.error} />
+      <ErrorText error={lastError([add, update, remove])} />
     </div>
   );
 }
