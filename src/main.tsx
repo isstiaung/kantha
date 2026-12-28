@@ -8,11 +8,14 @@ import { VaultGate } from "./app/VaultGate";
 import { KEEP_UNSHOWN_MS, staleTime, watchReadings } from "./app/freshness";
 import { startHideFigures } from "./app/hideFigures";
 import { startScreenShield } from "./app/screenShield";
+import { isTauri } from "./platform/env";
 import "./index.css";
 
 // Hide figures: the kept choice is on the page before anything is drawn, the lock screen included
 startHideFigures();
 void startScreenShield();
+
+const SampleDataSwitch = import.meta.env.DEV && !isTauri() ? React.lazy(async () => ({ default: (await import("./dev/sampleData")).SampleDataSwitch })) : null;
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime, gcTime: KEEP_UNSHOWN_MS, retry: false } },
@@ -27,6 +30,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <VaultGate>
         <DbProvider>
           <RouterProvider router={router} />
+          {SampleDataSwitch && (
+            <React.Suspense>
+              <SampleDataSwitch />
+            </React.Suspense>
+          )}
         </DbProvider>
       </VaultGate>
     </QueryClientProvider>

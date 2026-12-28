@@ -45,6 +45,8 @@ function openDatabase(): Promise<DbContextValue> {
     // maintenance reads each import's kept copy once to record what it covers (importers/recorded.ts)
     if (isTauri()) setStoredFileReader(readBytes);
     await bringForward(db);
+    // the browser preview on the dev server only: the sample data its address asks for (?data=worst)
+    if (import.meta.env.DEV && !isTauri()) await (await import("@/dev/sampleData")).loadSampleData(db);
     return { db, exec };
   })().catch((e: unknown) => {
     openOnce = null; // let a reload (or the next mount) try again
