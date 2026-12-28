@@ -9,6 +9,7 @@
 // The caller holds the ledger lock (src/core/ledgerLock.ts). Pure TS: the file's bytes come in, the archive is a callback.
 
 import type { Db } from "@/core/db/drizzle";
+import { settlePaidOut } from "@/core/fixedincome/paidOut";
 import { attributeInterestPaidToBank } from "@/core/fixedincome/payouts";
 import { printedPeriod } from "@/core/importers/generic/period";
 import type { Account, ImportBatch, ImportPreset } from "@/core/db/schema";
@@ -803,6 +804,8 @@ export async function afterStatements(db: Db, account: Account, input: AfterStat
   const changed = input.changed ?? committed;
   const lines: string[] = [];
   const out: Omit<FollowUps, "lines" | "replay"> = { deposits: [], gaps: 0, incomeMatched: 0, settled: [], reconstructed: [], auto: null };
+  // before anything else reads the new rows: those of a deposit marked paid out are spoken for
+  if (committed) await settlePaidOut(db);
   if (committed && account.type === "bank") out.deposits = (await linkLateBookingsDetailed(db)).lines;
   lines.push(...out.deposits);
   if (committed) {

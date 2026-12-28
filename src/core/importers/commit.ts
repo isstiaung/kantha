@@ -1,6 +1,7 @@
 import type { Db } from "@/core/db/drizzle";
 import type { ImportBatch, Transaction } from "@/core/db/schema";
 import type { Dec } from "@/core/model/decimal";
+import { settlePaidOut } from "@/core/fixedincome/paidOut";
 import { nowIso, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import type { HashedRow } from "./hash";
@@ -280,11 +281,19 @@ export interface DeleteImportResult {
 /**
  * The rows the app wrote that stand on rows that are going (raw.standsOn: a payout booked from its bank credit; raw.mirrorOf: the
  * other side created for one) go with them, links too. Those of `batchId` are left to the import that takes them.
+ * Returns them as they were.
  */
 export async function deleteRowsStandingOn(db: Db, goneIds: ReadonlySet<string>, batchId?: string): Promise<Transaction[]> {
   const gone: Transaction[] = [];
   for (const t of await repo.allTransactions(db)) {
     const raw = t.raw as Record<string, unknown> | null;
+    // a statement's own row read as a maturity because of one of them (paidOut.ts) is what it printed again
+    if (typeof raw?.paidOutBy === "string" && goneIds.has(raw.paidOutBy) && !(batchId !== undefined && t.importBatchId === batchId)) {
+      const { paidOutBy: _credit, ...rest } = raw;
+      await repo.updateTransaction(db, t.id, { type: "DEPOSIT", instrumentId: null, raw: rest });
+      gone.push(t);
+      continue;
+    }
     const on = typeof raw?.standsOn === "string" ? raw.standsOn : raw?.mirrorOf;
     if (typeof on !== "string" || !goneIds.has(on) || (batchId !== undefined && t.importBatchId === batchId)) continue;
     await repo.deleteTransferLinksForTransactions(db, [t.id]);
@@ -344,6 +353,8 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   for (const r of stood) if (!stoodFrom.has(r.accountId) || r.tradeDate < stoodFrom.get(r.accountId)!) stoodFrom.set(r.accountId, r.tradeDate);
   for (const [accountId, from] of stoodFrom) if (!accountIds.has(accountId)) await resizeAdjustments(db, accountId, from);
   for (const accountId of new Set([...accountIds, ...(goingBatch?.accountId ? [goingBatch.accountId] : [])])) await settleCloseWriteOff(db, accountId);
+  // a deposit marked paid out whose money leaving, or closing, these rows showed: the app's own stand in (paidOut.ts)
+  if (batch?.source !== "holdings_reconstruction") await settlePaidOut(db);
   // an account that holds things, not money: the money its deleted purchases and sales moved goes with them
   for (const a of await repo.listAccounts(db)) if (accountIds.has(a.id) && TRADES_SETTLED_OUTSIDE_TYPES.has(a.type)) await balanceCashlessAccounts(db, a.id);
   // a fund's payout whose bank credit went with this statement is marked so, and its event says to pick it again
@@ -463,7 +474,7 @@ export interface DeleteAccountResult {
  * rows, batch), then its remaining rows (manual ones, plugs), checkpoints and valuations, then
  * the account. Instruments it held stay; they may be held elsewhere.
  */
-export async function deleteAccountWithData(db: Db, accountId: string): Promise<DeleteAccountResult> {
+export async function deleteAccountWithData(db: Db, accountId: string, opts: { keepStanding?: boolean } = {}): Promise<DeleteAccountResult> {
   const total = (await repo.listTransactions(db, { accountId }, { limit: 1, offset: 0 })).total;
   // rows that reference the account and would refuse its deletion go first, before anything is removed
   await repo.detachImportPresetsFromAccount(db, accountId);
@@ -476,8 +487,11 @@ export async function deleteAccountWithData(db: Db, accountId: string): Promise<
   // fund events recorded on its holdings go with it; their rows are among the account's rows below
   await repo.deleteFundEventsByAccount(db, accountId);
   const rest = (await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 })).rows;
+  // what the app wrote in other accounts from these rows goes with them, as with a row or an import that is deleted
+  const stood = opts.keepStanding ? [] : await deleteRowsStandingOn(db, new Set(rest.map((r) => r.id)));
   await repo.deleteTransferLinksForTransactions(db, rest.map((r) => r.id));
   await repo.deleteTransactionsByAccount(db, accountId);
+  for (const r of stood) if (r.accountId !== accountId) await resizeAdjustments(db, r.accountId, r.tradeDate);
   await repo.deleteCheckpointsByAccount(db, accountId);
   await repo.deleteValuationsByAccount(db, accountId);
   await repo.deleteAccount(db, accountId);

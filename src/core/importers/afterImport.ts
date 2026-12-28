@@ -9,6 +9,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import { adoptAllWithDefaults } from "@/core/fixedincome/adoptForm";
+import { settlePaidOut } from "@/core/fixedincome/paidOut";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { settleCloseWriteOff } from "@/core/importers/opening";
 import type { IsoDate } from "@/core/model/dates";
@@ -55,6 +56,8 @@ export interface AfterImportInput {
  */
 export async function afterImport(db: Db, input: AfterImportInput): Promise<AfterImportResult> {
   const off: AfterImportResult = { ran: false, linked: 0, created: 0, deposits: 0, pairsLeft: 0, depositsLeft: [], lines: [] };
+  // the user's own word, not one of the app's steps: a deposit marked paid out takes the rows a statement shows for it
+  await settlePaidOut(db);
   if (!(await repo.getAppSettings(db)).autoAfterImport) return off;
   if (!(await repo.getAccount(db, input.accountId))) return off;
 

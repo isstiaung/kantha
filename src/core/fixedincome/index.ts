@@ -72,7 +72,7 @@ export {
   type DepositCheck,
 } from "./book";
 export { HOLDING_LIVES, holdingLife, isRunning, lastMaturity, type HoldingLife } from "./life";
-export { bookPaidOut, paidOutCredits, type PaidOutCredit } from "./paidOut";
+export { bookPaidOut, forgetPaidOut, paidOutCredits, settlePaidOut, type PaidOutCredit } from "./paidOut";
 export {
   scanDeposits,
   scanDepositsDetailed,

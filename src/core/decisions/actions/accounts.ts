@@ -107,12 +107,18 @@ export const accountDelete = defineAction({
   kind: "account.delete",
   accounts: accountsNamedIn,
   ledger: true,
-  prepare: async (db, input: { id: string }): Promise<{ account: AccountRef }> => ({ account: await accountRefOf(db, input.id) }),
-  async apply(db, p: { account: AccountRef }) {
+  /** `standing: "goes"`: what the app wrote elsewhere from the account's rows goes too. A decision from before it did says nothing, and replays as it was made. */
+  prepare: async (db, input: { id: string }): Promise<{ account: AccountRef; standing?: "goes" }> => ({ account: await accountRefOf(db, input.id), standing: "goes" }),
+  async apply(db, p: { account: AccountRef; standing?: "goes" }) {
     const accountId = need(await resolveAccount(db, p.account)).id;
     // deposits and bonds whose rows (their bank credits included) go with the account: valued again afterwards
-    const holdings = await holdingsOfRows(db, (await repo.allTransactions(db)).filter((t) => t.accountId === accountId));
-    const result = await deleteAccountWithData(db, accountId);
+    const all = await repo.allTransactions(db);
+    const going = new Set(all.filter((t) => t.accountId === accountId).map((t) => t.id));
+    const standing = p.standing === "goes" ? all.filter((t) => t.accountId !== accountId && ["standsOn", "mirrorOf", "paidOutBy"].some((k) => going.has(String((t.raw as Record<string, unknown> | null)?.[k])))) : [];
+    const holdings = await holdingsOfRows(db, [...all.filter((t) => t.accountId === accountId), ...standing]);
+    const result = await deleteAccountWithData(db, accountId, { keepStanding: p.standing !== "goes" });
+    // a broker's holdings stand on its cash
+    for (const id of new Set(standing.map((t) => t.accountId))) if ((await repo.getAccount(db, id))?.type === "broker") await reconstructAfterLedgerChange(db, id);
     // a pairing one side of which went with the account is undone now, not on the next open
     for (const brokerId of (await linkOvernightFoliosWithBroker(db)).accounts) await reconstructAfterLedgerChange(db, brokerId);
     await linkPensionContributionsWithBank(db);
