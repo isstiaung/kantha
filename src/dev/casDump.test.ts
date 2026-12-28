@@ -45,6 +45,8 @@ export function maskText(s: string): string {
   return s
     // a PAN wherever it is printed, also run together with digits after it (a download id made of the PAN and a time)
     .replace(/(?<![A-Za-z])[A-Za-z]{5}\d{4}[A-Za-z](?![A-Za-z])/g, "PAN#")
+    // a TAN (a deductor's number: four letters, five digits, a letter), standing alone
+    .replace(/(?<![A-Za-z0-9])[A-Za-z]{4}\d{5}[A-Za-z](?![A-Za-z0-9])/g, "TAN#")
     .replace(/\S+@\S+\.\S+/g, "#@#")
     // a card number printed in groups ("4000-1234-5678-9010", "4000 1234 5678 9010"), which no long run of digits catches
     .replace(/(?<!\d)\d{4}([- ])\d{4}\1\d{4}\1\d{3,4}(?!\d)/g, "#")
@@ -71,9 +73,36 @@ const BIRTH = /\bDate\s+of\s+Birth\b|\bDOB\b/i;
 const A_DAY = /\b\d{1,2}[\s/.\-]+(?:\d{1,2}|[A-Za-z]{3,9})[\s/.\-,]+\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/;
 // The same labels in Hindi, as a bilingual notice prints them ("नाम : …", "पता : …", "फोन.: …"). No \b here: it knows only Latin letters.
 const PERSONAL_HINDI = /(?:^|\s)(?:नाम|पता|फोन|फ़ोन|मोबाइल|ई-?मेल)\.?\s*[:\-]/;
-const labelsPersonal = (text: string): boolean => PERSONAL.test(text) || PERSONAL_HINDI.test(text);
+// The same three labels (name, address, phone) as the department's older orders print them: in a legacy Hindi font, whose
+// letters come out of the file as Latin-1 characters and not as Hindi. A colon follows, or the number itself.
+const LEGACY_NAME = "\u00d9\u00e6\u00d7";
+const PERSONAL_LEGACY = new RegExp(`(?:^|\\s)\\$?(?:${LEGACY_NAME}|\u00c2\u00cc\u00e6|\u00c8\u00f4\u00d9)\\S?\\s*(?:[:\\-]|\\d)`);
+const labelsPersonal = (text: string): boolean => PERSONAL.test(text) || PERSONAL_HINDI.test(text) || PERSONAL_LEGACY.test(text);
 const isHeading = (text: string): boolean => (text.match(HEADING_LABEL) ?? []).length >= 2 && !labelsPersonal(text);
 const LINES_UNDER_A_HEADING = 2;
+type Placed = { str: string; x: number; width: number };
+const placed = (items: readonly object[] | undefined): Placed[] | null => {
+  const its = (items ?? []) as Partial<Placed>[];
+  return its.length > 0 && its.every((it) => typeof it.str === "string" && typeof it.x === "number" && typeof it.width === "number") ? (its as Placed[]) : null;
+};
+const isPersonalColumn = (title: string): boolean => PERSONAL_LABEL.test(title) || /\b(?:Aadhaar|Birth|DOB)\b/i.test(title);
+/**
+ * A table's heading row has a name or PAN among many columns ("Sr. No. | Name (PAN) | Date | Country | Amount | Status"): fewer
+ * than half of its pieces label a personal detail. A block of details is headed by personal labels for the most part.
+ */
+export const isTableHeading = (pieces: readonly { str: string }[]): boolean => pieces.filter((it) => isPersonalColumn(it.str)).length * 2 < pieces.length;
+const ALIGNED_WITHIN = 3;
+/** A line is a row of a table when more than half of its pieces stand where the heading's do: same left edge, right edge or middle. */
+export function isRowOf(heading: readonly Placed[], line: readonly Placed[]): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) <= ALIGNED_WITHIN;
+  const aligned = line.filter((it) => heading.some((h) => near(it.x, h.x) || near(it.x + it.width, h.x + h.width) || near(it.x + it.width / 2, h.x + h.width / 2)));
+  return aligned.length * 2 > line.length;
+}
+/** The heading piece a row's piece stands under: the one it overlaps most across the page, else the nearest. */
+function columnOf(heading: readonly Placed[], it: Placed): Placed {
+  const overlap = (h: Placed) => Math.min(it.x + it.width, h.x + h.width) - Math.max(it.x, h.x);
+  return heading.reduce((best, h) => (overlap(h) > overlap(best) ? h : best));
+}
 const LINE_HEIGHTS_UNDER_A_HEADING = 4;
 
 /**
@@ -97,10 +126,33 @@ export function lineModes(lines: readonly { text: string; y?: number; items?: re
         if (step === null ? gap > LINE_HEIGHTS_UNDER_A_HEADING * ((l.items?.[0] as { fontSize?: number } | undefined)?.fontSize ?? 12) : gap > 2.5 * step) break;
         step ??= gap;
       }
+      // a table's heading reaches its own rows only: the line after a table's last row belongs to what is printed next
+      const [head, row] = [placed(l.items), placed(lines[j]!.items)];
+      if (head && row && isTableHeading(head) && !isRowOf(head, row)) break;
       if (modes[j] !== "birth") modes[j] = mode;
     }
   });
   return modes;
+}
+
+/**
+ * Each piece's own mode. Under a table's heading only the pieces that stand under a personal column are masked: a row's day,
+ * amount and status are no one's detail. Everywhere else a piece has its line's mode.
+ */
+export function pieceModes(lines: readonly { text: string; y?: number; items?: readonly object[] }[]): ("" | "personal" | "birth")[][] {
+  const modes = lineModes(lines);
+  return lines.map((l, i) => {
+    const row = placed(l.items);
+    const all = (l.items ?? []).map(() => modes[i]!);
+    if (modes[i] === "" || labelsPersonal(l.text) || !row) return all;
+    for (let j = i - 1; j >= 0 && j >= i - LINES_UNDER_A_HEADING; j--) {
+      if (!isHeading(lines[j]!.text)) continue;
+      const head = placed(lines[j]!.items);
+      if (!head || !isTableHeading(head)) return all;
+      return row.map((it) => (isPersonalColumn(columnOf(head, it).str) ? modes[i]! : ""));
+    }
+    return all;
+  });
 }
 
 const maskByMode = (str: string, mode: "" | "personal" | "birth"): string => (mode === "birth" && A_DAY.test(str) ? "[masked]" : maskPiece(str, mode !== ""));
@@ -109,7 +161,7 @@ const maskByMode = (str: string, mode: "" | "personal" | "birth"): string => (mo
 // A statement repeats its holder's name in page headings, in a letter's opening and inside table cells, with no label beside it;
 // the table copy of a page runs lines together. So the details found on the labelled lines are taken out of every other piece.
 
-const NAME_LABEL = /\b(?:Name|Holder|Nominee|Guardian|Dear)\b|नाम/i;
+const NAME_LABEL = new RegExp(`\\b(?:Name|Holder|Nominee|Guardian|Dear)\\b|नाम|${LEGACY_NAME}`, "i");
 const LABEL_WORDS = new Set(["pan", "e", "mail", "email", "mobile", "phone", "address", "pin", "code", "pincode", "name", "nominee", "joint", "holder", "first", "second", "guardian", "dear", "no", "number", "id", "of", "assessee", "aadhaar", "date", "birth", "dob", "नाम", "पता", "फोन", "फ़ोन", "मोबाइल"]);
 /** A piece that is only a label: it ends in a colon, the next piece opens with one, or every word of it is a label's. */
 function isLabel(str: string, next: string | undefined): boolean {
@@ -138,8 +190,7 @@ export function personalValues(lines: readonly { text: string; items: readonly {
         // A table's heading row with a name or PAN among many columns is followed by the table's rows: their statuses, days
         // and amounts are no one's detail, so nothing of them is carried to the rest of the file. A block of details is
         // headed by personal labels for the most part ("PAN | Aadhaar Number | Name of Assessee").
-        const pieces = lines[j]!.items;
-        if (pieces.filter((it) => PERSONAL_LABEL.test(it.str) || /\b(?:Aadhaar|Birth|DOB)\b/i.test(it.str)).length * 2 < pieces.length) return;
+        if (isTableHeading(lines[j]!.items)) return;
         heading = lines[j]!.text;
       }
       if (heading === null) return;
@@ -165,6 +216,29 @@ export function personalValues(lines: readonly { text: string; items: readonly {
   return { whole: [...whole], words: [...words] };
 }
 
+// -- Who signed a letter ---------------------------------------------------------------------------------------------------------
+// An order ends with its signer's name printed over the designation ("Addl. Director of Income Tax, CPC"), with no label. The
+// name is the nearest piece above the designation that stands over it (their spans across the page overlap), a few lines up at
+// most, in a few words with no figure and no colon. It is taken out of the whole file, as a labelled name is.
+const OFFICER = /\b(?:Director|Commissioner|Officer)\s+of\s+Income[\s-]?Tax\b|\bIncome[\s-]?Tax\s+Officer\b/i;
+const LINES_ABOVE_A_DESIGNATION = 3;
+export function signerNames(lines: readonly { items: readonly { str: string; x: number; width: number }[] }[]): string[] {
+  const out = new Set<string>();
+  lines.forEach((l, i) => {
+    for (const title of l.items) {
+      if (!OFFICER.test(title.str)) continue;
+      for (let j = i - 1; j >= 0 && j >= i - LINES_ABOVE_A_DESIGNATION; j--) {
+        const over = lines[j]!.items.find((it) => it.x < title.x + title.width && title.x < it.x + it.width && /\p{L}/u.test(it.str));
+        if (!over) continue;
+        const name = over.str.trim();
+        if (!OFFICER.test(name) && !/[\d:]/.test(name) && name.length >= 3 && name.split(/\s+/).length <= 5) out.add(name);
+        break;
+      }
+    }
+  });
+  return [...out];
+}
+
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Takes those details out of any text: a whole value wherever it stands, a name's word where it stands as a word. */
 export function scrubber(found: { whole: readonly string[]; words: readonly string[] }): (s: string) => string {
@@ -187,16 +261,16 @@ async function dump(path: string, to: string, password: string | undefined): Pro
   // each page's lines with how they are masked; a heading row's reach stops at the page's end
   const byPage = pages.map((page) => {
     const pl = pageLines(page);
-    return { page, lines: pl, modes: lineModes(pl) };
+    return { page, lines: pl, modes: lineModes(pl), pieces: pieceModes(pl) };
   });
   const lines = allLines(pages);
   // what the labelled lines say is personal is taken out of every piece of the file, the table copy too
   const found = byPage.map(({ lines: pl, modes }) => personalValues(pl, modes));
-  const scrub = scrubber({ whole: found.flatMap((f) => f.whole), words: found.flatMap((f) => f.words) });
+  const scrub = scrubber({ whole: [...found.flatMap((f) => f.whole), ...byPage.flatMap(({ lines: pl }) => signerNames(pl))], words: found.flatMap((f) => f.words) });
   const text: string[] = [`pages ${pages.length}, lines ${lines.length}`];
-  for (const { lines: pl, modes } of byPage) {
+  for (const { lines: pl, pieces } of byPage) {
     pl.forEach((l, i) => {
-      const items = l.items.map((it) => `${Math.round(it.x)}:${scrub(maskByMode(it.str, modes[i]!))}`).join(" | ");
+      const items = l.items.map((it, k) => `${Math.round(it.x)}:${scrub(maskByMode(it.str, pieces[i]![k]!))}`).join(" | ");
       text.push(`p${l.page} y=${Math.round(l.y)} ${items}`);
     });
   }
@@ -205,8 +279,8 @@ async function dump(path: string, to: string, password: string | undefined): Pro
   // The same pieces with their exact places, masked the same way: a reader runs on these as it would on the file itself
   // (src/dev/dumpInput.ts), so its sums can be checked against every real statement without its password.
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  const masked = byPage.map(({ page, lines: pl, modes }) => {
-    const modeOf = new Map(pl.flatMap((l, i) => l.items.map((it) => [it, modes[i]!] as const)));
+  const masked = byPage.map(({ page, lines: pl, pieces }) => {
+    const modeOf = new Map(pl.flatMap((l, i) => l.items.map((it, k) => [it, pieces[i]![k]!] as const)));
     return { pageNumber: page.pageNumber, width: r2(page.width), height: r2(page.height), items: page.items.map((it) => ({ str: scrub(maskByMode(it.str, modeOf.get(it) ?? "")), x: r2(it.x), y: r2(it.y), width: r2(it.width), fontSize: r2(it.fontSize) })) };
   });
   writeFileSync(to.replace(/\.txt$/, "") + ".pages.json", JSON.stringify(masked));

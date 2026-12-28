@@ -45,6 +45,7 @@ import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { AccountType } from "@/core/model/enums";
 import { cardMerchant } from "@/core/spending/party";
+import { depositAccrual, unpaidIn } from "./accrual";
 import { classify, taxKey, type TaxInstrument } from "./classify";
 import type { TaxLinesReport } from "./gains";
 
@@ -198,6 +199,13 @@ export interface IncomeYear {
     foreign: Dec;
     /** Interest inside EPF, PPF or NPS: not in the total. */
     retirement: Dec;
+    /**
+     * `total` with each deposit's interest moved to the years it was earned in (accrual.ts): what a bank reports as it accrues.
+     * Equal to `total` where no deposit's interest crosses a year.
+     */
+    byYearEarned: Dec;
+    /** Deposits that stood in the year with no interest paid so far that covers any day of it, and what was put into them. */
+    depositsUnpaid: { count: number; putIn: Dec };
   };
   dividends: {
     /** The five periods, in order. */
@@ -381,13 +389,63 @@ export function investmentIncome(a: AnalyticsContext, report: Pick<TaxLinesRepor
 
   const marks = [...entries.map((e) => e.fy), ...tds.map((e) => e.fy), ...taxPaid.map((e) => e.fy), ...rewards.map((r) => r.fy)];
   const years: IncomeYear[] = [];
-  if (marks.length > 0) for (let fy = Math.min(...marks); fy <= Math.max(...marks); fy++) years.push(yearOf(fy, a, entries, tds, taxPaid, rewards));
+  const deposits = depositsByYear(a, report, entries, rateOf);
+  if (marks.length > 0) for (let fy = Math.min(...marks); fy <= Math.max(...marks); fy++) years.push(yearOf(fy, a, entries, tds, taxPaid, rewards, deposits));
   const noRateYears = new Set([...unconverted].map((id) => indianFy(txnById.get(id)!.tradeDate)));
   for (const y of years) if (noRateYears.has(y.fy)) y.reasons.push("exchange_rate");
   return { entries, tds, taxPaid, unconverted: [...unconverted], years, assumptions: INCOME_ASSUMPTIONS };
 }
 
-function yearOf(fy: number, a: AnalyticsContext, allEntries: readonly IncomeEntry[], allTds: readonly TdsEntry[], allPaid: readonly TaxPayment[], allRewards: readonly { fy: number; amount: Dec }[]): IncomeYear {
+/** Each deposit's interest by the year it was earned, and which deposits a year has nothing paid for (accrual.ts). */
+interface DepositsByYear {
+  /** What moves into a year (+) or out of it (−) when deposits' interest is counted as it was earned. */
+  moved(fy: number): Dec;
+  unpaid(fy: number): { count: number; putIn: Dec };
+}
+
+function depositsByYear(a: AnalyticsContext, report: Pick<TaxLinesReport, "notCapital">, entries: readonly IncomeEntry[], rateOf: (t: Transaction) => Dec | null): DepositsByYear {
+  const rows = new Map<string, { putIn: { date: IsoDate; amount: Dec }[]; paidBack: { date: IsoDate; amount: Dec }[]; interest: { date: IsoDate; amount: Dec }[] }>();
+  const of = (instrumentId: string | null) => {
+    if (instrumentId === null || a.ctx.instruments.get(instrumentId)?.kind !== "fd") return null;
+    let r = rows.get(instrumentId);
+    if (!r) rows.set(instrumentId, (r = { putIn: [], paidBack: [], interest: [] }));
+    return r;
+  };
+  // of a closing row, what is principal: the cost of the lots it closed (the rest of it is interest, counted by `entries`)
+  const costOfSale = new Map<string, Dec>();
+  for (const l of report.notCapital) costOfSale.set(l.saleTxnId, (costOfSale.get(l.saleTxnId) ?? ZERO).plus(l.cost));
+  for (const t of a.txns) {
+    const r = of(t.instrumentId);
+    if (!r) continue;
+    const rate = rateOf(t);
+    if (rate === null) continue;
+    if (t.type === "BUY") r.putIn.push({ date: t.tradeDate, amount: t.amount.abs().times(rate) });
+    else if (t.type === "MATURITY" || t.type === "SELL") r.paidBack.push({ date: t.tradeDate, amount: costOfSale.get(t.id) ?? t.amount.abs().times(rate) });
+  }
+  for (const e of entries) {
+    if (e.kind !== "interest" || !e.counted) continue;
+    of(e.instrumentId)?.interest.push({ date: e.date, amount: e.amount });
+  }
+  const all = [...rows.values()].map((r) => ({ rows: r, accrual: depositAccrual(r) }));
+  const moved = new Map<number, Dec>();
+  for (const { accrual } of all)
+    for (const s of accrual.shares) {
+      if (s.fy === s.paidFy) continue;
+      moved.set(s.fy, (moved.get(s.fy) ?? ZERO).plus(s.amount));
+      moved.set(s.paidFy, (moved.get(s.paidFy) ?? ZERO).minus(s.amount));
+    }
+  return {
+    moved: (fy) => moved.get(fy) ?? ZERO,
+    unpaid: (fy) => {
+      const next = `${fy + 1}-04-01`;
+      const open = all.filter((d) => unpaidIn(d.accrual, fy));
+      const before = (list: readonly { date: IsoDate; amount: Dec }[]): Dec => list.filter((p) => p.date < next).reduce((acc, p) => acc.plus(p.amount), ZERO);
+      return { count: open.length, putIn: open.reduce((acc, d) => acc.plus(before(d.rows.putIn)).minus(before(d.rows.paidBack)), ZERO) };
+    },
+  };
+}
+
+function yearOf(fy: number, a: AnalyticsContext, allEntries: readonly IncomeEntry[], allTds: readonly TdsEntry[], allPaid: readonly TaxPayment[], allRewards: readonly { fy: number; amount: Dec }[], deposits: DepositsByYear): IncomeYear {
   const reasons = new Set<IncomeReason>();
   const entries = allEntries.filter((e) => e.fy === fy);
 
@@ -497,7 +555,7 @@ function yearOf(fy: number, a: AnalyticsContext, allEntries: readonly IncomeEntr
 
   return {
     fy,
-    interest: { total: interest, payers: [...payers.values()].sort((x, y) => y.amount.cmp(x.amount) || (x.instrumentKey ?? x.accountId).localeCompare(y.instrumentKey ?? y.accountId)), asReceived, atMaturity, foreign: foreignInterest, retirement },
+    interest: { total: interest, payers: [...payers.values()].sort((x, y) => y.amount.cmp(x.amount) || (x.instrumentKey ?? x.accountId).localeCompare(y.instrumentKey ?? y.accountId)), asReceived, atMaturity, foreign: foreignInterest, retirement, byYearEarned: interest.plus(deposits.moved(fy)), depositsUnpaid: deposits.unpaid(fy) },
     dividends: { periods, indian, foreign, foreignTaxWithheld, exemptBefore2020 },
     tds: { total: tdsTotal, byKind, byPayer: [...byPayer.values()].sort((x, y) => x.kind.localeCompare(y.kind) || y.amount.cmp(x.amount)), unvalued },
     taxPaid: {

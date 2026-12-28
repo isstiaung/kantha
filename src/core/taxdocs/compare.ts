@@ -212,6 +212,7 @@ export const COMPARE_REASONS = [
   // why two figures may rightly differ
   "interest_day_counted",
   "interest_at_maturity",
+  "interest_deposits_unpaid",
   "interest_as_received",
   "interest_retirement_apart",
   "interest_on_refund",
@@ -246,7 +247,7 @@ export interface CompareNote {
   days?: number;
 }
 
-export const COMPARE_PARTS = ["indian", "foreign", "beforeSetOff", "section", "presumptive", "challan", "payment", "refundOnRecord", "refundReceived", "orderRow", "withUpdatedReturn"] as const;
+export const COMPARE_PARTS = ["indian", "foreign", "byYearEarned", "beforeSetOff", "section", "presumptive", "challan", "payment", "refundOnRecord", "refundReceived", "orderRow", "withUpdatedReturn"] as const;
 export type ComparePartId = (typeof COMPARE_PARTS)[number] | InterestTopic | `tds.${TdsGroup}`;
 
 /** One line of a row's breakdown: a part of the figure, in whichever columns have it. */
@@ -622,7 +623,13 @@ function incomeRows(c: Ctx): (CompareRow | null)[] {
       ["filed", "app"],
       ["filed", "onRecord"],
     ],
-    parts: kinds,
+    // the whole figure again with each deposit's interest in the years it was earned: like with what a bank reports
+    parts: [
+      ...kinds,
+      ...(income && !income.interest.byYearEarned.eq(income.interest.total)
+        ? [{ id: "byYearEarned" as const, app: income.interest.byYearEarned, ...(onRecord ? { onRecord: onRecord.total } : {}), ...(filed ? { filed: filed.total } : {}) }]
+        : []),
+    ],
     reporters: reportersOf(c, INTEREST_TOPICS),
     appPayers: income?.interest.payers.map((p) => ({ instrumentId: p.instrumentId, accountId: p.accountId, amount: p.amount })) ?? [],
     reasons: (v) => {
@@ -630,6 +637,7 @@ function incomeRows(c: Ctx): (CompareRow | null)[] {
       return [
         apart && { code: "interest_day_counted" },
         apart && worth(income?.interest.atMaturity) && { code: "interest_at_maturity", amount: income!.interest.atMaturity },
+        apart && income !== null && income.interest.depositsUnpaid.count > 0 && { code: "interest_deposits_unpaid", count: income.interest.depositsUnpaid.count, amount: income.interest.depositsUnpaid.putIn },
         apart && worth(income?.interest.asReceived) && { code: "interest_as_received", amount: income!.interest.asReceived },
         apart && worth(income?.interest.retirement) && { code: "interest_retirement_apart", amount: income!.interest.retirement },
         apart && worth(income?.interest.foreign) && { code: "interest_foreign", amount: income!.interest.foreign },

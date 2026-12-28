@@ -761,6 +761,10 @@
       "tds_app_sees_statements": "The app only sees the TDS that a statement prints, so its total is not compared with the whole. TDS on interest and on dividends are compared in the rows that follow.",
       "interest_day_counted": "The app counts interest on the day it reaches your account. A bank reports what it credited or accrued in the year, so interest near the start or the end of a year can fall in different years.",
       "interest_at_maturity": "{amount} of the app's figure is FD or RD interest counted whole in the year the deposit matured, because the bank's statement shows it only then. The bank reports it year by year as it builds up.",
+      "interest_deposits_unpaid": {
+        "one": "{count} deposit open in this year, with {amount} put in, has paid no interest that covers it yet. The app will count its interest when it is paid; the bank reports it year by year.",
+        "other": "{count} deposits open in this year, with {amount} put in, have paid no interest that covers it yet. The app will count their interest when it is paid; the bank reports it year by year."
+      },
       "interest_as_received": "{amount} of the app's figure was entered as it reached you. If TDS was taken off first, the bank reports the amount before TDS.",
       "interest_retirement_apart": "Interest inside EPF, PPF or NPS, {amount} this year, is not in the app's figure.",
       "interest_on_refund": "{amount} is interest the department paid on a tax refund. It is in the documents and not in the app's interest.",
@@ -797,6 +801,7 @@
     "part": {
       "indian": "From India",
       "foreign": "From abroad",
+      "byYearEarned": "The whole figure, with each deposit's interest in the years it was earned",
       "beforeSetOff": "Before this year's losses are set off",
       "section": "Under section {section}",
       "presumptive": "Receipts under section {section}",
