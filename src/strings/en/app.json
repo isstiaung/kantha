@@ -48,6 +48,12 @@
     "message": "A rebuild from statements did not finish, so the figures here are from part of your data.",
     "open": "Carry on in Settings"
   },
+  "importLeftOut": {
+    "replaced": "{earlier} was removed so that {file} could replace it, but {file} did not go in. What it held is missing from the figures here until you import {file}.",
+    "same": "{file} was being imported again, and did not go in. What it held is missing from the figures here until you import it.",
+    "open": "Go to Import",
+    "leave": "Leave it out"
+  },
   "running": {
     "title": "Still running",
     "another": "Wait for this to finish first: {what}.",

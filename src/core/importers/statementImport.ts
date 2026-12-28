@@ -33,7 +33,7 @@ import { settleRemittances } from "@/core/transfers/remittances";
 import type { BespokeParser, ParseResult } from "./bespoke/types";
 import { TEMPLATE_SOURCE } from "./template/template";
 import { commitImport, featuresOf, importConflicts, replaceImport, supersedeOverlappingImports, type CommitImportResult } from "./commit";
-import { markFollowed } from "./unfinished";
+import { markCovered, markFollowed } from "./unfinished";
 import { applyMapping, type ColumnMapping } from "./generic/mapping";
 import { hashRows, legacyHashRows, partitionByHash } from "./hash";
 import { adjustToStatementCheckpoints, hasStatementStarts, recordHeldStart, rederiveOpeningPlugs, startRecorded } from "./opening";
@@ -604,13 +604,13 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   let archived: string | null | undefined;
   if (conflict?.replaces && parsed?.period) {
     archived = opts.archive ? await opts.archive(read.file) : null;
-    const gone = await supersedeOverlappingImports(db, { source: read.source, accountId: account.id, period: parsed.period });
+    const gone = await supersedeOverlappingImports(db, { source: read.source, accountId: account.id, period: parsed.period, by: read.file });
     out.superseded.push(...gone.map((g) => g.filename));
   }
   if (version && version.replaces.length > 0) {
     archived ??= opts.archive ? await opts.archive(read.file) : null;
     for (const b of version.replaces) {
-      await replaceImport(db, b);
+      await replaceImport(db, b, read.file);
       out.superseded.push(b.filename);
     }
   }
@@ -681,6 +681,8 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
       await rederiveOpeningPlugs(db, account.id, opening?.date ?? read.rows.reduce((m, r) => (r.tradeDate < m ? r.tradeDate : m), read.rows[0]?.tradeDate ?? "9999-12-31"));
       if (await hasStatementStarts(db, account.id)) await adjustToStatementCheckpoints(db, account.id);
     }
+    // every row it has is held by other imports: an import it replaced is not missed
+    await markCovered(db, account.id, sha);
     out.skipped = t("imports.skip.everyRowImported");
     out.nothingNew = true;
     return out;

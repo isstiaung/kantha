@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Executor, Statement } from "./executor";
-import { createDb } from "./drizzle";
+import { createDb, type Db } from "./drizzle";
 import { runMigrations, type Migration } from "./migrate";
 import { freezeKeptReads, noteWrite } from "./once";
 
@@ -53,4 +53,28 @@ export async function testDb() {
   const exec = sqliteExecutor();
   await runMigrations(exec, loadMigrationsFromDisk());
   return { exec, db: createDb(exec), close: exec.close };
+}
+
+/** The same database until its `n`th write from now; after that every call waits for ever, as when the app is force quit. */
+export function closingAt(exec: Executor, n: number): { db: Db; closed: Promise<void>; writes: () => number } {
+  let left = n;
+  let made = 0;
+  let close!: () => void;
+  const closed = new Promise<void>((r) => (close = r));
+  const never = new Promise<never>(() => undefined);
+  const alive = () => left > 0;
+  const gone = () => (close(), never);
+  const write = <T>(run: () => Promise<T>): Promise<T> => {
+    if (!alive()) return gone();
+    left -= 1;
+    made += 1;
+    return run();
+  };
+  const reads = (sql: string) => /^\s*(select|with|pragma)/i.test(sql);
+  const db = createDb({
+    query: (sql, params) => (!alive() ? gone() : reads(sql) ? exec.query(sql, params) : write(() => exec.query(sql, params))),
+    execute: (sql, params) => write(() => exec.execute(sql, params)),
+    batch: (statements) => write(() => exec.batch(statements)),
+  });
+  return { db, closed, writes: () => made };
 }

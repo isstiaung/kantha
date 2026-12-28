@@ -13,7 +13,7 @@ import { balanceCashlessAccounts, TRADES_SETTLED_OUTSIDE_TYPES } from "@/core/ho
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import { applyFundEvents } from "@/core/fundevents";
 import { deleteTaxDocsOfBatch } from "@/core/taxdocs/store";
-import { markRemoved, markRemoving, markWriting, markWritten, type AccountBefore } from "./unfinished";
+import { markRemoved, markRemoving, markUndone, markWriting, markWritten, type AccountBefore, type FileNamed } from "./unfinished";
 
 export interface CommitImportParams {
   source: string;
@@ -83,7 +83,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
   const mirrorLinksBefore = await repo.listTransferLinksForTransactions(db, mirrorsBefore.map((t) => t.id));
   const before: AccountBefore = { identifiers: accountBefore?.identifiers ?? null, plugs: plugsBefore, mirrors: mirrorsBefore, mirrorLinks: mirrorLinksBefore };
   const batchId = repo.newId();
-  await markWriting(db, { batchId, accountId: p.accountId, source: p.source, before });
+  await markWriting(db, { batchId, accountId: p.accountId, before });
   try {
     const batch = await repo.createImportBatch(db, {
       id: batchId,
@@ -195,7 +195,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     const mirrorsDropped = sourceListsCashMovements(p.source) ? await dropMirrorsDisprovedByRows(db, p.accountId, rows as unknown as Transaction[]) : 0;
     // a fund's payout finds its bank credit again in a re-imported statement
     await refreshFundEvents(db);
-    await markWritten(db, batch.id, p.followUpsDue ? p.accountId : null);
+    await markWritten(db, { batchId, accountId: p.accountId, sha256: p.sha256, followUpsDue: p.followUpsDue ?? false });
     return {
       batchId: batch.id,
       inserted: fresh.length + (openingRecorded ? 1 : 0),
@@ -210,7 +210,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     };
   } catch (e) {
     await undoCommit(db, batchId, p.accountId, before, (step) => step().then(() => undefined, () => undefined));
-    await markWritten(db, batchId, null).catch(() => undefined);
+    await markUndone(db, batchId).catch(() => undefined);
     throw e;
   }
 }
@@ -346,11 +346,15 @@ async function refreshFundEvents(db: Db): Promise<void> {
   }
 }
 
-/** Remove an earlier import a file replaces; cut off part-way, the removal is finished on the next open (finishImports.ts). */
-export async function replaceImport(db: Db, batch: Pick<ImportBatch, "id" | "accountId">): Promise<void> {
-  await markRemoving(db, batch.id, batch.accountId);
+/**
+ * Remove an earlier import that `by` replaces. Cut off part-way, the removal is finished on the next open (finishImports.ts);
+ * cut off before the file itself is in, the app names both until one of them is.
+ */
+export async function replaceImport(db: Db, batch: ImportBatch, by?: FileNamed): Promise<void> {
+  await markRemoving(db, { batchId: batch.id, accountId: batch.accountId, source: batch.source, sha256: batch.sha256, filename: batch.filename, holdings: [], replacedBy: by ? { sha256: by.sha256, filename: by.filename } : null });
   await deleteImport(db, batch.id);
-  await markRemoved(db, batch.id);
+  // the account's holdings went with it, and are worked out again by the steps that follow
+  await markRemoved(db, batch.id, batch.accountId);
 }
 
 export interface SupersededImport {
@@ -420,7 +424,7 @@ export async function importConflicts(db: Db, p: { source: string; accountId: st
  * are detached from the batch before it goes. Returns what was removed; the caller re-checks
  * duplicates afterwards, since the removed rows no longer count as existing.
  */
-export async function supersedeOverlappingImports(db: Db, p: { source: string; accountId: string; period: { from: IsoDate; to: IsoDate; scope?: string } }): Promise<SupersededImport[]> {
+export async function supersedeOverlappingImports(db: Db, p: { source: string; accountId: string; period: { from: IsoDate; to: IsoDate; scope?: string }; by?: FileNamed }): Promise<SupersededImport[]> {
   const out: SupersededImport[] = [];
   for (const b of await repo.listImportBatches(db)) {
     if (b.source !== p.source || b.accountId !== p.accountId) continue;
@@ -430,7 +434,7 @@ export async function supersedeOverlappingImports(db: Db, p: { source: string; a
     for (const r of rows) {
       if (r.type === "OPENING_BALANCE" && (r.raw as Record<string, unknown> | null)?.adjustment === "statement_gap") await repo.updateTransaction(db, r.id, { importBatchId: null });
     }
-    await replaceImport(db, b);
+    await replaceImport(db, b, p.by);
     out.push({ batchId: b.id, filename: b.filename, period });
   }
   return out;

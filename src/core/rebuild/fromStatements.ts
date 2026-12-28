@@ -335,7 +335,7 @@ function importStep(db: Db, io: RebuildIo, step: RunStep, kept: Copies): Promise
     // the data was replaced under the run: what is there now is not the rebuild's, and saying "done" would hide it
     if (run.stopped || dataGeneration(db) !== generation) throw new Error(run.stopped ?? t("imports.run.dataReplaced"));
     // a run carried on may find every file in and nothing left to import: the app's own steps and the decisions still follow
-    if (run.done === 0) await applyReady(db);
+    const late = run.done === 0 ? (await applyReady(db)).outcomes.filter((o) => o.status === "failed") : [];
     await rebuildReached(db, "prices", { missing: kept.missing });
     const left = plan.lines.filter(leftOut);
     // files that look wrong against the others (a second download, the wrong year, a gap): said, not stopped for
@@ -349,10 +349,11 @@ function importStep(db: Db, io: RebuildIo, step: RunStep, kept: Copies): Promise
       ...(kept.held.length ? [t("settings.rebuild.run.importedFromCopies", { count: kept.held.length })] : []),
       ...(left.length ? [t("settings.rebuild.run.leftOut", { list: left.map((l) => l.file.relPath).join(", ") })] : []),
       ...run.after,
+      ...late.map((o) => t("settings.decisions.failedItem", { what: o.what, why: o.message ?? "" })),
       ...(doubtful.length ? [t("settings.rebuild.run.check", { count: doubtful.length, list: doubtful.join(" | ") })] : []),
       ...waiting.lines,
     ].join(" ");
-    return { value: { held: kept.held, missing: kept.missing, plan, run, waiting }, text, problem: run.failed.length > 0 };
+    return { value: { held: kept.held, missing: kept.missing, plan, run, waiting }, text, problem: run.failed.length > 0 || run.problems.length > 0 || late.length > 0 };
   });
 }
 

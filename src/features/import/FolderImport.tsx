@@ -129,14 +129,20 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
   async function choose(file: FolderEntry, save: () => Promise<unknown>) {
     const s = now.current;
     if (!canChoose(s) || !("plan" in s)) return;
-    const { id, plan: shown } = s;
+    const { id, plan: shown, unplanned } = s;
     send({ type: "replan" });
     try {
       await save();
-      const again = await replanFolder(db, shown, [file], { read: readBytes, fileDay, passwords: passwords.current });
-      send({ type: "replanned", id, plan: again, paths: new Set([file.path]) });
     } catch (e) {
-      send({ type: "replanFailed", id, error: e });
+      return send({ type: "choiceFailed", id, error: e });
+    }
+    // with it, the files an earlier choice is saved for and that could not be planned then
+    const paths = new Set([file.path, ...unplanned]);
+    try {
+      const again = await replanFolder(db, shown, shown.files.filter((f) => paths.has(f.path)), { read: readBytes, fileDay, passwords: passwords.current });
+      send({ type: "replanned", id, plan: again, paths });
+    } catch (e) {
+      send({ type: "replanFailed", id, error: e, paths });
     }
   }
 
@@ -205,8 +211,8 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
       if (r.skipped) parts.push(t("imports.folder.summarySkipped", { count: r.skipped }));
       if (r.failed.length) parts.push(t("imports.folder.summaryFailed", { count: r.failed.length }));
       if (r.accountsCreated.length) parts.push(t("imports.folder.summaryAccounts", { count: r.accountsCreated.length, accounts: r.accountsCreated.join(", ") }));
-      const summary = [...parts, ...r.after, ...(r.stopped ? [r.stopped] : [])].join(" ");
-      send({ type: "ran", id, summary, imported: t("imports.folder.importedJustNow"), nothingNew: t("imports.skip.everyRowImported") });
+      const summary = [...parts, ...r.after.filter((l) => !r.problems.includes(l))].join(" ");
+      send({ type: "ran", id, summary, problems: [...r.problems, ...(r.stopped ? [r.stopped] : [])], imported: t("imports.folder.importedJustNow"), nothingNew: t("imports.skip.everyRowImported") });
     } catch (e) {
       send({ type: "runFailed", id, error: e });
     }
@@ -371,6 +377,17 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
         </Card>
       )}
       {running && <ProgressBar done={ended} total={todo.length} />}
+      {"unplanned" in screen && screen.unplanned.length > 0 && !busy && <div className="text-xs text-amber-700 dark:text-amber-300">{t("imports.folder.readAgainFirst")}</div>}
+      {screen.at === "ran" && screen.problems.length > 0 && (
+        <div role="status" className="text-xs text-amber-700 dark:text-amber-300">
+          <div className="font-medium">{t("imports.run.notFinished")}</div>
+          <ul className="list-disc pl-5">
+            {screen.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {plan && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-neutral-500">
