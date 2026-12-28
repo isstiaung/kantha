@@ -49,20 +49,34 @@ export async function loadRegistry(db: Db): Promise<Record<string, RegistryEntry
   return raw && typeof raw === "object" ? raw : {};
 }
 
-/** Accept an item the user cannot settle, with their reason. Nothing is posted to the ledger. */
-export async function acceptItem(db: Db, item: OpenItem, reason: string, on: IsoDate): Promise<void> {
+/** The money an item had when the user accepted it, in its own currency. */
+export type AcceptedAmount = { amount: string; currency: string };
+
+/** The amount an acceptance is kept with: measured money only. A value resting on something unconfirmed moves with the market. */
+export function amountToKeep(item: OpenItem): AcceptedAmount | null {
+  const s = item.atStake;
+  return s && s.measure !== "unverified" ? { amount: s.amount.toFixed(), currency: s.currency } : null;
+}
+
+/**
+ * Accept an item the user cannot settle, with their reason. Nothing is posted to the ledger. `at`: the amount the user
+ * accepted. When the item's is another by more than ₹1 (a replay over other data), the acceptance is kept as it was made, at
+ * that amount, so the item stays open and says it was accepted before.
+ */
+export async function acceptItem(db: Db, item: OpenItem, reason: string, on: IsoDate, at?: AcceptedAmount): Promise<void> {
   const why = reason.trim();
   if (!why) throw new Error(t("reconcile.items.errors.noReason"));
+  const asItWas = { reason: why, acceptedAt: on, title: item.title, kind: item.kind };
+  const other = at !== undefined && movedSinceAccepted({ ...asItWas, ...at }, item);
   const accepted = await loadAccepted(db);
-  accepted[item.id] = {
-    reason: why,
-    amount: item.atStake ? item.atStake.amount.toFixed() : null,
-    currency: item.atStake?.currency ?? null,
-    acceptedAt: on,
-    title: item.title,
-    kind: item.kind,
-    ...(item.basis !== undefined ? { basis: item.basis } : {}),
-  };
+  accepted[item.id] = other
+    ? { ...asItWas, ...at }
+    : {
+        ...asItWas,
+        amount: item.atStake ? item.atStake.amount.toFixed() : null,
+        currency: item.atStake?.currency ?? null,
+        ...(item.basis !== undefined ? { basis: item.basis } : {}),
+      };
   await repo.setSetting(db, ACCEPTED_KEY, accepted);
 }
 
@@ -103,8 +117,11 @@ export interface SettledItem {
  * had gone), and items no longer produced are settled today. An accepted item that is no longer produced has settled
  * too: its acceptance is dropped. Returns the items settled within SETTLED_SHOWN_DAYS, newest first. Writes only when
  * something changed. Called for today's list only: a past date's list is a view (`readSettled`).
+ *
+ * `withdrawn`: an item that is gone though nothing settled it (a source nothing points to any more). It is forgotten, not
+ * listed as settled, and an acceptance of it is left as it is, for when the item comes back.
  */
-export async function recordSeen(db: Db, produced: readonly OpenItem[], on: IsoDate): Promise<SettledItem[]> {
+export async function recordSeen(db: Db, produced: readonly OpenItem[], on: IsoDate, withdrawn: (id: string) => boolean = () => false): Promise<SettledItem[]> {
   const registry = await loadRegistry(db);
   const before = JSON.stringify(registry);
   const ids = new Set(produced.map((i) => i.id));
@@ -125,7 +142,8 @@ export async function recordSeen(db: Db, produced: readonly OpenItem[], on: IsoD
   const cutoff = addDays(on, -SETTLED_SHOWN_DAYS);
   for (const [id, e] of Object.entries(registry)) {
     if (ids.has(id)) continue;
-    if (!e.settledAt) e.settledAt = on;
+    if (withdrawn(id)) delete registry[id];
+    else if (!e.settledAt) e.settledAt = on;
     // long settled: forgotten, so the registry does not grow without end
     else if (e.settledAt < addDays(cutoff, -SETTLED_SHOWN_DAYS)) delete registry[id];
   }
@@ -133,20 +151,22 @@ export async function recordSeen(db: Db, produced: readonly OpenItem[], on: IsoD
   // an acceptance replayed from a setup before its item was ever read is registered now, settled today, so it gets the same
   // SETTLED_SHOWN_DAYS before it is dropped
   for (const [id, a] of Object.entries(accepted)) {
-    if (ids.has(id) || registry[id]) continue;
+    if (ids.has(id) || registry[id] || withdrawn(id)) continue;
     registry[id] = { title: a.title, kind: a.kind, amount: a.amount, currency: a.currency, firstSeen: on, lastSeen: on, settledAt: on };
   }
   if (JSON.stringify(registry) !== before) await repo.setSetting(db, REGISTRY_KEY, registry);
   // an acceptance outlives a read that does not produce its item (a statement deleted and imported again, a page read mid-import):
   // it goes only once the item has stayed settled for SETTLED_SHOWN_DAYS
   const stale = Object.keys(accepted).filter((id) => {
-    if (ids.has(id)) return false;
+    if (ids.has(id) || withdrawn(id)) return false;
     const settledAt = registry[id]?.settledAt;
     return settledAt === undefined || settledAt <= cutoff;
   });
   if (stale.length > 0) {
-    for (const id of stale) delete accepted[id];
-    await repo.setSetting(db, ACCEPTED_KEY, accepted);
+    // read again just before writing: this runs while a page is read, and an Accept made meanwhile must not be written over
+    const latest = await loadAccepted(db);
+    for (const id of stale) if (JSON.stringify(latest[id]) === JSON.stringify(accepted[id])) delete latest[id];
+    await repo.setSetting(db, ACCEPTED_KEY, latest);
   }
   return settledWithin(registry, on);
 }

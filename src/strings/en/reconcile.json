@@ -143,14 +143,16 @@
     },
     "showLargest": "Show the largest only",
     "plan": {
-      "heading": "Still to import, in order ({count})"
+      "heading": "Still to import ({count})",
+      "canImport": "What you can import"
     },
     "accepted": {
       "heading": "Accepted ({count})",
       "line": "Accepted on {date}: {reason}.",
       "lineWithAmount": "Accepted on {date} at {amount}: {reason}.",
       "reopen": "Reopen",
-      "reopenHint": "Puts this item back in the list to settle."
+      "reopenHint": "Puts this item back in the list to settle.",
+      "before": "Accepted on {date}: {reason}. It has changed since, so it is open again."
     },
     "settled": {
       "heading": "Settled in the last {days} days ({count})",
@@ -394,12 +396,16 @@
       "group": "{group}.",
       "accountOnly": "Its account is set up but holds only transactions the app added (the other side of transfers), so what the money bought is not in the ledger until its statement is imported.",
       "cashOnly": "Its account has cash recorded but no holdings yet, so what the money bought is not in the ledger until its statement is imported.",
-      "outsideOrder": "Not in the agreed order; listed after it.",
       "seen": {
         "one": "{amount} has been seen going to it ({count} payment, {from} to {to}).",
         "other": "{amount} has been seen going to it ({count} payments, {from} to {to})."
       },
       "noAccount": "If you have no account here, accept this with that reason."
+    },
+    "emptyAccount": {
+      "title": "{account}: nothing imported yet",
+      "detail": "The account is set up but holds nothing. Import its statement, or mark it dormant or closed on the Accounts page if you no longer use it.",
+      "detailByHand": "The account is set up but holds nothing. Enter what it holds, or mark it dormant or closed on the Accounts page if you no longer use it."
     },
     "errors": {
       "noReason": "Could not accept this item without a reason. Say why it cannot be settled; the reason is kept with it. Nothing was changed.",
@@ -443,9 +449,11 @@
     },
     "status": {
       "imported": "Imported",
+      "byHand": "Entered by hand",
       "partly": "Partly imported",
       "accountOnly": "Account only",
-      "notStarted": "Not started"
+      "hinted": "Seen in payments",
+      "unused": "Not used"
     },
     "ownLayout": "Your own column layout: any table of dated rows, set up column by column once and saved (PPF passbooks are imported this way)"
   },

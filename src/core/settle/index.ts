@@ -1,4 +1,4 @@
-// The To settle list: open items ranked by the money at stake, the import plan in its order, what the user
+// The To settle list: open items ranked by the money at stake, what is still to import, what the user
 // accepted, and what settled lately. Reading it records what was seen (so a settled item can be shown); applying a
 // suggestion is the only other write, and only when the user asks.
 
@@ -7,21 +7,27 @@ import { ZERO, type Dec } from "@/core/model/decimal";
 import { today, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { updateFixedIncomeHolding } from "@/core/fixedincome/book";
-import { openItems } from "./items";
-import { loadAccepted, movedSinceAccepted, readSettled, recordSeen, type Acceptance, type SettledItem } from "./state";
+import { readItems } from "./items";
+import { comparePlan, standings } from "./stage";
+import { loadAccepted, readSettled, recordSeen, type Acceptance, type SettledItem } from "./state";
 import type { OpenItem, OpenItemKind, Suggestion } from "./types";
 import { t } from "@/strings";
 
 export * from "./types";
 export { acceptItem, reopenItem, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Acceptance, type SettledItem } from "./state";
 export { openItems } from "./items";
-export { guideById, planGroupLabel, planSourceTitle, PLAN_GROUP_LABELS } from "./catalogue";
+export { sourceStage, isPending, itemState, type SourceStage, type ItemState } from "./stage";
+export { guideById, planGroupLabel, PLAN_GROUP_LABELS } from "./catalogue";
 
 export interface SettleList {
   /** Mismatches, doubts and gaps not accepted: largest INR at stake first, those without an amount after. */
   open: OpenItem[];
-  /** Sources still to import, in plan order. */
+  /** Sources and accounts still to import that no open item asks about: most money seen going there first, then by title. */
   plan: OpenItem[];
+  /** Of the open items and the plan, those accepted before that have moved since: how they were accepted, by item id. */
+  reopened: Readonly<Record<string, Acceptance>>;
+  /** What to import next, by its own name: of all still to import and not accepted, the one most money went to. */
+  nextImport: string | null;
   accepted: { item: OpenItem; acceptance: Acceptance }[];
   settled: SettledItem[];
   /**
@@ -52,18 +58,23 @@ export function rankOpen(items: readonly OpenItem[]): OpenItem[] {
 }
 
 export async function settleList(db: Db, asOf: IsoDate = today()): Promise<SettleList> {
-  const produced = await openItems(db, asOf);
+  const { items, withdrawn } = await readItems(db, asOf);
   const accepted = await loadAccepted(db);
+  const standing = standings(items, accepted);
   // only today's list is recorded: a past "as of" on Reconcile is a view, and must not settle today's items or drop what the
   // user accepted
-  const settled = asOf >= today() ? await recordSeen(db, produced, asOf) : await readSettled(db, asOf);
+  const settled = asOf >= today() ? await recordSeen(db, standing.map((x) => x.item), asOf, withdrawn) : await readSettled(db, asOf);
   const open: OpenItem[] = [];
   const plan: OpenItem[] = [];
   const kept: SettleList["accepted"] = [];
-  for (const item of produced) {
-    const a = accepted[item.id];
-    if (a && !movedSinceAccepted(a, item)) kept.push({ item, acceptance: a });
-    else if (item.kind === "plan") plan.push(item);
+  const reopened: Record<string, Acceptance> = {};
+  for (const { item, state } of standing) {
+    if (state.s === "accepted") {
+      kept.push({ item, acceptance: state.acceptance });
+      continue;
+    }
+    if (state.s === "reopened") reopened[item.id] = state.was;
+    if (item.kind === "plan") plan.push(item);
     else open.push(item);
   }
   const ranked = rankOpen(open);
@@ -86,9 +97,11 @@ export async function settleList(db: Db, asOf: IsoDate = today()): Promise<Settl
         }
     } else measuredInr = measuredInr.plus(i.atStake.inr);
   }
-  plan.sort((a, b) => (a.planOrder ?? 0) - (b.planOrder ?? 0));
+  plan.sort(comparePlan);
+  const answered = new Set(kept.map((k) => k.item.id));
+  const next = items.filter((i) => i.kind === "plan" && !answered.has(i.id) && !(i.askedBy && answered.has(i.askedBy))).sort(comparePlan)[0];
   kept.sort((a, b) => b.acceptance.acceptedAt.localeCompare(a.acceptance.acceptedAt));
-  return { open: ranked, plan, accepted: kept, settled, totals: { count: ranked.length, measuredInr, unverifiedInr, withoutInr, plan: plan.length } };
+  return { open: ranked, plan, reopened, nextImport: next?.importName ?? null, accepted: kept, settled, totals: { count: ranked.length, measuredInr, unverifiedInr, withoutInr, plan: plan.length } };
 }
 
 /** Apply a derived fix the user chose. What it applies stays marked assumed where it was. */

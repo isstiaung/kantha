@@ -1,11 +1,12 @@
 // The To settle list at the top of Reconcile: open items ranked by money at stake, each with the document that
-// settles it and where to get it; the import plan in its order; what was accepted, and what settled lately.
+// settles it and where to get it; what is still to import; what was accepted, and what settled lately.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { guideById, settleList, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Acceptance, type OpenItem, type OpenItemKind, type Settler } from "@/core/settle";
 import { perform } from "@/core/decisions";
+import { NoLongerNeeded } from "@/core/decisions/refs";
 import { payoutSuggestionOf } from "@/core/fixedincome/payoutSuggestions";
 import { Badge, Button, Card, Dialog, ErrorText, Field, Textarea } from "@/ui/primitives";
 import { fmtMoney } from "@/ui/format";
@@ -78,17 +79,18 @@ function SettlerView({ s }: { s: Settler }) {
   );
 }
 
-function ItemRow({ item, onAccept, onApply, onPayout, busy }: { item: OpenItem; onAccept: (i: OpenItem) => void; onApply: (i: OpenItem) => void; onPayout?: (i: OpenItem, yes: boolean) => void; busy?: boolean }) {
+function ItemRow({ item, was, onAccept, onApply, onPayout, busy }: { item: OpenItem; was?: Acceptance; onAccept: (i: OpenItem) => void; onApply: (i: OpenItem) => void; onPayout?: (i: OpenItem, yes: boolean) => void; busy?: boolean }) {
   // credits that look like a holding's interest: the user says whether they are
   const payout = onPayout && payoutSuggestionOf(item) !== null;
   return (
     <li className="flex gap-3 border-b border-neutral-100 py-2.5 last:border-0 dark:border-neutral-800">
       <div className="w-20 shrink-0 pt-0.5">
-        {item.planOrder ? <Badge tone="neutral">{item.planOrder}</Badge> : <Badge tone={KIND_TONE[item.kind]}>{t(KIND_LABEL[item.kind])}</Badge>}
+        <Badge tone={KIND_TONE[item.kind]}>{t(KIND_LABEL[item.kind])}</Badge>
       </div>
       <div className="min-w-0 flex-1 space-y-1">
         <div className="text-sm font-medium">{item.title}</div>
         <div className="text-xs text-neutral-500">{item.detail}</div>
+        {was && <div className="text-xs text-amber-700 dark:text-amber-400">{t("reconcile.settle.accepted.before", { date: was.acceptedAt, reason: was.reason })}</div>}
         {item.settlers.map((s) => (
           <SettlerView key={`${s.guideId}|${s.from ?? ""}|${s.to ?? ""}`} s={s} />
         ))}
@@ -140,22 +142,33 @@ export function SettleList({ asOf }: { asOf: string }) {
   const [showPlan, setShowPlan] = useState(true);
   const [showAccepted, setShowAccepted] = useState(false);
   const [showSettled, setShowSettled] = useState(false);
-  const [accepting, setAccepting] = useState<OpenItem | null>(null);
-  const [reason, setReason] = useState("");
+  // the item being accepted with the reason typed for it: closing the dialog drops both, so a reason is never another item's
+  const [accepting, setAccepting] = useState<{ item: OpenItem; reason: string } | null>(null);
   const [applying, setApplying] = useState<OpenItem | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
+  // what is accepted also decides what the Sources page and the dashboard count as due
+  const refresh = () => {
+    for (const key of ["settle", "sources", "statements-due"]) void qc.invalidateQueries({ queryKey: [key] });
+  };
+  const startAccepting = (item: OpenItem) => {
+    accept.reset();
+    setAccepting({ item, reason: "" });
+  };
   const accept = useMutation({
-    mutationFn: ({ item, why }: { item: OpenItem; why: string }) => perform(db, "settle.accept", { item, reason: why, asOf }),
+    mutationFn: (x: { item: OpenItem; reason: string }) => perform(db, "settle.accept", { ...x, asOf }),
     onSuccess: () => {
       setAccepting(null);
-      setReason("");
-      void qc.invalidateQueries({ queryKey: ["settle"] });
+      refresh();
     },
   });
   const reopen = useMutation({
-    mutationFn: (id: string) => perform(db, "settle.reopen", { id }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["settle"] }),
+    // already open or gone (reopened in another window): the list read again says so
+    mutationFn: (id: string) =>
+      perform(db, "settle.reopen", { id }).catch((e: unknown) => {
+        if (!(e instanceof NoLongerNeeded)) throw e;
+      }),
+    onSuccess: refresh,
   });
   const apply = useMutation({
     mutationFn: (item: OpenItem) => perform(db, "settle.apply", { item, asOf }),
@@ -199,11 +212,11 @@ export function SettleList({ asOf }: { asOf: string }) {
       {message && <div className="mb-2 text-xs text-green-700 dark:text-green-400">{message}</div>}
       {list.isLoading && <div className="text-sm text-neutral-500">{t("reconcile.settle.working")}</div>}
 
-      {data && open.length === 0 && <div className="text-sm text-green-700 dark:text-green-400">{t("reconcile.settle.nothing")}</div>}
+      {data && open.length === 0 && data.plan.length === 0 && <div className="text-sm text-green-700 dark:text-green-400">{t("reconcile.settle.nothing")}</div>}
       {open.length > 0 && (
         <ul>
           {shown.map((item) => (
-            <ItemRow key={item.id} item={item} onAccept={setAccepting} onApply={setApplying} onPayout={(i, yes) => payout.mutate({ item: i, yes })} busy={(payout.isPending || (payout.isSuccess && list.isFetching)) && payout.variables?.item.id === item.id} />
+            <ItemRow key={item.id} item={item} was={data?.reopened[item.id]} onAccept={startAccepting} onApply={setApplying} onPayout={(i, yes) => payout.mutate({ item: i, yes })} busy={(payout.isPending || (payout.isSuccess && list.isFetching)) && payout.variables?.item.id === item.id} />
           ))}
         </ul>
       )}
@@ -221,11 +234,17 @@ export function SettleList({ asOf }: { asOf: string }) {
           {showPlan && (
             <ul className="mt-1">
               {data.plan.map((item) => (
-                <ItemRow key={item.id} item={item} onAccept={setAccepting} onApply={setApplying} />
+                <ItemRow key={item.id} item={item} was={data.reopened[item.id]} onAccept={startAccepting} onApply={setApplying} />
               ))}
             </ul>
           )}
         </div>
+      )}
+
+      {data && (
+        <Link to="/sources" className="mt-2 inline-block text-xs text-neutral-600 hover:underline dark:text-neutral-400">
+          {t("reconcile.settle.plan.canImport")} →
+        </Link>
       )}
 
       {data && data.accepted.length > 0 && (
@@ -284,12 +303,12 @@ export function SettleList({ asOf }: { asOf: string }) {
       >
         {accepting && (
           <div className="space-y-3 text-sm">
-            <p>{accepting.title}</p>
+            <p>{accepting.item.title}</p>
             <p className="text-xs text-neutral-500">
-              {accepting.atStake ? t("reconcile.settle.accept.withAmount", { amount: money(accepting.atStake.amount, accepting.atStake.currency) }) : t("reconcile.settle.accept.noAmount")} {reopens(accepting.basis, accepting.atStake !== null)}
+              {accepting.item.atStake ? t("reconcile.settle.accept.withAmount", { amount: money(accepting.item.atStake.amount, accepting.item.atStake.currency) }) : t("reconcile.settle.accept.noAmount")} {reopens(accepting.item.basis, accepting.item.atStake !== null)}
             </p>
             <Field label={t("reconcile.settle.accept.reason")}>
-              <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t("reconcile.settle.accept.reasonExample")} />
+              <Textarea rows={3} value={accepting.reason} onChange={(e) => setAccepting({ ...accepting, reason: e.target.value })} placeholder={t("reconcile.settle.accept.reasonExample")} />
             </Field>
             <ErrorText error={accept.error} />
             <div className="flex justify-end gap-2">
@@ -301,7 +320,7 @@ export function SettleList({ asOf }: { asOf: string }) {
               >
                 {t("terms.actions.cancel")}
               </Button>
-              <Button variant="primary" disabled={!reason.trim() || accept.isPending} onClick={() => accept.mutate({ item: accepting, why: reason })}>
+              <Button variant="primary" disabled={!accepting.reason.trim() || accept.isPending} onClick={() => accept.mutate(accepting)}>
                 {t("reconcile.settle.accept.confirm")}
               </Button>
             </div>

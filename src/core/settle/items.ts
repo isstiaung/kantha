@@ -6,7 +6,7 @@
 //   gap       a period or account with no statement (holes between statements, an old last statement, transfers whose
 //             other side is missing, income a broker reported that no bank shows, money sent to an institution with
 //             no account)
-//   plan      a source still to import, in the suggested order, then the rest
+//   plan      a source the user has (an account, or payments to it) with nothing imported, or an account with nothing in it
 
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
@@ -34,6 +34,7 @@ import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 import { MANUAL_SOURCE } from "@/core/market/types";
 import { PLAN_SOURCES, guideById, holdingsGuideFor, planGroupLabel, sourceForAccount, statementGuideFor } from "./catalogue";
 import { firstActivityAfter, nextPeriodEnd, nextStatement, type ActivityEvidence } from "./due";
+import { isPending, sourceStage, type SourceStage, type SourceState } from "./stage";
 import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure, StatementCadence } from "./types";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
 import { TAX_DOC_READER_IDS } from "@/core/taxdocs/types";
@@ -149,8 +150,24 @@ export interface OpenItemsOptions {
   cut?: boolean;
 }
 
+export interface ItemsRead {
+  items: OpenItem[];
+  /** Where each plan source stands, by its id. When its statements are due is the Sources page's to work out. */
+  stages: Map<string, SourceStage>;
+  /**
+   * Whether a plan item that is not in the list went without being settled: nothing of its source or account came in, it is
+   * only not asked any more.
+   */
+  withdrawn: (id: string) => boolean;
+}
+
 /** Every open item, unranked. */
 export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItemsOptions = {}): Promise<OpenItem[]> {
+  return (await readItems(db, asOf, opts)).items;
+}
+
+/** Every open item, unranked, with where the plan's sources stand. */
+export async function readItems(db: Db, asOf: IsoDate = today(), opts: OpenItemsOptions = {}): Promise<ItemsRead> {
   const [accounts, instrumentList, allTxns, fxRates, input, allCheckpoints, allBatches] = await Promise.all([repo.listAccounts(db), repo.listInstruments(db), repo.allTransactions(db), repo.allFxRates(db), loadEngineInput(db), repo.allCheckpoints(db), repo.listImportBatches(db)]);
   const cut = opts.cut === true;
   const checkpoints = cut ? allCheckpoints.filter((c) => c.date <= asOf) : allCheckpoints;
@@ -170,14 +187,23 @@ export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
   const batches = cut ? batchesAsOf(allBatches, allTxns, allCheckpoints, asOf) : allBatches;
   const holdingCheckpoints = new Set(checkpoints.filter((c) => c.kind === "holding").map((c) => c.accountId));
   const handBalances = new Set(checkpoints.filter((c) => c.kind === "balance" && c.source === HAND_STATEMENT_SOURCE).map((c) => c.accountId));
-  const known = (s: PlanSource) => sourceState(ctx, batches, holdingCheckpoints, s, handBalances);
+  const states = new Map(PLAN_SOURCES.map((s) => [s.id, sourceState(ctx, batches, holdingCheckpoints, s, handBalances)]));
+  const known = (s: PlanSource) => states.get(s.id)!;
   const untracked = untrackedMoney(ctx, known);
   const measured = await mismatches(db, ctx);
   // a statement that disagrees about an instrument supersedes a doubt about it (an ended feed, the holding unconfirmed)
   const disputed = new Set(measured.map((m) => m.instrumentId).filter((id): id is string => !!id));
   // holes first: they record the rows that bridged them, which the doubts then do not list a second time
   const holes = await gaps(db, ctx, untracked, known);
-  return [
+  const stages = new Map(PLAN_SOURCES.map((s) => [s.id, sourceStage(s, { state: known(s), seen: untracked.get(s.id) ?? null })]));
+  // accounts something is in: a row, a printed balance or holding, a file, a value typed in
+  const filled = new Set<string>([
+    ...ctx.txns.map((t) => t.accountId),
+    ...checkpoints.map((c) => c.accountId),
+    ...batches.flatMap((b) => (b.accountId ? [b.accountId] : [])),
+    ...input.valuations.filter((v) => !cut || v.date <= asOf).map((v) => v.accountId),
+  ]);
+  const items = [
     ...measured,
     ...(await doubts(db, ctx)).filter((d) => !d.instrumentId || !disputed.has(d.instrumentId)),
     ...holes,
@@ -185,8 +211,14 @@ export async function openItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
     ...(await payoutSuggestionItems(db, asOf, cut)),
     // money sent abroad that no account here can be said to have received
     ...(await remittanceItems(db, asOf, cut)),
-    ...planItems(known, untracked),
+    ...planItems(known, untracked, stages, new Set(holes.map((i) => i.id))),
+    ...emptyAccountItems(ctx, stages, filled),
   ];
+  const withdrawn = (id: string): boolean => {
+    if (id.startsWith(PLAN_ACCOUNT)) return !filled.has(id.slice(PLAN_ACCOUNT.length));
+    return id.startsWith(PLAN) && stages.get(id.slice(PLAN.length))?.s !== "in";
+  };
+  return { items, stages, withdrawn };
 }
 
 // -- Mismatches ---------------------------------------------------------------------------------------------------------
@@ -844,7 +876,7 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
   for (const a of ctx.accounts) {
     if (CASHLESS_ACCOUNT_TYPES.has(a.type) || a.type === "esop_plan") continue;
     const own = ctx.txns.filter((t) => t.accountId === a.id);
-    // an account with no rows but statements (a quiet one) can still fall behind; one with neither is the plan's to list
+    // an account with no rows but statements (a quiet one) can still fall behind; one with neither is still to import (planItems)
     if (own.length === 0 && !statementEnd.has(a.id) && !checkpoints.some((c) => c.accountId === a.id)) continue;
     const spans = [...(coverage.get(a.id) ?? [])].sort((x, y) => x.from.localeCompare(y.from));
     const startsRecorded = await hasStatementStarts(db, a.id);
@@ -1087,7 +1119,8 @@ async function gaps(db: Db, ctx: Context, untracked: Map<string, Untracked>, kno
 const broughtIn = (t: Transaction): boolean => !writtenByApp(t) && (t.raw as Record<string, unknown> | null)?.cashless === undefined;
 
 
-export type SourceState = "done" | "account_only" | "cash_only" | "none";
+const PLAN = "plan:";
+const PLAN_ACCOUNT = "plan:account:";
 
 /** Sources whose account holds investments: a cash row alone (an opening balance typed in) does not bring them in. */
 const HOLDING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond_platform", "fd_platform", "mf_folio_set", "nps", "esop_plan", "physical"]);
@@ -1133,37 +1166,62 @@ export function sourceState(ctx: Pick<Context, "accounts" | "txns">, batches: re
   return cash ? "cash_only" : accounts.length > 0 ? "account_only" : "none";
 }
 
-function planItems(known: (s: PlanSource) => SourceState, untracked: Map<string, Untracked>): OpenItem[] {
-  const ordered = PLAN_SOURCES.map((s, k) => ({ s, k }))
-    .filter(({ s }) => !s.hidden)
-    .sort((x, y) => (x.s.importOrder ?? Number.MAX_SAFE_INTEGER) - (y.s.importOrder ?? Number.MAX_SAFE_INTEGER) || x.k - y.k)
-    .map(({ s }) => s);
+/** The sources still to import: an account with nothing (or only cash) in, or payments to one there is no account for. */
+function planItems(known: (s: PlanSource) => SourceState, untracked: Map<string, Untracked>, stages: ReadonlyMap<string, SourceStage>, listed: ReadonlySet<string>): OpenItem[] {
   const out: OpenItem[] = [];
-  for (const s of ordered) {
-    const state = known(s);
-    if (state === "done") continue;
+  for (const s of PLAN_SOURCES) {
+    const stage = stages.get(s.id)!;
+    if (!isPending(stage)) continue;
     const u = untracked.get(s.id);
     // whole sentences, each said only when it applies
     const detail = [
       t("reconcile.items.plan.group", { group: planGroupLabel(s.group) }),
-      ...(state === "account_only" ? [t("reconcile.items.plan.accountOnly")] : state === "cash_only" ? [t("reconcile.items.plan.cashOnly")] : []),
-      ...(s.importOrder === null ? [t("reconcile.items.plan.outsideOrder")] : []),
+      ...(stage.s === "account_only" ? [t("reconcile.items.plan.accountOnly")] : stage.s === "cash_only" ? [t("reconcile.items.plan.cashOnly")] : []),
       ...(u && u.out.gt(0) ? [t("reconcile.items.plan.seen", { amount: money(u.out, INR), count: u.count, from: u.first, to: u.last })] : []),
-      t("reconcile.items.plan.noAccount"),
+      ...(stage.s === "hinted" ? [t("reconcile.items.plan.noAccount")] : []),
     ].join(" ");
+    const payments = `gap:untracked:${s.id}`;
     out.push({
-      id: `plan:${s.id}`,
+      id: `${PLAN}${s.id}`,
       // where the source stands, and the payments seen going to it
-      basis: `${state}|${u ? `${u.count}|${u.out.toFixed()}` : "0"}`,
+      basis: `${known(s)}|${u ? `${u.count}|${u.out.toFixed()}` : "0"}`,
       kind: "plan",
       title: t("reconcile.items.plan.title", { source: s.title }),
       detail,
       atStake: u && u.out.gt(0) ? stakeInr(u.out, "unrecorded") : null,
       settlers: s.guides.map((g) => ({ guideId: g })),
-      planOrder: out.length + 1,
+      importName: s.title,
+      // payments to an institution there is no account for are asked about once, by the item that carries their total
+      ...(stage.s === "hinted" && listed.has(payments) ? { askedBy: payments } : {}),
       sourceId: s.id,
       route: "/import",
     });
   }
   return out;
+}
+
+/** Active accounts with nothing in them that no source still to import stands for: a second account of one already in, or one at an institution the catalogue does not know. */
+function emptyAccountItems(ctx: Context, stages: ReadonlyMap<string, SourceStage>, filled: ReadonlySet<string>): OpenItem[] {
+  return ctx.accounts.flatMap((a): OpenItem[] => {
+    if (a.status !== "active" || filled.has(a.id)) return [];
+    const source = sourceForAccount(a);
+    if (source && isPending(stages.get(source.id)!)) return [];
+    // a property has no statement, and some documents have no reader: what is there is entered by hand
+    const guideId = a.type === "property" ? null : statementGuideFor(a);
+    const byHand = guideId === null || noStatementExists(guideId);
+    return [
+      {
+        id: `${PLAN_ACCOUNT}${a.id}`,
+        basis: "empty",
+        kind: "plan",
+        title: t("reconcile.items.emptyAccount.title", { account: label(a) }),
+        detail: t(byHand ? "reconcile.items.emptyAccount.detailByHand" : "reconcile.items.emptyAccount.detail"),
+        atStake: null,
+        settlers: guideId === null ? [] : [{ guideId }],
+        importName: label(a),
+        accountId: a.id,
+        route: byHand ? "/transactions" : "/import",
+      },
+    ];
+  });
 }

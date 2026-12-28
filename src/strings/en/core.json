@@ -139,8 +139,7 @@
       "deposit": "No FD …{number} is found in the statements of {account}.",
       "closure": "There is no closing credit {transaction} without its FD.",
       "link": "There is no link from {from} to {to}.",
-      "suggestion": "\"{title}\" no longer has a suggestion to use.",
-      "accepted": "\"{title}\" is not accepted."
+      "suggestion": "\"{title}\" no longer has a suggestion to use."
     }
   },
   "errors": {

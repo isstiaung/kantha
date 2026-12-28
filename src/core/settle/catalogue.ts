@@ -778,8 +778,8 @@ const CARD_LATER = String.raw`.*(?<![a-z])(?:credit[\W_]*)?(?:cards?|cc)`;
 
 // -- Plan sources -------------------------------------------------------------------------------------------------------
 //
-// One entry per institution or kind of account the app reads, by kind and then by name. `importOrder` is the order the plan
-// lists them and a folder's files go in: banks first, since the other accounts are paid from them; brokers before the
+// One entry per institution or kind of account the app reads, by kind and then by name. `importOrder` is the order a
+// folder's files go in, and is never shown: banks first, since the other accounts are paid from them; brokers before the
 // depository CAS, which gives a broker's account its demat number; and the CAS before the bond platforms, whose bonds may
 // sit in that same demat and are then known to be the same bonds. A source without one comes after those that have it, in
 // array order. An institution that sells bonds and FDs is two sources, one of each kind. Lookups that take the first match
@@ -1193,11 +1193,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
 ];
 
 export const PLAN_SOURCES: readonly PlanSource[] = PLAN_SOURCE_SPECS.map(({ title, ...rest }) => lazily({ ...rest } as PlanSource, "title", () => t(title)));
-
-/** A plan source's title as the pages show it, by its id; null for an id no source has. */
-export function planSourceTitle(sourceId: string): string | null {
-  return PLAN_SOURCES.find((s) => s.id === sourceId)?.title ?? null;
-}
 
 const PLAN_GROUP_KEY: Record<PlanGroup, StringKey> = {
   banks: "reconcile.planGroups.banks",

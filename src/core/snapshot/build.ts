@@ -27,7 +27,8 @@ import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { loadEngineInput } from "@/core/reconcile/load";
 import * as repo from "@/core/repo";
 import { openItems } from "@/core/settle/items";
-import { loadAccepted, movedSinceAccepted } from "@/core/settle/state";
+import { standings } from "@/core/settle/stage";
+import { loadAccepted } from "@/core/settle/state";
 import { listTransferLinks } from "@/core/transfers";
 import { writtenByApp } from "@/core/transfers/coverage";
 import { t } from "@/strings";
@@ -507,9 +508,8 @@ async function transfersSection(c: Ctx): Promise<SnapshotSection> {
 async function settleSection(c: Ctx): Promise<SnapshotSection> {
   const [items, accepted] = await Promise.all([openItems(c.db, c.asOf, { cut: true }), loadAccepted(c.db)]);
   return uniqueLines(
-    items.map((item) => {
-      const a = accepted[item.id];
-      const state = a && !movedSinceAccepted(a, item) ? "accepted" : item.kind === "plan" ? "plan" : "open";
+    standings(items, accepted).map(({ item, state: standing }) => {
+      const state = standing.s === "accepted" ? "accepted" : item.kind === "plan" ? "plan" : "open";
       return [
         c.keys.rewrite(item.id),
         { kind: item.kind, state, amount: decOrNull(item.atStake?.amount), currency: item.atStake?.currency ?? null, measure: item.atStake?.measure ?? null },
