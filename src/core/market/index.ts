@@ -26,7 +26,7 @@ export {
 } from "./refresh";
 export { addManualPrice, removeManualPrice, type ManualPriceInput } from "./manual";
 export { dayClosedAt, lastCompleteDay, FEEDS_CLOSED_AFTER_UTC_MIDNIGHT_MS } from "./closes";
-export { createRefreshRunner, instrumentsNeedingPrices, instrumentsToCheckAfterImport, pricedByFeed, refetchAfterEdit, RefreshDropped, RefreshRunner, type PricesNeeded } from "./autofetch";
+export { createRefreshRunner, instrumentsNeedingPrices, instrumentsToCheckAfterImport, pricedByFeed, refetchAfterEdit, RefreshDropped, RefreshRunner, refreshUnderWay, type PricesNeeded, type RefreshStatus } from "./autofetch";
 export { latestPrices, latestFxRates, latestPriceDate, latestFxDate, manualPriceDates, earliestTransactionDate, currenciesInUse, fxRatesBetween } from "./store";
 export { yahooSource, yahooSearchUrl, yahooSymbolForIsin, yahooSymbolFor, yahooChartUrl, parseYahooChart, fetchYahooDaily, YAHOO_SOURCE_ID } from "./sources/yahoo";
 export { mfapiSource, mfapiUrl, mfapiLatestUrl, parseMfapi, MFAPI_SOURCE_ID } from "./sources/mfapi";

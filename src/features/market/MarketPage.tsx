@@ -84,7 +84,9 @@ export function MarketPage() {
   const pricesWaiting = loadGate([instruments, prices, settings, market, noFeed], { failed: t("market.prices.loadFailed") });
   const refreshable = rows.filter((r) => r.sources.length > 0).length;
   const ratesOnly = instruments.data !== undefined && refreshable === 0;
-  const report = refresh.report;
+  const { status } = refresh;
+  const report = status.state === "settled" ? status.report : null;
+  const progress = status.state === "queued" ? t("market.status.waiting") : status.state === "running" ? status.progress : null;
   // what the last run left incomplete, for when this session has no report of its own
   const incomplete = market.data?.incompleteHistory ?? {};
   const incompleteSaved = useMemo(() => {
@@ -107,11 +109,11 @@ export function MarketPage() {
             <Button onClick={() => byHand.open("any")} disabled={(instruments.data?.length ?? 0) === 0}>
               {t("market.page.addByHand")}
             </Button>
-            <Button disabled={refresh.isPending} onClick={() => refresh.mutate({ force: true })} title={t("market.page.refreshHistoryHint")}>
+            <Button disabled={refresh.underWay} onClick={() => refresh.start({ force: true })} title={t("market.page.refreshHistoryHint")}>
               {t("market.page.refreshHistory")}
             </Button>
-            <Button variant="primary" disabled={refresh.isPending} onClick={() => refresh.mutate({})} title={ratesOnly ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
-              {refresh.isPending ? t("market.page.refreshing") : ratesOnly ? t("market.page.refreshAllRatesOnly") : t("market.page.refreshAll")}
+            <Button variant="primary" disabled={refresh.underWay} onClick={() => refresh.start({})} title={ratesOnly ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
+              {refresh.underWay ? t("market.page.refreshing") : ratesOnly ? t("market.page.refreshAllRatesOnly") : t("market.page.refreshAll")}
             </Button>
           </>
         }
@@ -126,11 +128,15 @@ export function MarketPage() {
               <span className="num">{t("market.status.withSource", { priced: refreshable, count: rows.length })}</span>
             </>
           )}
-          {refresh.progress && <span className="text-neutral-900 dark:text-neutral-100">{refresh.progress}</span>}
+          {progress && (
+            <span role="status" className="text-neutral-900 dark:text-neutral-100">
+              {progress}
+            </span>
+          )}
         </div>
-        {refresh.error && (
+        {status.state === "settled" && status.error !== null && (
           <div className="mt-2">
-            <ErrorText error={refresh.error} />
+            <ErrorText error={status.error} />
           </div>
         )}
         {report && (
@@ -217,7 +223,7 @@ export function MarketPage() {
                       {t("market.prices.addPrice")}
                     </Button>
                     {sources.length > 0 && (
-                      <Button size="sm" variant="ghost" disabled={refresh.isPending} onClick={() => refresh.mutate({ instrumentIds: [instr.id] })}>
+                      <Button size="sm" variant="ghost" disabled={refresh.underWay} onClick={() => refresh.start({ instrumentIds: [instr.id] })}>
                         {t("market.prices.refresh")}
                       </Button>
                     )}
