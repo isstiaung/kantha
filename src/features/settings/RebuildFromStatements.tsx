@@ -8,6 +8,7 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
 import { useGuardWhileRunning } from "@/app/runGuard";
+import { APP_FILE_NAME } from "@/core/appName";
 import { afterPricesFetched } from "@/core/decisions";
 import { RunPasswords, type LineRunState, type PlanLine } from "@/core/importers/folder";
 import { getMarketSettings, instrumentsNeedingPrices, instrumentsToCheckAfterImport, lastCompleteDay, refreshNeededForFinalPrices } from "@/core/market";
@@ -147,7 +148,7 @@ export function RebuildFromStatements() {
             await writeBytes(path, new TextEncoder().encode(text));
             return path;
           },
-          backup: () => createBackupAt(file(`kantha-backup-${at}.zip`)),
+          backup: () => createBackupAt(file(`${APP_FILE_NAME}-backup-${at}.zip`)),
           wipe: async () => {
             wipeStarted.current = true;
             await replacingData(db, () => repo.resetAllData(db));

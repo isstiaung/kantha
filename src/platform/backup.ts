@@ -8,6 +8,7 @@
 //   - the backup has no lock and the app has one: restored and encrypted with the app's current password.
 // "Export an unlocked copy" writes the same zip with nothing encrypted.
 import { invoke } from "@tauri-apps/api/core";
+import { APP_FILE_NAME } from "@/core/appName";
 import { runMigrations } from "@/core/db/migrate";
 import { noteWrite } from "@/core/db/once";
 import { asWritten, t } from "@/strings";
@@ -135,7 +136,7 @@ export type AskBackupPassword = (wrong: boolean) => Promise<string | null>;
  */
 export async function createBackup(): Promise<string | null> {
   const dest = await pickSavePath({
-    defaultName: `kantha-backup-${localDateStamp()}.zip`,
+    defaultName: `${APP_FILE_NAME}-backup-${localDateStamp()}.zip`,
     extensions: ["zip"],
     title: t("settings.backup.dialogs.save"),
   });
@@ -177,7 +178,7 @@ export async function createBackupAt(dest: string): Promise<string> {
  */
 export async function exportUnlockedCopy(): Promise<string | null> {
   const dest = await pickSavePath({
-    defaultName: `kantha-unlocked-copy-${localDateStamp()}.zip`,
+    defaultName: `${APP_FILE_NAME}-unlocked-copy-${localDateStamp()}.zip`,
     extensions: ["zip"],
     title: t("settings.backup.dialogs.saveUnlocked"),
   });

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useDb } from "@/app/DbProvider";
+import { APP_FILE_NAME } from "@/core/appName";
 import { exportCsvBundle, holdingsXlsx, netWorthPdf, zipFiles } from "@/core/export";
 import { D } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
@@ -60,7 +61,7 @@ export function ExportPanel() {
         <Button
           variant="primary"
           disabled={busy !== null}
-          onClick={() => run("csv", `kantha-csv-${today().replace(/-/g, "")}.zip`, "zip", async () => zipFiles(await exportCsvBundle(db)))}
+          onClick={() => run("csv", `${APP_FILE_NAME}-csv-${today().replace(/-/g, "")}.zip`, "zip", async () => zipFiles(await exportCsvBundle(db)))}
         >
           {busy === "csv" ? t("settings.export.exporting") : t("settings.export.csvButton")}
         </Button>
