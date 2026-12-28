@@ -1,0 +1,31 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "USD",
+          "symbol": "GC=F",
+          "exchangeName": "CMX",
+          "instrumentType": "FUTURE",
+          "gmtoffset": -18000,
+          "timezone": "EST",
+          "regularMarketPrice": 2062.25,
+          "dataGranularity": "1d"
+        },
+        "timestamp": [1704171600, 1704258000],
+        "indicators": {
+          "quote": [
+            {
+              "open": [2040.0, 2051.0],
+              "high": [2055.0, 2066.0],
+              "low": [2038.0, 2049.0],
+              "close": [2050.5, 2062.25],
+              "volume": [1000, 1200]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

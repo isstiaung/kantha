@@ -4,7 +4,7 @@
 import type { Db } from "@/core/db/drizzle";
 import type { Account, ImportBatch, Transaction } from "@/core/db/schema";
 import { today, type IsoDate } from "@/core/model/dates";
-import type { AccountType } from "@/core/model/enums";
+import type { AccountType, OwnAccountType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { PARSERS } from "@/core/importers/bespoke/registry";
 import { BUILTIN_PRESETS, type PresetConfidence } from "@/core/importers/presets";
@@ -39,15 +39,17 @@ const SOURCE_GROUP_KEY: Record<SourceGroupId, StringKey> = {
   property: "reconcile.sources.groups.property",
 };
 
-/** Each group's name is asked for when it is read, never when this module loads. */
-export const SOURCE_GROUPS: readonly { id: SourceGroupId; readonly label: string }[] = (Object.keys(SOURCE_GROUP_KEY) as SourceGroupId[]).map((id) => ({
+/** A group with its name, which is asked for when it is read, never when this module loads. */
+export const sourceGroup = (id: SourceGroupId, name: StringKey): { id: SourceGroupId; readonly label: string } => ({
   id,
   get label() {
-    return t(SOURCE_GROUP_KEY[id]);
+    return t(name);
   },
-}));
+});
 
-const PLAN_GROUP_TO_SOURCE_GROUP: Record<Exclude<PlanGroup, "fixed_income">, SourceGroupId> = {
+export const SOURCE_GROUPS: readonly { id: SourceGroupId; readonly label: string }[] = (Object.keys(SOURCE_GROUP_KEY) as SourceGroupId[]).map((id) => sourceGroup(id, SOURCE_GROUP_KEY[id]));
+
+const SOURCE_GROUP_OF_PLAN_GROUP: Readonly<Record<Exclude<PlanGroup, "fixed_income">, SourceGroupId>> = {
   banks: "banks",
   broker: "indian",
   mf: "indian",
@@ -61,35 +63,23 @@ const PLAN_GROUP_TO_SOURCE_GROUP: Record<Exclude<PlanGroup, "fixed_income">, Sou
 /** The catalogue's fixed income splits by the account it goes into: a bond platform's bonds, a deposit platform's FDs. */
 export function sourceGroupOf(s: Pick<PlanSource, "group" | "accountType">): SourceGroupId {
   if (s.group === "fixed_income") return s.accountType === "bond_platform" ? "bonds" : "fds";
-  return PLAN_GROUP_TO_SOURCE_GROUP[s.group];
+  return SOURCE_GROUP_OF_PLAN_GROUP[s.group];
 }
 
-function groupOfAccountType(t: AccountType): SourceGroupId {
-  switch (t) {
-    case "bank":
-      return "banks";
-    case "broker":
-    case "mf_folio_set":
-      return "indian";
-    case "bond_platform":
-      return "bonds";
-    case "fd_platform":
-      return "fds";
-    case "epf":
-    case "ppf":
-    case "nps":
-      return "retirement";
-    case "credit_card":
-      return "cards";
-    case "esop_plan":
-      return "us";
-    case "physical":
-      return "gold";
-    case "property":
-      return "property";
-  }
-}
-
+export const GROUP_OF_ACCOUNT_TYPE: Readonly<Record<OwnAccountType, SourceGroupId>> & Readonly<Partial<Record<AccountType, SourceGroupId>>> = {
+  bank: "banks",
+  broker: "indian",
+  mf_folio_set: "indian",
+  bond_platform: "bonds",
+  fd_platform: "fds",
+  epf: "retirement",
+  ppf: "retirement",
+  nps: "retirement",
+  credit_card: "cards",
+  esop_plan: "us",
+  physical: "gold",
+  property: "property",
+};
 // -- Overview -------------------------------------------------------------------------------------------------------------
 
 /** A source's stage as the page names it. "by_hand": in, with no statement imported (its rows or balances were typed in). */
@@ -161,7 +151,6 @@ export interface SourceRow {
   institution: string;
   title: string;
   group: SourceGroupId;
-  importOrder: number | null;
   stage: SourceStage;
   status: SourceStatus;
   /** The app accounts it matched. */
@@ -306,10 +295,7 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
     };
   };
 
-  const ordered = PLAN_SOURCES.map((s, k) => ({ s, k }))
-    .filter(({ s }) => !s.hidden)
-    .sort((x, y) => (x.s.importOrder ?? Number.MAX_SAFE_INTEGER) - (y.s.importOrder ?? Number.MAX_SAFE_INTEGER) || x.k - y.k)
-    .map(({ s }) => s);
+  const ordered = PLAN_SOURCES.filter((s) => !s.hidden);
 
   const byGroup = new Map<SourceGroupId, SourceRow[]>();
   const totals: SourcesOverview["totals"] = { imported: 0, by_hand: 0, partly: 0, account_only: 0, hinted: 0, unused: 0, sources: 0, due: 0 };
@@ -390,7 +376,6 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
       institution: s.institution,
       title: s.title,
       group: sourceGroupOf(s),
-      importOrder: s.importOrder,
       stage,
       status: statusOf(stage, files.length),
       accounts: shown,
@@ -481,10 +466,10 @@ export function whatTheAppReads(): ReaderGroup[] {
   const by = new Map<SourceGroupId, Reader[]>();
   const add = (g: SourceGroupId, r: Reader) => by.set(g, [...(by.get(g) ?? []), r]);
   for (const p of PARSERS) {
-    add(PARSER_GROUP[p.id] ?? groupOfAccountType(p.accountTypes[0]!), { id: p.id, label: p.label, kind: "parser", accountTypes: [...p.accountTypes], formats: PARSER_FORMATS[p.id] ?? ["CSV", "XLSX"] });
+    add(PARSER_GROUP[p.id] ?? GROUP_OF_ACCOUNT_TYPE[p.accountTypes[0]!]!, { id: p.id, label: p.label, kind: "parser", accountTypes: [...p.accountTypes], formats: PARSER_FORMATS[p.id] ?? ["CSV", "XLSX"] });
   }
   for (const p of BUILTIN_PRESETS) {
-    add(groupOfAccountType(p.accountType), { id: p.id, label: p.label, kind: "preset", accountTypes: [p.accountType], formats: /\bpdf\b/i.test(p.id) || /\(PDF\)/.test(p.label) ? ["PDF"] : ["CSV", "XLSX", "XLS"], confidence: p.confidence });
+    add(GROUP_OF_ACCOUNT_TYPE[p.accountType]!, { id: p.id, label: p.label, kind: "preset", accountTypes: [p.accountType], formats: /\bpdf\b/i.test(p.id) || /\(PDF\)/.test(p.label) ? ["PDF"] : ["CSV", "XLSX", "XLS"], confidence: p.confidence });
   }
   const groups: ReaderGroup[] = SOURCE_GROUPS.filter((g) => by.has(g.id)).map((g) => ({ id: g.id, label: g.label, readers: by.get(g.id)! }));
   groups.push({

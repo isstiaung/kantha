@@ -18,14 +18,23 @@ import { xirr, type CashFlow, type XirrResult } from "./xirr";
 
 export type BenchmarkId = "nifty50" | "sp500";
 
-export const BENCHMARKS: Record<BenchmarkId, { label: string; fallbackSymbols: readonly string[] }> = {
-  nifty50: { label: "Nifty 50", fallbackSymbols: ["^NSEI", "NIFTY 50", "NIFTY50"] },
-  sp500: { label: "S&P 500", fallbackSymbols: ["^GSPC", "SPX"] },
+export interface Benchmark {
+  label: string;
+  /** Symbols that mean it when no instrument is tagged as it. */
+  fallbackSymbols: readonly string[];
+  /** The index made for it when there is none: the ticker its feed knows, and how it is classed. */
+  index: Pick<Instrument, "currency" | "assetClass" | "geography"> & { symbol: string };
+}
+
+/** In the order they are offered. */
+export const BENCHMARKS: Readonly<Record<BenchmarkId, Benchmark>> = {
+  nifty50: { label: "Nifty 50", fallbackSymbols: ["^NSEI", "NIFTY 50", "NIFTY50"], index: { symbol: "^NSEI", currency: "INR", assetClass: "equity", geography: "india" } },
+  sp500: { label: "S&P 500", fallbackSymbols: ["^GSPC", "SPX"], index: { symbol: "^GSPC", currency: "USD", assetClass: "equity", geography: "us" } },
 };
-export const BENCHMARK_IDS: readonly BenchmarkId[] = ["nifty50", "sp500"];
+export const benchmarkIds = (): BenchmarkId[] => Object.keys(BENCHMARKS) as BenchmarkId[];
 
 export function isBenchmarkId(s: string): s is BenchmarkId {
-  return s in BENCHMARKS;
+  return Object.hasOwn(BENCHMARKS, s);
 }
 
 /** The instrument standing for each benchmark, when one exists: explicit tag first, ticker fallback second. */
@@ -35,7 +44,7 @@ export function resolveBenchmarks(instruments: readonly Instrument[]): Partial<R
     const tag = i.identifiers["benchmark"];
     if (tag && isBenchmarkId(tag) && !out[tag]) out[tag] = i;
   }
-  for (const id of BENCHMARK_IDS) {
+  for (const id of benchmarkIds()) {
     if (out[id]) continue;
     const symbols = BENCHMARKS[id].fallbackSymbols;
     const match = instruments.find((i) => symbols.includes(i.symbol ?? "") || symbols.includes(i.identifiers["yahoo"] ?? ""));

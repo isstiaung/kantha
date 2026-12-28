@@ -12,7 +12,7 @@ import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import type { CanonicalRow, Grid } from "@/core/importers/types";
 import { parseDate } from "@/core/importers/generic/parse";
 import type { BespokeParser, InstrumentSeen, ParseInput, ParseOptions, ParseResult } from "@/core/importers/bespoke/types";
-import { cell, findHeaderRe, gridFor, isBlankRow, magnitude, rawOf, safeGrid } from "../readerKit";
+import { cell, findHeaderRe, gridFor, isBlankRow, magnitude, rawOf, safeGrid } from "@/core/importers/readerKit";
 import { serialiseTerms, type Compounding, type CouponFrequency, type FixedIncomeKind, type FixedIncomeTerms, type Payout } from "@/core/fixedincome/terms";
 import { fixedIncomeSymbol } from "@/core/fixedincome/book";
 

@@ -1,0 +1,11 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": { "currency": "USD", "symbol": "SAMPLE-USD", "gmtoffset": 0, "timezone": "UTC" },
+        "indicators": { "quote": [{}] }
+      }
+    ],
+    "error": null
+  }
+}

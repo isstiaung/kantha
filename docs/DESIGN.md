@@ -1,0 +1,102 @@
+# How Kantha works
+
+What a contributor needs to know before changing behaviour. The rules that matter to one file only are stated in
+the comments beside its code.
+
+## The promises
+
+1. **Exact.** Money is decimal, end to end. A figure that cannot be exact says so and why.
+2. **Replayable.** Files plus the decisions made in the app give the same ledger every time, whatever order the files come in.
+3. **General.** A rule holds for anyone with that kind of statement. Nothing is special-cased for one person's data.
+4. **Local.** Nothing leaves the computer. The only requests are for public prices and rates.
+5. **Asks rather than guesses.** When evidence allows two readings, the app shows both and lets the person choose.
+
+It does not trade, pay bills, sync, or serve several people at once.
+
+## The ledger
+
+One table of transactions, one row per event, with a type such as `BUY`, `DIVIDEND`, `DEPOSIT` or `MATURITY`. What the signs mean is written once,
+at `TRANSACTION_TYPES` in `src/core/model/enums.ts`. Everything else, such as holdings, lots, returns and net worth, is worked out from it and can be
+thrown away and made again.
+
+- **Accounts** are where things are held; **instruments** are what is held, known by ISIN, exchange symbol or a price source's own id.
+- **Lots** are first in, first out, per instrument and account, as Indian tax law has it. Moving a holding between accounts carries its lots along:
+  a transfer is never a sale.
+- **Transfer links** pair the two sides of money moved between a person's own accounts, so it is neither income nor spending.
+- **Checkpoints** are balances and holdings a statement printed. The ledger is compared with them, never bent to them silently.
+- **Decisions** are what a person did in the app: created an account, confirmed a pair, answered a question. Each is written to a journal before it
+  applies, and can be saved to a setup file and replayed over the same statements.
+
+## Importing
+
+```
+file → which reader? → rows → known accounts and instruments → already here? → preview → save → match up → check
+```
+
+- **A reader** takes a file and returns rows. It touches no database and knows no one's name. It recognises a document by what the document prints, not by
+  its file name.
+- **Plain tables** go through the generic importer with a saved column layout. A reader of its own is only for documents with structure, such as a
+  consolidated depository statement.
+- **PDF tables** are rebuilt from where the words sit on the page: the header line gives the columns, and each later line falls into them.
+- **The same row twice is one row.** Overlapping statements are normal. A row is known by its content and, where the statement prints one, its running
+  balance.
+- **Nothing is dropped quietly.** A line that cannot be read becomes a warning on the preview.
+- **After saving**, the matching steps run: transfers between accounts, card bills, deposits, dividends and coupons, fund and pension payments. They use
+  references, names, dates and amounts, and must give the same answer in any order of import.
+
+An import cut short by the app closing is finished or undone when it opens next. See [STATE-MACHINES.md](STATE-MACHINES.md).
+
+## Add-ons
+
+A folder in `src/addons/` with an `index.ts` that exports `ADD_ON` is built into the app and can add to what it knows: a reader for one more bank,
+say, or a kind of holding with its prices and its guide. `src/addons/types.ts` says how, and `src/addons/addons.test.ts` shows a small one. Git
+ignores these folders, since each add-on has a repository of its own. Data made with an add-on that this copy does not have is left exactly as it
+is, and the app says so.
+
+## What things are worth
+
+| Holding | Value on a day |
+|---|---|
+| Listed shares and exchange-traded funds | last closing price |
+| Mutual funds, NPS | units × published NAV |
+| Fixed and recurring deposits | principal grown by the deposit's own compounding rule, up to maturity |
+| Bonds | what is still owed plus interest built up since the last coupon |
+| EPF, PPF | last statement balance plus contributions since |
+| Physical gold | grams × purity × the Indian rate |
+| Stock options | current value less strike price, for vested ones only |
+| Property | between the person's own estimates, growing steadily |
+| Credit cards | what is owed, as a negative |
+
+A value typed by hand and one worked out by the app are both dated; the newer wins. A price that has stopped updating is named as old.
+
+Prices come from free public sources: exchanges, AMFI, Yahoo Finance, the European Central Bank's rates and IBJA for gold. They are
+kept in the database, so the app works offline.
+
+## Returns
+
+- Returns cover **investment** accounts. Bank and card accounts count in net worth, so salary and groceries never look like gains.
+- **XIRR** is the yearly return on your money, counting when it went in. **TWR** ignores when money came and went, for comparing with an index.
+- Dividends, interest and coupons usually reach a bank account, not the broker. They are linked back to the holding and count in its return.
+- Foreign holdings show their own return and the effect of the exchange rate apart.
+
+## Cash flow, spending and tax
+
+- **Cash flow** is money in from outside less money out, with own transfers, investments and card payments left out. **Spending** breaks the same
+  entries down by payee and category; the two always add up to each other.
+- The lists of known companies and towns follow a written rule, such as companies that trade across India. A single local shop is the person's own to name.
+- **Tax** covers capital gains, investment income and estimates. The law sits in one dated table, checked against the Acts. Tax documents are compared with
+  the ledger, and differences are explained, not corrected.
+
+## Locking and safety
+
+- One thing writes to the ledger at a time. The order is always: price refresh, then ledger lock, then decision journal. The ledger lock cannot be taken twice by the
+  same work.
+- With App lock on, the database (SQLCipher), the kept statements and working copies are encrypted under a random key, which the password or Touch ID unlocks.
+- Statement passwords, if saved, live in the Mac's Keychain and are read only when needed.
+
+## The screens
+
+- No page says "nothing here" while it is still loading, or when loading failed.
+- A window that is saving cannot be closed; if saving fails, what was typed stays.
+- Dates read `24 Dec 2026`; rupees are grouped in lakhs and crores. Words are those an Indian bank's app would use.
+- `?data=worst` on the development server shows long names, tiny and huge amounts, and one of each kind of trouble. Look at a changed page there too.

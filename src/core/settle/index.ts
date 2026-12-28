@@ -17,7 +17,7 @@ export * from "./types";
 export { acceptItem, reopenItem, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Acceptance, type SettledItem } from "./state";
 export { openItems } from "./items";
 export { sourceStage, isPending, itemState, type SourceStage, type ItemState } from "./stage";
-export { guideById, planGroupLabel, PLAN_GROUP_LABELS } from "./catalogue";
+export { guideById, planGroupLabel } from "./catalogue";
 
 export interface SettleList {
   /** Mismatches, doubts and gaps not accepted: largest INR at stake first, those without an amount after. */

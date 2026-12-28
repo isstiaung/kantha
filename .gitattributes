@@ -1,0 +1,2 @@
+# the department's own templates, kept byte for byte: their line ends are part of what is compared
+fixtures/tax/*.csv -text

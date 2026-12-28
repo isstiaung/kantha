@@ -84,11 +84,6 @@ export interface PlanSource {
   narrationWords: RegExp[];
   /** DocumentGuide ids, the main document first. */
   guides: string[];
-  /**
-   * Its place when a folder is imported: the depository CAS before the bond platforms whose bonds it names. Null: after
-   * the numbered ones, in the catalogue's order. Never shown.
-   */
-  importOrder: number | null;
   /** Not to be listed in the plan (a source the app does not ask for, e.g. a holdings export). */
   hidden?: boolean;
 }

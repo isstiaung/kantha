@@ -1,0 +1,199 @@
+{
+  "period": {
+    "from": "2024-04-01",
+    "to": "2025-03-31"
+  },
+  "sheetNames": [
+    "Tradewise Exits from 2024-04-01",
+    "Equity and Non Equity",
+    "Mutual Funds",
+    "F&O",
+    "Currency",
+    "Commodity",
+    "Other Debits and Credits",
+    "Open Positions as of 2025-03-31",
+    "Open Positions as of 2024-04-01",
+    "Dividends & Interest",
+    "Ledger Balances"
+  ],
+  "charges": [
+    {
+      "head": "Brokerage - Z",
+      "type": "FEE",
+      "amount": "0.41"
+    },
+    {
+      "head": "Integrated GST - Z",
+      "type": "TAX",
+      "amount": "11.274"
+    },
+    {
+      "head": "SEBI Turnover Fees - Z",
+      "type": "FEE",
+      "amount": "1.9238"
+    },
+    {
+      "head": "Stamp Duty - Z",
+      "type": "TAX",
+      "amount": "87"
+    },
+    {
+      "head": "Exchange Transaction Charges - Z",
+      "type": "FEE",
+      "amount": "58.3162"
+    },
+    {
+      "head": "Securities Transaction Tax - Z",
+      "type": "TAX",
+      "amount": "965"
+    },
+    {
+      "head": "IPFT",
+      "type": "FEE",
+      "amount": "0.8127"
+    }
+  ],
+  "other": [
+    {
+      "segment": "Equity",
+      "particulars": "AMC for Demat Account for 01-04-2024 to 30-06-2024",
+      "date": "2024-04-02",
+      "amount": "88.5"
+    },
+    {
+      "segment": "Equity",
+      "particulars": "DP Charges for Sale of SAMPLECO on 15/05/2024",
+      "date": "2024-05-16",
+      "amount": "15.93"
+    },
+    {
+      "segment": "Equity",
+      "particulars": "Delayed payment charges for May - 2024",
+      "date": "2024-06-03",
+      "amount": "3.17"
+    },
+    {
+      "segment": "Equity",
+      "particulars": "AMC for Demat Account for 01-07-2024 to 30-09-2024",
+      "date": "2024-07-02",
+      "amount": "88.5"
+    },
+    {
+      "segment": "Equity",
+      "particulars": "Being fee for smallcase",
+      "date": "2024-08-26",
+      "amount": "42"
+    },
+    {
+      "segment": "Equity",
+      "particulars": "Brokerage reversal for order 2400000000000007",
+      "date": "2024-09-02",
+      "amount": "-20"
+    },
+    {
+      "segment": "Equity",
+      "particulars": "AMC for Demat Account for 01-10-2024 to 31-12-2024",
+      "date": "2024-10-02",
+      "amount": "88.5"
+    },
+    {
+      "segment": "Mutual Funds",
+      "particulars": "Coin subscription charges with GST",
+      "date": "2024-06-12",
+      "amount": "59"
+    }
+  ],
+  "otherNet": {
+    "Equity": "306.6",
+    "Mutual Funds": "59",
+    "F&O": "0",
+    "Currency": "0",
+    "Commodity": "0"
+  },
+  "sums": {
+    "FEE": "427.0627",
+    "TAX": "1063.274"
+  },
+  "checkpoints": [
+    {
+      "date": "2024-03-31",
+      "value": "-50.255"
+    },
+    {
+      "date": "2025-03-31",
+      "value": "-20.5055"
+    }
+  ],
+  "dividends": [
+    {
+      "symbol": "SAMPLECO",
+      "isin": "INE000A01001",
+      "date": "2024-05-28",
+      "quantity": "7",
+      "perUnit": "12",
+      "amount": "84"
+    },
+    {
+      "symbol": "DEMOTECH",
+      "isin": "INE000B01002",
+      "date": "2024-06-07",
+      "quantity": "10",
+      "perUnit": "14.5",
+      "amount": "145"
+    },
+    {
+      "symbol": "SAMPLECO",
+      "isin": "INE000A01001",
+      "date": "2024-08-29",
+      "quantity": "7",
+      "perUnit": "33.5",
+      "amount": "234.5"
+    },
+    {
+      "symbol": "OILCO",
+      "isin": "INE000C01003",
+      "date": "2024-09-03",
+      "quantity": "3",
+      "perUnit": "1.75",
+      "amount": "5.25"
+    },
+    {
+      "symbol": "OILCO",
+      "isin": "INE000C01003",
+      "date": "2025-02-25",
+      "quantity": "100",
+      "perUnit": "3.4",
+      "amount": "340"
+    }
+  ],
+  "interest": [
+    {
+      "symbol": "SGBSMPL30",
+      "isin": "IN0020000001",
+      "date": "2024-06-26",
+      "quantity": "10",
+      "perUnit": "67.5125",
+      "amount": "675.13"
+    },
+    {
+      "symbol": "985SMPL27",
+      "isin": "INE000B07001",
+      "date": "2024-09-13",
+      "quantity": "14",
+      "perUnit": "83.72",
+      "amount": "1172.08"
+    },
+    {
+      "symbol": "700GS2031",
+      "isin": "IN0020000002",
+      "date": "2025-02-13",
+      "quantity": "50",
+      "perUnit": "3.5",
+      "amount": "175.22"
+    }
+  ],
+  "totals": {
+    "dividend": "808.75",
+    "interest": "2022.43"
+  }
+}

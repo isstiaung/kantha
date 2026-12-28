@@ -632,7 +632,10 @@
         "hp": "Schedule HP",
         "osInterest": "Schedule OS, interest",
         "cgShort": "Schedule CG, short-term gains",
-        "cgLong": "Schedule CG, long-term gains"
+        "cgLong": "Schedule CG, long-term gains",
+        "business": "Business or profession",
+        "gains": "Capital gains",
+        "otherSources": "Income from other sources"
       }
     },
     "plan": {
@@ -674,5 +677,10 @@
       },
       "heldNow": "Could not import: its reader could not read all of it, and a tax document is kept whole or not at all. Nothing was changed."
     }
+  },
+  "template": {
+    "types": "buy, sell, deposit, withdraw, fee, income (interest, dividend, reward), transfer_in, transfer_out",
+    "exampleAssets": "INFY, AAPL…",
+    "exampleRows": "#2024-06-03,Zerodha · Demat,buy,INFY,10,1450,,INR,15.5,INR,order 1234,10:15,1234\n#2024-06-10,Zerodha · Demat,sell,INFY,4,,6020,INR,,,from the order email,14:40,1302\n#2024-06-24,Zerodha · Demat,transfer_out,INFY,6,,,,,,moved to my other demat account,09:00,DP-000123\n#2024-06-24,HDFC Securities · Demat,transfer_in,INFY,6,,,,,,from Zerodha,09:20,DP-000123"
   }
 }

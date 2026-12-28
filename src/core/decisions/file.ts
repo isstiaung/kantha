@@ -5,6 +5,7 @@ import type { Db } from "@/core/db/drizzle";
 import { isIsoDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { t } from "@/strings";
+import { AddOnMissing, unknownKindsNamed } from "@/core/model/known";
 import { isActionKind } from "./actions";
 import { loadDecisions, noteImportsAgainNow, requiredFileNames, type ReplayResult, type RequiredFile } from "./journal";
 import type { AccountRef } from "./refs";
@@ -112,6 +113,9 @@ export function parseSetup(text: string): SetupFile {
     if (!isTimestamp(d.recordedAt)) throw new Error(t("core.setup.decision.noTime", { number }));
     decisions.push({ seq: d.seq, kind: d.kind, payload: d.payload as Payload, requires: [...d.requires], recordedAt: d.recordedAt });
   });
+  // refused whole: loaded in part it would lose what this copy cannot hold
+  const unknown = unknownKindsNamed([files, decisions]);
+  if (unknown.length > 0) throw new AddOnMissing(unknown);
   return { kind: SETUP_KIND, version: SETUP_VERSION, savedAt: v.savedAt, decisions, files };
 }
 

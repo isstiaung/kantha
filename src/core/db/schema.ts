@@ -94,7 +94,7 @@ export const transactions = sqliteTable(
     fxRateToInr: decimal("fx_rate_to_inr"), // filled by engine when currency ≠ INR
     narration: text(),
     notes: text(),
-    groupId: text("group_id"), // ties the legs of one event
+    groupId: text("group_id"), // ties the legs of one event: the SELL and the BUY of a switch between schemes
     flowClass: text("flow_class").$type<FlowClass>(),
     importBatchId: text("import_batch_id").references(() => importBatches.id),
     sourceRowHash: text("source_row_hash"),

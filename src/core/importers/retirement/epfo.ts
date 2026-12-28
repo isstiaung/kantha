@@ -13,7 +13,7 @@ import { ZERO, type Dec } from "@/core/model/decimal";
 import type { CanonicalRow, Grid } from "@/core/importers/types";
 import { parseDate } from "@/core/importers/generic/parse";
 import type { BespokeParser, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "@/core/importers/bespoke/types";
-import { cell, findHeader, findHeaderRe, gridFor, isBlankRow, magnitude, rawOf, safeGrid } from "../readerKit";
+import { cell, findHeader, findHeaderRe, gridFor, isBlankRow, magnitude, rawOf, safeGrid } from "@/core/importers/readerKit";
 import { money as showMoney } from "@/strings/format";
 
 const H = {

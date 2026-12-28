@@ -1,0 +1,4 @@
+Date,Code,DataSource,Currency,Price,Quantity,Action,Fee,Note
+15-09-2021,MSFT,YAHOO,USD,300,2,buy,0.5,first lot
+01/10/2021,MSFT,YAHOO,USD,0.56,2,dividend,0,
+2021-11-01,LOAN-1,MANUAL,USD,1000,1,liability,0,car loan

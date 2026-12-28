@@ -1,0 +1,233 @@
+{
+  "password": "SAMPL1234E",
+  "periodEnd": "2024-06-30",
+  "folios": [
+    {
+      "folio": "12345678/0",
+      "schemes": [
+        {
+          "isin": "INF123A01234",
+          "name": "Sample Flexi Cap Fund - Direct Plan - Growth",
+          "amfi": "101TSDG",
+          "registrar": "CAMS",
+          "closingUnits": "329.094",
+          "closingNav": "125.1234",
+          "valuation": "41177.36",
+          "txns": [
+            {
+              "date": "05-Jan-2024",
+              "description": "Purchase - SIP",
+              "amount": "4999.75",
+              "units": "45.124",
+              "nav": "110.8000",
+              "balance": "45.124"
+            },
+            {
+              "date": "05-Jan-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "0.25",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "05-Feb-2024",
+              "description": "Systematic Investment (2) - Instalment 2 of 36",
+              "amount": "4999.75",
+              "units": "43.457",
+              "nav": "115.0500",
+              "balance": "88.581"
+            },
+            {
+              "date": "05-Feb-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "0.25",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "05-Mar-2024",
+              "description": "Systematic Investment (3) - Instalment 3 of 36",
+              "amount": "4999.75",
+              "units": "41.994",
+              "nav": "119.0600",
+              "balance": "130.575"
+            },
+            {
+              "date": "05-Mar-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "0.25",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "05-Apr-2024",
+              "description": "Systematic Investment (4) - Instalment 4 of 36",
+              "amount": "4999.75",
+              "units": "40.648",
+              "nav": "123.0000",
+              "balance": "171.223"
+            },
+            {
+              "date": "05-Apr-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "0.25",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "06-May-2024",
+              "description": "Systematic Investment (5) - Instalment 5 of 36",
+              "amount": "4999.75",
+              "units": "39.122",
+              "nav": "127.8000",
+              "balance": "210.345"
+            },
+            {
+              "date": "06-May-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "0.25",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "05-Jun-2024",
+              "description": "Systematic Investment (6) - Instalment 6 of 36",
+              "amount": "4999.75",
+              "units": "38.878",
+              "nav": "128.6000",
+              "balance": "249.223"
+            },
+            {
+              "date": "05-Jun-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "0.25",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "20-Jun-2024",
+              "description": "Switch In - From Sample Liquid Fund - Direct Plan - Growth",
+              "amount": "9999.50",
+              "units": "79.871",
+              "nav": "125.1960",
+              "balance": "329.094"
+            },
+            {
+              "date": "20-Jun-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "0.50",
+              "units": null,
+              "nav": null,
+              "balance": null
+            }
+          ]
+        },
+        {
+          "isin": "INF456B01987",
+          "name": "Sample Liquid Fund - Direct Plan - Growth",
+          "amfi": "118ABCD",
+          "registrar": "CAMS",
+          "closingUnits": "8.024",
+          "closingNav": "2540.1122",
+          "valuation": "20381.86",
+          "txns": [
+            {
+              "date": "10-Feb-2024",
+              "description": "Purchase",
+              "amount": "49997.50",
+              "units": "19.875",
+              "nav": "2515.6000",
+              "balance": "19.875"
+            },
+            {
+              "date": "10-Feb-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "2.50",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "15-May-2024",
+              "description": "Redemption",
+              "amount": "-20000.00",
+              "units": "-7.912",
+              "nav": "2527.8000",
+              "balance": "11.963"
+            },
+            {
+              "date": "20-Jun-2024",
+              "description": "Switch Out - To Sample Flexi Cap Fund - Direct Plan - Growth",
+              "amount": "-10000.00",
+              "units": "-3.939",
+              "nav": "2538.4000",
+              "balance": "8.024"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "folio": "9876543210/11",
+      "schemes": [
+        {
+          "isin": "INF789C01456",
+          "name": "Demo Equity Fund - Regular Plan - IDCW Payout",
+          "amfi": "100ABC",
+          "registrar": "KFINTECH",
+          "closingUnits": "535.309",
+          "closingNav": "41.9876",
+          "valuation": "22476.34",
+          "txns": [
+            {
+              "date": "05-Mar-2024",
+              "description": "Purchase",
+              "amount": "24998.75",
+              "units": "655.791",
+              "nav": "38.1200",
+              "balance": "655.791"
+            },
+            {
+              "date": "05-Mar-2024",
+              "description": "*** Stamp Duty ***",
+              "amount": "1.25",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "28-Mar-2024",
+              "description": "IDCW Payout @ Rs 2.00 per unit",
+              "amount": "1311.40",
+              "units": null,
+              "nav": null,
+              "balance": null
+            },
+            {
+              "date": "15-Jun-2024",
+              "description": "Redemption - less STT",
+              "amount": "-5000.00",
+              "units": "-120.482",
+              "nav": "41.5000",
+              "balance": "535.309"
+            },
+            {
+              "date": "15-Jun-2024",
+              "description": "*** STT Paid ***",
+              "amount": "0.05",
+              "units": null,
+              "nav": null,
+              "balance": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

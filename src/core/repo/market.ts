@@ -73,6 +73,7 @@ export async function deletePrice(db: Db, instrumentId: string, date: IsoDate): 
   await db.delete(prices).where(and(eq(prices.instrumentId, instrumentId), eq(prices.date, date)));
 }
 
+/** Every rate the app converts money at. Every consumer (valuation, flows, realised, cohort, To settle, transfers) reads its rates from here. */
 export async function allFxRates(db: Db): Promise<FxRate[]> {
   return db.select().from(fxRates).orderBy(asc(fxRates.base), asc(fxRates.date));
 }

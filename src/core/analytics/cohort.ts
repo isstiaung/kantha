@@ -191,7 +191,7 @@ export function cohortReport(a: AnalyticsContext, first: IsoDate, last: IsoDate,
   const book = new PositionBook(ctx.fx);
   const moves = new InKindMoves();
   /**
-   * Withdrawals sent under a reference that no arrival met yet, by row id: an arrival dated later under the same reference carries
+   * Withdrawals sent under a reference that no arrival met yet, by row id: an arrival dated later under the same one carries
    * their lots, so they are counted as leaving the cohort only once none has, after the last row.
    */
   const unmet = new Map<string, () => void>();

@@ -1,0 +1,186 @@
+{
+  "closingBalance": "1455.97",
+  "closingDate": "2024-06-29",
+  "rows": [
+    {
+      "particulars": "Opening Balance",
+      "posting_date": "2024-01-01",
+      "cost_center": "",
+      "voucher_type": "",
+      "debit": 0,
+      "credit": 0,
+      "net_balance": 0
+    },
+    {
+      "particulars": "Funds added using UPI",
+      "posting_date": "2024-01-05",
+      "cost_center": "",
+      "voucher_type": "Bank Receipts",
+      "debit": 0,
+      "credit": 50000,
+      "net_balance": 50000
+    },
+    {
+      "particulars": "Net obligation for Equity NSE - 2024-01-08",
+      "posting_date": "2024-01-09",
+      "cost_center": "NSE",
+      "voucher_type": "Journal Entry",
+      "debit": 21807.42,
+      "credit": 0,
+      "net_balance": 28192.58
+    },
+    {
+      "particulars": "Net obligation for Equity NSE - 2024-01-15",
+      "posting_date": "2024-01-16",
+      "cost_center": "NSE",
+      "voucher_type": "Journal Entry",
+      "debit": 16250.88,
+      "credit": 0,
+      "net_balance": 11941.7
+    },
+    {
+      "particulars": "Funds added using Net Banking (SAMPLE BANK)",
+      "posting_date": "2024-02-01",
+      "cost_center": "",
+      "voucher_type": "Bank Receipts",
+      "debit": 0,
+      "credit": 60000,
+      "net_balance": 71941.7
+    },
+    {
+      "particulars": "Net obligation for Equity NSE - 2024-02-02",
+      "posting_date": "2024-02-05",
+      "cost_center": "NSE",
+      "voucher_type": "Journal Entry",
+      "debit": 24170.13,
+      "credit": 0,
+      "net_balance": 47771.57
+    },
+    {
+      "particulars": "Net obligation for Equity NSE - 2024-02-20",
+      "posting_date": "2024-02-21",
+      "cost_center": "NSE",
+      "voucher_type": "Journal Entry",
+      "debit": 24600,
+      "credit": 0,
+      "net_balance": 23171.57
+    },
+    {
+      "particulars": "Being payment gateway charges for fund transfer",
+      "posting_date": "2024-02-01",
+      "cost_center": "",
+      "voucher_type": "Journal Entry",
+      "debit": 9,
+      "credit": 0,
+      "net_balance": 23162.57
+    },
+    {
+      "particulars": "Net obligation for Equity BSE - 2024-03-11",
+      "posting_date": "2024-03-12",
+      "cost_center": "BSE",
+      "voucher_type": "Journal Entry",
+      "debit": 0,
+      "credit": 7228.12,
+      "net_balance": 30390.69
+    },
+    {
+      "particulars": "DP Charges for Sale of DEMOTECH on 2024-03-11",
+      "posting_date": "2024-03-12",
+      "cost_center": "",
+      "voucher_type": "Journal Entry",
+      "debit": 15.93,
+      "credit": 0,
+      "net_balance": 30374.76
+    },
+    {
+      "particulars": "AMC for Demat Account for the period 01-01-2024 to 31-03-2024",
+      "posting_date": "2024-03-31",
+      "cost_center": "",
+      "voucher_type": "Journal Entry",
+      "debit": 88.5,
+      "credit": 0,
+      "net_balance": 30286.26
+    },
+    {
+      "particulars": "Payout of 10000.00 to bank account XXXX1234",
+      "posting_date": "2024-04-10",
+      "cost_center": "",
+      "voucher_type": "Bank Payments",
+      "debit": 10000,
+      "credit": 0,
+      "net_balance": 20286.26
+    },
+    {
+      "particulars": "Call & Trade charges for 2024-04-25",
+      "posting_date": "2024-04-26",
+      "cost_center": "",
+      "voucher_type": "Journal Entry",
+      "debit": 59,
+      "credit": 0,
+      "net_balance": 20227.26
+    },
+    {
+      "particulars": "Brokerage reversal for order 2400000000000007",
+      "posting_date": "2024-04-30",
+      "cost_center": "",
+      "voucher_type": "Journal Entry",
+      "debit": 0,
+      "credit": 20,
+      "net_balance": 20247.26
+    },
+    {
+      "particulars": "Dividend received for SAMPLECO",
+      "posting_date": "2024-05-20",
+      "cost_center": "",
+      "voucher_type": "Journal Entry",
+      "debit": 0,
+      "credit": 165,
+      "net_balance": 20412.26
+    },
+    {
+      "particulars": "TDS on dividend SAMPLECO",
+      "posting_date": "2024-05-20",
+      "cost_center": "",
+      "voucher_type": "Journal Entry",
+      "debit": 16.5,
+      "credit": 0,
+      "net_balance": 20395.76
+    },
+    {
+      "particulars": "Net obligation for Equity NSE - 2024-05-14",
+      "posting_date": "2024-05-15",
+      "cost_center": "NSE",
+      "voucher_type": "Journal Entry",
+      "debit": 0,
+      "credit": 9032.55,
+      "net_balance": 29428.31
+    },
+    {
+      "particulars": "Quarterly settlement - funds transferred to bank account XXXX1234",
+      "posting_date": "2024-06-07",
+      "cost_center": "",
+      "voucher_type": "Bank Payments",
+      "debit": 25000,
+      "credit": 0,
+      "net_balance": 4428.31
+    },
+    {
+      "particulars": "Delayed payment charges",
+      "posting_date": "2024-06-20",
+      "cost_center": "",
+      "voucher_type": "Journal Entry",
+      "debit": 12.34,
+      "credit": 0,
+      "net_balance": 4415.97
+    },
+    {
+      "particulars": "Bill for Equity settlement 2024-06-28",
+      "posting_date": "2024-06-29",
+      "cost_center": "NSE",
+      "voucher_type": "Journal Entry",
+      "debit": 2960,
+      "credit": 0,
+      "net_balance": 1455.97
+    }
+  ]
+}

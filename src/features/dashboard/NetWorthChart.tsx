@@ -7,7 +7,7 @@ import { D } from "@/core/model/decimal";
 import { fmtDate, fmtInrCompact, fmtMoney } from "@/ui/format";
 import { ASSET_CLASS_LABELS } from "@/ui/labels";
 import { t } from "@/strings";
-import { ASSET_CLASS_COLORS, INK, STACK_ORDER, SURFACE, usePrefersDark } from "./palette";
+import { ASSET_CLASS_COLORS, classColour, INK, STACK_ORDER, SURFACE, usePrefersDark } from "./palette";
 
 export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
   const dark = usePrefersDark();
@@ -29,8 +29,8 @@ export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
       smooth: false,
       // 2px surface-coloured edge = the gap between stacked fills
       lineStyle: { width: 2, color: surface },
-      areaStyle: { color: ASSET_CLASS_COLORS[c][mode], opacity: 0.9 },
-      itemStyle: { color: ASSET_CLASS_COLORS[c][mode] },
+      areaStyle: { color: classColour(c)[mode], opacity: 0.9 },
+      itemStyle: { color: classColour(c)[mode] },
       emphasis: { focus: "series" },
       data: points.map((p) => [toTs(p.date), (p.byAssetClass[c] ?? D(0)).toNumber()]),
     }));

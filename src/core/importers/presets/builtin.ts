@@ -6,8 +6,8 @@
 // rebinds the preset's column names to the grid's actual spelling, because `applyMapping`
 // looks columns up by exact header text.
 //
-// `confidence` is honest provenance: "known" presets follow a real export's
-// layout; "guess" presets are reconstructed from memory of the issuer's layout and need a real
+// `confidence` is honest provenance: "known" presets follow a real export's layout, which the invented
+// one in fixtures/ copies; "guess" presets are reconstructed from memory of the issuer's layout and need a real
 // header row from the user before they can be promoted.
 //
 // Type rules are direction-scoped: FEE/TAX rules only catch debits and INTEREST/DIVIDEND/
@@ -191,7 +191,7 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
       typeRules: BANK_TYPE_RULES,
       skipRowPattern: BANK_SKIP_ROW,
     },
-    notes: "Layout of a synthetic sample, not a real export.",
+    notes: "Layout of fixtures/generic/axis_like.csv; a synthetic sample, not a real export.",
   },
   {
     id: "canara_savings",
@@ -287,7 +287,7 @@ export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
       typeRules: CARD_TYPE_RULES,
       skipRowPattern: CARD_SKIP_ROW,
     },
-    notes: "Credits carry a trailing Cr marker. Layout of a synthetic sample; confirm against a real XLS.",
+    notes: "Credits carry a trailing Cr marker. Layout of fixtures/generic/card_like.csv; confirm against a real XLS.",
   },
   {
     id: "axis_card",

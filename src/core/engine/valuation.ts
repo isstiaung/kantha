@@ -205,31 +205,22 @@ export function geographyForCountry(country: string | undefined): Geography {
   }
 }
 
-/** Asset class of an account valued as a whole (no instrument breakdown). */
-export function defaultAssetClassForAccount(type: AccountType): AssetClass {
-  switch (type) {
-    case "credit_card":
-      return "liability";
-    case "bank":
-      return "cash";
-    case "physical":
-      return "gold";
-    case "property":
-      return "real_estate";
-    case "epf":
-    case "ppf":
-    case "nps":
-    case "fd_platform":
-    case "bond_platform":
-      return "debt";
-    case "broker":
-    case "mf_folio_set":
-    case "esop_plan":
-      return "equity";
-    default:
-      return "cash";
-  }
-}
+/** Asset class of an account valued as a whole (no instrument breakdown); cash for one not here. */
+export const ACCOUNT_CLASS: ReadonlyMap<AccountType, AssetClass> = new Map<AccountType, AssetClass>([
+  ["credit_card", "liability"],
+  ["bank", "cash"],
+  ["physical", "gold"],
+  ["property", "real_estate"],
+  ["epf", "debt"],
+  ["ppf", "debt"],
+  ["nps", "debt"],
+  ["fd_platform", "debt"],
+  ["bond_platform", "debt"],
+  ["broker", "equity"],
+  ["mf_folio_set", "equity"],
+  ["esop_plan", "equity"],
+]);
+export const defaultAssetClassForAccount = (type: AccountType): AssetClass => ACCOUNT_CLASS.get(type) ?? "cash";
 
 /** Accounts whose balance is itself the investment: a provident fund's money is debt and locked, not cash to spend. */
 const BALANCE_IS_DEBT: ReadonlySet<AccountType> = new Set(["ppf", "epf"]);

@@ -13,9 +13,7 @@ export function ledgerBalance(book: PositionBook, account: Pick<Account, "id" | 
 }
 
 /** The cash `ledgerBalance` reads, before a liability's is read as amount owed. */
-function heldIn(book: PositionBook, account: Pick<Account, "id" | "type">, currency: string): Dec {
-  return book.get(cashKey(account.id, currency))?.quantity ?? ZERO;
-}
+const heldIn = (book: PositionBook, account: Pick<Account, "id" | "type">, currency: string): Dec => book.get(cashKey(account.id, currency))?.quantity ?? ZERO;
 
 /** `ledgerBalance` on any day, for reading one account on many days (`balanceReader`). */
 export interface BalanceReader {

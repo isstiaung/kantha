@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { APP_FILE_NAME } from "@/core/appName";
 import { runMigrations } from "@/core/db/migrate";
 import { noteWrite } from "@/core/db/once";
+import { AddOnMissing, unknownKinds } from "@/core/model/known";
 import { asWritten, t } from "@/strings";
 import { loadMigrations } from "./migrations";
 import { tauriExecutor } from "./tauriExecutor";
@@ -290,7 +291,8 @@ async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Ar
       }
     }
     // Safety net: snapshot what is live right now before replacing it.
-    await invoke<void>("db_backup", { dest: await join(backups, `pre-restore-${stamp}.sqlite`) });
+    const before = await join(backups, `pre-restore-${stamp}.sqlite`);
+    await invoke<void>("db_backup", { dest: before });
     await writeBytes(staged, dbBytes);
     // The Rust side opens what it is given with the right key: the app's own, the adopted backup's, or, for a backup with no
     // lock restored into a locked app, none, after which it encrypts the restored data file with the app's key.
@@ -302,6 +304,21 @@ async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Ar
       const after = /^restore:swapped:\s*([\s\S]*)$/.exec(errorMessage(e));
       if (!after) throw e;
       failed.push(after[1]!);
+    }
+
+    // A backup made with an add-on this copy does not have: the data that was here goes back. A lock that came with the backup
+    // stays (the snapshot is under it by now, vault.rs), and that is said.
+    const unknown = await unknownKinds(tauriExecutor).catch(() => [] as string[]); // unreadable just now: the next open looks again
+    if (unknown.length > 0) {
+      const missing = new AddOnMissing(unknown).message;
+      try {
+        await invoke<void>("db_restore", { src: before });
+      } catch {
+        throw new Error(`${missing} ${t("settings.backup.errors.keptAside", { file: asWritten(before) })}`);
+      } finally {
+        noteWrite();
+      }
+      throw new Error(how === "adopt" ? `${missing} ${t("settings.backup.errors.lockAdopted")}` : missing);
     }
 
     // From here on the data is the backup's. Each step is tried whatever became of the one before, and what failed is said.

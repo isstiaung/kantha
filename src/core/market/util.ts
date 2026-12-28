@@ -48,8 +48,8 @@ export function formatDdMonYyyy(date: IsoDate): string {
 
 /**
  * A float from a JSON feed, as a Decimal without binary noise (Yahoo serves float32 closes such as
- * 100.05000305175781). Four decimals at or above 1, eight significant digits below it so the
- * price of a penny share keeps its precision. Non-positive and non-finite values are treated as missing.
+ * 100.05000305175781). Four decimals at or above 1, eight significant digits below it, so
+ * the price of a penny share keeps its precision. Non-positive and non-finite values are treated as missing.
  */
 export function normalizePrice(n: unknown): Dec | null {
   if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return null;

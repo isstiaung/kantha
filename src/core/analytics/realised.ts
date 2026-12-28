@@ -7,8 +7,8 @@
 //
 // Lot consumption is replayed here with the same rules as engine/positions.ts (which does not expose
 // per-sale consumption): same canonical ordering, same cost basis per type, same FIFO, same pro-rata
-// shrink on reverse corporate actions, same "transfer out is not a disposal". The
-// per-position totals must agree with PositionBook.realizedNative.
+// shrink on reverse corporate actions, same "transfer out is not a disposal". realised.test.ts asserts
+// the per-position totals agree with PositionBook.realizedNative, so a divergence would be caught.
 //
 // Holding-period buckets (a decision): equity-class assets long-term after 12 months, everything else
 // (debt, gold, cash-like) after 36 months, measured in calendar months from lot date to sale.
@@ -83,9 +83,9 @@ export interface RealisedSale {
 }
 
 /**
- * Units of a holding paid as a fee in kind (a charge met by cancelling units). The units leave first in, first
- * out with no money in return: their cost is a realised loss, as the position book books it. Kept apart from the sales, as a
- * separate yearly total (unit fees apart from sales): sales plus unit fees are the engine's realised figure.
+ * Units of a holding paid as a fee (a pension fund's charge taken by cancelling units, in the owner's own record). They leave first in,
+ * first out with no money in return: their cost is a realised loss, as the position book books it. Kept apart from the sales, as a
+ * separate yearly total (apart from sales): sales less these are the engine's realised figure.
  */
 export interface UnitFee {
   txnId: string;

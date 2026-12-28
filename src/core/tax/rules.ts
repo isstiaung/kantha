@@ -1,12 +1,13 @@
 // Indian income-tax rules on capital gains for a resident individual, AS DATA keyed by date. Pure TS: no DB, no Tauri, no DOM.
 //
-// Source of every entry: the Income-tax Acts of 1961 and 2025 and the Finance Acts, as checked on 25 Dec 2026; `row` is only the
-// entry's label here. An entry that could not be confirmed carries `sure: false` and a reason code the page words. Nothing here is computed:
-// classify.ts says which class a holding is, gains.ts applies the entry in force. A change in the law is a new dated entry.
+// Source of every entry: the Income-tax Acts of 1961 and 2025 and the Finance Acts, as checked on 25 Dec 2026; `row` is the
+// entry's name. An entry that could not be confirmed carries `sure: false` and a reason code the page words. Nothing here is computed:
+// classify.ts says which class a holding is, gains.ts applies the entry in force. A change in the law is a new dated entry,
+// and rules.test.ts pins the dates and rates so that an edit is deliberate.
 //
-// What the table does NOT hold, because the ledger cannot tell the case (gains.ts lists them as assumptions): a listed share
-// sold off the exchange with no STT, a notified zero-coupon bond, a share buyback, the
-// list of purchases that need no STT for s.112A, bonus stripping, the basic-exemption shortfall and the s.87A rebate.
+// The table covers a sale or redemption, from 1 Apr 2017 on, of what the classes below name. Where the Act has a further case
+// that a statement does not show (shares sold off the exchange, say), the usual one is taken and gains.ts lists it among its
+// assumptions; a sale no entry fits is taxed at the slab rates and never sure.
 
 import type { IsoDate } from "@/core/model/dates";
 
@@ -60,8 +61,13 @@ export type RateSpec = { type: "flat"; percent: string } | { type: "slab" } | { 
 /** The provision that charges the gain: it decides the bucket for set-off, the yearly exemption and the surcharge cap. */
 export type Charge = "normal" | "111A" | "112" | "112A" | "exempt";
 
+interface ActSections {
+  act1961: string | null;
+  act2025: string | null;
+}
+
 /** Each charging provision's section under the two Acts ("normal": the slab rates, no special section). */
-export const CHARGE_SECTIONS: Readonly<Record<Charge, { act1961: string | null; act2025: string | null }>> = {
+export const CHARGE_SECTIONS: Readonly<Record<Charge, ActSections>> = {
   normal: { act1961: null, act2025: null },
   "111A": { act1961: "111A", act2025: "196" },
   "112": { act1961: "112", act2025: "197" },
@@ -80,7 +86,7 @@ export interface TermRule {
 }
 
 export interface GainRule {
-  /** The entry's label; a tax line carries it to say which entry it followed. */
+  /** The entry's name; a tax line carries it to say which entry it followed. */
   row: string;
   classes: readonly TaxClass[];
   /** Only listed units, or only unlisted ones; absent: both. */
@@ -325,7 +331,7 @@ export function cessFor(fy: number): string | null {
 
 /**
  * Surcharge on tax under these provisions cannot exceed `percent`. The years each cap began come from a mention in the budget
- * memoranda, not the enacted text: never sure. Gains at slab rates carry the full surcharge.
+ * memoranda, not the enacted text: never sure. Gains under any other charge carry the full surcharge.
  */
 export const SURCHARGE_CAP: readonly { charges: readonly Charge[]; fromFy: number; percent: string; sure: boolean; reason: ReasonCode }[] = [
   { charges: ["111A", "112A"], fromFy: 2019, percent: "15", sure: false, reason: "surcharge_cap_start" },

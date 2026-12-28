@@ -1,0 +1,15 @@
+Protean eGov Technologies Limited - Central Recordkeeping Agency
+Transaction Statement for Tier I account
+PRAN : 100000000001    Subscriber Name : SAMPLE SUBSCRIBER
+Statement Period : 01-04-2020 to 31-03-2021
+
+Date,Particulars,Scheme Name,Units,NAV,Amount,Charges
+09-04-2020,By Contribution - Employer,UTI PENSION FUND SCHEME E - TIER I,123.4193,40.5123,5000.00,0.00
+09-04-2020,By Contribution - Employer,UTI PENSION FUND SCHEME C - TIER I,78.9012,31.6888,2500.00,0.00
+09-04-2020,By Contribution - Employer,UTI PENSION FUND SCHEME G - TIER I,95.1234,26.2817,2500.00,0.00
+16-04-2020,Unit redemption towards CRA charges,UTI PENSION FUND SCHEME E - TIER I,-0.9876,40.5012,-40.00,40.00
+12-06-2020,By Contribution - Self,UTI PENSION FUND SCHEME E - TIER I,120.0000,41.6667,5000.00,0.00
+22-06-2020,POP charges,,,,,15.00
+31-03-2021,Closing Balance,UTI PENSION FUND SCHEME E - TIER I,242.4317,45.1000,10933.67,
+31-03-2021,Closing Balance,UTI PENSION FUND SCHEME C - TIER I,78.9012,33.0000,2603.74,
+31-03-2021,Closing Balance,UTI PENSION FUND SCHEME G - TIER I,95.1234,27.5000,2615.89,

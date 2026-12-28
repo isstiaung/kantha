@@ -1,7 +1,7 @@
 // App lock: the Rust side's commands (src-tauri/src/vault.rs), one function each. With a password set the app's data
 // is encrypted on disk and the app starts locked; the key that opens it never leaves the Rust side, and nothing here keeps a
 // password: it is passed to the one call it is for and to nothing else. An error is a `VaultError` whose `code` says which it
-// is; the words shown for it are the screen's (src/platform/vaultText.ts), never the code.
+// is; the words shown for it are the screen's (vaultText.ts), never the code.
 //
 // The browser preview has no lock: its state is always `none` and every other command says so.
 import { invoke } from "@tauri-apps/api/core";

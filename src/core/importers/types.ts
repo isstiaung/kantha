@@ -12,9 +12,9 @@ import type { TransactionType } from "@/core/model/enums";
  */
 export interface CanonicalRow {
   tradeDate: IsoDate;
-  /** UTC timestamp when the source has one; ISO 8601. */
+  /** UTC timestamp when the source has one (trades); ISO 8601. */
   tradeAt?: string;
-  /** Ties legs of one event (MF switch-out/in). Stable across re-imports. */
+  /** Ties legs of one event (MF switch-out/in, a charge taken by redeeming units). Stable across re-imports. */
   groupId?: string;
   type: TransactionType;
   amount: Dec;
@@ -27,7 +27,7 @@ export interface CanonicalRow {
   instrumentRef?: { symbol?: string; isin?: string; name?: string };
   /** Running balance when the statement has one. */
   balance?: Dec;
-  /** Rupees per unit of `currency` this row was paid at, when the file shows it: the row's INR cost. */
+  /** Rupees per unit of `currency` this row was paid at, when the file shows it (a foreign holding bought with rupees): the row's INR cost. */
   fxRateToInr?: Dec;
   /**
    * A line another source lists too, word for word (Zerodha's funds statement and its Tax P&L's "Other Debits and Credits" sheet
@@ -36,9 +36,9 @@ export interface CanonicalRow {
    */
   dedupeAs?: string;
   /**
-   * What tells the row apart in place of its narration, when the source gives the transaction its own id (an order number, the owner's
-   * reference): the id with the row's type, asset and units. Two files listing that transaction then hold it once, whatever note
-   * each adds.
+   * What tells the row apart in place of its narration, when the source gives the transaction a reference of its own
+   * (model/reference.ts): that with the row's type, asset and units. Two files listing the transaction then hold it once,
+   * whatever note each adds.
    */
   identity?: string;
   /** Index into `Grid.rows` (0-based). Sheet row = `grid.headerRow + 1 + rowIndex`. */

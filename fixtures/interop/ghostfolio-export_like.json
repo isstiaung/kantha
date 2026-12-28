@@ -1,0 +1,117 @@
+{
+  "meta": {
+    "date": "2023-06-01T00:00:00.000Z",
+    "version": "dev"
+  },
+  "platforms": [
+    {
+      "id": "p-1",
+      "name": "Interactive Brokers",
+      "url": "https://example.com"
+    }
+  ],
+  "accounts": [
+    {
+      "id": "acc-1",
+      "name": "Main",
+      "currency": "USD",
+      "platformId": "p-1",
+      "balance": 0,
+      "isExcluded": false
+    },
+    {
+      "id": "acc-2",
+      "name": "Second",
+      "currency": "USD",
+      "platformId": null,
+      "balance": 0,
+      "isExcluded": false
+    }
+  ],
+  "activities": [
+    {
+      "accountId": "acc-1",
+      "comment": null,
+      "fee": 1,
+      "quantity": 10,
+      "type": "BUY",
+      "unitPrice": 130,
+      "currency": "USD",
+      "dataSource": "YAHOO",
+      "date": "2023-01-10T00:00:00.000Z",
+      "symbol": "AAPL"
+    },
+    {
+      "accountId": "acc-1",
+      "comment": null,
+      "fee": 0,
+      "quantity": 10,
+      "type": "DIVIDEND",
+      "unitPrice": 0.23,
+      "currency": "USD",
+      "dataSource": "YAHOO",
+      "date": "2023-02-10T00:00:00.000Z",
+      "symbol": "AAPL"
+    },
+    {
+      "accountId": "acc-1",
+      "comment": "trim",
+      "fee": 1,
+      "quantity": 4,
+      "type": "SELL",
+      "unitPrice": 150,
+      "currency": "USD",
+      "dataSource": "YAHOO",
+      "date": "2023-03-01T00:00:00.000Z",
+      "symbol": "AAPL"
+    },
+    {
+      "accountId": "acc-1",
+      "comment": null,
+      "fee": 0,
+      "quantity": 1,
+      "type": "INTEREST",
+      "unitPrice": 12.5,
+      "currency": "USD",
+      "dataSource": "MANUAL",
+      "date": "2023-03-31T00:00:00.000Z",
+      "symbol": "11111111-2222-3333-4444-555555555555"
+    },
+    {
+      "accountId": "acc-1",
+      "comment": "platform fee",
+      "fee": 5,
+      "quantity": 0,
+      "type": "FEE",
+      "unitPrice": 0,
+      "currency": "USD",
+      "dataSource": "MANUAL",
+      "date": "2023-04-01T00:00:00.000Z",
+      "symbol": "66666666-7777-8888-9999-000000000000"
+    },
+    {
+      "accountId": "acc-2",
+      "comment": null,
+      "fee": 0,
+      "quantity": 120,
+      "type": "BUY",
+      "unitPrice": 25.4,
+      "currency": "USD",
+      "dataSource": "SAMPLE_PRICES",
+      "date": "2023-01-18T00:00:00.000Z",
+      "symbol": "sample-fund"
+    },
+    {
+      "accountId": "acc-2",
+      "comment": "a watch",
+      "fee": 0,
+      "quantity": 1,
+      "type": "ITEM",
+      "unitPrice": 5000,
+      "currency": "USD",
+      "dataSource": "MANUAL",
+      "date": "2023-05-01T00:00:00.000Z",
+      "symbol": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    }
+  ]
+}

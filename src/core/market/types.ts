@@ -11,7 +11,8 @@ export const MANUAL_SOURCE = "manual";
 /** `prices.source` (and `instruments.price_source`) of a deposit or bond valued from its own terms, not a feed. */
 export const ACCRUAL_SOURCE = "accrual";
 
-const PRICE_SOURCE_KEY: Record<string, StringKey> = {
+/** Each source's name; an add-on puts its own here. */
+const PRICE_SOURCE_KEY: Readonly<Record<string, StringKey>> = {
   manual: "market.source.manual",
   accrual: "market.source.accrual",
   statement: "market.source.statement",

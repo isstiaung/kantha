@@ -1,8 +1,9 @@
 // What the files other tools write have in common with the owner's own record: they are no statement, they may name
-// their accounts row by row, they date rows in UTC or in a day order of their own, and they may give each transaction an id.
+// their accounts row by row, they date rows in UTC or in a day order of their own, and they may give each transaction a reference.
 // Pure TS: no DB, no DOM.
 
 import type { IsoDate } from "@/core/model/dates";
+import { REFERENCE_KEY } from "@/core/model/reference";
 import type { CanonicalRow } from "@/core/importers/types";
 import { IST_OFFSET_MINUTES } from "../readerKit";
 
@@ -18,27 +19,21 @@ export const GHOSTFOLIO_SOURCE = "ghostfolio_activities";
 export const NOT_STATEMENT_SOURCES: ReadonlySet<string> = new Set([TEMPLATE_SOURCE_ID, GHOSTFOLIO_SOURCE]);
 
 /** Readers whose files name their accounts row by row: each named account is a part of the file, placed by its name. */
-export const NAMED_ACCOUNT_SOURCES: ReadonlySet<string> = new Set([
-  TEMPLATE_SOURCE_ID,
-  GHOSTFOLIO_SOURCE,
-]);
-
-/** The key rows identified by a reference hash under, whichever of these readers read them: one transaction, held once. */
-export const REFERENCE_DEDUPE = "reference";
+export const NAMED_ACCOUNT_SOURCES: ReadonlySet<string> = new Set([TEMPLATE_SOURCE_ID, GHOSTFOLIO_SOURCE]);
 
 /**
- * A row the source gives a reference of its own: kept in `raw.reference`, and identified by it
- * with its type, asset and units, under one key for every reader that does so. So two files listing the same transaction
- * hold it once, whatever note each adds; the engine pairs units moved out and in by it, and Transfers takes it as a reference.
+ * A row the source gives a reference of its own (model/reference.ts): kept with it, and identified by it with its type, asset and
+ * units, under one key for every reader that does so. So two files listing the same transaction hold it once, whatever
+ * note each adds; the engine pairs units moved out and in by it, and so does Transfers.
  */
 export function withReference(row: CanonicalRow, reference: string): CanonicalRow {
   const id = reference.trim();
   if (!id) return row;
   return {
     ...row,
-    raw: { ...row.raw, reference: id },
+    raw: { ...row.raw, [REFERENCE_KEY]: id },
     identity: `ref:${id.toLowerCase()}|${row.type}|${row.instrumentRef?.symbol ?? row.currency}|${row.quantity?.toFixed() ?? row.amount.toFixed()}`,
-    dedupeAs: REFERENCE_DEDUPE,
+    dedupeAs: REFERENCE_KEY,
   };
 }
 
@@ -145,14 +140,14 @@ function partsOf(cell: string, order: DateOrder): Parts | "ambiguous" | null {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** A moment a file names: the day it is in India (the app's day, Asia/Kolkata) and, when the cell has a time, the UTC instant. */
-export interface Moment {
+interface Moment {
   tradeDate: IsoDate;
   tradeAt?: string;
 }
 
 /**
- * Read a date cell. A cell with a time is an instant in the zone it names, else in `defaultOffset` minutes east of UTC (0 for the
- * files in UTC, 330 for the owner's own record), and is dated by the day it was in India; a date alone is that day.
+ * Read a date cell. A cell with a time is an instant in the zone it names, else in `defaultOffset` minutes east of UTC (0 for a
+ * file in UTC, 330 for the owner's own record), and is dated by the day it was in India; a date alone is that day.
  * "ambiguous": a numeric date whose day and month could be either way round and that the file's order does not settle.
  */
 export function momentOf(

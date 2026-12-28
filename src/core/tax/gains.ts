@@ -95,7 +95,7 @@ export interface TaxLine {
   bucket: string;
   /** The section in force on the sale date (1961 Act until 31 Mar 2026, 2025 Act after); null: slab rates, no special section. */
   section: string | null;
-  /** The label (`row`) of the entry in rules.ts the line follows. */
+  /** The name (`row`) of the entry in rules.ts the line follows. */
   row: string;
   sure: boolean;
   reasons: ReasonCode[];
@@ -236,7 +236,7 @@ export interface YearSettlement {
   /** The yearly exemption on s.112A gains: the limit (null before FY 2018-19), what was used and where. */
   exemption: { limit: Dec | null; used: Dec; split: { bucket: string; amount: Dec }[]; sure: boolean };
   losses: LossLedger;
-  /** Net of the lines the law exempts; in no set-off. */
+  /** Net of the lines the law exempts; in no set-off, and in no bucket. */
   exempt: Dec;
   estimate: TaxEstimate;
   /** What makes the year's settlement not sure, apart from its lines. */

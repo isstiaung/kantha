@@ -24,7 +24,7 @@ import { D, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { CanonicalRow } from "@/core/importers/types";
 import type { BespokeParser, InstrumentSeen, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "@/core/importers/bespoke/types";
-import { groupIdFor } from "../readerKit";
+import { groupIdFor } from "@/core/importers/readerKit";
 import { npsSchemeSymbol } from "./nps";
 import { money as showMoney, quantity as showUnits } from "@/strings/format";
 

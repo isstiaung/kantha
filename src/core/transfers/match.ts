@@ -10,6 +10,8 @@ import type { Account, Transaction } from "@/core/db/schema";
 import type { FxIndex } from "@/core/engine/market";
 import { ONE, type Dec } from "@/core/model/decimal";
 import { daysBetween } from "@/core/model/dates";
+import { MERCHANT_COLLECTING_ACCOUNT_TYPES } from "@/core/model/enums";
+import { REFERENCE_LENGTH, referenceOf } from "@/core/model/reference";
 import { FUND_RAIL_RE } from "@/core/reconcile/balance";
 import { remittanceOf, remittanceRefs } from "./remittanceText";
 import { t } from "@/strings";
@@ -323,8 +325,6 @@ function phraseRe(phrase: string, trusted: boolean): RegExp | null {
   return new RegExp(`\\b${words.map(escapeRe).join("[^a-z0-9]*")}${openEnded ? "" : "\\b"}`);
 }
 
-/** Accounts that collect money through a UPI merchant handle: a merchant payment can name these, never a bank. */
-const MERCHANT_COLLECTING_TYPES: ReadonlySet<string> = new Set(["broker", "mf_folio_set", "fd_platform", "bond_platform", "nps", "physical"]);
 /** What a merchant field says when the bill it collects is a card's: "HDFC BANK CREDIT CARD", "SBI CARDS AND PAYMENT", "ICICI CC". */
 /** A UPI handle with the party's own half ("SAMPLE12-3@OKHDFCBANK", "cred.club@axisb"): the bank after the @ is the app's, nobody's account. */
 const UPI_HANDLE_RE = /[A-Za-z0-9._]+(?:-\d+)?@[A-Za-z][A-Za-z0-9.]*/g;
@@ -405,7 +405,7 @@ export function narrationNamesAccount(narration: string | null | undefined, acco
 function readNamesAccount(narration: string | null | undefined, account: NamedAccount): boolean {
   // "UPI/P2M/…/ICICI LOMBARD…/ICICI BANK LTD" is a premium to a group company, not money into an ICICI savings account
   const paid = p2mMerchant(narration ?? "");
-  if (paid !== null && account.type !== undefined && !MERCHANT_COLLECTING_TYPES.has(account.type) && !(account.type === "credit_card" && merchantFieldCanNameCard(paid, account))) return false;
+  if (paid !== null && account.type !== undefined && !MERCHANT_COLLECTING_ACCOUNT_TYPES.has(account.type) && !(account.type === "credit_card" && merchantFieldCanNameCard(paid, account))) return false;
   // a line that pays a credit card and prints the card's own number, masked, names that card and no other
   if (account.type === "credit_card" && paysCardByNumber(narration, account)) return true;
   // a bank's name alone is an account at the bank, its cash machine ("TO ATM/…/SAMPLE BANK") or what it collects for others
@@ -691,14 +691,14 @@ export function sharedReference(a: string | null | undefined, b: string | null |
 }
 
 /**
- * A reference one leg's source gives it (`raw.reference`: the owner's reference) that the other leg carries too, as its
- * own id or printed whole in its narration (a bank printing the UPI reference the owner wrote down): the same movement seen from
- * both ends, as a shared reference is. Ids shorter than 8 characters say too little to be one.
+ * The reference one leg's source gives it (model/reference.ts) that the other leg carries too, as its own or printed whole in its
+ * narration (a bank printing the UPI reference the owner wrote down): the same movement seen from both ends. One shorter
+ * than REFERENCE_LENGTH says too little.
  */
 export function sharedOwnReference(a: Pick<Transaction, "raw" | "narration">, b: Pick<Transaction, "raw" | "narration">): string | null {
   const id = (t: Pick<Transaction, "raw">) => {
-    const v = (t.raw as Record<string, unknown> | null)?.reference;
-    return typeof v === "string" && v.trim().length >= 8 ? v.trim() : null;
+    const own = referenceOf(t);
+    return own !== null && own.length >= REFERENCE_LENGTH ? own : null;
   };
   const printed = (x: string, t: Pick<Transaction, "narration">) => new RegExp(`(?<![0-9a-z])${escapeRe(x)}(?![0-9a-z])`, "i").test(t.narration ?? "");
   const ia = id(a);
@@ -717,8 +717,7 @@ export function sharedOwnReference(a: Pick<Transaction, "raw" | "narration">, b:
 export function sharedRemittanceRef(a: Pick<Transaction, "raw" | "narration" | "amount" | "currency">, b: Pick<Transaction, "raw" | "narration" | "amount" | "currency">): string | null {
   for (const [bank, other] of [[a, b], [b, a]] as const) {
     if (!remittanceOf(bank)) continue;
-    const v = (other.raw as Record<string, unknown> | null)?.reference;
-    const id = typeof v === "string" ? v.trim().toLowerCase() : null;
+    const id = referenceOf(other)?.toLowerCase() ?? null;
     for (const ref of remittanceRefs(bank.narration)) {
       if (id === ref.toLowerCase() || new RegExp(`(?<![0-9a-z])${escapeRe(ref)}(?![0-9a-z])`, "i").test(other.narration ?? "")) return ref;
     }
@@ -727,7 +726,7 @@ export function sharedRemittanceRef(a: Pick<Transaction, "raw" | "narration" | "
 }
 
 /**
- * The reference that makes two legs one movement, whatever else either could pair with: a reference both carry or a
+ * What makes two legs one movement, whatever else either could pair with: a reference both carry or a
  * remittance's reference the other carries. Such a leg is no other row's partner (`bindByReference`).
  */
 export function bindingReference(out: Transaction, inn: Transaction): string | null {

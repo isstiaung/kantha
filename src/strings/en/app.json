@@ -34,6 +34,11 @@
     "openFailed": "Could not open your data",
     "openHint": "Nothing was changed. Close the app and open it again. If it keeps failing, keep a note of the message above."
   },
+  "addOn": {
+    "title": "This data needs an add-on",
+    "missing": "This data was made with an add-on that this copy of the app does not have (it holds: {kinds}).",
+    "hint": "Nothing was changed. Open it with a copy of the app that has the add-on, and everything is there as it was."
+  },
   "pageError": {
     "title": "Could not show this page",
     "subtitle": "Nothing was changed.",

@@ -1,7 +1,7 @@
 // CanonicalRow → DB insert shape, and the statement-balance checkpoint.
 
 import type { NewTransaction } from "@/core/db/schema";
-import { type Dec } from "@/core/model/decimal";
+import type { Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { CanonicalRow } from "./types";
 import type { HashedRow } from "./hash";

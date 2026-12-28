@@ -21,7 +21,7 @@ import { MANUAL_SOURCE } from "@/core/market/types";
 import { lastCompleteDay } from "@/core/market/closes";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { eachMonthEnd, isIsoDate, nowIso, type IsoDate } from "@/core/model/dates";
-import type { AccountType } from "@/core/model/enums";
+import { CASH_LEDGER_ACCOUNT_TYPES } from "@/core/model/enums";
 import { reconcileAccounts } from "@/core/reconcile";
 import { fundRailFloat, ledgerBalance } from "@/core/reconcile/balance";
 import { loadEngineInput } from "@/core/reconcile/load";
@@ -37,9 +37,6 @@ import { SNAPSHOT_KIND, SNAPSHOT_VERSION, compareKeys, type ResultsSnapshot, typ
 const INR = "INR";
 /** Separates the parts of a key. */
 const SEP = " | ";
-
-/** Account types whose printed balance is the cash ledger rather than the whole account's value (as reconcile/index.ts). */
-const CASH_BASIS_TYPES: ReadonlySet<AccountType> = new Set(["bank", "credit_card", "broker"]);
 
 /** A Decimal written exactly: full precision, no exponent, and one zero. */
 export function dec(d: Dec): string {
@@ -340,7 +337,7 @@ function balancesSection(c: Ctx): SnapshotSection {
     const account = c.accounts.get(cp.accountId);
     if (!account) continue;
     let ledger: Dec | null;
-    if (CASH_BASIS_TYPES.has(account.type)) {
+    if (CASH_LEDGER_ACCOUNT_TYPES.has(account.type)) {
       ledger = ledgerBalance(book, account, cp.currency);
       if (account.type === "broker") {
         // every row of the account, as Reconcile passes them: a redemption paid out after the date is still in the rails on it

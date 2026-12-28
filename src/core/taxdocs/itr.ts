@@ -34,6 +34,9 @@
 //     tax deducted, the tax claimed; never a TAN) and each tax payment (its day and amount, advance tax up to 31 Mar of
 //     the year and self-assessment tax after; never a bank's code or a challan number);
 //   - a figure the forms name as a sum of others is a total at its place, never a line beside the lines it adds up;
+//   - the forms gain rows and schedules from year to year: a row of a head of income, or a whole schedule, that the mapping
+//     has no name for and that with the rows it knows adds up to the form's own totals is kept as "other", under the form's
+//     own names;
 //   - of Schedule FA (assets abroad) only, per table, the value figures of each row and how many rows the table has.
 // Nothing that says who the person is is read: no name, PAN, Aadhaar, address, phone, e-mail, bank account,
 // acknowledgement number, donee, tenant or co-owner. The balance sheet, the profit and loss account, depreciation and the
@@ -146,6 +149,17 @@ class Part {
     const v = this.at(rel);
     const all = Array.isArray(v) ? v : [v];
     return all.filter(isRec).map((row) => new Part(row, this.full(rel), this.seen));
+  }
+
+  /** The field's figure, without a record that it was read. */
+  peek(rel: string): Dec | null {
+    return figure(this.at(rel));
+  }
+
+  /** Whether anything at or under the field was read. */
+  touched(rel: string): boolean {
+    const at = this.full(rel);
+    return [...this.seen.fields].some((f) => f === at || f.startsWith(`${at}.`));
   }
 
   /** Whether the field is a single figure (not an object or a table) the mapping has not read yet. */
@@ -284,6 +298,9 @@ const SCHEDULE = {
   updated: () => t("imports.taxDocs.itr.schedule.updated"),
   s112A: () => t("imports.taxDocs.itr.schedule.s112A"),
   s115AD: () => t("imports.taxDocs.itr.schedule.s115AD"),
+  business: () => t("imports.taxDocs.itr.schedule.business"),
+  gains: () => t("imports.taxDocs.itr.schedule.gains"),
+  otherSources: () => t("imports.taxDocs.itr.schedule.otherSources"),
   si: () => t("imports.taxDocs.itr.schedule.si"),
   hp: () => t("imports.taxDocs.itr.schedule.hp"),
   osInterest: () => t("imports.taxDocs.itr.schedule.osInterest"),
@@ -515,10 +532,39 @@ function taxesPaid(c: Ctx, holder: Part, liability: Dec | null): { tds: Dec | nu
   return { tds, tcs, challans: advance === null && self === null ? null : orZero(advance).plus(orZero(self)) };
 }
 
+/** A head with parts of its own: its key in Part B-TI, its name, the parts the mapping reads (or the form's own sum of them) and the head's total. */
+interface Head {
+  key: string;
+  name: () => string;
+  parts: readonly string[];
+  sumOfParts?: string;
+  total: string;
+}
+const HEADS: readonly Head[] = [
+  { key: "ProfBusGain", name: SCHEDULE.business, parts: ["ProfGainNoSpecBus", "ProfGainSpecBus", "ProfGainSpecifiedBus", "ProfIncome115BBF"], total: "TotProfBusGain" },
+  { key: "CapGain", name: SCHEDULE.gains, parts: ["ShortTerm.TotalShortTerm", "LongTerm.TotalLongTerm"], sumOfParts: "ShortTermLongTermTotal", total: "TotalCapGains" },
+  { key: "IncFromOS", name: SCHEDULE.otherSources, parts: ["OtherSrcThanOwnRaceHorse", "IncChargblSplRate", "FromOwnRaceHorse"], total: "TotIncFromOS" },
+];
+
+/**
+ * The rows of a head the mapping has no name for, such as one a later year's form adds: each as "other" under the form's own
+ * name. With the parts it reads they must come to the head's total, or the file is held.
+ */
+function otherRows(c: Ctx, under: Part | null, code: string, head: Head): void {
+  if (!under) return;
+  const before = c.entries.length;
+  lines(c, under, "other", code, { head: head.key }, "total");
+  const rows = c.entries.slice(before);
+  if (rows.length === 0) return;
+  const read = (head.sumOfParts ? under.num(head.sumOfParts) : null) ?? sum(head.parts.map((k) => orZero(under.num(k))));
+  partsAddUp(c, `parts: ${code}, ${head.key}`, head.name, sum(rows.map((e) => e.amount)).plus(read), under.num(head.total));
+}
+
 function partBTI(c: Ctx, form: Part): void {
   const ti = form.part("PartB-TI") ?? form.part("PartB_TI");
   if (!ti) return;
   take(c, ti, PART_B_TI);
+  for (const head of HEADS) otherRows(c, ti.part(head.key), TI, head);
   const heads = sum(["Salaries", "IncomeFromHP", "ProfBusGain.TotProfBusGain", "CapGain.TotalCapGains", "IncFromOS.TotIncFromOS"].map((k) => orZero(ti.num(k))));
   const totalOfHeads = ti.num("TotalTI");
   const gross = orZero(ti.num("GrossTotalIncome"));
@@ -774,6 +820,7 @@ function scheduleCG(c: Ctx, form: Part): void {
     spec("TotScheduleCGFor23", "gains.total", "ScheduleCG.TotScheduleCGFor23", "total", true),
     spec("DeducClaimInfo.TotDeductClaim", "gains.total", "ScheduleCG.DeducClaimInfo.TotDeductClaim", "total"),
   ]);
+  otherRows(c, cg, "ScheduleCG", { key: "CapGain", name: SCHEDULE.gains, parts: ["ShortTermCapGainFor23.TotalSTCG", "LongTermCapGain23.TotalLTCG"], sumOfParts: "SumOfCGIncm", total: "TotScheduleCGFor23" });
   cg.leaveOut("DeducClaimInfo"); // the dates and accounts of what was reinvested
   // the losses of the head set off against its gains: a row a kind of gain, a column a kind of loss
   const setOff = cg.part("CurrYrLosses");
@@ -800,7 +847,7 @@ function scheduleCG(c: Ctx, form: Part): void {
   // the gains by the period they arose in, as advance tax counts them
   const accrual = cg.part("AccruOrRecOfCG");
   for (const key of accrual?.keys() ?? []) {
-    const topic: TaxTopic = /^LongTerm/.test(key) ? "gains.longTerm" : "gains.shortTerm";
+    const topic: TaxTopic = /^LongTerm/.test(key) ? "gains.longTerm" : /^ShortTerm/.test(key) ? "gains.shortTerm" : "other";
     const rate = rateOf(key);
     byPeriod(c, accrual!.part(key), topic, `ScheduleCG.AccruOrRecOfCG.${key}`, key, rate ? { rate } : {});
   }
@@ -868,6 +915,36 @@ function scheduleOfSales(c: Ctx, form: Part, name: "Schedule112A" | "Schedule115
   // a schedule with a total and no row at all has missed its rows
   rowsAddUp(c, `rows: ${name}, gain`, schedule, gainOfRows, total);
   rowsAddUp(c, `rows: ${name}, sale value`, schedule, saleOfRows, s.num(`SaleValue${end}`));
+}
+
+/**
+ * A schedule the mapping has no name for, such as one a later year's form adds: kept as "other" under the form's own names
+ * when it is one table of rows with totals beside it and a column of the rows adds up to them. The rows' other figures go
+ * with each row; a text is not kept. One that does not add up so is left unread, and holds the file.
+ */
+function unnamedSchedules(c: Ctx, form: Part): void {
+  for (const key of form.keys()) {
+    if (!/^Schedule/.test(key) || LEFT_OUT.test(key) || form.touched(key)) continue;
+    const s = form.part(key);
+    if (!s) continue;
+    const tables = s.keys().filter((k) => s.rows(k).length > 0);
+    const totals = s.keys().filter((k) => A_SUM.test(k) && s.peek(k) !== null);
+    if (tables.length !== 1 || totals.length === 0) continue;
+    const rows = s.rows(tables[0]!);
+    const stated = sum(totals.map((k) => orZero(s.peek(k))));
+    const columns = [...new Set(rows.flatMap((row) => row.keys()))].filter((k) => rows.every((row) => row.peek(k) !== null));
+    // where more than one adds up (a cost of nothing), the last is what the others lead to
+    const column = columns.filter((k) => near(sum(rows.map((row) => orZero(row.peek(k)))), stated, ROWS)).at(-1);
+    if (column === undefined) continue;
+    for (const row of rows) {
+      const amount = orZero(row.peek(column));
+      const detail = Object.fromEntries(row.keys().flatMap((k) => (k !== column && row.peek(k)?.isZero() === false ? [[k, row.peek(k)!.toFixed()] as const] : [])));
+      if (!amount.isZero()) put(c, "other", `${key}.${column}`, column, amount, "item", { detail });
+    }
+    for (const k of totals) put(c, "other", `${key}.${k}`, k, orZero(s.peek(k)), "total");
+    form.leaveOut(key);
+    c.checks.push({ id: `rows: ${key}`, ok: true });
+  }
 }
 
 /** The kinds of interest Schedule OS asks for, which add up to its "interest, gross". */
@@ -1233,6 +1310,7 @@ function scheduleLayout(c: Ctx, form: Part): void {
   const tcs = withheld(c, form.part("ScheduleTCS"), TCS);
   const challans = taxPayments(c, form.part("ScheduleIT"));
   allCarried(c, paid, [tds1, tds2, tds3], tcs, challans);
+  unnamedSchedules(c, form);
 }
 
 const FLAT_INCOME: readonly Spec[] = [

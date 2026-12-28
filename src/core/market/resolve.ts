@@ -14,12 +14,10 @@ export interface SourceDeps {
   usdInr: (date: IsoDate) => Dec | null;
 }
 
-/**
- * The registry, most specific first: a gold hallmark beats a ticker, a scheme code beats an ISIN.
- */
-export function createDefaultSources(deps: SourceDeps): PriceSource[] {
-  return [createGoldSource({ usdInr: deps.usdInr }), mfapiSource, createAmfiSource(), yahooSource];
-}
+/** The registry, most specific first: a gold hallmark beats a ticker, a scheme code beats an ISIN. */
+export const PRICE_SOURCES: readonly ((deps: SourceDeps) => PriceSource)[] = [(deps) => createGoldSource({ usdInr: deps.usdInr }), () => mfapiSource, () => createAmfiSource(), () => yahooSource];
+
+export const createDefaultSources = (deps: SourceDeps): PriceSource[] => PRICE_SOURCES.map((source) => source(deps));
 
 /**
  * Candidates for an instrument. `instruments.price_source` pins one source id (or "manual" for

@@ -304,14 +304,18 @@ function mappingUnread(mapped: ReturnType<typeof applyMapping>, type: AccountTyp
 }
 
 /**
+ * Notes of nothing unread: a line read and deliberately not booked (an order whose status says it never happened, a fund's
+ * units held in demat that are another account's), and a reader that fell back to another way of reading the file (a
+ * holdings statement without its headings read line by line), which says each line it then leaves out on its own.
+ */
+const READ_ALL_THE_SAME: readonly RegExp[] = [/status "[^"]*"; skipped/i, /held in demat form left out/i, /layout was not recognised: holdings were read line by line/i];
+
+/**
  * Whether a reader's note says a line of the file was not read: skipped, dropped or left alone, not read, not
- * recognised or not understood, misread, or lines read that do not add up to the file's own total. A note of a line read and
- * deliberately not booked (an order whose status says it never happened, a fund's units held in demat that are another
- * account's) is not one. Nor is a note that a reader fell back to another way of reading the file
- * (a holdings statement without its headings read line by line): that reader says each line it then leaves out on its own.
+ * recognised or not understood, misread, or lines read that do not add up to the file's own total.
  */
 export function isUnreadNote(note: string): boolean {
-  if (/status "[^"]*"; skipped|held in demat form left out|layout was not recognised: holdings were read line by line/i.test(note)) return false;
+  if (READ_ALL_THE_SAME.some((re) => re.test(note))) return false;
   return /\b(skipped|dropped|left alone|could not|cannot|can't|not read|unparsable|unparseable|unreadable|unrecogni[sz]ed|not recogni[sz]ed|not understood|misread|unknown)\b|but the sheet's total is|not the report's own total/i.test(note);
 }
 
@@ -619,7 +623,7 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
 }
 
 /** A word for an account's name, when the owner's record names only its institution and no account or guide names one. */
-const TEMPLATE_ACCOUNT_NAME: Partial<Record<AccountType, string>> = { broker: "Broker", bank: "Savings" };
+const TEMPLATE_ACCOUNT_NAME: Readonly<Partial<Record<AccountType, string>>> = { broker: "Broker", bank: "Savings" };
 
 /**
  * Where an account the owner's CSV template names goes: the account of that institution and name (either case); else,
@@ -720,8 +724,7 @@ function orderOf(file: ScannedFile, target: Target, part: number): PlanLine["ord
   const guideId = file.reader ? READER_GUIDES[file.reader.id] : undefined;
   let source = guideId ? sourceOfGuide(guideId) : null;
   if (!source && (target.kind === "existing" || target.kind === "new")) source = sourceForAccount(target.account);
-  const index = source ? PLAN_SOURCES.indexOf(source) : PLAN_SOURCES.length;
-  const sourceRank = source?.importOrder ?? 1000 + index;
+  const sourceRank = source ? PLAN_SOURCES.indexOf(source) : PLAN_SOURCES.length;
   const rank = source && guideId ? Math.max(0, source.guides.indexOf(guideId)) : 0;
   return { source: sourceRank, rank, date: file.period?.from ?? "9999-99-99", path: file.relPath, part };
 }

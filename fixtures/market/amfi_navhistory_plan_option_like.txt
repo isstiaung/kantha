@@ -1,0 +1,17 @@
+Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date 
+ 
+Open Ended Schemes ( Equity Scheme - Flexi Cap Fund ) 
+ 
+ 
+Sample Mutual Fund 
+100001;Sample Flexi Cap Fund;Direct Plan;Growth Option;INF000A01011;;80.1234;03-Jan-2024 
+100002;Sample Flexi Cap Fund;Direct Plan;IDCW Option;INF000A01029;INF000A01037;25.5000;03-Jan-2024 
+100001;Sample Flexi Cap Fund;Direct Plan;Growth Option;INF000A01011;;80.9876;04-Jan-2024 
+100002;Sample Flexi Cap Fund;Direct Plan;IDCW Option;INF000A01029;INF000A01037;N.A.;04-Jan-2024 
+ 
+Open Ended Schemes ( Debt Scheme - Liquid Fund ) 
+ 
+ 
+Sample Mutual Fund 
+100003;Sample Liquid Fund;Direct Plan;Growth Option;INF000A01045;;1000.1234;04-Jan-2024 
+100001;Sample Flexi Cap Fund;Direct Plan;Growth Option;INF000A01011;;81.4321;05-Jan-2024 

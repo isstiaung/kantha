@@ -1,11 +1,9 @@
 // One currency picker for every form: a typed code is a typo waiting to break FX conversion, so codes are chosen.
 import { useMemo } from "react";
 import { useAccounts, useInstruments } from "@/app/queries";
+import { COMMON_CURRENCIES } from "@/core/model/currencies";
 import { t } from "@/strings";
 import { Input, Select } from "@/ui/primitives";
-
-/** Currencies offered everywhere, before those already in use. */
-export const COMMON_CURRENCIES = ["INR", "USD", "SGD", "EUR", "GBP", "AED", "JPY", "AUD", "CAD", "CHF", "HKD", "CNY"] as const;
 
 export function CurrencySelect({
   value,
@@ -25,7 +23,7 @@ export function CurrencySelect({
   const instruments = useInstruments();
   const options = useMemo(() => {
     const inUse = [...(accounts.data ?? []).map((a) => a.currency), ...(instruments.data ?? []).map((i) => i.currency)].map((c) => c.toUpperCase()).filter(Boolean);
-    return [...new Set<string>([...COMMON_CURRENCIES, ...[...new Set(inUse)].sort()])];
+    return [...new Set([...COMMON_CURRENCIES, ...[...new Set(inUse)].sort()])];
   }, [accounts.data, instruments.data]);
   const code = value.toUpperCase();
   const known = code === "" ? allowEmpty !== undefined : options.includes(code);

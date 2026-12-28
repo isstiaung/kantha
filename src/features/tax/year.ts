@@ -80,9 +80,6 @@ export function lineRuleText(l: Pick<TaxLine, "rate" | "section">): string {
   return l.section ? t("tax.year.rule.flatSection", { rate, section }) : t("tax.year.rule.flat", { rate });
 }
 
-/** What a line's sale brought in as the law counts it, so that sale value − cost for tax = gain for tax on every line. */
-export const lineSaleValue = (l: Pick<TaxLine, "proceeds">): Dec => l.proceeds;
-
 /** The buckets worth a row: those with a gain or a loss of a rupee or more. */
 export function shownBuckets(year: Pick<TaxYear, "buckets">): BucketTotal[] {
   return year.buckets.filter((b) => !isDust(b.gains) || !isDust(b.losses));
@@ -171,7 +168,6 @@ export interface HoldingGains {
   /** Gain for tax of the short-term lines, and of the long-term lines. */
   short: Dec;
   long: Dec;
-  anyTerm: Dec;
   /** Of the above: on lines the law does not tax. */
   taxFree: Dec;
   gainForTax: Dec;
@@ -188,13 +184,12 @@ export function gainsByHolding(lines: readonly TaxLine[]): HoldingGains[] {
     const id = `${l.instrumentId}|${l.taxClass}`;
     let h = out.get(id);
     if (!h) {
-      h = { id, instrumentId: l.instrumentId, instrumentKey: l.instrumentKey, taxClass: l.taxClass, lines: [], short: ZERO, long: ZERO, anyTerm: ZERO, taxFree: ZERO, gainForTax: ZERO, gain: ZERO, unsure: 0, reasons: [] };
+      h = { id, instrumentId: l.instrumentId, instrumentKey: l.instrumentKey, taxClass: l.taxClass, lines: [], short: ZERO, long: ZERO, taxFree: ZERO, gainForTax: ZERO, gain: ZERO, unsure: 0, reasons: [] };
       out.set(id, h);
     }
     h.lines.push(l);
     if (l.term === "short") h.short = h.short.plus(l.gainForTax);
-    else if (l.term === "long") h.long = h.long.plus(l.gainForTax);
-    else h.anyTerm = h.anyTerm.plus(l.gainForTax);
+    else h.long = h.long.plus(l.gainForTax);
     if (l.charge === "exempt") h.taxFree = h.taxFree.plus(l.gainForTax);
     h.gainForTax = h.gainForTax.plus(l.gainForTax);
     h.gain = h.gain.plus(l.gain);
@@ -226,7 +221,7 @@ export interface UnsureItem {
 }
 
 /** Every reason on the year, its lines and its income, once each: those on the most lines first, then those about the year. */
-export function unsureItems(year: Pick<TaxYear, "reasons" | "lineReasons" | "unitFees"> | null, income: Pick<IncomeYear, "reasons"> | null): UnsureItem[] {
+export function unsureItems(year: Pick<TaxYear, "reasons" | "lineReasons"> | null, income: Pick<IncomeYear, "reasons"> | null): UnsureItem[] {
   const items = new Map<string, UnsureItem>();
   const add = (code: string, lines: number): void => {
     const had = items.get(code);

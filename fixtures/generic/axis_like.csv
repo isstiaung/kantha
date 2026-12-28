@@ -1,0 +1,18 @@
+Name :- SAMPLE CUSTOMER
+Joint Holder :-
+Customer ID :- 000000001
+Account No :- 000000000001234
+Statement of Account for the period 01-05-2024 to 31-05-2024
+
+Tran Date,Chq No,Particulars,Amount(INR),Dr/Cr,Balance(INR)
+01-05-2024,,OPENING BALANCE,,,"50,000.00"
+02-05-2024,,UPI/P2M/412312345678/COFFEE HOUSE,450.00,DR,"49,550.00"
+06-05-2024,,NEFT/ACME PVT LTD/SALARY MAY24,"1,20,000.00",CR,"1,69,550.00"
+09-05-2024,,ATM-CASH/SAMPLE ATM/0001,"5,000.00",DR,"1,64,550.00"
+13-05-2024,123456,CHQ PAID/RENT,"30,000.00",DR,"1,34,550.00"
+20-05-2024,,INT.PD:01-02-2024 to 30-04-2024,"1,112.00",CR,"1,35,662.00"
+24-05-2024,,UPI/P2A/414512345679/FRIEND/TRANSFER,"2,500.00",CR,"1,38,162.00"
+28-05-2024,,BRN-CLG-CHQ PAID TO SBI CARD,"12,345.67",DR,"1,25,816.33"
+31-05-2024,,CLOSING BALANCE,,,"1,25,816.33"
+,,,,,
+Unless the constituent notifies the bank immediately of any discrepancy found in this statement it will be taken that the account is correct.

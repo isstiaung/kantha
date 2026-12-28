@@ -1,7 +1,7 @@
 import Decimal from "decimal.js";
 
 // Money and quantities are always Decimal in code and TEXT in SQLite.
-// 40 significant digits comfortably covers the smallest fractions of a unit.
+// 40 significant digits: a product of units, price and exchange rate keeps every figure its source printed.
 Decimal.set({ precision: 40, rounding: Decimal.ROUND_HALF_EVEN });
 
 export type Dec = Decimal;

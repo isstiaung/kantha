@@ -1,0 +1,756 @@
+{
+ "ITR": {
+  "ITR2": {
+   "CreationInfo": {
+    "SWVersionNo": "1.0",
+    "SWCreatedBy": "SW00000001",
+    "JSONCreatedBy": "SW00000001",
+    "JSONCreationDate": "2024-12-17",
+    "IntermediaryCity": "EXAMPLE CITY",
+    "Digest": "-"
+   },
+   "Form_ITR2": {
+    "FormName": "ITR-2",
+    "Description": "For individuals and HUFs",
+    "AssessmentYear": "2024",
+    "SchemaVer": "Ver1.0",
+    "FormVer": "Ver1.0"
+   },
+   "PartA_GEN1": {
+    "PersonalInfo": {
+     "AssesseeName": {
+      "FirstName": "A B",
+      "SurNameOrOrgName": "SAMPLE"
+     },
+     "PAN": "ABCDE1234F",
+     "Address": {
+      "ResidenceNo": "12",
+      "RoadOrStreet": "EXAMPLE ROAD",
+      "LocalityOrArea": "EXAMPLE AREA",
+      "CityOrTownOrDistrict": "EXAMPLE CITY",
+      "StateCode": "07",
+      "CountryCode": "91",
+      "PinCode": 100001,
+      "CountryCodeMobile": 91,
+      "MobileNo": 9000000001,
+      "EmailAddress": "sample@example.com"
+     },
+     "DOB": "1980-01-01",
+     "AadhaarCardNo": "900000000001"
+    },
+    "FilingStatus": {
+     "ReturnFileSec": 17,
+     "OptOutNewTaxRegime": "N",
+     "ResidentialStatus": "RES",
+     "ConditionsResStatus": 1,
+     "PortugeseCC5A": "N",
+     "CompDirectorPrvYrFlg": "N",
+     "HeldUnlistedEqShrPrYrFlg": "N",
+     "ReceiptNo": "100000000000001",
+     "OrigRetFiledDate": "2024-07-05"
+    }
+   },
+   "ScheduleS": {
+    "TotalGrossSalary": 0,
+    "AllwncExtentExemptUs10": 0,
+    "NetSalary": 0,
+    "DeductionUS16": 0,
+    "DeductionUnderSection16ia": 0,
+    "EntertainmntalwncUs16ii": 0,
+    "ProfessionalTaxUs16iii": 0,
+    "TotIncUnderHeadSalaries": 0
+   },
+   "ScheduleHP": {
+    "PropertyDetails": [
+     {
+      "HPSNo": 1,
+      "AddressDetailWithZipCode": {
+       "AddrDetail": "12 EXAMPLE ROAD",
+       "CityOrTownOrDistrict": "EXAMPLE CITY",
+       "StateCode": 7,
+       "CountryCode": 91,
+       "PinCode": 100001
+      },
+      "PropertyOwner": "SE",
+      "PropCoOwnedFlg": "NO",
+      "AsseseeShareProperty": 100,
+      "ifLetOut": "Y",
+      "TenantDetails": [
+       {
+        "TenantSNo": 1,
+        "NameofTenant": "D E TENANT"
+       }
+      ],
+      "Rentdetails": {
+       "AnnualLetableValue": 276000,
+       "RentNotRealized": 0,
+       "LocalTaxes": 12000,
+       "TotalUnrealizedAndTax": 12000,
+       "BalanceALV": 264000,
+       "AnnualOfPropOwned": 264000,
+       "ThirtyPercentOfBalance": 79200,
+       "IntOnBorwCap": 0,
+       "TotalDeduct": 79200,
+       "ArrearsUnrealizedRentRcvd": 0,
+       "IncomeOfHP": 184800
+      }
+     }
+    ],
+    "PassThroghIncome": 0,
+    "TotalIncomeChargeableUnHP": 184800
+   },
+   "ScheduleCGFor23": {
+    "ShortTermCapGainFor23": {
+     "EquityMFonSTT": [
+      {
+       "MFSectionCode": "1A",
+       "EquityMFonSTTDtls": {
+        "FullConsideration": 380000,
+        "DeductSec48": {
+         "AquisitCost": 342000,
+         "ImproveCost": 0,
+         "ExpOnTrans": 700,
+         "TotalDedn": 342700
+        },
+        "BalanceCG": 37300,
+        "LossSec94of7Or94of8": 0,
+        "CapgainonAssets": 37300
+       }
+      },
+      {
+       "MFSectionCode": "5AD1biip",
+       "EquityMFonSTTDtls": {
+        "FullConsideration": 0,
+        "DeductSec48": {
+         "AquisitCost": 0,
+         "ImproveCost": 0,
+         "ExpOnTrans": 0,
+         "TotalDedn": 0
+        },
+        "BalanceCG": 0,
+        "LossSec94of7Or94of8": 0,
+        "CapgainonAssets": 0
+       }
+      }
+     ],
+     "NRITransacSec48Dtl": {
+      "NRItaxSTTPaid": 0,
+      "NRItaxSTTNotPaid": 0
+     },
+     "NRISecur115AD": {
+      "FullConsideration": 0,
+      "DeductSec48": {
+       "AquisitCost": 0,
+       "ImproveCost": 0,
+       "ExpOnTrans": 0,
+       "TotalDedn": 0
+      },
+      "BalanceCG": 0,
+      "LossSec94of7Or94of8": 0,
+      "CapgainonAssets": 0
+     },
+     "SaleOnOtherAssets": {
+      "FullValueConsdOthUnqshr": 0,
+      "FullConsideration": 0,
+      "DeductSec48": {
+       "AquisitCost": 0,
+       "ImproveCost": 0,
+       "ExpOnTrans": 0,
+       "TotalDedn": 0
+      },
+      "BalanceCG": 0,
+      "LossSec94of7Or94of8": 0,
+      "CapgainonAssets": 0
+     },
+     "UnutilizedStcgFlag": "X",
+     "TotalAmtDeemedStcg": 0,
+     "PassThrIncNatureSTCG": 0,
+     "TotalAmtNotTaxUsDTAAStcg": 0,
+     "TotalAmtTaxUsDTAAStcg": 0,
+     "TotalSTCG": 37300
+    },
+    "LongTermCapGain23": {
+     "SaleofBondsDebntr": {
+      "FullConsideration": 0,
+      "DeductSec48": {
+       "AquisitCost": 0,
+       "ImproveCost": 0,
+       "ExpOnTrans": 0,
+       "TotalDedn": 0
+      },
+      "BalanceCG": 0,
+      "DeductionUs54F": 0,
+      "CapgainonAssets": 0
+     },
+     "Proviso112Applicable": [
+      {
+       "Proviso112SectionCode": "22",
+       "Proviso112Applicabledtls": {
+        "FullConsideration": 0,
+        "DeductSec48": {
+         "AquisitCost": 0,
+         "ImproveCost": 0,
+         "ExpOnTrans": 0,
+         "TotalDedn": 0
+        },
+        "BalanceCG": 0,
+        "DeductionUs54F": 0,
+        "CapgainonAssets": 0
+       }
+      },
+      {
+       "Proviso112SectionCode": "5ACA1b",
+       "Proviso112Applicabledtls": {
+        "FullConsideration": 0,
+        "DeductSec48": {
+         "AquisitCost": 0,
+         "ImproveCost": 0,
+         "ExpOnTrans": 0,
+         "TotalDedn": 0
+        },
+        "BalanceCG": 0,
+        "DeductionUs54F": 0,
+        "CapgainonAssets": 0
+       }
+      }
+     ],
+     "SaleOfEquityShareUs112A": {
+      "BalanceCG": 124480,
+      "DeductionUs54F": 0,
+      "CapgainonAssets": 124480
+     },
+     "NRIProvisoSec48": {
+      "LTCGWithoutBenefit": 0,
+      "DeductionUs54F": 0,
+      "BalanceCG": 0
+     },
+     "NRISaleOfEquityShareUs112A": {
+      "BalanceCG": 0,
+      "DeductionUs54F": 0,
+      "CapgainonAssets": 0
+     },
+     "NRISaleofForeignAsset": {
+      "SaleonSpecAsset": 0,
+      "DednSpecAssetus115": 0,
+      "BalonSpeciAsset": 0
+     },
+     "SaleofAssetNA": {
+      "FullConsideration": 0,
+      "DeductSec48": {
+       "AquisitCost": 0,
+       "ImproveCost": 0,
+       "ExpOnTrans": 0,
+       "TotalDedn": 0
+      },
+      "BalanceCG": 0,
+      "DeductionUs54F": 0,
+      "CapgainonAssets": 0
+     },
+     "UnutilizedLtcgFlag": "X",
+     "TotalAmtDeemedLtcg": 0,
+     "PassThrIncNatureLTCG": 0,
+     "TotalAmtNotTaxUsDTAALtcg": 0,
+     "TotalAmtTaxUsDTAALtcg": 0,
+     "TotalLTCG": 124480
+    },
+    "SumOfCGIncm": 161780,
+    "TotScheduleCGFor23": 161780,
+    "DeducClaimInfo": {
+     "TotDeductClaim": 0
+    },
+    "CurrYrLosses": {
+     "InLossSetOff": {
+      "StclSetoff15Per": 0,
+      "StclSetoffAppRate": 0,
+      "LtclSetOff10Per": 0
+     },
+     "InStcg15Per": {
+      "CurrYearIncome": 37300,
+      "StclSetoffAppRate": 0,
+      "CurrYrCapGain": 37300
+     },
+     "InStcgAppRate": {
+      "CurrYearIncome": 0,
+      "StclSetoff15Per": 0,
+      "CurrYrCapGain": 0
+     },
+     "InLtcg10Per": {
+      "CurrYearIncome": 124480,
+      "StclSetoffAppRate": 0,
+      "CurrYrCapGain": 124480
+     },
+     "TotLossSetOff": {
+      "StclSetoff15Per": 0,
+      "StclSetoffAppRate": 0
+     },
+     "LossRemainSetOff": {
+      "StclSetoff15Per": 0,
+      "StclSetoffAppRate": 0
+     }
+    },
+    "AccruOrRecOfCG": {
+     "ShortTermUnder15Per": {
+      "DateRange": {
+       "Upto15Of6": 0,
+       "Upto15Of9": 18650,
+       "Up16Of9To15Of12": 0,
+       "Up16Of12To15Of3": 18650,
+       "Up16Of3To31Of3": 0
+      }
+     },
+     "ShortTermUnderAppRate": {
+      "DateRange": {
+       "Upto15Of6": 0,
+       "Upto15Of9": 0,
+       "Up16Of9To15Of12": 0,
+       "Up16Of12To15Of3": 0,
+       "Up16Of3To31Of3": 0
+      }
+     },
+     "LongTermUnder10Per": {
+      "DateRange": {
+       "Upto15Of6": 0,
+       "Upto15Of9": 62240,
+       "Up16Of9To15Of12": 0,
+       "Up16Of12To15Of3": 62240,
+       "Up16Of3To31Of3": 0
+      }
+     }
+    }
+   },
+   "Schedule112A": {
+    "Schedule112ADtls": [
+     {
+      "ShareOnOrBefore": "AE",
+      "ISINCode": "INE000A01001",
+      "ShareUnitName": "EXAMPLE INDUSTRIES LIMITED",
+      "NumSharesUnits": 100,
+      "SalePricePerShareUnit": 3100,
+      "TotSaleValue": 310000,
+      "CostAcqWithoutIndx": 205000,
+      "AcquisitionCost": 205000,
+      "LTCGBeforelower6and11": 0,
+      "FairMktValuePerShareunit": 0,
+      "TotFairMktValueCapAst": 0,
+      "ExpExclCnctTransfer": 520,
+      "TotalDeductions": 205520,
+      "Balance": 104480
+     },
+     {
+      "ShareOnOrBefore": "AE",
+      "ISINCode": "INF000C01003",
+      "ShareUnitName": "EXAMPLE EQUITY FUND - DIRECT GROWTH",
+      "NumSharesUnits": 0,
+      "SalePricePerShareUnit": 0,
+      "TotSaleValue": 90000,
+      "CostAcqWithoutIndx": 70000,
+      "AcquisitionCost": 70000,
+      "LTCGBeforelower6and11": 0,
+      "FairMktValuePerShareunit": 0,
+      "TotFairMktValueCapAst": 0,
+      "ExpExclCnctTransfer": 0,
+      "TotalDeductions": 70000,
+      "Balance": 20000
+     }
+    ],
+    "SaleValue112A": 400000,
+    "CostAcqWithoutIndx112A": 275000,
+    "AcquisitionCost112A": 275000,
+    "LTCGBeforelowerB1B2112A": 0,
+    "FairMktValueCapAst112A": 0,
+    "ExpExclCnctTransfer112A": 520,
+    "Deductions112A": 275520,
+    "Balance112A": 124480
+   },
+   "ScheduleOS": {
+    "IncOthThanOwnRaceHorse": {
+     "GrossIncChrgblTaxAtAppRate": 175240,
+     "DividendGross": 13700,
+     "DividendOthThan22e": 13700,
+     "Dividend22e": 0,
+     "InterestGross": 161540,
+     "IntrstFrmSavingBank": 18340,
+     "IntrstFrmTermDeposit": 143200,
+     "IntrstFrmIncmTaxRefund": 0,
+     "NatofPassThrghIncome": 0,
+     "IntrstFrmOthers": 0,
+     "RentFromMachPlantBldgs": 0,
+     "FamilyPension": 0,
+     "AnyOtherIncome": 0,
+     "IncChargeableSpecialRates": 0,
+     "OthersGross": 0,
+     "Deductions": {
+      "Expenses": 0,
+      "UsrIntExp57": 0,
+      "IntExp57": 0,
+      "DeductionUs57iia": 0,
+      "Depreciation": 0,
+      "TotDeductions": 0
+     },
+     "BalanceNoRaceHorse": 175240
+    },
+    "TotOthSrcNoRaceHorse": 175240,
+    "IncFromOwnHorse": {
+     "Receipts": 0,
+     "DeductSec57": 0,
+     "BalanceOwnRaceHorse": 0
+    },
+    "IncChargeable": 175240,
+    "DividendIncUs115BBDA": {
+     "DateRange": {
+      "Upto15Of6": 5200,
+      "Up16Of6To15Of9": 0,
+      "Up16Of9To15Of12": 6100,
+      "Up16Of12To15Of3": 2400,
+      "Up16Of3To31Of3": 0
+     }
+    },
+    "IncFrmLottery": {
+     "DateRange": {
+      "Upto15Of6": 0,
+      "Up16Of6To15Of9": 0,
+      "Up16Of9To15Of12": 0,
+      "Up16Of12To15Of3": 0,
+      "Up16Of3To31Of3": 0
+     }
+    }
+   },
+   "ScheduleCYLA": {
+    "Salary": {
+     "IncCYLA": {
+      "IncOfCurYrUnderThatHead": 0,
+      "HPlossCurYrSetoff": 0,
+      "IncOfCurYrAfterSetOff": 0
+     }
+    },
+    "HP": {
+     "IncCYLA": {
+      "IncOfCurYrUnderThatHead": 184800,
+      "HPlossCurYrSetoff": 0,
+      "IncOfCurYrAfterSetOff": 184800
+     }
+    },
+    "STCG15Per": {
+     "IncCYLA": {
+      "IncOfCurYrUnderThatHead": 37300,
+      "HPlossCurYrSetoff": 0,
+      "IncOfCurYrAfterSetOff": 37300
+     }
+    },
+    "OthSrcExclRaceHorse": {
+     "IncCYLA": {
+      "IncOfCurYrUnderThatHead": 175240,
+      "HPlossCurYrSetoff": 0,
+      "IncOfCurYrAfterSetOff": 175240
+     }
+    },
+    "TotalCurYr": {
+     "TotHPlossCurYr": 0,
+     "TotOthSrcLossNoRaceHorse": 0
+    },
+    "TotalLossSetOff": {
+     "TotHPlossCurYrSetoff": 0,
+     "TotOthSrcLossNoRaceHorseSetoff": 0
+    },
+    "LossRemAftSetOff": {
+     "BalHPlossCurYrAftSetoff": 0,
+     "BalOthSrcLossNoRaceHorseAftSetoff": 0
+    }
+   },
+   "ScheduleBFLA": {
+    "Salary": {
+     "IncBFLA": {
+      "IncOfCurYrUndHeadFromCYLA": 0,
+      "BFlossPrevYrUndSameHeadSetoff": 0,
+      "IncOfCurYrAfterSetOffBFLosses": 0
+     }
+    },
+    "HP": {
+     "IncBFLA": {
+      "IncOfCurYrUndHeadFromCYLA": 184800,
+      "BFlossPrevYrUndSameHeadSetoff": 0,
+      "IncOfCurYrAfterSetOffBFLosses": 184800
+     }
+    },
+    "STCG15Per": {
+     "IncBFLA": {
+      "IncOfCurYrUndHeadFromCYLA": 37300,
+      "BFlossPrevYrUndSameHeadSetoff": 0,
+      "IncOfCurYrAfterSetOffBFLosses": 37300
+     }
+    },
+    "OthSrcExclRaceHorse": {
+     "IncBFLA": {
+      "IncOfCurYrUndHeadFromCYLA": 175240,
+      "BFlossPrevYrUndSameHeadSetoff": 0,
+      "IncOfCurYrAfterSetOffBFLosses": 175240
+     }
+    },
+    "TotalBFLossSetOff": {
+     "TotBFLossSetoff": 0
+    },
+    "IncomeOfCurrYrAftCYLABFLA": 521820
+   },
+   "ScheduleCFL": {
+    "TotalOfBFLossesEarlierYrs": {
+     "LossSummaryDetail": {
+      "TotalHPPTILossCF": 0,
+      "TotalSTCGPTILossCF": 0,
+      "TotalLTCGPTILossCF": 0,
+      "OthSrcLossRaceHorseCF": 0
+     }
+    },
+    "AdjTotBFLossInBFLA": {
+     "LossSummaryDetail": {
+      "TotalHPPTILossCF": 0,
+      "TotalSTCGPTILossCF": 0,
+      "TotalLTCGPTILossCF": 0,
+      "OthSrcLossRaceHorseCF": 0
+     }
+    },
+    "CurrentAYloss": {
+     "LossSummaryDetail": {
+      "TotalHPPTILossCF": 0,
+      "TotalSTCGPTILossCF": 0,
+      "TotalLTCGPTILossCF": 0,
+      "OthSrcLossRaceHorseCF": 0
+     }
+    },
+    "TotalLossCFSummary": {
+     "LossSummaryDetail": {
+      "TotalHPPTILossCF": 0,
+      "TotalSTCGPTILossCF": 0,
+      "TotalLTCGPTILossCF": 0,
+      "OthSrcLossRaceHorseCF": 0
+     }
+    }
+   },
+   "ScheduleVIA": {
+    "UsrDeductUndChapVIA": {
+     "TotPartBchapterVIA": 0,
+     "TotalChapVIADeductions": 0
+    },
+    "DeductUndChapVIA": {
+     "TotPartBchapterVIA": 0,
+     "TotPartCchapterVIA": 0,
+     "TotPartCAandDchapterVIA": 0,
+     "TotalChapVIADeductions": 0
+    }
+   },
+   "ScheduleSI": {
+    "SplCodeRateTax": [
+     {
+      "SecCode": "1A",
+      "SplRatePercent": 15,
+      "SplRateInc": 37300,
+      "SplRateIncTax": 5595
+     },
+     {
+      "SecCode": "2A",
+      "SplRatePercent": 10,
+      "SplRateInc": 124480,
+      "SplRateIncTax": 12448
+     },
+     {
+      "SecCode": "1",
+      "SplRatePercent": 1,
+      "SplRateInc": 0,
+      "SplRateIncTax": 0
+     }
+    ],
+    "TotSplRateInc": 161780,
+    "TotSplRateIncTax": 18043
+   },
+   "ScheduleEI": {
+    "InterestInc": 12400,
+    "GrossAgriRecpt": 0,
+    "ExpIncAgri": 0,
+    "UnabAgriLossPrev8": 0,
+    "NetAgriIncOrOthrIncRule7": 0,
+    "Others": 0,
+    "PassThrIncNotChrgblTax": 0,
+    "TotalExemptInc": 12400
+   },
+   "PartB-TI": {
+    "Salaries": 0,
+    "IncomeFromHP": 184800,
+    "CapGain": {
+     "ShortTerm": {
+      "ShortTerm15Per": 37300,
+      "ShortTerm30Per": 0,
+      "ShortTermAppRate": 0,
+      "ShortTermSplRateDTAA": 0,
+      "TotalShortTerm": 37300
+     },
+     "LongTerm": {
+      "LongTerm10Per": 124480,
+      "LongTerm20Per": 0,
+      "LongTermSplRateDTAA": 0,
+      "TotalLongTerm": 124480
+     },
+     "ShortTermLongTermTotal": 161780,
+     "TotalCapGains": 161780
+    },
+    "IncFromOS": {
+     "OtherSrcThanOwnRaceHorse": 175240,
+     "IncChargblSplRate": 0,
+     "FromOwnRaceHorse": 0,
+     "TotIncFromOS": 175240
+    },
+    "TotalTI": 521820,
+    "CurrentYearLoss": 0,
+    "BalanceAfterSetoffLosses": 521820,
+    "BroughtFwdLossesSetoff": 0,
+    "GrossTotalIncome": 521820,
+    "IncChargeTaxSplRate111A112": 161780,
+    "DeductionsUnderScheduleVIA": 0,
+    "TotalIncome": 521820,
+    "IncChargeableTaxSplRates": 161780,
+    "NetAgricultureIncomeOrOtherIncomeForRate": 0,
+    "AggregateIncome": 360040,
+    "LossesOfCurrentYearCarriedFwd": 0,
+    "DeemedIncomeUs115JC": 0
+   },
+   "PartB_TTI": {
+    "TaxPayDeemedTotIncUs115JC": 0,
+    "Surcharge": 0,
+    "HealthEduCess": 0,
+    "TotalTaxPayablDeemedTotInc": 0,
+    "ComputationOfTaxLiability": {
+     "TaxPayableOnTI": {
+      "TaxAtNormalRatesOnAggrInc": 72008,
+      "TaxAtSpecialRates": 18043,
+      "RebateOnAgriInc": 0,
+      "TaxPayableOnTotInc": 90051
+     },
+     "Rebate87A": 0,
+     "TaxPayableOnRebate": 90051,
+     "Surcharge25ofSI": 0,
+     "SurchargeOnAboveCrore": 0,
+     "TotalSurcharge": 0,
+     "EducationCess": 3602,
+     "GrossTaxLiability": 93653,
+     "GrossTaxPayable": 93653,
+     "GrossTaxPay": {
+      "TaxInc17": 93653,
+      "TaxDeferred17": 0
+     },
+     "CreditUS115JD": 0,
+     "TaxPayAfterCreditUs115JD": 93653,
+     "TaxRelief": {
+      "Section89": 0,
+      "Section90": 0,
+      "Section91": 0,
+      "TotTaxRelief": 0
+     },
+     "NetTaxLiability": 93653,
+     "IntrstPay": {
+      "IntrstPayUs234A": 0,
+      "IntrstPayUs234B": 2100,
+      "IntrstPayUs234C": 940,
+      "LateFilingFee234F": 0,
+      "TotalIntrstPay": 3040
+     },
+     "AggregateTaxInterestLiability": 96693
+    },
+    "TaxPaid": {
+     "TaxesPaid": {
+      "AdvanceTax": 65000,
+      "TDS": 15690,
+      "TCS": 0,
+      "SelfAssessmentTax": 18000,
+      "TotalTaxesPaid": 98690
+     },
+     "BalTaxPayable": 0
+    },
+    "Refund": {
+     "RefundDue": 2000,
+     "BankAccountDtls": {
+      "BankDtlsFlag": "Y",
+      "AddtnlBankDetails": [
+       {
+        "IFSCCode": "EXMP0000001",
+        "BankName": "EXAMPLE BANK LIMITED",
+        "BankAccountNo": 100000000001,
+        "UseForRefund": "true"
+       },
+       {
+        "IFSCCode": "EXMP0000001",
+        "BankName": "EXAMPLE BANK LIMITED",
+        "BankAccountNo": 100000000002,
+        "UseForRefund": "false"
+       }
+      ]
+     }
+    },
+    "AssetOutIndiaFlag": "NO"
+   },
+   "ScheduleIT": {
+    "TaxPayment": [
+     {
+      "BSRCode": "0999001",
+      "DateDep": "2023-12-11",
+      "SrlNoOfChaln": 77001,
+      "Amt": 30000
+     },
+     {
+      "BSRCode": "0999001",
+      "DateDep": "2024-03-07",
+      "SrlNoOfChaln": 77002,
+      "Amt": 35000
+     },
+     {
+      "BSRCode": "0999001",
+      "DateDep": "2024-07-10",
+      "SrlNoOfChaln": 77003,
+      "Amt": 18000
+     }
+    ],
+    "TotalTaxPayments": 83000
+   },
+   "ScheduleTDS2": {
+    "TDSOthThanSalaryDtls": [
+     {
+      "TDSCreditName": "S",
+      "TANOfDeductor": "EXMP10001D",
+      "TaxDeductCreditDtls": {
+       "TaxDeductedOwnHands": 14320,
+       "TaxClaimedOwnHands": 14320
+      },
+      "GrossAmount": 143200,
+      "HeadOfIncome": "OS",
+      "AmtCarriedFwd": 0
+     },
+     {
+      "TDSCreditName": "S",
+      "TANOfDeductor": "EXMP10002D",
+      "TaxDeductCreditDtls": {
+       "TaxDeductedOwnHands": 1370,
+       "TaxClaimedOwnHands": 1370
+      },
+      "GrossAmount": 13700,
+      "HeadOfIncome": "OS",
+      "AmtCarriedFwd": 0
+     }
+    ],
+    "TotalTDSonOthThanSals": 15690
+   },
+   "ScheduleTDS3": {
+    "TotalTDS3OnOthThanSal": 0
+   },
+   "ScheduleTCS": {
+    "TotalSchTCS": 0
+   },
+   "Verification": {
+    "Declaration": {
+     "AssesseeVerName": "A B SAMPLE",
+     "FatherName": "C SAMPLE",
+     "AssesseeVerPAN": "ABCDE1234F"
+    },
+    "Capacity": "S",
+    "Date": "2024-12-17",
+    "Place": "EXAMPLE CITY"
+   }
+  }
+ }
+}

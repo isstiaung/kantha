@@ -1,5 +1,5 @@
-// Instruments no feed lists: every source the refresh tried answered "not found" (an HTTP
-// 404). One not held today (a rights entitlement held for a week years ago) is not asked again by the fetch after an import,
+// Instruments no feed lists: every source the refresh tried answered "not found" (an HTTP 404, or the feed's own
+// word for it). One not held today (a rights entitlement held for a week years ago) is not asked again by the fetch after an import,
 // and a refresh that asks it again (Refresh all, a row's Refresh) does not list it among the failures a second time; the Market
 // data page shows it as "no price feed (not held)". Its valuation is unchanged: what it was held at is valued at its last trade
 // price, as for any holding without prices. A changed symbol or identifier, or units held again, makes it a new question.
@@ -11,11 +11,11 @@ import * as repo from "@/core/repo";
 import { sourceIdsFor } from "./resolve";
 import { yahooSymbolFor } from "./sources/yahoo";
 
+const amfiCode = (i: Instrument): string | null => i.identifiers.amfi?.trim() || null;
+const fundIsin = (i: Instrument): string | null => (i.kind === "mf" ? i.isin?.trim() || null : null);
+
 /** What decides where an instrument's prices come from; a gold purity is not part of it. */
-export function feedKey(i: Instrument): string {
-  const id = (k: string) => i.identifiers[k]?.trim() || null;
-  return JSON.stringify([i.manualValued, sourceIdsFor(i), yahooSymbolFor(i), id("amfi"), i.kind === "mf" ? i.isin?.trim() || null : null]);
-}
+export const feedKey = (i: Instrument): string => JSON.stringify([i.manualValued, sourceIdsFor(i), yahooSymbolFor(i), amfiCode(i), fundIsin(i)]);
 
 /** Whether any account holds units of the instrument after every transaction of it. */
 export async function heldNow(db: Db, instrumentId: string): Promise<boolean> {

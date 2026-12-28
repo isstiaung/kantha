@@ -1,0 +1,3 @@
+date,ticker,exchange_operating_mic,currency,qty,price,account,name
+01/16/2024,VTI,ARCX,USD,10,230,Brokerage,Vanguard Total Stock Market ETF
+02/20/2024,VTI,ARCX,USD,-4,240,Brokerage,Vanguard Total Stock Market ETF

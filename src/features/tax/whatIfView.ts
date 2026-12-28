@@ -232,8 +232,7 @@ export function heldText(from: IsoDate | null, to: IsoDate): string {
   return d;
 }
 
-const TERM_KEY: Record<Term, StringKey> = { long: "tax.whatIf.term.long", short: "tax.whatIf.term.short" };
-export const termText = (term: Term): string => t(TERM_KEY[term]);
+export const termText = (term: Term): string => t(`tax.whatIf.term.${term}`);
 
 /** A rate as a sentence has it: "12.5%", "your slab rate", "your slab rate (30%)", "no tax". */
 export function rateText(rate: RateSpec, slabRate: Dec | null): string {
@@ -242,10 +241,9 @@ export function rateText(rate: RateSpec, slabRate: Dec | null): string {
   return slabRate === null ? t("tax.whatIf.rate.slab") : t("tax.whatIf.rate.slabSet", { rate: exactPercent(slabRate) });
 }
 
-const BUCKET_KEY: Record<Term, StringKey> = { long: "tax.whatIf.bucket.long", short: "tax.whatIf.bucket.short" };
 /** The gains and losses that are netted and taxed together, in words: "Long-term, taxed at 12.5%". */
 export function bucketText(b: { term: Term; rate: RateSpec }, slabRate: Dec | null): string {
-  return b.rate.type === "exempt" ? t("tax.whatIf.bucket.exempt") : t(BUCKET_KEY[b.term], { rate: rateText(b.rate, slabRate) });
+  return b.rate.type === "exempt" ? t("tax.whatIf.bucket.exempt") : t(`tax.whatIf.bucket.${b.term}`, { rate: rateText(b.rate, slabRate) });
 }
 
 /** The section that charges a gain in a financial year: the 1961 Act's up to FY 2025-26, the 2025 Act's after. Null: no special section. */
@@ -283,10 +281,10 @@ export function priceTexts(p: WhatIfPrice, baseCurrency = "INR"): string[] {
 
 // The codes whatIf.ts gives only as types, listed so that leaving one out does not compile.
 const NOTES: Record<WhatIfNote, true> = {
-  capped_at_holding: true,
-  cut_to_holding_units: true,
-  price_stale: true,
   charges_not_estimated: true,
+  cut_to_holding_units: true,
+  capped_at_holding: true,
+  price_stale: true,
   exit_load_not_known: true,
   rows_after_day_left_out: true,
   slab_rate_needed: true,

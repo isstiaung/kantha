@@ -19,7 +19,7 @@ import {
 import type { Dec } from "@/core/model/decimal";
 import { addDays, today } from "@/core/model/dates";
 import { useAccounts, useDbMutation, useInstruments } from "@/app/queries";
-import { BENCHMARK_IDS, resolveBenchmarks } from "@/core/analytics/benchmarks";
+import { benchmarkIds, resolveBenchmarks } from "@/core/analytics/benchmarks";
 import { compareWith, stopComparing } from "@/core/analytics/benchmarkChoice";
 import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
@@ -28,14 +28,9 @@ import { fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS } from "@/ui/labels";
 import { t, type StringKey } from "@/strings";
 import { rupeesInWords } from "@/strings/format";
-import { ASSET_CLASS_COLORS, INK } from "@/features/dashboard/palette";
+import { ASSET_CLASS_COLORS, BENCHMARK_COLORS, INK } from "@/features/dashboard/palette";
 import { BenchmarkChart, type GrowthLine } from "./BenchmarkChart";
 import { useAnalytics } from "./useAnalytics";
-
-const BENCHMARK_COLORS: Record<BenchmarkId, { light: string; dark: string }> = {
-  nifty50: ASSET_CLASS_COLORS.equity,
-  sp500: ASSET_CLASS_COLORS.projected,
-};
 
 function pctOf(d: Dec | null | undefined): number | null {
   return d === null || d === undefined ? null : d.times(100).toNumber();
@@ -190,7 +185,7 @@ export function ReturnsPage() {
   const growthOn = new Map(p.twr.growth.map((g) => [g.date, g.index.toNumber()]));
   const chartLines: GrowthLine[] = [
     { name: t("terms.portfolio"), color: { light: INK.light.primary, dark: INK.dark.primary }, values: report.dates.map((d) => growthOn.get(d) ?? null) },
-    ...report.benchmarks.map((b) => ({ name: BENCHMARKS[b.id].label, color: BENCHMARK_COLORS[b.id], values: b.growth.map((g) => (g === null ? null : g.toNumber())), dashed: true })),
+    ...report.benchmarks.map((b) => ({ name: BENCHMARKS[b.id].label, color: BENCHMARK_COLORS[b.id] ?? ASSET_CLASS_COLORS.projected, values: b.growth.map((g) => (g === null ? null : g.toNumber())), dashed: true })),
   ];
   const hasFlowsOrValue = p.flows.flows.length > 0 || !p.endValueInr.isZero() || !p.startValueInr.isZero();
 
@@ -343,7 +338,7 @@ function CompareWith() {
     <div className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap items-center justify-end gap-1 text-[11px] text-neutral-500">
         <span>{t("returns.compare.label")}</span>
-        {BENCHMARK_IDS.map((id) => {
+        {benchmarkIds().map((id) => {
           const on = resolved[id];
           const fixed = on !== undefined && on.kind !== "index";
           return (

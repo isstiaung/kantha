@@ -10,10 +10,10 @@
 // never when this module loads, so it follows the language set by then. What code reads as data stays here as written: ids,
 // institutions, the `account` a file goes into (parsed below, and the name accounts are created and matched by), file names.
 
-import type { AccountType } from "@/core/model/enums";
+import type { AccountType, OwnAccountType } from "@/core/model/enums";
 import { loadPrivateGuideText, withPrivateText } from "./privateText";
 import type { DocumentGuide, PlanGroup, PlanSource, StatementCadence } from "./types";
-import { labelsOf, lazily } from "./lazyText";
+import { lazily } from "./lazyText";
 import { t, type StringKey } from "@/strings";
 
 /** The guides' general wording, before any text of your own (privateText.ts). */
@@ -24,7 +24,7 @@ export function generalGuides(): readonly DocumentGuide[] {
 // -- Document guides ----------------------------------------------------------------------------------------------------
 
 /** A guide as written here: its texts by their keys in the catalog, everything else as the guide has it. */
-type GuideSpec = Omit<DocumentGuide, "title" | "steps" | "format" | "range" | "notes" | "cadence"> & {
+export type GuideSpec = Omit<DocumentGuide, "title" | "steps" | "format" | "range" | "notes" | "cadence"> & {
   title: StringKey;
   steps: StringKey;
   format: StringKey;
@@ -34,7 +34,7 @@ type GuideSpec = Omit<DocumentGuide, "title" | "steps" | "format" | "range" | "n
 };
 
 /** The guide a spec stands for: each text read from the catalog when it is asked for. */
-function guideOf(spec: GuideSpec): DocumentGuide {
+export function guideOf(spec: GuideSpec): DocumentGuide {
   const { title, steps, format, range, notes, cadence, ...rest } = spec;
   const guide = { ...rest } as DocumentGuide;
   lazily(guide, "title", () => t(title));
@@ -53,7 +53,31 @@ function guideOf(spec: GuideSpec): DocumentGuide {
 
 // The general wording. Your own notes can stand in for a guide's text (privateText.ts).
 const GUIDE_SPECS: readonly GuideSpec[] = [
-  // Zerodha
+  // Brokers
+  {
+    id: "hdfcsec-trades",
+    institution: "HDFC Securities",
+    title: "reconcile.guides.hdfcsecTrades.title",
+    steps: "reconcile.guides.hdfcsecTrades.steps",
+    format: "reconcile.guides.formats.xls",
+    range: "reconcile.guides.shared.fullHistory",
+    saveAs: "hdfcsec/hdfcsec-trades-FY2025-26.xls",
+    notes: ["reconcile.guides.hdfcsecTrades.note1", "reconcile.guides.hdfcsecTrades.note2"],
+    account: "HDFC Securities · Demat",
+    accountType: "broker",
+  },
+  {
+    id: "hdfcsec-ledger",
+    institution: "HDFC Securities",
+    title: "reconcile.guides.hdfcsecLedger.title",
+    steps: "reconcile.guides.hdfcsecLedger.steps",
+    format: "reconcile.guides.formats.xls",
+    range: "reconcile.guides.shared.fullHistory",
+    saveAs: "hdfcsec/hdfcsec-ledger-FY2025-26.xls",
+    notes: ["reconcile.guides.hdfcsecLedger.note1"],
+    account: "HDFC Securities · Demat",
+    accountType: "broker",
+  },
   {
     id: "zerodha-funds-statement",
     cadence: { every: "year", availableAfterDays: 10 },
@@ -166,23 +190,6 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
 
   // Bank statements
   {
-    id: "bank-statement-hdfc",
-    cadence: { every: "month", availableAfterDays: 5 },
-    institution: "HDFC Bank",
-    title: "reconcile.guides.bankStatementHdfc.title",
-    steps: "reconcile.guides.bankStatementHdfc.steps",
-    format: "reconcile.guides.formats.pdf",
-    range: "reconcile.guides.bankStatementHdfc.range",
-    saveAs: "banks/hdfc-<account>_<from>_TO_<today>.pdf",
-    notes: [
-      "reconcile.guides.bankStatementHdfc.note1",
-      "reconcile.guides.bankStatementHdfc.note2",
-      "reconcile.guides.shared.pdfPassword",
-    ],
-    account: "HDFC · Savings",
-    accountType: "bank",
-  },
-  {
     id: "bank-statement-axis",
     cadence: { every: "month", availableAfterDays: 5, note: "reconcile.guides.bankStatementAxis.cadenceNote" },
     institution: "Axis Bank",
@@ -215,32 +222,6 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     accountType: "bank",
   },
   {
-    id: "bank-statement-canara",
-    cadence: { every: "month", availableAfterDays: 5 },
-    institution: "Canara Bank",
-    title: "reconcile.guides.bankStatementCanara.title",
-    steps: "reconcile.guides.bankStatementCanara.steps",
-    format: "reconcile.guides.formats.csv",
-    range: "reconcile.guides.bankStatementCanara.range",
-    saveAs: "banks/canara/canara-savings-FY2025-26.csv",
-    notes: ["reconcile.guides.bankStatementCanara.note1", "reconcile.guides.bankStatementCanara.note2"],
-    account: "Canara · Savings",
-    accountType: "bank",
-  },
-  {
-    id: "bank-statement-jupiter",
-    cadence: { every: "month", availableAfterDays: 5 },
-    institution: "Jupiter",
-    title: "reconcile.guides.bankStatementJupiter.title",
-    steps: "reconcile.guides.bankStatementJupiter.steps",
-    format: "reconcile.guides.formats.xlsx",
-    range: "reconcile.guides.bankStatementJupiter.range",
-    saveAs: "banks/jupiter/AccountStatement_01-JAN-2025_to_31-DEC-2025.xlsx",
-    notes: ["reconcile.guides.bankStatementJupiter.note1", "reconcile.guides.bankStatementJupiter.note2"],
-    account: "Jupiter · Savings",
-    accountType: "bank",
-  },
-  {
     id: "bank-statement-boi",
     cadence: { every: "month", availableAfterDays: 5 },
     institution: "Bank of India",
@@ -251,6 +232,19 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     saveAs: "banks/boi/boi-savings-FY2025-26.xls",
     notes: ["reconcile.guides.bankStatementBoi.note1", "reconcile.guides.shared.pdfPassword"],
     account: "Bank of India · Savings",
+    accountType: "bank",
+  },
+  {
+    id: "bank-statement-canara",
+    cadence: { every: "month", availableAfterDays: 5 },
+    institution: "Canara Bank",
+    title: "reconcile.guides.bankStatementCanara.title",
+    steps: "reconcile.guides.bankStatementCanara.steps",
+    format: "reconcile.guides.formats.csv",
+    range: "reconcile.guides.bankStatementCanara.range",
+    saveAs: "banks/canara/canara-savings-FY2025-26.csv",
+    notes: ["reconcile.guides.bankStatementCanara.note1", "reconcile.guides.bankStatementCanara.note2"],
+    account: "Canara · Savings",
     accountType: "bank",
   },
   {
@@ -266,19 +260,49 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     account: "DBS · SGD savings (cash in SGD)",
     accountType: "bank",
   },
+  {
+    id: "bank-statement-hdfc",
+    cadence: { every: "month", availableAfterDays: 5 },
+    institution: "HDFC Bank",
+    title: "reconcile.guides.bankStatementHdfc.title",
+    steps: "reconcile.guides.bankStatementHdfc.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.bankStatementHdfc.range",
+    saveAs: "banks/hdfc-<account>_<from>_TO_<today>.pdf",
+    notes: [
+      "reconcile.guides.bankStatementHdfc.note1",
+      "reconcile.guides.bankStatementHdfc.note2",
+      "reconcile.guides.shared.pdfPassword",
+    ],
+    account: "HDFC · Savings",
+    accountType: "bank",
+  },
+  {
+    id: "bank-statement-jupiter",
+    cadence: { every: "month", availableAfterDays: 5 },
+    institution: "Jupiter",
+    title: "reconcile.guides.bankStatementJupiter.title",
+    steps: "reconcile.guides.bankStatementJupiter.steps",
+    format: "reconcile.guides.formats.xlsx",
+    range: "reconcile.guides.bankStatementJupiter.range",
+    saveAs: "banks/jupiter/AccountStatement_01-JAN-2025_to_31-DEC-2025.xlsx",
+    notes: ["reconcile.guides.bankStatementJupiter.note1", "reconcile.guides.bankStatementJupiter.note2"],
+    account: "Jupiter · Savings",
+    accountType: "bank",
+  },
 
   // Card statements
   {
-    id: "card-statement-hdfc",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementHdfc.cadenceNote", activityOnly: { counts: "any" } },
-    institution: "HDFC Bank",
-    title: "reconcile.guides.cardStatementHdfc.title",
-    steps: "reconcile.guides.cardStatementHdfc.steps",
-    format: "reconcile.guides.formats.pdfXls",
-    range: "reconcile.guides.cardStatementHdfc.range",
-    saveAs: "cards/hdfc-card-2026-09.pdf",
-    notes: ["reconcile.guides.cardStatementHdfc.note1", "reconcile.guides.shared.pdfPassword"],
-    account: "HDFC · Credit card",
+    id: "card-statement-amex",
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementAmex.cadenceNote", activityOnly: { counts: "any" } },
+    institution: "American Express",
+    title: "reconcile.guides.cardStatementAmex.title",
+    steps: "reconcile.guides.cardStatementAmex.steps",
+    format: "reconcile.guides.formats.csvXlsPdf",
+    range: "reconcile.guides.cardStatementAmex.range",
+    saveAs: "cards/amex-2026-09.csv",
+    notes: ["reconcile.guides.cardStatementAmex.note1"],
+    account: "American Express · Card",
     accountType: "credit_card",
   },
   {
@@ -295,16 +319,16 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     accountType: "credit_card",
   },
   {
-    id: "card-statement-amex",
-    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementAmex.cadenceNote", activityOnly: { counts: "any" } },
-    institution: "American Express",
-    title: "reconcile.guides.cardStatementAmex.title",
-    steps: "reconcile.guides.cardStatementAmex.steps",
-    format: "reconcile.guides.formats.csvXlsPdf",
-    range: "reconcile.guides.cardStatementAmex.range",
-    saveAs: "cards/amex-2026-09.csv",
-    notes: ["reconcile.guides.cardStatementAmex.note1"],
-    account: "American Express · Card",
+    id: "card-statement-hdfc",
+    cadence: { every: "month", availableAfterDays: 3, anchor: "statement", note: "reconcile.guides.cardStatementHdfc.cadenceNote", activityOnly: { counts: "any" } },
+    institution: "HDFC Bank",
+    title: "reconcile.guides.cardStatementHdfc.title",
+    steps: "reconcile.guides.cardStatementHdfc.steps",
+    format: "reconcile.guides.formats.pdfXls",
+    range: "reconcile.guides.cardStatementHdfc.range",
+    saveAs: "cards/hdfc-card-2026-09.pdf",
+    notes: ["reconcile.guides.cardStatementHdfc.note1", "reconcile.guides.shared.pdfPassword"],
+    account: "HDFC · Credit card",
     accountType: "credit_card",
   },
   {
@@ -349,22 +373,6 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     ],
   },
   {
-    id: "fd-advice-hdfc",
-    institution: "HDFC Bank",
-    title: "reconcile.guides.fdAdviceHdfc.title",
-    steps: "reconcile.guides.fdAdviceHdfc.steps",
-    format: "reconcile.guides.formats.pdf",
-    range: "reconcile.guides.fdAdviceHdfc.range",
-    saveAs: "banks/hdfc/hdfc-fd-summary-2026-10-28.pdf",
-    notes: [
-      "reconcile.guides.fdAdviceHdfc.note1",
-      "reconcile.guides.fdAdviceHdfc.note2",
-      "reconcile.guides.shared.pdfPassword",
-    ],
-    account: "HDFC · Savings",
-    accountType: "bank",
-  },
-  {
     id: "fd-advice-axis",
     institution: "Axis Bank",
     title: "reconcile.guides.fdAdviceAxis.title",
@@ -375,18 +383,6 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     saveAs: "banks/axis/2026-09.pdf",
     notes: ["reconcile.guides.fdAdviceAxis.note1", "reconcile.guides.shared.pdfPassword"],
     account: "Axis · Savings",
-    accountType: "bank",
-  },
-  {
-    id: "fd-advice-canara",
-    noReader: true,
-    institution: "Canara Bank",
-    title: "reconcile.guides.fdAdviceCanara.title",
-    steps: "reconcile.guides.fdAdviceCanara.steps",
-    format: "reconcile.guides.formats.pdfScreenshot",
-    range: "reconcile.guides.fdAdviceCanara.range",
-    notes: ["reconcile.guides.fdAdviceCanara.note1", "reconcile.guides.fdAdviceCanara.note2"],
-    account: "Canara · Savings",
     accountType: "bank",
   },
   {
@@ -403,93 +399,50 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     accountType: "fd_platform",
   },
   {
-    id: "bond-terms",
-    institution: "Issuer / platform / NSDL",
-    title: "reconcile.guides.bondTerms.title",
-    steps:
-      "reconcile.guides.bondTerms.steps",
-    format: "reconcile.guides.formats.pdfWebPageScreenshot",
-    range: "reconcile.guides.bondTerms.range",
-    notes: [
-      "reconcile.guides.bondTerms.note1",
-      "reconcile.guides.bondTerms.note2",
-    ],
-  },
-
-  // Gold and manual values
-  {
-    id: "gold-invoice",
-    institution: "Jeweller / BIS",
-    title: "reconcile.guides.goldInvoice.title",
-    steps:
-      "reconcile.guides.goldInvoice.steps",
-    format: "reconcile.guides.formats.pdfPhoto",
-    range: "reconcile.guides.goldInvoice.range",
-    notes: [
-      "reconcile.guides.goldInvoice.note1",
-      "reconcile.guides.goldInvoice.note2",
-    ],
+    id: "fd-advice-canara",
+    noReader: true,
+    institution: "Canara Bank",
+    title: "reconcile.guides.fdAdviceCanara.title",
+    steps: "reconcile.guides.fdAdviceCanara.steps",
+    format: "reconcile.guides.formats.pdfScreenshot",
+    range: "reconcile.guides.fdAdviceCanara.range",
+    notes: ["reconcile.guides.fdAdviceCanara.note1", "reconcile.guides.fdAdviceCanara.note2"],
+    account: "Canara · Savings",
+    accountType: "bank",
   },
   {
-    id: "manual-valuation",
-    institution: "Wherever the value is shown",
-    title: "reconcile.guides.manualValuation.title",
-    steps: "reconcile.guides.manualValuation.steps",
-    format: "reconcile.guides.formats.screenshotPdf",
-    range: "reconcile.guides.manualValuation.range",
-    notes: ["reconcile.guides.manualValuation.note1", "reconcile.guides.manualValuation.note2"],
-  },
-  {
-    id: "manual-template",
-    institution: "You",
-    title: "reconcile.guides.manualTemplate.title",
-    steps:
-      "reconcile.guides.manualTemplate.steps",
-    format: "reconcile.guides.formats.csv",
-    range: "reconcile.guides.manualTemplate.range",
-    saveAs: "own/my-trades.csv",
-    notes: [
-      "reconcile.guides.manualTemplate.note1",
-      "reconcile.guides.manualTemplate.note2",
-      "reconcile.guides.manualTemplate.note3",
-      "reconcile.guides.manualTemplate.note4",
-      "reconcile.guides.manualTemplate.note5",
-      "reconcile.guides.manualTemplate.note6",
-    ],
-  },
-  {
-    id: "ghostfolio-activities",
-    institution: "Ghostfolio, Maybe",
-    title: "reconcile.guides.ghostfolioActivities.title",
-    steps:
-      "reconcile.guides.ghostfolioActivities.steps",
-    format: "reconcile.guides.formats.jsonCsv",
-    range: "reconcile.guides.ghostfolioActivities.range",
-    saveAs: "stocks/ghostfolio-export.json",
-    notes: [
-      "reconcile.guides.ghostfolioActivities.note1",
-      "reconcile.guides.ghostfolioActivities.note2",
-    ],
-  },
-
-  // Plan guides
-  {
-    id: "stable-bonds-report",
-    cadence: { every: "quarter", availableAfterDays: 10, note: "reconcile.guides.stableBondsReport.cadenceNote" },
-    institution: "Stable Money (Stable Bonds)",
-    title: "reconcile.guides.stableBondsReport.title",
-    steps: "reconcile.guides.stableBondsReport.steps",
+    id: "fd-advice-hdfc",
+    institution: "HDFC Bank",
+    title: "reconcile.guides.fdAdviceHdfc.title",
+    steps: "reconcile.guides.fdAdviceHdfc.steps",
     format: "reconcile.guides.formats.pdf",
-    range: "reconcile.guides.stableBondsReport.range",
-    saveAs: "bonds/investment-report_FY25-26_Stable_Bonds_2026-12-20.pdf",
+    range: "reconcile.guides.fdAdviceHdfc.range",
+    saveAs: "banks/hdfc/hdfc-fd-summary-2026-10-28.pdf",
     notes: [
-      "reconcile.guides.stableBondsReport.note1",
-      "reconcile.guides.stableBondsReport.note2",
-      "reconcile.guides.stableBondsReport.note3",
-      "reconcile.guides.stableBondsReport.note4",
+      "reconcile.guides.fdAdviceHdfc.note1",
+      "reconcile.guides.fdAdviceHdfc.note2",
+      "reconcile.guides.shared.pdfPassword",
     ],
-    account: "Stable Money · Bonds",
-    accountType: "bond_platform",
+    account: "HDFC · Savings",
+    accountType: "bank",
+  },
+  {
+    id: "company-fd-statement",
+    noReader: true,
+    institution: "The company",
+    title: "reconcile.guides.companyFdStatement.title",
+    steps: "reconcile.guides.companyFdStatement.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.companyFdStatement.range",
+    saveAs: "deposits/<company>/fd-statement.pdf",
+    notes: [
+      "reconcile.guides.companyFdStatement.note1",
+      "reconcile.guides.companyFdStatement.note2",
+      "reconcile.guides.companyFdStatement.note3",
+      "reconcile.guides.shared.pdfPassword",
+    ],
+    account: "<company> · FDs",
+    accountType: "fd_platform",
   },
   {
     id: "stable-fd-receipts",
@@ -510,6 +463,37 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     accountType: "fd_platform",
   },
   {
+    id: "bond-terms",
+    institution: "Issuer / platform / NSDL",
+    title: "reconcile.guides.bondTerms.title",
+    steps:
+      "reconcile.guides.bondTerms.steps",
+    format: "reconcile.guides.formats.pdfWebPageScreenshot",
+    range: "reconcile.guides.bondTerms.range",
+    notes: [
+      "reconcile.guides.bondTerms.note1",
+      "reconcile.guides.bondTerms.note2",
+    ],
+  },
+  {
+    id: "stable-bonds-report",
+    cadence: { every: "quarter", availableAfterDays: 10, note: "reconcile.guides.stableBondsReport.cadenceNote" },
+    institution: "Stable Money (Stable Bonds)",
+    title: "reconcile.guides.stableBondsReport.title",
+    steps: "reconcile.guides.stableBondsReport.steps",
+    format: "reconcile.guides.formats.pdf",
+    range: "reconcile.guides.stableBondsReport.range",
+    saveAs: "bonds/investment-report_FY25-26_Stable_Bonds_2026-12-20.pdf",
+    notes: [
+      "reconcile.guides.stableBondsReport.note1",
+      "reconcile.guides.stableBondsReport.note2",
+      "reconcile.guides.stableBondsReport.note3",
+      "reconcile.guides.stableBondsReport.note4",
+    ],
+    account: "Stable Money · Bonds",
+    accountType: "bond_platform",
+  },
+  {
     id: "wint-holdings",
     cadence: { every: "quarter", availableAfterDays: 10, note: "reconcile.guides.wintHoldings.cadenceNote" },
     institution: "Wint Wealth",
@@ -528,19 +512,8 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     account: "Wint Wealth · Bonds",
     accountType: "bond_platform",
   },
-  {
-    id: "ppf-statement",
-    cadence: { every: "year", availableAfterDays: 15, note: "reconcile.guides.ppfStatement.cadenceNote" },
-    institution: "Canara Bank",
-    title: "reconcile.guides.ppfStatement.title",
-    steps: "reconcile.guides.ppfStatement.steps",
-    format: "reconcile.guides.formats.csvPdf",
-    range: "reconcile.guides.ppfStatement.range",
-    saveAs: "retirement/ppf-canara-statement.pdf",
-    notes: ["reconcile.guides.ppfStatement.note1", "reconcile.guides.ppfStatement.note2"],
-    account: "Canara · PPF",
-    accountType: "ppf",
-  },
+
+  // EPF, NPS and PPF
   {
     id: "epf-passbook",
     cadence: { every: "quarter", availableAfterDays: 15, note: "reconcile.guides.epfPassbook.cadenceNote" },
@@ -574,24 +547,20 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     accountType: "nps",
   },
   {
-    id: "company-fd-statement",
-    noReader: true,
-    institution: "The company",
-    title: "reconcile.guides.companyFdStatement.title",
-    steps:
-      "reconcile.guides.companyFdStatement.steps",
-    format: "reconcile.guides.formats.pdf",
-    range: "reconcile.guides.companyFdStatement.range",
-    saveAs: "deposits/<company>/fd-statement.pdf",
-    notes: [
-      "reconcile.guides.companyFdStatement.note1",
-      "reconcile.guides.companyFdStatement.note2",
-      "reconcile.guides.companyFdStatement.note3",
-      "reconcile.guides.shared.pdfPassword",
-    ],
-    account: "<company> · FDs",
-    accountType: "fd_platform",
+    id: "ppf-statement",
+    cadence: { every: "year", availableAfterDays: 15, note: "reconcile.guides.ppfStatement.cadenceNote" },
+    institution: "Canara Bank",
+    title: "reconcile.guides.ppfStatement.title",
+    steps: "reconcile.guides.ppfStatement.steps",
+    format: "reconcile.guides.formats.csvPdf",
+    range: "reconcile.guides.ppfStatement.range",
+    saveAs: "retirement/ppf-canara-statement.pdf",
+    notes: ["reconcile.guides.ppfStatement.note1", "reconcile.guides.ppfStatement.note2"],
+    account: "Canara · PPF",
+    accountType: "ppf",
   },
+
+  // Shares abroad and ESOPs
   {
     id: "equitylist-grants",
     cadence: { every: "year", availableAfterDays: 15, note: "reconcile.guides.equitylistGrants.cadenceNote" },
@@ -626,6 +595,8 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     account: "INDmoney · US Stocks (cash in USD)",
     accountType: "broker",
   },
+
+  // Gold
   {
     id: "digital-gold-statement",
     noReader: true,
@@ -657,28 +628,61 @@ const GUIDE_SPECS: readonly GuideSpec[] = [
     accountType: "physical",
   },
   {
-    id: "hdfcsec-trades",
-    institution: "HDFC Securities",
-    title: "reconcile.guides.hdfcsecTrades.title",
-    steps: "reconcile.guides.hdfcsecTrades.steps",
-    format: "reconcile.guides.formats.xls",
-    range: "reconcile.guides.shared.fullHistory",
-    saveAs: "hdfcsec/hdfcsec-trades-FY2025-26.xls",
-    notes: ["reconcile.guides.hdfcsecTrades.note1", "reconcile.guides.hdfcsecTrades.note2"],
-    account: "HDFC Securities · Demat",
-    accountType: "broker",
+    id: "gold-invoice",
+    institution: "Jeweller / BIS",
+    title: "reconcile.guides.goldInvoice.title",
+    steps:
+      "reconcile.guides.goldInvoice.steps",
+    format: "reconcile.guides.formats.pdfPhoto",
+    range: "reconcile.guides.goldInvoice.range",
+    notes: [
+      "reconcile.guides.goldInvoice.note1",
+      "reconcile.guides.goldInvoice.note2",
+    ],
+  },
+
+  // What you write yourself, and what another app exports
+  {
+    id: "manual-valuation",
+    institution: "Wherever the value is shown",
+    title: "reconcile.guides.manualValuation.title",
+    steps: "reconcile.guides.manualValuation.steps",
+    format: "reconcile.guides.formats.screenshotPdf",
+    range: "reconcile.guides.manualValuation.range",
+    notes: ["reconcile.guides.manualValuation.note1", "reconcile.guides.manualValuation.note2"],
   },
   {
-    id: "hdfcsec-ledger",
-    institution: "HDFC Securities",
-    title: "reconcile.guides.hdfcsecLedger.title",
-    steps: "reconcile.guides.hdfcsecLedger.steps",
-    format: "reconcile.guides.formats.xls",
-    range: "reconcile.guides.shared.fullHistory",
-    saveAs: "hdfcsec/hdfcsec-ledger-FY2025-26.xls",
-    notes: ["reconcile.guides.hdfcsecLedger.note1"],
-    account: "HDFC Securities · Demat",
-    accountType: "broker",
+    id: "manual-template",
+    institution: "You",
+    title: "reconcile.guides.manualTemplate.title",
+    steps:
+      "reconcile.guides.manualTemplate.steps",
+    format: "reconcile.guides.formats.csv",
+    range: "reconcile.guides.manualTemplate.range",
+    saveAs: "own/my-trades.csv",
+    notes: [
+      "reconcile.guides.manualTemplate.note1",
+      "reconcile.guides.manualTemplate.note2",
+      "reconcile.guides.manualTemplate.note3",
+      "reconcile.guides.manualTemplate.note4",
+      "reconcile.guides.manualTemplate.note5",
+      "reconcile.guides.manualTemplate.note6",
+      "reconcile.guides.manualTemplate.note7",
+    ],
+  },
+  {
+    id: "ghostfolio-activities",
+    institution: "Ghostfolio, Maybe",
+    title: "reconcile.guides.ghostfolioActivities.title",
+    steps:
+      "reconcile.guides.ghostfolioActivities.steps",
+    format: "reconcile.guides.formats.jsonCsv",
+    range: "reconcile.guides.ghostfolioActivities.range",
+    saveAs: "stocks/ghostfolio-export.json",
+    notes: [
+      "reconcile.guides.ghostfolioActivities.note1",
+      "reconcile.guides.ghostfolioActivities.note2",
+    ],
   },
 
   // Tax documents (src/core/taxdocs): no account's statements, so no account, no cadence and no plan source. The folder import
@@ -740,7 +744,7 @@ const GENERAL_GUIDES: readonly DocumentGuide[] = GUIDE_SPECS.map(guideOf);
 
 export const DOCUMENT_GUIDES: readonly DocumentGuide[] = withPrivateText(GENERAL_GUIDES, loadPrivateGuideText());
 
-const GUIDES_BY_ID: ReadonlyMap<string, DocumentGuide> = new Map(DOCUMENT_GUIDES.map((g) => [g.id, g]));
+export const GUIDES_BY_ID: ReadonlyMap<string, DocumentGuide> = new Map(DOCUMENT_GUIDES.map((g) => [g.id, g]));
 
 export function guideById(id: string): DocumentGuide {
   const g = GUIDES_BY_ID.get(id);
@@ -754,7 +758,7 @@ export function guideById(id: string): DocumentGuide {
  * An institution as an account, an import's source id ("hdfc_fd_summary") or a file name ("hdfc-card-2026-09.pdf")
  * names it. Letters on either side break the match but `_`, digits and punctuation do not, so a parser id counts.
  */
-const named = (core: string): RegExp => new RegExp(String.raw`(?<![a-z])(?:${core})(?![a-z])`, "i");
+export const named = (core: string): RegExp => new RegExp(String.raw`(?<![a-z])(?:${core})(?![a-z])`, "i");
 
 /**
  * Payment gateways that print their name glued to the payee's ("ATOMZERODHA", "BILLDESKSBICARD"), as the transfer matching reads them (match.ts).
@@ -766,7 +770,7 @@ const GLUED_GATEWAY = "(?:atom|billdesk|razorpay|razp|payu|ccavenue|cashfree|jus
  * A word or phrase in a bank or card narration, whole: a word boundary on each side, a gateway's name allowed glued in
  * front, and digits allowed after (the user half of a collect handle, "zerodha1@hdfcbank").
  */
-const said = (core: string): RegExp => new RegExp(String.raw`\b${GLUED_GATEWAY}(?:${core})\d*\b`, "i");
+export const said = (core: string): RegExp => new RegExp(String.raw`\b${GLUED_GATEWAY}(?:${core})\d*\b`, "i");
 
 /** Bank of India, never State Bank of India or another "… Bank of India". */
 const BOI = String.raw`boi|(?<!(?:state|reserve|union|central|development|exim|import)[\W_]{1,3})bank[\W_]*of[\W_]*india`;
@@ -778,12 +782,11 @@ const CARD_LATER = String.raw`.*(?<![a-z])(?:credit[\W_]*)?(?:cards?|cc)`;
 
 // -- Plan sources -------------------------------------------------------------------------------------------------------
 //
-// One entry per institution or kind of account the app reads, by kind and then by name. `importOrder` is the order a
-// folder's files go in, and is never shown: banks first, since the other accounts are paid from them; brokers before the
-// depository CAS, which gives a broker's account its demat number; and the CAS before the bond platforms, whose bonds may
-// sit in that same demat and are then known to be the same bonds. A source without one comes after those that have it, in
-// array order. An institution that sells bonds and FDs is two sources, one of each kind. Lookups that take the first match
-// go by the array order.
+// One entry per institution or kind of account the app reads, by kind and then by name. The order is the one a folder's files go
+// in: banks first, since the other accounts are paid from them; brokers before the depository CAS, which gives a broker's account
+// its demat number; and the CAS before the bond platforms, whose bonds may sit in that same demat and are then known to be the
+// same bonds. An institution that sells bonds and FDs is two sources, one of each kind. Lookups that take the first match go by
+// this order too.
 //
 // Merges and splits: a bank whose statement or summary lists its FDs has one source, and they are imported into the savings
 // account; a bank with a separate FD advice has a source for its FDs. What a broker keeps in demat (SGBs, gold ETFs,
@@ -812,7 +815,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named("axis"),
     narrationWords: [], // a bank's name names whoever banks there
     guides: ["bank-statement-axis", "fd-advice-axis", "axis-forex-statement"],
-    importOrder: 1,
   },
   {
     id: "boi-savings",
@@ -823,7 +825,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`(?:${BOI})(?![a-z])(?!${DEPOSIT_LATER})`),
     narrationWords: [], // a bank's name names whoever banks there
     guides: ["bank-statement-boi"],
-    importOrder: 2,
   },
   {
     id: "canara-bank",
@@ -834,7 +835,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`canara(?![\W_]*(?:robeco|hsbc))`),
     narrationWords: [], // a bank's name names whoever banks there
     guides: ["bank-statement-canara"],
-    importOrder: 3,
   },
   {
     id: "dbs-singapore",
@@ -846,7 +846,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // Singapore's own SWIFT code and name, never "DBS" alone: DBS Bank India (IFSC DBSS0IN…) is a different bank.
     narrationWords: [said(String.raw`dbsssgsg(?:[a-z0-9]{3})?`), said(String.raw`dbs\s*bank\s*(?:ltd\W*)?singapore`)],
     guides: ["bank-statement-dbs"],
-    importOrder: 4,
   },
   {
     id: "hdfc-bank",
@@ -857,7 +856,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`hdfc(?![\W_]*sec)`),
     narrationWords: [], // a bank's name names whoever banks there (see above)
     guides: ["bank-statement-hdfc", "fd-advice-hdfc"],
-    importOrder: 5,
   },
   {
     id: "jupiter-bank",
@@ -868,7 +866,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named("jupiter"),
     narrationWords: [], // a bank's name names whoever banks there
     guides: ["bank-statement-jupiter"],
-    importOrder: null,
   },
 
   // Brokers
@@ -881,7 +878,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`hdfc[\W_]*sec(?:urities)?`),
     narrationWords: [said(String.raw`hdfc\s*sec(?:urities)?`)],
     guides: ["hdfcsec-trades", "hdfcsec-ledger"],
-    importOrder: 6,
   },
   {
     id: "zerodha",
@@ -894,7 +890,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // them too (bond purchases settle through the clearing corporations), so they only count while Zerodha has no account.
     narrationWords: [said("(?:iccl)?zerodha"), said("iccl"), said(String.raw`indian\s*clearing\s*corp[a-z]*`), said(String.raw`bse\s*star\s*mf[a-z]*`), said(String.raw`bse\s*india(?:com)?`)],
     guides: ["zerodha-tradebook-equity", "zerodha-tradebook-mf", "zerodha-taxpnl", "zerodha-funds-statement"],
-    importOrder: 7,
   },
 
   // The depositories
@@ -908,7 +903,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`(?:cdsl|nsdl)(?![\W_]*(?:cra|e[\W_]*gov))`),
     narrationWords: [], // no money moves to a depository: DP charges are billed by the broker
     guides: ["depository-cas"],
-    importOrder: 8,
   },
 
   // Bond platforms
@@ -923,7 +917,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // Bond purchases are paid to Stable Money; an FD booked here may be paid straight to the partner bank instead.
     narrationWords: [said(String.raw`stable\s*money`)],
     guides: ["stable-bonds-report"],
-    importOrder: 9,
   },
   {
     id: "wint-wealth",
@@ -936,7 +929,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // Never "WINT" alone ("WINTER"); purchases that settle through a clearing corporation do not name Wint at all.
     narrationWords: [said(String.raw`wint\s*wealth`), said(String.raw`wint\s*capital`)],
     guides: ["wint-holdings"],
-    importOrder: 10,
   },
 
   // Deposits. The companies are the larger lenders that take FDs from the public; most payments to them are a loan's EMIs, so a payment
@@ -950,7 +942,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`bajaj[\W_]*fin(?:ance|serv)`),
     narrationWords: [said(String.raw`bajaj\s*fin(?:ance|serv)?${DEPOSIT_WORD}`)],
     guides: ["company-fd-statement"],
-    importOrder: 11,
   },
   {
     id: "boi-fds",
@@ -961,7 +952,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`(?:${BOI})(?![a-z])${DEPOSIT_LATER}`),
     narrationWords: [], // an FD is booked from the bank's own savings account; a bank's name names whoever banks there
     guides: ["fd-advice-boi"],
-    importOrder: 12,
   },
   {
     id: "lic-housing-finance",
@@ -972,7 +962,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`lic[\W_]*(?:housing|hfl)`),
     narrationWords: [said(String.raw`lic\s*(?:housing\s*fin(?:ance)?|hfl)${DEPOSIT_WORD}`)],
     guides: ["company-fd-statement"],
-    importOrder: 13,
   },
   {
     id: "mahindra-finance",
@@ -983,7 +972,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`mahindra[\W_]*fin(?:ance|ancial)?`),
     narrationWords: [said(String.raw`mahindra\s*fin(?:ance|ancial)?${DEPOSIT_WORD}`)],
     guides: ["company-fd-statement"],
-    importOrder: 14,
   },
   {
     id: "shriram-finance",
@@ -995,7 +983,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // The company's name only: "SHRIRAM" alone is a common given name. Its pre-2022 names count too (merged into it).
     narrationWords: [said(String.raw`shriram\s*fin(?:ance)?`), said(String.raw`shriram\s*transport\s*fin(?:ance)?`), said(String.raw`shriram\s*city\s*union\s*fin(?:ance)?`)],
     guides: ["company-fd-statement"],
-    importOrder: 15,
   },
   {
     id: "stable-fds",
@@ -1007,7 +994,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`stable[\W_]*money`),
     narrationWords: [], // a payment naming Stable Money is counted under its bonds; an FD's may name only the partner bank
     guides: ["stable-fd-receipts"],
-    importOrder: 16,
   },
   {
     id: "sundaram-finance",
@@ -1018,7 +1004,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`sundaram[\W_]*fin(?:ance)?`),
     narrationWords: [said(String.raw`sundaram\s*fin(?:ance)?${DEPOSIT_WORD}`)],
     guides: ["company-fd-statement"],
-    importOrder: 17,
   },
 
   // EPF, NPS and PPF
@@ -1032,7 +1017,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // PPF as a whole word: never inside another ("PPFAS", Parag Parikh's fund house).
     narrationWords: [said("ppf"), said(String.raw`public\s*provident\s*fund`)],
     guides: ["ppf-statement"],
-    importOrder: 18,
   },
   {
     id: "epf",
@@ -1045,7 +1029,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // credited by EPFO reaches a bank statement. "PF" or "PROVIDENT FUND" alone would catch salary and PPF lines.
     narrationWords: [said("epfo"), said(String.raw`employees?\s*provident\s*fund`)],
     guides: ["epf-passbook"],
-    importOrder: 19,
   },
   {
     id: "nps",
@@ -1063,7 +1046,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
       said(String.raw`nsdl\s*e[\s-]*gov(?:ernance)?(?!.*\b(?:pan|tan|tin)\b)`),
     ],
     guides: ["nps-transactions"],
-    importOrder: 20,
   },
 
   // Mutual funds
@@ -1077,7 +1059,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // A SIP mandate or purchase names the fund house ("… MUTUAL FUND") or the registrar; bare "CAMS" or "MF" is too short to trust.
     narrationWords: [said(String.raw`mutual\s*funds?`), said(String.raw`kfin\s*tech`), said(String.raw`karvy\s*fintech`), said(String.raw`mf\s*utilit(?:y|ies)`)],
     guides: ["cams-cas"],
-    importOrder: 21,
   },
 
   // Shares abroad and ESOPs
@@ -1090,7 +1071,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`equity[\W_]*list|esops?`),
     narrationWords: [], // an exercise is paid to the employer, not to EquityList
     guides: ["equitylist-grants"],
-    importOrder: 22,
   },
   {
     id: "indmoney-us",
@@ -1102,7 +1082,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // Finwizard Technology runs INDmoney; INDstocks is its broking arm.
     narrationWords: [said(String.raw`ind\s*money`), said("indwealth"), said(String.raw`ind\s*stocks`), said("finwizard")],
     guides: ["indmoney-us-statement"],
-    importOrder: 23,
   },
 
   // Gold
@@ -1117,7 +1096,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // The vault providers' names. Payments made inside Paytm, PhonePe or Google Pay name only the app, which is everything.
     narrationWords: [said(String.raw`safe\s*gold`), said(String.raw`digital\s*gold`), said(String.raw`mmtc[\s-]*pamp`), said("augmont")],
     guides: ["digital-gold-statement"],
-    importOrder: 24,
   },
   {
     id: "physical-gold",
@@ -1128,7 +1106,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`physical|locker|home|jewel+e?ry|jewel+ers?`),
     narrationWords: [], // jewellers' names are endless, and not every purchase there is gold
     guides: ["physical-gold-list", "gold-invoice"],
-    importOrder: 25,
   },
 
   // Credit cards
@@ -1142,7 +1119,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // Never inside a word ("AMEXPRESSO"); the long name is often cut short in a narration ("AMERICAN EXPRES").
     narrationWords: [said("amex"), said(String.raw`american\s*exp(?:ress|res|re|r)?`)],
     guides: ["card-statement-amex"],
-    importOrder: null,
   },
   {
     id: "axis-card",
@@ -1153,7 +1129,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`axis(?![a-z])(?!.*forex)${CARD_LATER}`),
     narrationWords: [said(String.raw`axis\s*(?:bank\s*)?credit\s*cards?`)],
     guides: ["card-statement-axis"],
-    importOrder: null,
   },
   {
     id: "hdfc-card",
@@ -1165,7 +1140,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // "AUTOPAY SI-TAD / SI-MAD" is HDFC Bank paying its own card (total or minimum due).
     narrationWords: [said(String.raw`hdfc\s*(?:bank\s*)?credit\s*cards?`), said(String.raw`autopay\s*si[\s-]*(?:tad|mad)`)],
     guides: ["card-statement-hdfc"],
-    importOrder: null,
   },
   {
     id: "icici-card",
@@ -1177,7 +1151,6 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     // Not "AMAZON PAY": that is the wallet and UPI merchant on countless purchases.
     narrationWords: [said(String.raw`icici\s*(?:bank\s*)?credit\s*cards?`)],
     guides: ["card-statement-icici"],
-    importOrder: null,
   },
   {
     id: "sbi-card",
@@ -1188,13 +1161,14 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
     institutionMatch: named(String.raw`sbi[\W_]*cards?|(?:sbi|state[\W_]*bank[\W_]*of[\W_]*india)(?![a-z])${CARD_LATER}`),
     narrationWords: [said(String.raw`sbi\s*(?:credit\s*)?cards?`)],
     guides: ["card-statement-sbi"],
-    importOrder: null,
   },
 ];
 
-export const PLAN_SOURCES: readonly PlanSource[] = PLAN_SOURCE_SPECS.map(({ title, ...rest }) => lazily({ ...rest } as PlanSource, "title", () => t(title)));
+const planSourceOf = ({ title, ...rest }: PlanSourceSpec): PlanSource => lazily({ ...rest } as PlanSource, "title", () => t(title));
 
-const PLAN_GROUP_KEY: Record<PlanGroup, StringKey> = {
+export const PLAN_SOURCES: readonly PlanSource[] = PLAN_SOURCE_SPECS.map(planSourceOf);
+
+export const PLAN_GROUP_KEY: Readonly<Record<PlanGroup, StringKey>> = {
   banks: "reconcile.planGroups.banks",
   cards: "reconcile.planGroups.cards",
   broker: "reconcile.planGroups.broker",
@@ -1209,15 +1183,12 @@ const PLAN_GROUP_KEY: Record<PlanGroup, StringKey> = {
 /** What a group of the import plan is called. */
 export const planGroupLabel = (group: PlanGroup): string => t(PLAN_GROUP_KEY[group]);
 
-/** The same as a map, for code that reads it as one: each label is asked for when it is read. */
-export const PLAN_GROUP_LABELS: Record<PlanGroup, string> = labelsOf(PLAN_GROUP_KEY);
-
 // -- Lookups by account -------------------------------------------------------------------------------------------------
 
 type AccountLike = { institution: string; name: string; type: AccountType };
 
 /** A word for each account type, added when testing a source of the account's own type: a card at HDFC Bank is the HDFC card. */
-const TYPE_WORD: Record<AccountType, string> = {
+export const TYPE_WORD: Readonly<Record<OwnAccountType, string> & Partial<Record<AccountType, string>>> = {
   bank: "bank",
   broker: "broker",
   mf_folio_set: "mutual fund",
@@ -1239,7 +1210,7 @@ const TYPE_WORD: Record<AccountType, string> = {
  */
 export function sourceForAccount(account: AccountLike): PlanSource | null {
   const both = `${account.institution} ${account.name}`;
-  const typed = `${both} ${TYPE_WORD[account.type]}`;
+  const typed = `${both} ${TYPE_WORD[account.type] ?? ""}`.trimEnd();
   let best: PlanSource | null = null;
   let bestScore = -1;
   for (const s of PLAN_SOURCES) {
@@ -1258,38 +1229,58 @@ export function sourceForAccount(account: AccountLike): PlanSource | null {
 
 /** The statement that itemises the money of each source's own account type. */
 const STATEMENT_BY_SOURCE: Readonly<Record<string, string>> = {
-  "hdfc-bank": "bank-statement-hdfc",
   "axis-bank": "bank-statement-axis",
-  "canara-bank": "bank-statement-canara",
   "boi-savings": "bank-statement-boi",
-  "jupiter-bank": "bank-statement-jupiter",
+  "canara-bank": "bank-statement-canara",
   "dbs-singapore": "bank-statement-dbs",
-  "hdfc-card": "card-statement-hdfc",
-  "axis-card": "card-statement-axis",
+  "hdfc-bank": "bank-statement-hdfc",
+  "jupiter-bank": "bank-statement-jupiter",
   "amex-card": "card-statement-amex",
+  "axis-card": "card-statement-axis",
+  "hdfc-card": "card-statement-hdfc",
   "icici-card": "card-statement-icici",
   "sbi-card": "card-statement-sbi",
-  zerodha: "zerodha-funds-statement",
   "hdfc-securities": "hdfcsec-ledger",
+  zerodha: "zerodha-funds-statement",
+  equitylist: "equitylist-grants",
+  "indmoney-us": "indmoney-us-statement",
+  "digital-gold": "digital-gold-statement",
+};
+/** And of an account of no source here, by its type. */
+const STATEMENT_BY_TYPE: Readonly<Partial<Record<AccountType, string>>> = {
+  mf_folio_set: "cams-cas",
+  ppf: "ppf-statement",
+  epf: "epf-passbook",
+  nps: "nps-transactions",
+  physical: "physical-gold-list",
+};
+
+/** The document that shows what an account of a source holds, where the institution's own statement lists it. */
+const HOLDINGS_BY_SOURCE: Readonly<Record<string, string>> = {
   "indmoney-us": "indmoney-us-statement",
   equitylist: "equitylist-grants",
+  "digital-gold": "digital-gold-statement",
+};
+/** And of any other: a demat broker's the depository CAS (never the broker's own holdings export), a fund account's the CAMS / KFintech CAS. */
+export const HOLDINGS_BY_TYPE: Readonly<Partial<Record<AccountType, string>>> = {
+  broker: "depository-cas",
+  mf_folio_set: "cams-cas",
+  ppf: "ppf-statement",
+  epf: "epf-passbook",
+  nps: "nps-transactions",
 };
 
 /** A deposit's or a platform's own document, by the source its institution belongs to (whatever the account's type). */
 const PLATFORM_BY_SOURCE: Readonly<Record<string, string>> = {
+  "axis-bank": "fd-advice-axis",
+  "boi-fds": "fd-advice-boi",
+  "boi-savings": "fd-advice-boi",
+  "canara-bank": "fd-advice-canara",
+  "hdfc-bank": "fd-advice-hdfc",
   "stable-bonds": "stable-bonds-report",
   "stable-fds": "stable-fd-receipts",
   "wint-wealth": "wint-holdings",
-  "bajaj-finance": "company-fd-statement",
-  "lic-housing-finance": "company-fd-statement",
-  "mahindra-finance": "company-fd-statement",
-  "shriram-finance": "company-fd-statement",
-  "sundaram-finance": "company-fd-statement",
-  "boi-fds": "fd-advice-boi",
-  "boi-savings": "fd-advice-boi",
-  "hdfc-bank": "fd-advice-hdfc",
-  "axis-bank": "fd-advice-axis",
-  "canara-bank": "fd-advice-canara",
+  ...Object.fromEntries(PLAN_SOURCE_SPECS.filter((s) => s.guides.includes("company-fd-statement")).map((s) => [s.id, "company-fd-statement"])),
 };
 
 function platformGuide(sourceId: string | undefined, type: AccountType): string {
@@ -1297,61 +1288,25 @@ function platformGuide(sourceId: string | undefined, type: AccountType): string 
   return known ?? (type === "fd_platform" ? "fd-advice" : "account-statement");
 }
 
+const PLATFORM_TYPES: ReadonlySet<AccountType> = new Set(["fd_platform", "bond_platform"]);
+
 /** The guide id of the statement that itemises the account's money; `account-statement` when the institution is unknown. */
 export function statementGuideFor(account: AccountLike): string {
   const s = sourceForAccount(account);
-  const same = s !== null && s.accountType === account.type ? s.id : undefined;
-  switch (account.type) {
-    case "mf_folio_set":
-      return "cams-cas";
-    case "ppf":
-      return "ppf-statement";
-    case "epf":
-      return "epf-passbook";
-    case "nps":
-      return "nps-transactions";
-    case "fd_platform":
-    case "bond_platform":
-      return platformGuide(s?.id, account.type);
-    case "physical":
-      return same === "digital-gold" ? "digital-gold-statement" : "physical-gold-list";
-    default:
-      return (same !== undefined ? STATEMENT_BY_SOURCE[same] : undefined) ?? "account-statement";
-  }
+  if (PLATFORM_TYPES.has(account.type)) return platformGuide(s?.id, account.type);
+  return (s?.accountType === account.type ? STATEMENT_BY_SOURCE[s.id] : undefined) ?? STATEMENT_BY_TYPE[account.type] ?? "account-statement";
 }
 
 /**
- * The document that shows what the account holds. A demat broker: the depository CAS (never the broker's own holdings
- * export); funds: the CAMS / KFintech CAS; a deposit or bond platform, or FDs kept in a bank account: the platform's
- * or bank's own deposit document. Where the institution's own statement lists the holding (a US broker outside Indian
- * demat, EPF, PPF, NPS units, grants, a digital gold balance), that statement; otherwise a dated
- * manual value.
+ * The document that shows what the account holds: a deposit or bond platform's, or for FDs kept in a bank account (which holds
+ * deposits, if anything) the bank's, own deposit document; else as HOLDINGS_BY_SOURCE and HOLDINGS_BY_TYPE have it; otherwise a
+ * dated manual value.
  */
 export function holdingsGuideFor(account: AccountLike): string {
   const s = sourceForAccount(account);
-  const same = s !== null && s.accountType === account.type ? s.id : undefined;
-  switch (account.type) {
-    case "broker":
-      return same === "indmoney-us" ? "indmoney-us-statement" : "depository-cas";
-    case "mf_folio_set":
-      return "cams-cas";
-    case "fd_platform":
-    case "bond_platform":
-      return platformGuide(s?.id, account.type);
-    case "bank":
-      // a bank account holds deposits, if anything: their terms and month-end values are in the bank's deposit document
-      return platformGuide(s?.id, "fd_platform");
-    case "epf":
-    case "ppf":
-    case "nps":
-      return statementGuideFor(account);
-    case "esop_plan":
-      return (same !== undefined ? STATEMENT_BY_SOURCE[same] : undefined) ?? "manual-valuation";
-    case "physical":
-      return same === "digital-gold" ? "digital-gold-statement" : "manual-valuation";
-    default:
-      return "manual-valuation";
-  }
+  if (account.type === "bank") return platformGuide(s?.id, "fd_platform");
+  if (PLATFORM_TYPES.has(account.type)) return platformGuide(s?.id, account.type);
+  return (s?.accountType === account.type ? HOLDINGS_BY_SOURCE[s.id] : undefined) ?? HOLDINGS_BY_TYPE[account.type] ?? "manual-valuation";
 }
 
 // -- Accounts the guides name -------------------------------------------------------------------------------------------
@@ -1391,6 +1346,12 @@ function accountPairs(text: string): { institution: string; name: string; after:
 }
 
 let catalogueAccountsCache: CatalogueAccount[] | null = null;
+
+/** Read the guides again: they have changed. */
+export function forgetCatalogueAccounts(): void {
+  catalogueAccountsCache = null;
+  accountsOfGuideCache = null;
+}
 
 /**
  * Every account the guides name ("Import into"), once, in guide order: institution and name as written, the type of the guide

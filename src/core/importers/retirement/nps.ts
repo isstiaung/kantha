@@ -13,7 +13,7 @@ import { ZERO, type Dec } from "@/core/model/decimal";
 import type { CanonicalRow, Grid } from "@/core/importers/types";
 import { parseDate } from "@/core/importers/generic/parse";
 import type { BespokeParser, InstrumentSeen, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "@/core/importers/bespoke/types";
-import { cell, findHeader, groupIdFor, gridFor, isBlankRow, magnitude, rawOf, safeGrid, signed } from "../readerKit";
+import { cell, findHeader, groupIdFor, gridFor, isBlankRow, magnitude, rawOf, safeGrid, signed } from "@/core/importers/readerKit";
 import { quantity as showUnits } from "@/strings/format";
 
 const H = {
@@ -89,7 +89,7 @@ export const npsStatement: BespokeParser = {
     if (!grid) return 0;
     const c = columns(grid);
     if (c.scheme < 0 || c.units < 0 || c.nav < 0) return 0;
-    // Mutual-fund order books (Zerodha's, CAS extracts) also have scheme/units/NAV; an ISIN or folio column marks them as not NPS.
+    // Mutual-fund order books (Coin, CAS extracts) also have scheme/units/NAV; an ISIN or folio column marks them as not NPS.
     if (grid.headers.some((h) => /\bisin\b|folio/i.test(h))) return 0;
     const mentionsNps = grid.rows.some((r) => r.some((x) => /pension fund|tier\s*-?\s*i/i.test(x))) || /nps|protean|cra/i.test(input.filename);
     return mentionsNps ? 0.95 : 0.4;

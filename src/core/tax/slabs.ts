@@ -8,7 +8,8 @@
 // rates proposed for the year beginning ("Part III"). A row is `sure` when its year is stated as enacted by the following
 // year's memorandum, or its table is printed by the year's own memorandum and the following year's says the enacted rates
 // are those. The enacted Finance Acts themselves (the e-gazette) could not be reached and were not read: a row that rests
-// on a Bill's memorandum alone carries `sure: false` and a reason code the page words.
+// on a Bill's memorandum alone carries `sure: false` and a reason code the page words. slabs.test.ts pins every band so
+// that an edit is deliberate.
 //
 // What the table does NOT hold: the rebate under section 87A (2025 Act s.156), marginal relief on the surcharge and on the
 // rebate, the health and education cess (rules.ts `CESS`), the rates for a non-resident, a Hindu undivided family or any

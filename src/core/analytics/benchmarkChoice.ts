@@ -1,4 +1,4 @@
-// "Compare with" on the Returns page: choosing the Nifty 50 or the S&P 500 makes the index's instrument
+// "Compare with" on the Returns page: choosing Nifty 50 or the S&P 500 makes the index's instrument
 // when there is none, as a recorded decision (instrument.create, so it replays after Start over), and its prices come from the
 // feed like any instrument's (Yahoo: ^NSEI, ^GSPC, the tickers resolveBenchmarks already knows). Taking one away deletes
 // the index it made (instrument.delete, recorded too); a holding that stands for a benchmark is never deleted from here.
@@ -13,12 +13,8 @@ import { BENCHMARKS, resolveBenchmarks, type BenchmarkId } from "./benchmarks";
 /** The instrument each benchmark is made as: an index, tagged with the benchmark and carrying the ticker its feed knows. */
 export function benchmarkInstrumentInput(id: BenchmarkId): repo.InstrumentInput {
   const base = { kind: "index" as const, isin: null, exchange: null, subClass: null, liquidity: "liquid" as const, priceSource: null, manualValued: false, notes: "Made by Returns → Compare with, to compare the portfolio with it. It holds nothing." };
-  switch (id) {
-    case "nifty50":
-      return { ...base, name: BENCHMARKS.nifty50.label, symbol: "^NSEI", currency: "INR", assetClass: "equity", geography: "india", identifiers: { benchmark: "nifty50" } };
-    case "sp500":
-      return { ...base, name: BENCHMARKS.sp500.label, symbol: "^GSPC", currency: "USD", assetClass: "equity", geography: "us", identifiers: { benchmark: "sp500" } };
-  }
+  const { symbol, currency, assetClass, geography } = BENCHMARKS[id].index;
+  return { ...base, name: BENCHMARKS[id].label, symbol, currency, assetClass, geography, identifiers: { benchmark: id } };
 }
 
 /** The instrument comparing with this benchmark: the one already standing for it, else a new index made by a recorded decision. */

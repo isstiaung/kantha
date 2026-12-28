@@ -779,7 +779,7 @@ function baseTerms(c: DepositCandidate, maturityDate: IsoDate): Omit<FixedIncome
 }
 
 export interface AdoptOptions {
-  /** Today, for deciding whether an open deposit has outlived its term. */
+  /** Today, for deciding whether an open deposit has outlived its term (tests pin it). */
   asOf?: IsoDate;
   name?: string;
   issuer?: string;

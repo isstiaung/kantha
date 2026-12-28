@@ -460,7 +460,7 @@
   },
   "guides": {
     "shared": {
-      "pdfPassword": "If the PDF has a password, the app asks for it at import and never stores it.",
+      "pdfPassword": "If the PDF has a password, the app asks for it at import, and keeps it only if you choose to save it.",
       "fullHistory": "The dates the item names. For a full history, every FY since the account opened."
     },
     "formats": {
@@ -527,7 +527,7 @@
       "note2": "Import it right after the broker's own files, before a bond platform's statement: it gives the broker's account its demat number, which is how the app knows the platform's bonds sit in the same demat.",
       "note3": "Import the same PDF into each account whose holdings it lists: each broker's account, a bond platform with a demat of its own, and the fund folios held outside demat. Not into a platform whose bonds sit in a broker's demat.",
       "note4": "The reader is fitted to a CDSL-issued statement; an NSDL-issued layout is not verified yet.",
-      "note5": "The app asks for the PDF's password at import (your PAN in capitals) and never stores it. Keeping the file name it came with is fine.",
+      "note5": "The app asks for the PDF's password at import (your PAN in capitals), and keeps it only if you choose to save it. Keeping the file name it came with is fine.",
       "cadenceNote": "Emailed around the 10th to the 15th of the next month after a month with a transaction; half-yearly (to 30 Sep and 31 Mar) when none."
     },
     "camsCas": {
@@ -538,7 +538,7 @@
       "note2": "Import it into its own account, never into a broker's. It is for the folios held outside demat (a depository statement lists them under \"mutual fund folios\").",
       "note3": "It also lists the funds held in demat (bought through a broker). The app leaves those out and says how many: they are already in the broker's account.",
       "note4": "A segregated portfolio held in demat is settled with the fund's Events, using the depository statements as evidence.",
-      "note5": "You choose the PDF's password in the form; the app asks for it at import and never stores it."
+      "note5": "You choose the PDF's password in the form; the app asks for it at import, and keeps it only if you choose to save it."
     },
     "bankStatementHdfc": {
       "title": "Savings account statement",
@@ -549,7 +549,7 @@
     },
     "bankStatementAxis": {
       "title": "Monthly relationship statement (PDF), or the net banking statement for the current period",
-      "steps": "Past months: search your email for the Axis Bank monthly relationship statement of each month the item names → save the PDF. Current period: Axis net banking → Accounts → Statement → choose the account → custom period, up to 12 months per file, from the month after the last PDF → Download as Excel (XLS).",
+      "steps": "Past months: search your email for the Axis Bank monthly relationship statement of each month the item names → save the PDF (scripts/gmail/ pulls every month in one search). Current period: Axis net banking → Accounts → Statement → choose the account → custom period, up to 12 months per file, from the month after the last PDF → Download as Excel (XLS).",
       "range": "Each month the item names. The monthly PDFs cover the whole life of the account; use XLS only for the months after the last PDF.",
       "note1": "The monthly statement also carries the Deposit(s) summary: each FD's interest rate, principal, maturity and end date.",
       "note2": "It also prints a Forex card's own table: import the PDFs of the months the card was open into the Forex card's account too (never an XLS), leaving out a month whose statement has no Forex card table.",
@@ -686,7 +686,8 @@
       "note3": "Shares held abroad: currency is the trade's own (USD, say), and the app takes that day's exchange rate for the rupee cost.",
       "note4": "A row missing what it needs is not booked; the import and To settle say which row and what to fill. Edit the file and import again: the newest version of the file replaces the one before, corrections included.",
       "note5": "Several accounts can share one file. An account the app does not have yet is added as the file names it.",
-      "note6": "time (HH:MM, the time in India) orders a day's rows; reference is the transaction's own (an order number, a UPI reference, a demat transfer's). A row repeating another of its account with the same reference is read once, and units moved out of one account and into another under the same reference are one transfer."
+      "note6": "time (HH:MM, the time in India) orders a day's rows; reference is the transaction's own (an order number, a UPI reference, a demat transfer's). A row repeating another of its account with the same reference is read once, and units moved out of one account and into another under the same reference are one transfer.",
+      "note7": "An asset the app does not have yet is added as a share. For a fund, gold or any other kind, add it under Instruments first with the same symbol and currency: the file's rows then go to it."
     },
     "ghostfolioActivities": {
       "title": "Bring history from Ghostfolio (its activities) or Maybe (its trades)",
@@ -828,35 +829,35 @@
     }
   },
   "planSources": {
-    "hdfcBank": "HDFC Bank savings and FDs",
     "axisBank": "Axis Bank savings, FDs and Forex card",
+    "boiSavings": "Bank of India savings",
     "canaraBank": "Canara Bank savings",
+    "dbsSingapore": "DBS Singapore SGD account",
+    "hdfcBank": "HDFC Bank savings and FDs",
+    "jupiterBank": "Jupiter (Federal Bank) savings",
+    "hdfcSecurities": "HDFC Securities trades and ledger",
     "zerodha": "Zerodha tradebooks and Tax P&L",
+    "depositoryCas": "CDSL / NSDL demat statements",
     "stableBonds": "Stable Money bonds (Stable Bonds)",
-    "stableFds": "Stable Money FDs",
     "wintWealth": "Wint Wealth bonds and SDIs",
+    "bajajFinance": "Bajaj Finance FDs",
+    "boiFds": "Bank of India FDs",
+    "licHousingFinance": "LIC Housing Finance FDs",
+    "mahindraFinance": "Mahindra Finance FDs",
+    "shriramFinance": "Shriram Finance FDs",
+    "stableFds": "Stable Money FDs",
+    "sundaramFinance": "Sundaram Finance FDs",
     "ppfCanara": "PPF at Canara Bank",
     "epf": "EPF passbooks",
     "nps": "NPS transaction statement",
     "camsKfintech": "CAMS + KFintech mutual fund statement",
-    "depositoryCas": "CDSL / NSDL demat statements",
-    "shriramFinance": "Shriram Finance FDs",
-    "bajajFinance": "Bajaj Finance FDs",
-    "licHousingFinance": "LIC Housing Finance FDs",
-    "mahindraFinance": "Mahindra Finance FDs",
-    "sundaramFinance": "Sundaram Finance FDs",
-    "boiFds": "Bank of India FDs",
     "equitylist": "EquityList ESOP grants",
     "indmoneyUs": "INDmoney US stocks",
     "digitalGold": "digital gold bought through Paytm, PhonePe or Google Pay",
     "physicalGold": "physical gold",
-    "hdfcSecurities": "HDFC Securities trades and ledger",
-    "boiSavings": "Bank of India savings",
-    "jupiterBank": "Jupiter (Federal Bank) savings",
-    "dbsSingapore": "DBS Singapore SGD account",
-    "hdfcCard": "HDFC credit card",
-    "axisCard": "Axis credit card",
     "amexCard": "American Express card",
+    "axisCard": "Axis credit card",
+    "hdfcCard": "HDFC credit card",
     "iciciCard": "ICICI Amazon Pay credit card",
     "sbiCard": "SBI Card"
   },

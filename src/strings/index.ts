@@ -35,10 +35,15 @@ type Leaf = string | Forms;
 type FormName = keyof Forms;
 /** Forms are an object of nothing but form names, `other` among them; a group that merely has a text called "other" is a group. */
 type IsForms<T> = T extends { other: string } ? ([Exclude<keyof T, FormName>] extends [never] ? true : false) : false;
-type Keys<T, P extends string = ""> = T extends string ? P : IsForms<T> extends true ? P : { [K in keyof T & string]: Keys<T[K], P extends "" ? K : `${P}.${K}`> }[keyof T & string];
+/** The keys of a catalog: an add-on names its own words by it (AddOnWords). */
+export type Keys<T, P extends string = ""> = T extends string ? P : IsForms<T> extends true ? P : { [K in keyof T & string]: Keys<T[K], P extends "" ? K : `${P}.${K}`> }[keyof T & string];
 
-/** Every key of the English catalog. */
-export type StringKey = Keys<typeof en>;
+/** Keys an add-on brings (src/addons): it declares them on this. */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface AddOnWords {}
+
+/** Every key of the English catalog, and of an add-on's words. */
+export type StringKey = Keys<typeof en> | (keyof AddOnWords & string);
 /** A value shown exactly as written: a date the reader is to type, a file's name that happens to be a date. */
 export class AsWritten {
   constructor(readonly text: string) {}
@@ -53,12 +58,20 @@ export type Catalog = { readonly [k: string]: Leaf | Catalog };
 
 export const DEFAULT_LOCALE = "en";
 const catalogs = new Map<string, Catalog>([[DEFAULT_LOCALE, en as unknown as Catalog]]);
+/** Add-ons' words, read before the English catalog: a text of theirs, or another wording of one of ours. */
+const added: Catalog[] = [];
 let locale = DEFAULT_LOCALE;
 let plural = new Intl.PluralRules(DEFAULT_LOCALE);
 
 /** Adds a language (BCP 47 code) or replaces its catalog. */
 export function addCatalog(code: string, catalog: Catalog): void {
   catalogs.set(code, catalog);
+}
+
+/** Lays an add-on's words over the English catalog; what comes back takes them off again. */
+export function addWords(words: Catalog): () => void {
+  added.unshift(words);
+  return () => void added.splice(added.indexOf(words), 1);
 }
 
 export const locales = (): string[] => [...catalogs.keys()];
@@ -84,12 +97,23 @@ function find(catalog: Catalog | undefined, key: string): Leaf | undefined {
   return typeof at === "string" || isForms(at) ? at : undefined;
 }
 
+/** A key's text in the current language, else as an add-on words it, else in English. */
+function textOf(key: string): Leaf | undefined {
+  const own = locale === DEFAULT_LOCALE ? undefined : find(catalogs.get(locale), key);
+  if (own !== undefined) return own;
+  for (const words of added) {
+    const text = find(words, key);
+    if (text !== undefined) return text;
+  }
+  return find(catalogs.get(DEFAULT_LOCALE), key);
+}
+
 /** The names a text is filled with: `{name}`. */
 export const placeholders = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
 
 /** The text for `key` in the current language, filled with `values`; `values.count` picks among a text's forms by number. */
 export function t(key: StringKey, values: StringValues = {}): string {
-  const found = find(catalogs.get(locale), key) ?? find(catalogs.get(DEFAULT_LOCALE), key);
+  const found = textOf(key);
   if (found === undefined) return key;
   let text: string;
   if (typeof found === "string") text = found;

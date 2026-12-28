@@ -41,7 +41,7 @@ export interface ResolveDefaults {
   identifiers?: Record<string, string>;
   /**
    * The file says the reference is a fund's units, not an exchange-traded fund's: the broker's MF segment, a
-   * fund statement (a registrar's, a depository's folio section, a fund platform's), or a scheme name with a plan or an option in it. An
+   * fund statement (a registrar's, a depository's folio section, Coin), or a scheme name with a plan or an option in it. An
    * instrument the app guessed as an ETF from its ISIN becomes a fund on meeting it.
    */
   fundEvidence?: boolean;
@@ -71,13 +71,13 @@ export interface ResolveOptions {
 }
 
 /** Aliases are shared within a source family: a symbol learned from the tradebook serves the ledger's dividend lines. */
-export function aliasSourceFor(parserId: string): string {
-  if (parserId.startsWith("zerodha")) return "zerodha";
-  if (parserId.endsWith("_cas")) return "cas";
-  if (parserId.startsWith("indmoney")) return "indmoney";
-  if (parserId.startsWith("equitylist")) return "equitylist";
-  return parserId;
-}
+const ALIAS_FAMILIES: readonly (readonly [RegExp, string])[] = [
+  [/^zerodha/, "zerodha"],
+  [/_cas$/, "cas"],
+  [/^indmoney/, "indmoney"],
+  [/^equitylist/, "equitylist"],
+];
+export const aliasSourceFor = (parserId: string): string => ALIAS_FAMILIES.find(([re]) => re.test(parserId))?.[1] ?? parserId;
 
 /**
  * What an Indian ISIN says about the instrument. INF = issued by an AMC: a mutual fund
@@ -126,56 +126,70 @@ function fixedIncomeDefaults(hint: ResolveHint): ResolveDefaults {
   };
 }
 
+/** Zerodha's MF segment, an explicit MF kind (an NSDL CAS folio section), or a scheme name with a plan or an option in it: fund units, not a traded ETF. */
+function listedInIndia(hint: ResolveHint): ResolveDefaults {
+  const isFundIsin = !hint.isin || hint.isin.trim().toUpperCase().startsWith("INF");
+  const mfSegment = (hint.segment ?? "").toUpperCase() === "MF" || hint.kind === "mf" || (isFundIsin && namesFundScheme(hint));
+  let kind: InstrumentKind = mfSegment ? "mf" : "equity";
+  const fromIsin = hint.isin ? kindFromIsin(hint.isin, { traded: !mfSegment, ...(hint.symbol ? { symbol: hint.symbol } : {}), ...(hint.name ? { name: hint.name } : {}) }) : undefined;
+  if (fromIsin) kind = fromIsin;
+  const assetClass: AssetClass = kind === "sgb" ? "gold" : kind === "bond" ? "debt" : "equity";
+  const d: ResolveDefaults = { kind, currency: "INR", assetClass, geography: "india", ...(kind === "bond" ? { subClass: "Bonds" } : {}), ...(kind === "mf" ? { fundEvidence: true } : {}) };
+  const exchange = hint.exchange ?? (kind === "mf" ? undefined : "NSE");
+  if (exchange) d.exchange = exchange;
+  return d;
+}
+
+/** AMFI category (equity vs debt vs hybrid) is not in a fund statement; equity is the common case, user adjusts debt funds. */
+const fundUnits = (): ResolveDefaults => ({ kind: "mf", currency: "INR", assetClass: "equity", geography: "india", fundEvidence: true });
+
+const usShare = (hint: ResolveHint): ResolveDefaults => ({ kind: "equity", currency: "USD", assetClass: "equity", geography: "us", exchange: hint.exchange ?? "US" });
+
+/** The owner's own record, or another app's: a listed share in the trade's currency. */
+function ownRecord(hint: ResolveHint): ResolveDefaults {
+  const currency = (hint.currency ?? "INR").toUpperCase();
+  return { kind: "equity", currency, assetClass: "equity", geography: currency === "INR" ? "india" : currency === "USD" ? "us" : currency === "SGD" ? "singapore" : "global" };
+}
+
+function pensionScheme(hint: ResolveHint): ResolveDefaults {
+  const { subClass, ...cls } = npsClass(hint.symbol);
+  return { kind: "nps_scheme", currency: "INR", geography: "india", ...cls, ...(subClass ? { subClass } : {}) };
+}
+
+/** What a reader's holdings are created as, by the reader's id. */
+export const READER_DEFAULTS: ReadonlyMap<string, (hint: ResolveHint) => ResolveDefaults> = new Map<string, (hint: ResolveHint) => ResolveDefaults>([
+  ["zerodha_tradebook", listedInIndia],
+  ["zerodha_taxpnl", listedInIndia],
+  ["nsdl_cdsl_cas", listedInIndia],
+  [
+    "zerodha_ledger",
+    // money parked in the broker's overnight fund between two files: debt, a rupee a unit, priced by no feed
+    (hint) =>
+      hint.kind === "mf"
+        ? { kind: "mf", currency: "INR", assetClass: "debt", geography: "india", subClass: "Liquid", priceSource: "manual", identifiers: { [CASH_SWEEP]: "overnight" } }
+        : { kind: "equity", currency: "INR", assetClass: "equity", geography: "india", exchange: hint.exchange ?? "NSE" },
+  ],
+  ["zerodha_coin", fundUnits],
+  ["cams_cas", fundUnits],
+  ["indmoney_us_stocks", usShare],
+  ["indmoney_us_trades", usShare],
+  [
+    "equitylist_grants",
+    (hint) => {
+      const currency = (hint.currency ?? "USD").toUpperCase();
+      return { kind: "option_grant", currency, assetClass: "equity", geography: currency === "INR" ? "india" : "us" };
+    },
+  ],
+  ["ghostfolio_activities", ownRecord],
+  ["manual_template", ownRecord],
+  ["nps_protean_statement", pensionScheme],
+  ["nps_cra_statement", pensionScheme],
+]);
+
 export function defaultsForParser(parserId: string, hint: ResolveHint = {}): ResolveDefaults {
   // What the parser says it met beats its family's usual kind.
   if (hint.kind === "fd" || hint.kind === "bond" || hint.kind === "sdi" || parserId === "fixed_income_holdings") return fixedIncomeDefaults(hint);
-  switch (parserId) {
-    case "zerodha_tradebook":
-    case "zerodha_taxpnl":
-    case "nsdl_cdsl_cas": {
-      // Zerodha's MF segment, an explicit MF kind (an NSDL CAS folio section), or a scheme name with a plan or an option in it:
-      // fund units, not a traded ETF.
-      const isFundIsin = !hint.isin || hint.isin.trim().toUpperCase().startsWith("INF");
-      const mfSegment = (hint.segment ?? "").toUpperCase() === "MF" || hint.kind === "mf" || (isFundIsin && namesFundScheme(hint));
-      let kind: InstrumentKind = mfSegment ? "mf" : "equity";
-      const fromIsin = hint.isin ? kindFromIsin(hint.isin, { traded: !mfSegment, ...(hint.symbol ? { symbol: hint.symbol } : {}), ...(hint.name ? { name: hint.name } : {}) }) : undefined;
-      if (fromIsin) kind = fromIsin;
-      const assetClass: AssetClass = kind === "sgb" ? "gold" : kind === "bond" ? "debt" : "equity";
-      const d: ResolveDefaults = { kind, currency: "INR", assetClass, geography: "india", ...(kind === "bond" ? { subClass: "Bonds" } : {}), ...(kind === "mf" ? { fundEvidence: true } : {}) };
-      const exchange = hint.exchange ?? (kind === "mf" ? undefined : "NSE");
-      if (exchange) d.exchange = exchange;
-      return d;
-    }
-    case "zerodha_ledger":
-      // money parked in the broker's overnight fund between two files: debt, a rupee a unit, priced by no feed
-      if (hint.kind === "mf") return { kind: "mf", currency: "INR", assetClass: "debt", geography: "india", subClass: "Liquid", priceSource: "manual", identifiers: { [CASH_SWEEP]: "overnight" } };
-      return { kind: "equity", currency: "INR", assetClass: "equity", geography: "india", exchange: hint.exchange ?? "NSE" };
-    case "zerodha_coin":
-    case "cams_cas":
-      // AMFI category (equity vs debt vs hybrid) is not in the statement; equity is the common case, user adjusts debt funds.
-      // A fund statement: its schemes are funds
-      return { kind: "mf", currency: "INR", assetClass: "equity", geography: "india", fundEvidence: true };
-    case "indmoney_us_stocks":
-    case "indmoney_us_trades":
-      return { kind: "equity", currency: "USD", assetClass: "equity", geography: "us", exchange: hint.exchange ?? "US" };
-    case "equitylist_grants": {
-      const currency = (hint.currency ?? "USD").toUpperCase();
-      return { kind: "option_grant", currency, assetClass: "equity", geography: currency === "INR" ? "india" : "us" };
-    }
-    case "ghostfolio_activities":
-    case "manual_template": {
-      // the owner's CSV template: a listed share in the trade's currency
-      const currency = (hint.currency ?? "INR").toUpperCase();
-      return { kind: "equity", currency, assetClass: "equity", geography: currency === "INR" ? "india" : currency === "USD" ? "us" : currency === "SGD" ? "singapore" : "global" };
-    }
-    case "nps_protean_statement":
-    case "nps_cra_statement": {
-      const { subClass, ...cls } = npsClass(hint.symbol);
-      return { kind: "nps_scheme", currency: "INR", geography: "india", ...cls, ...(subClass ? { subClass } : {}) };
-    }
-    default:
-      return { kind: hint.kind ?? "equity", currency: hint.currency ?? "INR", assetClass: "equity", geography: "india" };
-  }
+  return READER_DEFAULTS.get(parserId)?.(hint) ?? { kind: hint.kind ?? "equity", currency: hint.currency ?? "INR", assetClass: "equity", geography: "india" };
 }
 
 /**

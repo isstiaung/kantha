@@ -13,9 +13,9 @@ import { getText, isNotFound, realSleep, withRetry, type HttpGet, type RetryOpti
 import { dayClosedAt } from "./closes";
 import { feedKey, quietNoFeed } from "./noFeed";
 import { createDefaultSources, resolveSources } from "./resolve";
+import { frankfurterSource } from "./sources/frankfurter";
 import { AMFI_NAVALL_URL, fundsWithoutCode, parseNavAll, resolveAmfiCodes, type AmfiScheme } from "./sources/amfiCodes";
 import { MFAPI_SOURCE_ID, mfapiSource } from "./sources/mfapi";
-import { frankfurterSource } from "./sources/frankfurter";
 import { clearFeedPrices, currenciesInUse, earliestFxDate, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
 import { priceSourceLabel, type CorporateAction, type FetchResult, type FxSource, type PriceSource } from "./types";
 import { errorMessage, glitchDates } from "./util";
@@ -28,9 +28,7 @@ export const DEFAULT_BACKFILL_START: IsoDate = "2014-01-01";
 export const BACKFILL_LEAD_DAYS = 7;
 /** Pause between network calls (ms). */
 export const DEFAULT_DELAY_MS = 300;
-export const BASE_CURRENCY = "INR";
-/** FX pairs always kept current, whatever the ledger holds. */
-export const ALWAYS_FX_PAIRS: readonly (readonly [string, string])[] = [["USD", "INR"], ["SGD", "INR"], ["USD", "SGD"]];
+const BASE_CURRENCY = "INR";
 
 export type SkipReason = "manual" | "no-source" | "up-to-date";
 
@@ -655,54 +653,41 @@ export function weekdayBetween(after: IsoDate, before: IsoDate): boolean {
   return false;
 }
 
-/** Pairs to keep: every non-INR currency in use against INR, plus the always-on pairs. */
-export function fxPairsFor(currencies: Iterable<string>): [string, string][] {
-  const seen = new Set<string>();
-  const pairs: [string, string][] = [];
-  const add = (b: string, q: string): void => {
-    const key = `${b}/${q}`;
-    if (b === q || seen.has(key)) return;
-    seen.add(key);
-    pairs.push([b, q]);
-  };
-  for (const c of [...currencies].map((c) => c.toUpperCase()).sort()) {
-    if (c === BASE_CURRENCY) continue;
-    add(c, BASE_CURRENCY);
-  }
-  for (const [b, q] of ALWAYS_FX_PAIRS) add(b, q);
-  return pairs;
+/**
+ * Pairs to keep: the US dollar's, whatever the ledger holds, and every other currency in use, against INR; and the dollar
+ * against each other currency an account is kept in, for money that goes from one such account to another.
+ */
+export function fxPairsFor(inUse: Iterable<string>, ofAccounts: Iterable<string> = []): [string, string][] {
+  const foreign = (codes: Iterable<string>): string[] => [...new Set([...codes].map((c) => c.toUpperCase()))].filter((c) => c !== BASE_CURRENCY && c !== "USD").sort();
+  return [["USD", BASE_CURRENCY], ...foreign(inUse).map((c): [string, string] => [c, BASE_CURRENCY]), ...foreign(ofAccounts).map((c): [string, string] => ["USD", c])];
 }
 
 async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record<string, string>): Promise<FxRefreshResult[]> {
   const { db, asOf, force } = ctx;
-  const pairs = fxPairsFor(await currenciesInUse(db));
   const firstTxn = await earliestTransactionDate(db);
-  const globalStart = firstTxn ? addDays(firstTxn, -BACKFILL_LEAD_DAYS) : DEFAULT_BACKFILL_START;
-  // ECB rates are final once published, so no overlap is needed: resume the day after the last stored one.
-  const startFor = async (base: string, quote: string): Promise<IsoDate> => {
-    if (force) return globalStart;
-    const latest = await latestFxDate(db, base, quote);
-    return latest ? addDays(latest, 1) : globalStart;
-  };
+  const since = firstTxn ? addDays(firstTxn, -BACKFILL_LEAD_DAYS) : DEFAULT_BACKFILL_START;
   // the ledger now reaches back before the stored rates (an earlier statement arrived): the missing years are fetched once
   const earlierGap = async (base: string, quote: string): Promise<{ from: IsoDate; to: IsoDate } | null> => {
     if (force) return null;
     const earliest = await earliestFxDate(db, base, quote);
-    if (earliest === null || earliest <= globalStart) return null;
-    return { from: globalStart, to: addDays(earliest, -1) };
+    if (earliest === null || earliest <= since) return null;
+    return { from: since, to: addDays(earliest, -1) };
   };
 
   const results: FxRefreshResult[] = [];
-  for (const [base, quote] of pairs) {
+  for (const [base, quote] of fxPairsFor(await currenciesInUse(db), (await repo.listAccounts(db)).map((a) => a.currency))) {
     const result = { base, quote, source: fxSource.id, to: asOf };
     if (!fxSource.supports(base, quote)) {
-      results.push({ ...result, fetched: 0, from: asOf, unsupported: true, error: t("market.refresh.pairNotPublished", { pair: `${base}/${quote}`, source: priceSourceLabel(fxSource.id) }) });
+      // a currency the source does not have is said once
+      if (quote === BASE_CURRENCY) results.push({ ...result, fetched: 0, from: asOf, unsupported: true, error: t("market.refresh.pairNotPublished", { pair: `${base}/${quote}`, source: priceSourceLabel(fxSource.id) }) });
       continue;
     }
     const key = `${base}/${quote}`;
-    const memo = `${globalStart}|${fxSource.id}`;
+    const memo = `${since}|${fxSource.id}`;
     const gap = backfilled[key] === memo ? null : await earlierGap(base, quote);
-    const from = await startFor(base, quote);
+    // rates are final once published, so no overlap is needed: the day after the last stored one
+    const latest = force ? null : await latestFxDate(db, base, quote);
+    const from = latest ? addDays(latest, 1) : since;
     if (from > asOf && gap === null) {
       results.push({ ...result, fetched: 0, from, skipped: "up-to-date" });
       continue;
@@ -731,7 +716,7 @@ async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record
         await repo.upsertFxRates(db, rows);
         fetched += rows.length;
         // a fetch from the start is the whole history: a first rate after it (a holiday) is not a gap
-        if (from <= globalStart) backfilled[key] = memo;
+        if (from <= since) backfilled[key] = memo;
       } catch (e) {
         // the error says what went wrong, never who answered: the exchange rate source is named here, once
         errors.push(t("market.refresh.sourceFailed", { source: priceSourceLabel(fxSource.id), reason: errorMessage(e) }));

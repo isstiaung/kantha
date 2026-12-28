@@ -1,0 +1,17 @@
+{
+  "meta": {
+    "fund_house": "Sample Mutual Fund",
+    "scheme_type": "Open Ended Schemes",
+    "scheme_category": "Equity Scheme - Flexi Cap Fund",
+    "scheme_code": 100001,
+    "scheme_name": "Sample Flexi Cap Fund - Direct Plan - Growth"
+  },
+  "data": [
+    { "date": "05-01-2024", "nav": "81.4321" },
+    { "date": "04-01-2024", "nav": "80.9876" },
+    { "date": "03-01-2024", "nav": "80.1234" },
+    { "date": "02-01-2024", "nav": "79.5000" },
+    { "date": "29-12-2023", "nav": "79.0000" }
+  ],
+  "status": "SUCCESS"
+}

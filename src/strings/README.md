@@ -1,6 +1,6 @@
 # The app's text
 
-Every word the app shows is in `src/strings/en/*.json`, one file a part of the app, and is asked for by its key: `t("cashflow.payers.title")` reads `payers.title` in `cashflow.json`. `terms.json` holds words several parts share.
+The text of the app's screens is in `src/strings/en/*.json`, one file a part of the app, and is asked for by its key: `t("cashflow.payers.title")` reads `payers.title` in `cashflow.json`. `terms.json` holds words several parts share. The notes a reader leaves about one file (a row it could not read) are still written in English in the readers.
 
 ## Adding or changing a text
 - Add the text to the JSON file of its part and use `t("part.group.name", { value })`. Keys are typed: a key that is not in the English catalog does not compile.
@@ -10,7 +10,7 @@ Every word the app shows is in `src/strings/en/*.json`, one file a part of the a
 - Never call `t()` at the top level of a module: the language is set after modules load.
 - Text the app writes into the database and later recognises a row or a link by (the narration of a row it creates, a link's note) is not in the catalog and must not be reworded: saved decisions name rows by it.
 - Nothing new is recognised by its words. What code must tell apart (which warning, why a statement was skipped, what a server answered) is a code or a field beside the text, and the text is worded from it where it is shown: a ledger warning is `{ code, … }` worded by `describeLedgerWarning`; a key that is kept or compared (a results file's "FY 2024-25") is written in code, never taken from the catalog.
-- Every key used must exist and be given every placeholder.
+- `src/strings/strings.test.ts` checks that every key used exists and is given every placeholder.
 
 ## Adding a language
 Make a folder beside `en` named by the language's code (`hi`, `ta`), holding the same files with whatever is translated; register it with `addCatalog(code, catalog)` where the app starts. Anything not translated is shown in English. The choice appears under Settings once a second language is registered.

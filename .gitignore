@@ -27,3 +27,15 @@ dist-ssr
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+/fixtures/private/
+
+# Python
+__pycache__/
+*.pyc
+
+# Your own notes on where to get each statement (src/core/settle/privateText.ts); never committed
+src/core/settle/catalogue.private.ts
+
+# Add-ons (src/addons/types.ts) are built in with your own copy of the app; never committed
+/src/addons/*/
+/src-tauri/capabilities/addon-*.json

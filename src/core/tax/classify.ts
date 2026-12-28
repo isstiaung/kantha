@@ -24,7 +24,7 @@
 //     taken as listed, with neither as unlisted, and in both cases not sure.
 
 import type { Instrument } from "@/core/db/schema";
-import type { AccountType } from "@/core/model/enums";
+import type { AccountType, InstrumentKind, OwnInstrumentKind } from "@/core/model/enums";
 import type { ReasonCode, TaxClass } from "./rules";
 
 /** How a fund is taxed, by what it holds: the two thresholds the law uses (65% domestic listed shares; 65% debt; 35% domestic shares). */
@@ -61,6 +61,17 @@ export function taxKey(i: Pick<Instrument, "isin" | "symbol" | "name">): string 
   const symbol = i.symbol?.trim();
   return symbol ? `symbol:${symbol}` : `name:${i.name.trim()}`;
 }
+
+/** The kinds one word settles: not a capital asset, or an unlisted one of one class. Shares, funds and bonds take more (`classify`). */
+export const CLASS_OF_KIND: ReadonlyMap<InstrumentKind, { instead: NotCapitalKind } | { taxClass: TaxClass }> = new Map<InstrumentKind, { instead: NotCapitalKind } | { taxClass: TaxClass }>([
+  ["fd", { instead: "interest" }],
+  ["nps_scheme", { instead: "retirement" }],
+  ["option_grant", { instead: "salary" }],
+  ["cash", { instead: "cash" }],
+  ["index", { instead: "none" }],
+  ["gold_physical", { taxClass: "physical_gold" }],
+  ["real_estate", { taxClass: "property" }],
+]);
 
 const INDIAN_EXCHANGES: ReadonlySet<string> = new Set(["NSE", "BSE"]);
 const RETIREMENT_ACCOUNTS: ReadonlySet<AccountType> = new Set(["epf", "ppf", "nps"]);
@@ -131,21 +142,9 @@ export function classify(i: TaxInstrument, accountType: AccountType | null, fund
   const exchange = i.exchange?.trim().toUpperCase() ?? "";
   const isin = i.isin?.trim().toUpperCase() ?? "";
   const text = namesOf(i);
-  switch (i.kind) {
-    case "fd":
-      return not("interest");
-    case "nps_scheme":
-      return not("retirement");
-    case "option_grant":
-      return not("salary");
-    case "cash":
-      return not("cash");
-    case "index":
-      return not("none");
-    case "gold_physical":
-      return is("physical_gold", false);
-    case "real_estate":
-      return is("property", false);
+  const settled = CLASS_OF_KIND.get(i.kind);
+  if (settled) return "instead" in settled ? not(settled.instead) : is(settled.taxClass, false);
+  switch (i.kind as Exclude<OwnInstrumentKind, "fd" | "nps_scheme" | "option_grant" | "cash" | "index" | "gold_physical" | "real_estate">) {
     case "sgb":
       return is("sgb", true);
     case "sdi":

@@ -1,0 +1,45 @@
+NPS Transaction Statement for Tier II Account
+
+Subscriber Details
+
+PRAN,'100000000001
+Subscriber Name,SAMPLE SUBSCRIBER
+Statement Generation Date :May 02  2023 04:40 PM
+Scheme Choice - ACTIVE CHOICE
+
+Investment Summary
+
+Value of your Holdings(Investments)as on March 31 2023 (in Rs),No of Contributions,Total Contribution in your account as onMarch 31 2023 (in Rs),Total Withdrawal as onMarch 31 2023 (in Rs),Total Notional Gain/Loss as onMarch 31 2023 (in Rs),Withdrawal/ deduction in units towards intermediary charges (in Rs),Return on Investment (XIRR),,
+(A),,(B),(C),D=(A-B)+C,E,,,
+Rs 5400.00,2,Rs 4800.00,Rs 0.00,Rs 600.00,Rs 4.50, , ,
+
+
+Investment Details - Scheme Wise Summary
+Particulars,Scheme wise Value of your Holdings(Investments) (in Rs) (E = U * N),Total Units ( U ),NAV as on 31-Mar-2023 ( N ),
+NPS TRUST- A/C KOTAK PENSION FUND SCHEME E - TIER II DIRECT,5400.00,200.0000,27.0000,
+
+ Contribution/Redemption Details during the selected period
+
+Date,Particulars,Uploaded By,Employee Contribution(Rs),Employer's Contribution(Rs),Total(Rs),
+
+06-May-2022,Tier-2 Contribution,Sample Bank Limited (7654321),3000.00,0.00,3000.00,
+
+
+
+Transaction Details
+
+
+NPS TRUST- A/C KOTAK PENSION FUND SCHEME E - TIER II POP
+Date,Description,Amount (in Rs),NAV,Units
+01-Apr-2022,Opening balance,,,60.0000
+06-May-2022,Tier-2 Contribution,3000.00,30.0000,100.0000
+08-Jul-2022,Billing for Q1 2022-2023,(4.50),30.0000,(0.1500)
+14-Nov-2022,Scheme change on request of the subscriber,(5115.20),32.0000,(159.8500)
+31-Mar-2023,Closing Balance,,,0.0000
+
+
+NPS TRUST- A/C KOTAK PENSION FUND SCHEME E - TIER II DIRECT
+Date,Description,Amount (in Rs),NAV,Units
+01-Apr-2022,Opening balance,,,0.0000
+14-Nov-2022,Credit of units in Direct scheme on request of the subscriber,5115.20,25.5760,200.0000
+31-Mar-2023,Closing Balance,,,200.0000

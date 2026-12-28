@@ -8,7 +8,8 @@
 //   INTEREST     INTEREST in money: quantity × unitPrice
 //   FEE          a FEE in money: the fee, else quantity × unitPrice
 //   ITEM, LIABILITY and any other type: not booked, listed (an item or a debt is a manual value in this app)
-// A symbol is a listed share or fund in the row's currency. Dates in Ghostfolio's CSV are day first
+// A symbol is a listed share or fund in the row's currency; a row whose symbol is not a ticker is not booked, listed. Dates in
+// Ghostfolio's CSV are day first
 // (or ISO), in its JSON ISO instants, dated by their day in India; Maybe's month first. Each account the file names is a part
 // of it, placed like the owner's own record's: "Platform · Account" when the export names the platform. Not a statement:
 // no openings, plugs or closing checks.
@@ -295,6 +296,9 @@ function withLabels(r: Read): Read {
 const readFile = (input: ParseInput): Read | null =>
   readJson(input) ?? readCsv(input);
 
+/** Whether a row's symbol is a ticker: Yahoo's and the user's own are read however they are written, any other source's as capitals. */
+const isTicker = (a: Activity): boolean => ["", "YAHOO", "MANUAL"].includes(a.dataSource.trim().toUpperCase()) || !/[a-z]/.test(a.symbol);
+
 /** Book one activity; a message of why it books nothing. */
 function readActivity(
   a: Activity,
@@ -315,6 +319,8 @@ function readActivity(
   if (qty === null || price === null || fee === null)
     return `${at}: not booked: its quantity, price or fee is no number`;
   const currency = (a.currency || accountCurrency).toUpperCase();
+  if (!isTicker(a))
+    return `${at}: not booked: "${a.symbol}" is not the ticker of a share or fund: write its rows in the app's own CSV template`;
   const symbol = a.symbol.toUpperCase();
   const note = a.comment.replace(/\s+/g, " ");
   const b = (narration: string): RowBase => ({
@@ -326,6 +332,7 @@ function readActivity(
     raw: { ...a.raw, line: String(a.line) },
   });
   const see = () => {
+    // a listed share is in the money its rows are in
     if (!seen.has(symbol)) seen.set(symbol, { symbol, kind: "equity", currency });
   };
   const amount = qty.times(price);

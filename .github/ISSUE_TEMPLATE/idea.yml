@@ -1,0 +1,17 @@
+name: Idea or new statement
+description: Suggest a feature, or a bank, broker or statement Kantha should read
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like, and what would it help you do?
+      description: For a statement, describe its layout (headings, columns, date format). Do not attach a real one.
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you post
+      options:
+        - label: Nothing here is real financial data, mine or anyone else's
+          required: true

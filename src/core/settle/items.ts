@@ -15,7 +15,7 @@ import { netWorthAt } from "@/core/engine/networth";
 import type { ValuedPosition } from "@/core/engine/valuation";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, today, type IsoDate } from "@/core/model/dates";
-import { LIABILITY_ACCOUNT_TYPES, type AccountType } from "@/core/model/enums";
+import { CASH_LEDGER_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { dataHealth, reconcileAccounts, type ReconciliationLine } from "@/core/reconcile";
 import { balanceReader, fundRailFloat, type BalanceReader } from "@/core/reconcile/balance";
@@ -117,6 +117,8 @@ interface Context {
   asOf: IsoDate;
   /** App-written rows a hole between statements already lists as what bridged it: not listed again as a difference inside a statement. */
   bridged: Set<string>;
+  /** Holdings a statement disagrees about: a doubt of the same holding is not listed beside it. */
+  disputed: Set<string>;
   /** Built only from what there was on asOf (OpenItemsOptions.cut). */
   cut: boolean;
   accounts: Account[];
@@ -184,6 +186,7 @@ export async function readItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
     fx: new FxIndex(fxRates),
     valued: netWorthAt(input, asOf).valued,
     bridged: new Set(),
+    disputed: new Set(),
   };
   const batches = cut ? batchesAsOf(allBatches, allTxns, allCheckpoints, asOf) : allBatches;
   const holdingCheckpoints = new Set(checkpoints.filter((c) => c.kind === "holding").map((c) => c.accountId));
@@ -193,7 +196,7 @@ export async function readItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
   const untracked = untrackedMoney(ctx, known);
   const measured = await mismatches(db, ctx);
   // a statement that disagrees about an instrument supersedes a doubt about it (an ended feed, the holding unconfirmed)
-  const disputed = new Set(measured.map((m) => m.instrumentId).filter((id): id is string => !!id));
+  for (const m of measured) if (m.instrumentId) ctx.disputed.add(m.instrumentId);
   // holes first: they record the rows that bridged them, which the doubts then do not list a second time
   const holes = await gaps(db, ctx, untracked, known);
   const stages = new Map(PLAN_SOURCES.map((s) => [s.id, sourceStage(s, { state: known(s), seen: untracked.get(s.id) ?? null })]));
@@ -206,7 +209,7 @@ export async function readItems(db: Db, asOf: IsoDate = today(), opts: OpenItems
   ]);
   const items = [
     ...measured,
-    ...(await doubts(db, ctx)).filter((d) => !d.instrumentId || !disputed.has(d.instrumentId)),
+    ...(await doubts(db, ctx)),
     ...holes,
     // bank credits that look like a holding's interest from a sender naming neither issuer nor platform: the user's word
     ...(await payoutSuggestionItems(db, asOf, cut)),
@@ -390,8 +393,7 @@ async function lastAgreed(ctx: Context, a: Account, checkpoints: readonly { acco
   const earlier = checkpoints.filter((c) => c.accountId === a.id && c.kind === "balance" && c.value !== null && c.date < line.date).sort((x, y) => y.date.localeCompare(x.date));
   if (earlier.length === 0) return null;
   // only a cash ledger can be walked back like this; anything else is bounded by the previous printed balance
-  const cashBasis: AccountType[] = ["bank", "broker"];
-  if (line.basis !== "cash" || !cashBasis.includes(a.type) || LIABILITY_ACCOUNT_TYPES.has(a.type)) return earlier[0]!.date;
+  if (line.basis !== "cash" || !CASH_LEDGER_ACCOUNT_TYPES.has(a.type) || LIABILITY_ACCOUNT_TYPES.has(a.type)) return earlier[0]!.date;
   const own = ctx.txns.filter((t) => t.accountId === a.id);
   for (const c of earlier) if (ledgerCashAt(ctx, a, own, c.date).minus(c.value!).abs().lt("0.01")) return c.date;
   return null;
@@ -413,6 +415,10 @@ function ledgerCashAt(ctx: Context, a: Account, own: readonly Transaction[], dat
 // -- Doubts -------------------------------------------------------------------------------------------------------------
 
 async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
+  return [...(await doubtedHoldings(db, ctx)), ...(await rowsToFill(db, ctx)), ...bookedDifferences(ctx)];
+}
+
+async function doubtedHoldings(db: Db, ctx: Context): Promise<OpenItem[]> {
   const out: OpenItem[] = [];
   const health = await dataHealth(db, ctx.asOf);
   const held = new Map<string, ValuedPosition[]>();
@@ -623,9 +629,17 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     });
   }
 
-  // rows of your own record (the CSV template) not booked until filled in, and rows of Ghostfolio's
-  // file not booked or booked without a value: the latest version of each file, by the file's own day and then its
-  // fingerprint, so the order the versions were imported in does not matter
+  // a statement that disagrees about a holding is listed already
+  return out.filter((d) => !d.instrumentId || !ctx.disputed.has(d.instrumentId));
+}
+
+/**
+ * Rows of your own record (the CSV template) not booked until filled in, and rows of another app's file not booked or booked
+ * without a value: the latest version of each file, by the file's own day and then its fingerprint, so the order the versions
+ * were imported in does not matter.
+ */
+async function rowsToFill(db: Db, ctx: Context): Promise<OpenItem[]> {
+  const out: OpenItem[] = [];
   const latest = new Map<string, { day: string; sha: string; batch: { accountId: string; source: string; filename: string; toFill: string[] } }>();
   for (const b of await repo.listImportBatches(db)) {
     if (!NAMED_ACCOUNT_SOURCES.has(b.source) || !b.accountId) continue;
@@ -668,8 +682,15 @@ async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
     });
   }
 
-  // a statement whose own rows do not add up to a balance it prints: the app booked the difference so the account follows the
-  // bank (after every import). Listed while it is not zero, so a row its reader could not read is not hidden
+  return out;
+}
+
+/**
+ * A statement whose own rows do not add up to a balance it prints: the app booked the difference so the account follows the
+ * bank (after every import). Listed while it is not zero, so a row its reader could not read is not hidden.
+ */
+function bookedDifferences(ctx: Context): OpenItem[] {
+  const out: OpenItem[] = [];
   for (const row of ctx.txns) {
     const raw = (row.raw as Record<string, unknown> | null) ?? {};
     if (row.type !== "OPENING_BALANCE" || row.instrumentId !== null || raw.adjustment !== "statement_gap" || row.importBatchId === null || row.amount.isZero() || ctx.bridged.has(row.id)) continue;
@@ -1124,9 +1145,6 @@ const broughtIn = (t: Transaction): boolean => !writtenByApp(t) && (t.raw as Rec
 
 const PLAN = "plan:";
 const PLAN_ACCOUNT = "plan:account:";
-
-/** Sources whose account holds investments: a cash row alone (an opening balance typed in) does not bring them in. */
-const HOLDING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond_platform", "fd_platform", "mf_folio_set", "nps", "esop_plan", "physical"]);
 
 type BatchLike = { source: string; filename: string; accountId?: string | null };
 

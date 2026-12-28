@@ -1,0 +1,58 @@
+NPS Transaction Statement for Tier I Account
+
+Subscriber Details
+
+PRAN,'100000000001
+Subscriber Name,SAMPLE SUBSCRIBER
+Statement Generation Date :June 14  2022 10:05 AM
+Scheme Choice - MODERATE AUTO CHOICE
+
+Investment Summary
+
+Value of your Holdings(Investments)as on March 31 2022 (in Rs),No of Contributions,Total Contribution in your account as onMarch 31 2022 (in Rs),Total Withdrawal as onMarch 31 2022 (in Rs),Total Notional Gain/Loss as onMarch 31 2022 (in Rs),Withdrawal/ deduction in units towards intermediary charges (in Rs),Return on Investment (XIRR),,
+(A),,(B),(C),D=(A-B)+C,E,,,
+Rs 14769.00,3,Rs 13000.00,Rs 0.00,Rs 1769.00,Rs 50.00, , ,
+
+
+Investment Details - Scheme Wise Summary
+Particulars,Scheme wise Value of your Holdings(Investments) (in Rs) (E = U * N),Total Units ( U ),NAV as on 31-Mar-2022 ( N ),
+NPS TRUST- A/C HDFC PENSION FUND SCHEME E - TIER I,7790.25,305.5000,25.5000,
+NPS TRUST- A/C HDFC PENSION FUND SCHEME C - TIER I,4147.80,267.6000,15.5000,
+NPS TRUST- A/C HDFC PENSION FUND SCHEME G - TIER I,2830.95,174.7500,16.2000,
+
+ Contribution/Redemption Details during the selected period
+
+Date,Particulars,Uploaded By,Employee Contribution(Rs),Employer's Contribution(Rs),Total(Rs),
+
+22-Sep-2021,By Contribution,Sample Securities Limited (1234567),10000.00,0.00,10000.00,
+
+
+
+Transaction Details
+
+
+NPS TRUST- A/C HDFC PENSION FUND SCHEME E - TIER I
+Date,Description,Amount (in Rs),NAV,Units
+01-Apr-2021,Opening balance,,,100.0000
+19-Apr-2021,Billing for Q4 2020-2021,(10.00),20.0000,(0.5000)
+22-Sep-2021,By Contribution,5000.00,25.0000,200.0000
+13-Dec-2021,By Switch In From HDFC PENSION FUND SCHEME C - TIER I(CORPORATE BONDS) On account of Rebalancing of Assets as per Regulatory Requirement,150.00,25.0000,6.0000
+31-Mar-2022,Closing Balance,,,305.5000
+
+
+NPS TRUST- A/C HDFC PENSION FUND SCHEME C - TIER I
+Date,Description,Amount (in Rs),NAV,Units
+01-Apr-2021,Opening balance,,,80.0000
+19-Apr-2021,Billing for Q4 2020-2021,(6.00),15.0000,(0.4000)
+22-Sep-2021,By Contribution,3000.00,15.0000,200.0000
+10-Dec-2021,To Switch out to HDFC PENSION FUND SCHEME E - TIER I(EQUITY) On account of Rebalancing of Assets as per Regulatory Requirement,(150.00),15.0000,(10.0000)
+25-Feb-2022,To unit redemption - on account of payment of annual persistency charges to POP,(30.00),15.0000,(2.0000)
+31-Mar-2022,Closing Balance,,,267.6000
+
+
+NPS TRUST- A/C HDFC PENSION FUND SCHEME G - TIER I
+Date,Description,Amount (in Rs),NAV,Units
+01-Apr-2021,Opening balance,,,50.0000
+19-Apr-2021,Billing for Q4 2020-2021,(4.00),16.0000,(0.2500)
+22-Sep-2021,By Contribution,2000.00,16.0000,125.0000
+31-Mar-2022,Closing Balance,,,174.7500

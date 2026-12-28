@@ -54,7 +54,7 @@ import type { Account, Transaction, TransferLink } from "@/core/db/schema";
 import { cashEffect, isBalancePlug } from "@/core/credits";
 import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
-import { PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
+import { PAYS_BACK_ACCOUNT_TYPES, PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
 import { addYears, fyLabel, indianFy } from "@/core/analytics/periods";
 import { paidToOwnBy, readPayers, type CreditMarks, type Payer, type PayerMarks } from "./payers";
 import { spending } from "@/core/spending";
@@ -98,8 +98,6 @@ export interface CashFlow {
 
 const mirrored = (t: Transaction): boolean => ((t.raw as Record<string, unknown> | null) ?? {}).mirrorOf !== undefined;
 
-/** Accounts that pay the owner's own money back; an employer's ESOP plan or EPF does not. */
-const PAYS_BACK: ReadonlySet<string> = new Set(["bank", "broker", "mf_folio_set", "fd_platform", "bond_platform"]);
 /** Days and share an investment account's own row may differ by from the bank's row of the same move. */
 const SAME_MOVE_DAYS = 10;
 const SAME_MOVE_SHARE = "0.02";
@@ -302,7 +300,7 @@ export function cashFlow(input: CashFlowInput): CashFlow {
       }
     }
   }
-  const reading = readPayers(credits, input.accounts.filter((a) => PAYS_BACK.has(a.type)).map((a) => a.institution), input.marks, input.credits);
+  const reading = readPayers(credits, input.accounts.filter((a) => PAYS_BACK_ACCOUNT_TYPES.has(a.type)).map((a) => a.institution), input.marks, input.credits);
   const marked = new Set(reading.payers.filter((p) => p.why === "marked").flatMap((p) => p.txns.map((t) => t.id)));
   for (const { t, inr } of credits) {
     const backBy = reading.back.get(t.id);

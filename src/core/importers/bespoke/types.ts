@@ -170,7 +170,7 @@ export interface BrokerOrder {
 }
 
 export interface ParseOptions {
-  /** Cash currency of the target account; rows in another currency say so explicitly. */
+  /** Cash currency of the target account; rows in another currency (a US broker's dollars) say so explicitly. */
   accountCurrency: string;
   /**
    * The account the file is being imported into. A statement covering several accounts (a depository CAS: demat accounts

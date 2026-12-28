@@ -99,10 +99,10 @@ function differenceText(d: CompareDifference): string {
   return d.amount.lt(0) ? t("tax.onRecord.diff.less", { of, from, amount }) : t("tax.onRecord.diff.more", { of, from, amount });
 }
 
-/** A part's name; a challan's own printed kind is said after it, as the document prints it. */
+/** A part's name; a challan's own printed kind, or the return's own name for a gain, is said after it, as the document has it. */
 const partText = (p: ComparePart): string => {
   const name = t(`tax.onRecordText.part.${p.id}`, { section: p.section ?? "", label: p.label ?? "" });
-  return p.id === "challan" && p.label ? `${name} · ${p.label}` : name;
+  return (p.id === "challan" || p.id === "otherGains") && p.label ? `${name} · ${p.label}` : name;
 };
 const hasMore = (r: CompareRow): boolean => r.reasons.length > 0 || r.parts.length > 0 || (r.reporters?.lines.length ?? 0) > 0 || r.appPayers.length > 0;
 

@@ -1,0 +1,181 @@
+{
+  "openingBalance": 412968.35,
+  "rows": [
+    {
+      "date": "01-10-2022",
+      "narration": "123456789012345:INT.PD:01-07-2022 TO 30-09-2022",
+      "chq": "",
+      "withdrawal": null,
+      "deposit": "2746.00",
+      "balance": "415714.35"
+    },
+    {
+      "date": "04-10-2022",
+      "narration": "NEFT TRANSFER FROM A N OTHER (P22277000012345)",
+      "chq": "",
+      "withdrawal": null,
+      "deposit": "23475.00",
+      "balance": "439189.35"
+    },
+    {
+      "date": "05-10-2022",
+      "narration": "UPI TRANSFER FROM SOME FRIEND (227812345678)",
+      "chq": "",
+      "withdrawal": null,
+      "deposit": "120.00",
+      "balance": "439309.35"
+    },
+    {
+      "date": "07-10-2022",
+      "narration": "UPI TRANSFER TO SOMEONE ELSE (228012345678)",
+      "chq": "",
+      "withdrawal": "1750.00",
+      "deposit": null,
+      "balance": "437559.35"
+    },
+    {
+      "date": "09-10-2022",
+      "narration": "UPI TO MERCHANT : CRED (228212345678)",
+      "chq": "",
+      "withdrawal": "2416.19",
+      "deposit": null,
+      "balance": "435143.16"
+    },
+    {
+      "date": "12-10-2022",
+      "narration": "CLG/SAMPLE TRADERS/A N OTHER",
+      "chq": "000123",
+      "withdrawal": null,
+      "deposit": "36500.00",
+      "balance": "471643.16"
+    },
+    {
+      "date": "13-10-2022",
+      "narration": "UPI TO MERCHANT : CRED (228612345678)",
+      "chq": "",
+      "withdrawal": "11268.00",
+      "deposit": null,
+      "balance": "460375.16"
+    },
+    {
+      "date": "14-10-2022",
+      "narration": "UPI TRANSFER FROM SOMEONE WITH A VERY LONG NAME INDEED (228712345678)",
+      "chq": "",
+      "withdrawal": null,
+      "deposit": "1875.00",
+      "balance": "462250.16"
+    },
+    {
+      "date": "16-10-2022",
+      "narration": "UPI TO MERCHANT : SAMPLE TE (228912345678)",
+      "chq": "",
+      "withdrawal": "706.82",
+      "deposit": null,
+      "balance": "461543.34"
+    },
+    {
+      "date": "17-10-2022",
+      "narration": "UPI TRANSFER TO A FRIEND (229012345678)",
+      "chq": "",
+      "withdrawal": "80.00",
+      "deposit": null,
+      "balance": "461463.34"
+    },
+    {
+      "date": "19-10-2022",
+      "narration": "UPI TRANSFER TO ANOTHER (229212345678)",
+      "chq": "",
+      "withdrawal": "65.00",
+      "deposit": null,
+      "balance": "461398.34"
+    },
+    {
+      "date": "19-10-2022",
+      "narration": "UPI TRANSFER FROM YET ANOTHER (229212345679)",
+      "chq": "",
+      "withdrawal": null,
+      "deposit": "3140.00",
+      "balance": "464538.34"
+    },
+    {
+      "date": "20-10-2022",
+      "narration": "DEBIT VIA SI TO- RD/9XXXXXXXXX0002/A N OTHER",
+      "chq": "",
+      "withdrawal": "4000.00",
+      "deposit": null,
+      "balance": "460538.34"
+    },
+    {
+      "date": "21-10-2022",
+      "narration": "UPI TRANSFER FROM SOME PAYER (229412345678)",
+      "chq": "",
+      "withdrawal": null,
+      "deposit": "1960.00",
+      "balance": "462498.34"
+    },
+    {
+      "date": "22-10-2022",
+      "narration": "UPI TRANSFER TO SOME PAYEE (229512345678)",
+      "chq": "",
+      "withdrawal": "4250.00",
+      "deposit": null,
+      "balance": "458248.34"
+    },
+    {
+      "date": "23-10-2022",
+      "narration": "UPI TRANSFER TO SOME OTHER PAYEE (229612345678)",
+      "chq": "",
+      "withdrawal": "1085.00",
+      "deposit": null,
+      "balance": "457163.34"
+    },
+    {
+      "date": "25-10-2022",
+      "narration": "ATM-CASH-AXIS/SOME BRANCH/229800001234/0",
+      "chq": "",
+      "withdrawal": "8000.00",
+      "deposit": null,
+      "balance": "449163.34"
+    },
+    {
+      "date": "26-10-2022",
+      "narration": "UPI TO MERCHANT : SWIGGY (229912345678)",
+      "chq": "",
+      "withdrawal": "637.00",
+      "deposit": null,
+      "balance": "448526.34"
+    },
+    {
+      "date": "27-10-2022",
+      "narration": "PCD/4000XXXXXXXX1234/SOME SUPERMARKET/CITY",
+      "chq": "",
+      "withdrawal": "1893.45",
+      "deposit": null,
+      "balance": "446632.89"
+    },
+    {
+      "date": "28-10-2022",
+      "narration": "ECOM PUR/SOME WEBSITE/CITY/120900001234",
+      "chq": "",
+      "withdrawal": "2199.00",
+      "deposit": null,
+      "balance": "444433.89"
+    },
+    {
+      "date": "29-10-2022",
+      "narration": "IMPS/P2A/121012345678/A N OTHER/UTIB/XXXXXX0001",
+      "chq": "",
+      "withdrawal": null,
+      "deposit": "12500.00",
+      "balance": "456933.89"
+    },
+    {
+      "date": "31-10-2022",
+      "narration": "SMS ALERT CHARGES FOR 01-07-2022 TO 30-09-2022",
+      "chq": "",
+      "withdrawal": "17.70",
+      "deposit": null,
+      "balance": "456916.19"
+    }
+  ]
+}

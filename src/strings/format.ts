@@ -9,7 +9,7 @@ import { currentLocale, monthName, showDay, t } from "./index";
 
 const none = (): string => t("terms.format.none");
 
-/** Currencies written with their own sign; any other code is a plain number and the code. */
+/** Currencies written with their own sign; any other code (JPY, KWD) is a plain number and the code. */
 const KNOWN_CCY = new Set(["INR", "USD", "SGD", "EUR", "GBP", "AED"]);
 
 const moneyFormats = new Map<string, Intl.NumberFormat>();

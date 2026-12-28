@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import ReactECharts from "echarts-for-react";
 import type { EChartsOption } from "echarts";
 import type { CashFlowTotals } from "@/core/cashflow";
-import { ASSET_CLASS_COLORS, INK, SURFACE, usePrefersDark } from "@/features/dashboard/palette";
+import { ACCENT, ASSET_CLASS_COLORS, INK, SURFACE, usePrefersDark } from "@/features/dashboard/palette";
 import { fmtInrCompact } from "@/ui/format";
 import { D } from "@/core/model/decimal";
 import { t } from "@/strings";
@@ -53,7 +53,7 @@ export function SavingsChart({ bars }: { bars: SavingsBar[] }) {
         {
           name: t("terms.saved"),
           type: "bar",
-          itemStyle: { color: ASSET_CLASS_COLORS.real_estate[mode], borderRadius: [3, 3, 0, 0] },
+          itemStyle: { color: ACCENT[mode], borderRadius: [3, 3, 0, 0] },
           label: { show: labelled, position: "top", color: ink.primary, fontSize: 11, formatter: (p) => bars[p.dataIndex]?.rate ?? "" },
           data: bars.map((b) => b.totals.saved.toNumber()),
         },

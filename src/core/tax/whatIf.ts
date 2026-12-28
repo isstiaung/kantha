@@ -16,7 +16,8 @@
 // The cheaper route harvest.ts and the waiting comparisons use (`saleLines`, `yearWith`): a holding's lots depend only on
 // the rows of its own instrument (an in-kind move is paired by instrument, a demerger's units arrive as their own row), so
 // taxLines over those rows alone gives the same lines as over the whole ledger; and a sale adds lines to one year only, so
-// settleYears over that year's lines with the losses the year opened with gives the same year.
+// settleYears over that year's lines with the losses the year opened with gives the same year. whatIf.test.ts holds both to
+// the full replay.
 
 import type { Instrument, Transaction } from "@/core/db/schema";
 import { Decimal, D, ONE, ZERO, type Dec } from "@/core/model/decimal";

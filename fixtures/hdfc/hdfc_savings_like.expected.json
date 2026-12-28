@@ -1,0 +1,374 @@
+{
+  "password": "SAMP1234",
+  "openingBalance": 125430.5,
+  "rows": [
+    {
+      "date": "03/07/19",
+      "narration": "UPI-ONE SAMPLE-onesample@samplebank-SMPL0000001-600000000001-PAYMENT FROM PHONE",
+      "ref": "0000000000000001",
+      "withdrawal": "121.50",
+      "deposit": null,
+      "balance": "125309.00"
+    },
+    {
+      "date": "06/07/19",
+      "narration": "NEFT CR-SMPL0000002-ACME SOFTWARE PVT LTD-A N OTHER-SMPL600000000002",
+      "ref": "0000000000000002",
+      "withdrawal": null,
+      "deposit": "17919.25",
+      "balance": "143228.25"
+    },
+    {
+      "date": "11/07/19",
+      "narration": "POS 123456XXXXXX7890 SAMPLE SELLER SERVICES CITY NAME",
+      "ref": "0000000000000003",
+      "withdrawal": "5583.50",
+      "deposit": null,
+      "balance": "137644.75"
+    },
+    {
+      "date": "13/07/19",
+      "narration": "ACH D- INDIAN CLEARING CORP-0000000012345678",
+      "ref": "0000000000000004",
+      "withdrawal": "8314.50",
+      "deposit": null,
+      "balance": "129330.25"
+    },
+    {
+      "date": "17/07/19",
+      "narration": "IMPS-600000000003-ZERODHA BROKING LTD-HDFC-XXXXXXXXXXXX1234-FUND TRANSFER",
+      "ref": "0000000000000005",
+      "withdrawal": "11045.50",
+      "deposit": null,
+      "balance": "118284.75"
+    },
+    {
+      "date": "18/07/19",
+      "narration": "ATW-512345XXXXXX1234-S1SAMP01-SAMPLE",
+      "ref": "0000000000000006",
+      "withdrawal": "13776.50",
+      "deposit": null,
+      "balance": "104508.25"
+    },
+    {
+      "date": "21/07/19",
+      "narration": "INT.PD:01-07-2019 TO 30-09-2019",
+      "ref": "0000000000000007",
+      "withdrawal": null,
+      "deposit": "57514.25",
+      "balance": "162022.50"
+    },
+    {
+      "date": "26/07/19",
+      "narration": "CHQ DEP - MICR CLG - HDFC BANK LTD",
+      "ref": "0000000000000008",
+      "withdrawal": null,
+      "deposit": "65433.25",
+      "balance": "227455.75"
+    },
+    {
+      "date": "28/07/19",
+      "narration": "UPI-SWIGGY-swiggy@samplbnk-SMPL0000003-600000000004-UPI",
+      "ref": "0000000000000009",
+      "withdrawal": "21969.50",
+      "deposit": null,
+      "balance": "205486.25"
+    },
+    {
+      "date": "01/08/19",
+      "narration": "BIL/ONL/001234567890/VODAFONE IDEA/MOBILE BILL PAYMENT FOR THE MONTH",
+      "ref": "0000000000000010",
+      "withdrawal": "700.50",
+      "deposit": null,
+      "balance": "204785.75"
+    },
+    {
+      "date": "02/08/19",
+      "narration": "CC 000412345678XXXX AUTOPAY SI-TAD",
+      "ref": "0000000000000011",
+      "withdrawal": "3431.50",
+      "deposit": null,
+      "balance": "201354.25"
+    },
+    {
+      "date": "05/08/19",
+      "narration": "FD BOOKED 50300000000011 FROM SAVINGS ACCOUNT",
+      "ref": "0000000000000012",
+      "withdrawal": "6162.50",
+      "deposit": null,
+      "balance": "195191.75"
+    },
+    {
+      "date": "10/08/19",
+      "narration": "ME DC SI 512345XXXXXX1234 NETFLIX.COM",
+      "ref": "0000000000000013",
+      "withdrawal": "8893.50",
+      "deposit": null,
+      "balance": "186298.25"
+    },
+    {
+      "date": "12/08/19",
+      "narration": "NEFT DR-SMPL0000004-A N OTHER-NETBANK, SMP-N600000000000005-TRANSFER TO AXIS",
+      "ref": "0000000000000014",
+      "withdrawal": "11624.50",
+      "deposit": null,
+      "balance": "174673.75"
+    },
+    {
+      "date": "16/08/19",
+      "narration": "UPI-ONE SAMPLE-onesample@samplebank-SMPL0000001-600000000001-PAYMENT FROM PHONE",
+      "ref": "0000000000000015",
+      "withdrawal": "14355.50",
+      "deposit": null,
+      "balance": "160318.25"
+    },
+    {
+      "date": "17/08/19",
+      "narration": "NEFT CR-SMPL0000002-ACME SOFTWARE PVT LTD-A N OTHER-SMPL600000000002",
+      "ref": "0000000000000016",
+      "withdrawal": null,
+      "deposit": "38785.25",
+      "balance": "199103.50"
+    },
+    {
+      "date": "20/08/19",
+      "narration": "POS 123456XXXXXX7890 SAMPLE SELLER SERVICES CITY NAME",
+      "ref": "0000000000000017",
+      "withdrawal": "19817.50",
+      "deposit": null,
+      "balance": "179286.00"
+    },
+    {
+      "date": "25/08/19",
+      "narration": "ACH D- INDIAN CLEARING CORP-0000000012345678",
+      "ref": "0000000000000018",
+      "withdrawal": "22548.50",
+      "deposit": null,
+      "balance": "156737.50"
+    },
+    {
+      "date": "27/08/19",
+      "narration": "IMPS-600000000003-ZERODHA BROKING LTD-HDFC-XXXXXXXXXXXX1234-FUND TRANSFER",
+      "ref": "0000000000000019",
+      "withdrawal": "1279.50",
+      "deposit": null,
+      "balance": "155458.00"
+    },
+    {
+      "date": "31/08/19",
+      "narration": "ATW-512345XXXXXX1234-S1SAMP01-SAMPLE",
+      "ref": "0000000000000020",
+      "withdrawal": "4010.50",
+      "deposit": null,
+      "balance": "151447.50"
+    },
+    {
+      "date": "01/09/19",
+      "narration": "INT.PD:01-07-2019 TO 30-09-2019",
+      "ref": "0000000000000021",
+      "withdrawal": null,
+      "deposit": "78380.25",
+      "balance": "229827.75"
+    },
+    {
+      "date": "04/09/19",
+      "narration": "CHQ DEP - MICR CLG - HDFC BANK LTD",
+      "ref": "0000000000000022",
+      "withdrawal": null,
+      "deposit": "86299.25",
+      "balance": "316127.00"
+    },
+    {
+      "date": "09/09/19",
+      "narration": "UPI-SWIGGY-swiggy@samplbnk-SMPL0000003-600000000004-UPI",
+      "ref": "0000000000000023",
+      "withdrawal": "12203.50",
+      "deposit": null,
+      "balance": "303923.50"
+    },
+    {
+      "date": "11/09/19",
+      "narration": "BIL/ONL/001234567890/VODAFONE IDEA/MOBILE BILL PAYMENT FOR THE MONTH",
+      "ref": "0000000000000024",
+      "withdrawal": "14934.50",
+      "deposit": null,
+      "balance": "288989.00"
+    },
+    {
+      "date": "15/09/19",
+      "narration": "CC 000412345678XXXX AUTOPAY SI-TAD",
+      "ref": "0000000000000025",
+      "withdrawal": "17665.50",
+      "deposit": null,
+      "balance": "271323.50"
+    },
+    {
+      "date": "16/09/19",
+      "narration": "FD BOOKED 50300000000011 FROM SAVINGS ACCOUNT",
+      "ref": "0000000000000026",
+      "withdrawal": "20396.50",
+      "deposit": null,
+      "balance": "250927.00"
+    },
+    {
+      "date": "19/09/19",
+      "narration": "ME DC SI 512345XXXXXX1234 NETFLIX.COM",
+      "ref": "0000000000000027",
+      "withdrawal": "23127.50",
+      "deposit": null,
+      "balance": "227799.50"
+    },
+    {
+      "date": "24/09/19",
+      "narration": "NEFT DR-SMPL0000004-A N OTHER-NETBANK, SMP-N600000000000005-TRANSFER TO AXIS",
+      "ref": "0000000000000028",
+      "withdrawal": "1858.50",
+      "deposit": null,
+      "balance": "225941.00"
+    },
+    {
+      "date": "26/09/19",
+      "narration": "UPI-ONE SAMPLE-onesample@samplebank-SMPL0000001-600000000001-PAYMENT FROM PHONE",
+      "ref": "0000000000000029",
+      "withdrawal": "4589.50",
+      "deposit": null,
+      "balance": "221351.50"
+    },
+    {
+      "date": "30/09/19",
+      "narration": "NEFT CR-SMPL0000002-ACME SOFTWARE PVT LTD-A N OTHER-SMPL600000000002",
+      "ref": "0000000000000030",
+      "withdrawal": null,
+      "deposit": "59651.25",
+      "balance": "281002.75"
+    },
+    {
+      "date": "01/10/19",
+      "narration": "POS 123456XXXXXX7890 SAMPLE SELLER SERVICES CITY NAME",
+      "ref": "0000000000000031",
+      "withdrawal": "10051.50",
+      "deposit": null,
+      "balance": "270951.25"
+    },
+    {
+      "date": "04/10/19",
+      "narration": "ACH D- INDIAN CLEARING CORP-0000000012345678",
+      "ref": "0000000000000032",
+      "withdrawal": "12782.50",
+      "deposit": null,
+      "balance": "258168.75"
+    },
+    {
+      "date": "09/10/19",
+      "narration": "IMPS-600000000003-ZERODHA BROKING LTD-HDFC-XXXXXXXXXXXX1234-FUND TRANSFER",
+      "ref": "0000000000000033",
+      "withdrawal": "15513.50",
+      "deposit": null,
+      "balance": "242655.25"
+    },
+    {
+      "date": "11/10/19",
+      "narration": "ATW-512345XXXXXX1234-S1SAMP01-SAMPLE",
+      "ref": "0000000000000034",
+      "withdrawal": "18244.50",
+      "deposit": null,
+      "balance": "224410.75"
+    },
+    {
+      "date": "15/10/19",
+      "narration": "INT.PD:01-07-2019 TO 30-09-2019",
+      "ref": "0000000000000035",
+      "withdrawal": null,
+      "deposit": "99246.25",
+      "balance": "323657.00"
+    },
+    {
+      "date": "16/10/19",
+      "narration": "CHQ DEP - MICR CLG - HDFC BANK LTD",
+      "ref": "0000000000000036",
+      "withdrawal": null,
+      "deposit": "17165.25",
+      "balance": "340822.25"
+    },
+    {
+      "date": "19/10/19",
+      "narration": "UPI-SWIGGY-swiggy@samplbnk-SMPL0000003-600000000004-UPI",
+      "ref": "0000000000000037",
+      "withdrawal": "2437.50",
+      "deposit": null,
+      "balance": "338384.75"
+    },
+    {
+      "date": "24/10/19",
+      "narration": "BIL/ONL/001234567890/VODAFONE IDEA/MOBILE BILL PAYMENT FOR THE MONTH",
+      "ref": "0000000000000038",
+      "withdrawal": "5168.50",
+      "deposit": null,
+      "balance": "333216.25"
+    },
+    {
+      "date": "26/10/19",
+      "narration": "CC 000412345678XXXX AUTOPAY SI-TAD",
+      "ref": "0000000000000039",
+      "withdrawal": "7899.50",
+      "deposit": null,
+      "balance": "325316.75"
+    },
+    {
+      "date": "30/10/19",
+      "narration": "FD BOOKED 50300000000011 FROM SAVINGS ACCOUNT",
+      "ref": "0000000000000040",
+      "withdrawal": "10630.50",
+      "deposit": null,
+      "balance": "314686.25"
+    },
+    {
+      "date": "31/10/19",
+      "narration": "ME DC SI 512345XXXXXX1234 NETFLIX.COM",
+      "ref": "0000000000000041",
+      "withdrawal": "13361.50",
+      "deposit": null,
+      "balance": "301324.75"
+    },
+    {
+      "date": "03/11/19",
+      "narration": "NEFT DR-SMPL0000004-A N OTHER-NETBANK, SMP-N600000000000005-TRANSFER TO AXIS",
+      "ref": "0000000000000042",
+      "withdrawal": "16092.50",
+      "deposit": null,
+      "balance": "285232.25"
+    },
+    {
+      "date": "08/11/19",
+      "narration": "UPI-ONE SAMPLE-onesample@samplebank-SMPL0000001-600000000001-PAYMENT FROM PHONE",
+      "ref": "0000000000000043",
+      "withdrawal": "18823.50",
+      "deposit": null,
+      "balance": "266408.75"
+    },
+    {
+      "date": "10/11/19",
+      "narration": "NEFT CR-SMPL0000002-ACME SOFTWARE PVT LTD-A N OTHER-SMPL600000000002",
+      "ref": "0000000000000044",
+      "withdrawal": null,
+      "deposit": "80517.25",
+      "balance": "346926.00"
+    },
+    {
+      "date": "14/11/19",
+      "narration": "POS 123456XXXXXX7890 SAMPLE SELLER SERVICES CITY NAME",
+      "ref": "0000000000000045",
+      "withdrawal": "285.50",
+      "deposit": null,
+      "balance": "346640.50"
+    },
+    {
+      "date": "15/11/19",
+      "narration": "ACH D- INDIAN CLEARING CORP-0000000012345678",
+      "ref": "0000000000000046",
+      "withdrawal": "3016.50",
+      "deposit": null,
+      "balance": "343624.00"
+    }
+  ]
+}

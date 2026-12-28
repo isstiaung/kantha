@@ -196,7 +196,7 @@ export interface PlugChange {
   after: Dec;
 }
 
-/** What the account reads on `date` without the row `excludeId`, by the one rule balance checkpoints use (cash, owed on cards). */
+/** What the account reads on `date` without the row `excludeId`, by the one rule balance checkpoints use (cash; owed on cards). */
 function ledgerOn(txns: readonly Transaction[], account: Pick<Account, "id" | "type">, currency: string, date: IsoDate, excludeId: string): Dec {
   return ledgerBalance(buildPositionBook(txns.filter((t) => t.id !== excludeId), date), account, currency);
 }

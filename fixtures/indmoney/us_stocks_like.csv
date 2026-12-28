@@ -1,0 +1,13 @@
+Date,Transaction Type,Ticker,Company,Quantity,Price (USD),Amount (USD),Exchange Rate,Amount (INR)
+15 Jan 2024,Deposit,,,,,500.00,83.12,41560.00
+16 Jan 2024,Buy,SMPL,Sample Corp,1.2345,185.50,229.00,,
+16 Jan 2024,Buy,DEMO,Demo Technologies Inc,0.5,402.20,201.10,,
+20 Feb 2024,Dividend,SMPL,Sample Corp,,,0.30,,
+20 Feb 2024,Dividend Tax,SMPL,Sample Corp,,,0.08,,
+05 Mar 2024,Deposit,,,,,1000.00,82.95,82950.00
+06 Mar 2024,Buy,SMPL,Sample Corp,2.0,170.25,340.50,,
+06 Mar 2024,Buy,XMPL,Example Holdings,3.75,88.00,330.00,,
+18 Apr 2024,Sell,DEMO,Demo Technologies Inc,0.5,455.00,227.50,,
+10 May 2024,Dividend,XMPL,Example Holdings,,,2.10,,
+10 May 2024,Dividend Tax,XMPL,Example Holdings,,,0.53,,
+28 Jun 2024,Withdrawal,,,,,150.00,83.45,12517.50

@@ -1,6 +1,14 @@
 // Closed vocabularies shared by schema, engine, importers and UI.
+//
+// An add-on (src/addons) may bring kinds of its own, which are put into these same lists and sets when the app starts. So read
+// a list where it is used; never copy one when a module loads.
 
-export const ACCOUNT_TYPES = [
+/** The kinds an add-on brings, declared by it as `{ id: true }`. */
+export interface AddOnAccountTypes {}
+export interface AddOnInstrumentKinds {}
+export interface AddOnAssetClasses {}
+
+const OWN_ACCOUNT_TYPES = [
   "bank",
   "broker",
   "mf_folio_set",
@@ -14,12 +22,14 @@ export const ACCOUNT_TYPES = [
   "physical",
   "property",
 ] as const;
-export type AccountType = (typeof ACCOUNT_TYPES)[number];
+export type OwnAccountType = (typeof OWN_ACCOUNT_TYPES)[number];
+export type AccountType = OwnAccountType | keyof AddOnAccountTypes;
+export const ACCOUNT_TYPES: readonly AccountType[] = [...OWN_ACCOUNT_TYPES];
 
 export const ACCOUNT_STATUSES = ["active", "dormant", "closed"] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 
-export const INSTRUMENT_KINDS = [
+const OWN_INSTRUMENT_KINDS = [
   "equity",
   "etf",
   "mf",
@@ -34,10 +44,14 @@ export const INSTRUMENT_KINDS = [
   "cash",
   "index",
 ] as const;
-export type InstrumentKind = (typeof INSTRUMENT_KINDS)[number];
+export type OwnInstrumentKind = (typeof OWN_INSTRUMENT_KINDS)[number];
+export type InstrumentKind = OwnInstrumentKind | keyof AddOnInstrumentKinds;
+export const INSTRUMENT_KINDS: readonly InstrumentKind[] = [...OWN_INSTRUMENT_KINDS];
 
-export const ASSET_CLASSES = ["equity", "debt", "gold", "real_estate", "cash", "liability", "projected"] as const;
-export type AssetClass = (typeof ASSET_CLASSES)[number];
+const OWN_ASSET_CLASSES = ["equity", "debt", "gold", "real_estate", "cash", "liability", "projected"] as const;
+export type OwnAssetClass = (typeof OWN_ASSET_CLASSES)[number];
+export type AssetClass = OwnAssetClass | keyof AddOnAssetClasses;
+export const ASSET_CLASSES: readonly AssetClass[] = [...OWN_ASSET_CLASSES];
 
 export const GEOGRAPHIES = ["india", "us", "singapore", "global"] as const;
 export type Geography = (typeof GEOGRAPHIES)[number];
@@ -79,7 +93,7 @@ export type Liquidity = (typeof LIQUIDITIES)[number];
  *  CARD_PAYMENT     cash +amount (matched to a bank WITHDRAWAL)
  *  MATURITY         position −quantity, cash +amount
  *  OPENING_BALANCE  instrument: position +quantity at total cost `amount`; else cash +amount
- *  GRANT/VEST/EXERCISE/EXPIRE  ESOP lifecycle
+ *  GRANT/VEST/EXERCISE/EXPIRE  ESOP lifecycle: the options of a grant and what has vested; exercises and expiries are not booked yet
  */
 export const TRANSACTION_TYPES = [
   "BUY",
@@ -137,3 +151,15 @@ export const PORTFOLIO_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set([
   "nps",
   "physical",
 ]);
+
+/** Account types whose printed balance is their cash ledger rather than the whole account's value. */
+export const CASH_LEDGER_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["bank", "credit_card", "broker"]);
+
+/** Accounts that pay the owner's own money back; an employer's ESOP plan or EPF does not. */
+export const PAYS_BACK_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["bank", "broker", "mf_folio_set", "fd_platform", "bond_platform"]);
+
+/** Accounts that collect money through a UPI merchant handle: a merchant payment can name these, never a bank. */
+export const MERCHANT_COLLECTING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "mf_folio_set", "fd_platform", "bond_platform", "nps", "physical"]);
+
+/** Accounts that hold investments: a cash row alone (an opening balance typed in) does not bring them in. */
+export const HOLDING_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["broker", "bond_platform", "fd_platform", "mf_folio_set", "nps", "esop_plan", "physical"]);

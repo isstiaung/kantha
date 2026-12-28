@@ -1,0 +1,6 @@
+Transaction Date,Transaction Details,Merchant Category,Amount (INR),Debit/Credit
+02/06/2024,SWIGGY SAMPLEPUR,Restaurants,780.50,Debit
+05/06/2024,INDIGO AIRLINES GURGAON,Airlines,"18,750.00",Debit
+12/06/2024,AUTOPAY PAYMENT RECEIVED,Payment,"19,530.50",Credit
+18/06/2024,LATE PAYMENT FEE,Fees,500.00,Debit
+19/06/2024,LATE PAYMENT FEE REVERSAL,Fees,500.00,Credit

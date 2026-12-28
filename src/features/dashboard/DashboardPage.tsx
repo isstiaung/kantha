@@ -173,7 +173,7 @@ export function DashboardPage() {
                   <tr key={r.key} className="border-b border-neutral-100 last:border-0 dark:border-neutral-800/60">
                     <td className="py-1.5 pr-2">
                       {dim === "byAssetClass" && ASSET_CLASS_COLORS[r.key as keyof typeof ASSET_CLASS_COLORS] && (
-                        <span className="mr-2 inline-block h-2.5 w-2.5 rounded-sm align-middle" style={{ background: ASSET_CLASS_COLORS[r.key as keyof typeof ASSET_CLASS_COLORS].light }} />
+                        <span className="mr-2 inline-block h-2.5 w-2.5 rounded-sm align-middle" style={{ background: ASSET_CLASS_COLORS[r.key as keyof typeof ASSET_CLASS_COLORS]?.light }} />
                       )}
                       {label}
                     </td>

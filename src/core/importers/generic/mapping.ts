@@ -486,10 +486,10 @@ export function suggestMapping(grid: Grid, ctx: { accountType: AccountType; curr
     if (narrCol >= 0) used.add(narrCol);
   }
 
-  // 6. Date format from the first ~20 date cells.
+  // 5. Date format from the first ~20 date cells.
   const dateFormat: DateFormat = dateCol >= 0 ? inferDateFormat(samples(dateCol, 20)) : "auto";
 
-  // 7. Amount mode.
+  // 6. Amount mode.
   let amount: AmountMapping;
   if (debitCol >= 0 && creditCol >= 0) {
     amount = { mode: "debit_credit", debit: headers[debitCol]!, credit: headers[creditCol]! };

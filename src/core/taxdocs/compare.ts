@@ -14,8 +14,8 @@
 //                      before charges | on record: the TIS's "sale of securities and units of mutual fund".
 //   capital gains      app: by term, AFTER this year's losses are set against this year's gains and BEFORE losses brought
 //                      forward and the yearly tax-free limit, which is what Part B-TI of a return states (gains.ts: a
-//                      bucket's net gain less `setOffCurrent`) |
-//                      filed: Part B-TI's short-term, long-term and total | computed: the head's total only.
+//                      bucket's net gain less `setOffCurrent`) | filed: Part B-TI's short-term, long-term and total, any
+//                      other row it has under the head being a part of the total | computed: the head's total only.
 //   business           on record: the TIS's business receipts | filed: gross receipts under the presumptive sections, and
 //                      the head's income | computed: the head's income. The app works out no business income.
 //   the computation    salary, house property, other sources, gross total income, deductions, total income, the tax, rebate,
@@ -55,6 +55,7 @@ import { D, ZERO, type Dec } from "@/core/model/decimal";
 import type { TaxClass } from "@/core/tax/rules";
 import type { BucketTotal, SetOffStep, TaxLine } from "@/core/tax/gains";
 import type { IncomeYear, TaxPayment } from "@/core/tax/income";
+import { list } from "@/strings/format";
 import {
   INTEREST_TOPICS,
   ITR_ONLY,
@@ -69,6 +70,7 @@ import {
   itrChallans,
   itrEntry,
   itrInterest,
+  itrOtherGains,
   itrPresumptiveReceipts,
   itrTdsByGroup,
   tisEntry,
@@ -237,7 +239,7 @@ export const COMPARE_REASONS = [
   "refund_with_interest",
   "computed_then_differs",
 ] as const;
-export type CompareReason = (typeof COMPARE_REASONS)[number];
+type CompareReason = (typeof COMPARE_REASONS)[number];
 
 /** A reason with the figure it speaks of, where it has one. */
 export interface CompareNote {
@@ -247,7 +249,7 @@ export interface CompareNote {
   days?: number;
 }
 
-export const COMPARE_PARTS = ["indian", "foreign", "byYearEarned", "beforeSetOff", "section", "presumptive", "challan", "payment", "refundOnRecord", "refundReceived", "orderRow", "withUpdatedReturn"] as const;
+export const COMPARE_PARTS = ["indian", "foreign", "byYearEarned", "beforeSetOff", "otherGains", "section", "presumptive", "challan", "payment", "refundOnRecord", "refundReceived", "orderRow", "withUpdatedReturn"] as const;
 export type ComparePartId = (typeof COMPARE_PARTS)[number] | InterestTopic | `tds.${TdsGroup}`;
 
 /** One line of a row's breakdown: a part of the figure, in whichever columns have it. */
@@ -726,6 +728,8 @@ function gainsRows(c: Ctx): (CompareRow | null)[] {
       reasons: reasons(false),
     });
   };
+  // a row of the return beside the two terms goes by the form's own name; every gain of the app is of one term or the other
+  const others = itrOtherGains(c.itr);
   const computed = computedCell(c, "gainsTotal");
   const all = rowOf({
     id: "gainsTotal",
@@ -738,7 +742,7 @@ function gainsRows(c: Ctx): (CompareRow | null)[] {
       ["filed", "app"],
       ["computed", "filed"],
     ],
-    parts: [],
+    parts: others.length > 0 ? [{ id: "otherGains", label: list(others.map((e) => e.label)), ...(year ? { app: ZERO } : {}), filed: total(others.map((e) => e.amount)) }] : [],
     reasons: (v) => [...reasons(true)(v), thenDiffers(computed)],
   });
   return [term("gainsShort", "short"), term("gainsLong", "long"), all];

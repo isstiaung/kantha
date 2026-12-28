@@ -1,5 +1,5 @@
 // Your own notes in the document guides. The catalogue has general wording for every guide. Anyone running the app can keep a
-// file beside it, catalogue.private.ts, that exports PRIVATE_GUIDE_TEXT: its text for a guide stands in for the
+// file beside it, catalogue.private.ts (git-ignored), that exports PRIVATE_GUIDE_TEXT: its text for a guide stands in for the
 // general text, field by field. The app works the same without the file.
 
 import type { DocumentGuide } from "./types";

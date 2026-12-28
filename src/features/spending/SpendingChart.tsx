@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import ReactECharts from "echarts-for-react";
 import type { EChartsOption } from "echarts";
-import { ASSET_CLASS_COLORS, INK, SURFACE, usePrefersDark } from "@/features/dashboard/palette";
+import { ACCENT, ASSET_CLASS_COLORS, INK, SURFACE, usePrefersDark } from "@/features/dashboard/palette";
 import { D, type Dec } from "@/core/model/decimal";
 import { fmtInrCompact, fmtMoney } from "@/ui/format";
 import { t } from "@/strings";
@@ -47,7 +47,7 @@ export function SpendingChart({ bars }: { bars: MonthBar[] }) {
           label: { show: bars.length <= 12, position: "top", color: ink.primary, fontSize: 11, formatter: (p) => (bars[p.dataIndex] ? fmtInrCompact(bars[p.dataIndex]!.inr) : "") },
           data: bars.map((b) => ({
             value: b.inr.toNumber(),
-            itemStyle: { color: b === top && bars.length > 1 ? ASSET_CLASS_COLORS.real_estate[mode] : ASSET_CLASS_COLORS.equity[mode], borderRadius: b.inr.lt(0) ? [0, 0, 3, 3] : [3, 3, 0, 0] },
+            itemStyle: { color: b === top && bars.length > 1 ? ACCENT[mode] : ASSET_CLASS_COLORS.equity[mode], borderRadius: b.inr.lt(0) ? [0, 0, 3, 3] : [3, 3, 0, 0] },
           })),
         },
       ],

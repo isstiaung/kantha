@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<ITRETURN:ITR xmlns:ITRETURN="http://incometaxindiaefiling.gov.in/main" xmlns:ITR4FORM="http://incometaxindiaefiling.gov.in/ITR4" xmlns="http://incometaxindiaefiling.gov.in/master" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <ITR4FORM:ITR4>
+    <CreationInfo>
+      <SWVersionNo>1.0</SWVersionNo>
+      <SWCreatedBy>SW00000001</SWCreatedBy>
+      <XMLCreatedBy>SW00000001</XMLCreatedBy>
+      <XMLCreationDate>2018-12-17</XMLCreationDate>
+      <IntermediaryCity>EXAMPLE CITY</IntermediaryCity>
+      <Digest>-</Digest>
+    </CreationInfo>
+    <Form_ITR4>
+      <FormName>ITR-4</FormName>
+      <Description>For individuals and HUFs</Description>
+      <AssessmentYear>2018</AssessmentYear>
+      <SchemaVer>Ver1.0</SchemaVer>
+      <FormVer>Ver1.0</FormVer>
+    </Form_ITR4>
+    <PersonalInfo>
+      <AssesseeName>
+        <FirstName>A B</FirstName>
+        <SurNameOrOrgName>SAMPLE</SurNameOrOrgName>
+      </AssesseeName>
+      <PAN>ABCDE1234F</PAN>
+      <Address>
+        <ResidenceNo>12</ResidenceNo>
+        <RoadOrStreet>EXAMPLE ROAD</RoadOrStreet>
+        <LocalityOrArea>EXAMPLE AREA</LocalityOrArea>
+        <CityOrTownOrDistrict>EXAMPLE CITY</CityOrTownOrDistrict>
+        <StateCode>07</StateCode>
+        <CountryCode>91</CountryCode>
+        <PinCode>100001</PinCode>
+        <CountryCodeMobile>91</CountryCodeMobile>
+        <MobileNo>9000000001</MobileNo>
+        <EmailAddress>sample@example.com</EmailAddress>
+      </Address>
+      <DOB>1980-01-01</DOB>
+      <AadhaarCardNo>900000000001</AadhaarCardNo>
+    </PersonalInfo>
+    <FilingStatus>
+      <ReturnFileSec>12</ReturnFileSec>
+      <ReturnType>O</ReturnType>
+      <ResidentialStatus>RES</ResidentialStatus>
+      <TaxStatus>TP</TaxStatus>
+      <PortugeseCC5A>N</PortugeseCC5A>
+    </FilingStatus>
+    <IncomeDeductions>
+      <IncomeFromBusinessProf>1050000</IncomeFromBusinessProf>
+      <Salary>0</Salary>
+      <AlwnsNotExempt>0</AlwnsNotExempt>
+      <PerquisitesValue>0</PerquisitesValue>
+      <ProfitsInSalary>0</ProfitsInSalary>
+      <DeductionUs16>0</DeductionUs16>
+      <IncomeFromSal>0</IncomeFromSal>
+      <TypeOfHP>L</TypeOfHP>
+      <GrossRentReceived>180000</GrossRentReceived>
+      <TaxPaidlocalAuth>6000</TaxPaidlocalAuth>
+      <AnnualValue>174000</AnnualValue>
+      <AnnualValue30Percent>52200</AnnualValue30Percent>
+      <InterestPayable>0</InterestPayable>
+      <TotalIncomeOfHP>121800</TotalIncomeOfHP>
+      <IncomeOthSrc>14326</IncomeOthSrc>
+      <GrossTotIncome>1186126</GrossTotIncome>
+      <UsrDeductUndChapVIA>
+        <Section80C>150000</Section80C>
+        <Section80G>10000</Section80G>
+        <Section80TTA>12326</Section80TTA>
+        <TotalChapVIADeductions>172326</TotalChapVIADeductions>
+      </UsrDeductUndChapVIA>
+      <DeductUndChapVIA>
+        <Section80C>150000</Section80C>
+        <Section80G>5000</Section80G>
+        <Section80TTA>10000</Section80TTA>
+        <TotalChapVIADeductions>165000</TotalChapVIADeductions>
+      </DeductUndChapVIA>
+      <TotalIncome>1021130</TotalIncome>
+    </IncomeDeductions>
+    <TaxComputation>
+      <TotalTaxPayable>102113</TotalTaxPayable>
+      <Rebate87A>0</Rebate87A>
+      <TaxPayableOnRebate>102113</TaxPayableOnRebate>
+      <SurchargeOnAboveCrore>0</SurchargeOnAboveCrore>
+      <EducationCess>3063</EducationCess>
+      <GrossTaxLiability>105176</GrossTaxLiability>
+      <Section89>0</Section89>
+      <NetTaxLiability>105176</NetTaxLiability>
+      <IntrstPay>
+        <IntrstPayUs234A>0</IntrstPayUs234A>
+        <IntrstPayUs234B>0</IntrstPayUs234B>
+        <IntrstPayUs234C>0</IntrstPayUs234C>
+        <LateFilingFee234F>5000</LateFilingFee234F>
+      </IntrstPay>
+      <TotTaxPlusIntrstPay>110176</TotTaxPlusIntrstPay>
+    </TaxComputation>
+    <TaxPaid>
+      <TaxesPaid>
+        <AdvanceTax>0</AdvanceTax>
+        <TDS>90000</TDS>
+        <TCS>0</TCS>
+        <SelfAssessmentTax>0</SelfAssessmentTax>
+        <TotalTaxesPaid>90000</TotalTaxesPaid>
+      </TaxesPaid>
+      <BalTaxPayable>20180</BalTaxPayable>
+    </TaxPaid>
+    <Refund>
+      <RefundDue>0</RefundDue>
+      <BankAccountDtls>
+        <BankDtlsFlag>Y</BankDtlsFlag>
+        <PriBankDetails>
+          <IFSCCode>EXMP0000001</IFSCCode>
+          <BankName>EXAMPLE BANK LIMITED</BankName>
+          <BankAccountNo>100000000001</BankAccountNo>
+        </PriBankDetails>
+      </BankAccountDtls>
+    </Refund>
+    <Schedule80G>
+      <Don100Percent>
+        <DoneeWithPan>
+          <DoneeWithPanName>EXAMPLE RELIEF FUND</DoneeWithPanName>
+          <DoneePAN>AAATE1234F</DoneePAN>
+          <AddressDetail>
+            <AddrDetail>1 EXAMPLE STREET</AddrDetail>
+            <CityOrTownOrDistrict>EXAMPLE CITY</CityOrTownOrDistrict>
+            <StateCode>07</StateCode>
+            <PinCode>100002</PinCode>
+          </AddressDetail>
+          <DonationAmt>10000</DonationAmt>
+          <EligibleDonationAmt>5000</EligibleDonationAmt>
+        </DoneeWithPan>
+        <TotDon100Percent>10000</TotDon100Percent>
+      </Don100Percent>
+      <TotalDonationsUs80G>10000</TotalDonationsUs80G>
+      <TotalEligibleDonationsUs80G>5000</TotalEligibleDonationsUs80G>
+    </Schedule80G>
+    <Verification>
+      <Declaration>
+        <AssesseeVerName>A B SAMPLE</AssesseeVerName>
+        <FatherName>C SAMPLE</FatherName>
+        <AssesseeVerPAN>ABCDE1234F</AssesseeVerPAN>
+      </Declaration>
+      <Capacity>S</Capacity>
+      <Date>2018-12-17</Date>
+      <Place>EXAMPLE CITY</Place>
+    </Verification>
+    <NatOfBus>
+      <Code>0607</Code>
+      <TradeName1>A B SAMPLE</TradeName1>
+    </NatOfBus>
+    <ScheduleBP>
+      <PersumptiveInc44ADA>
+        <GrsReceipt>2100000</GrsReceipt>
+        <TotPersumptiveInc44ADA>1050000</TotPersumptiveInc44ADA>
+      </PersumptiveInc44ADA>
+      <PersumptiveInc44AE>
+        <IncChargeableUnderBus>1050000</IncChargeableUnderBus>
+      </PersumptiveInc44AE>
+      <TotalTurnoverGrsRcptGSTIN>0</TotalTurnoverGrsRcptGSTIN>
+      <FinanclPartclrOfBusiness>
+        <SundryCreditors>0</SundryCreditors>
+        <TotCapLiabilities>0</TotCapLiabilities>
+        <Inventories>0</Inventories>
+        <SundryDebtors>0</SundryDebtors>
+        <CashInHand>42000</CashInHand>
+        <TotalAssets>42000</TotalAssets>
+      </FinanclPartclrOfBusiness>
+    </ScheduleBP>
+    <TDSonOthThanSals>
+      <TDSonOthThanSal>
+        <TDSCreditName>S</TDSCreditName>
+        <EmployerOrDeductorOrCollectDetl>
+          <TAN>EXMP40001P</TAN>
+          <EmployerOrDeductorOrCollecterName>EXAMPLE CONSULTING LLP</EmployerOrDeductorOrCollecterName>
+        </EmployerOrDeductorOrCollectDetl>
+        <DeductedYr>2017</DeductedYr>
+        <RcptDtls26AS>900000</RcptDtls26AS>
+        <TaxDeductCreditDtls>
+          <TaxDeductedOwnHands>90000</TaxDeductedOwnHands>
+          <TaxCreditedOwnHands>90000</TaxCreditedOwnHands>
+        </TaxDeductCreditDtls>
+      </TDSonOthThanSal>
+      <TotalTDSonOthThanSals>90000</TotalTDSonOthThanSals>
+    </TDSonOthThanSals>
+  </ITR4FORM:ITR4>
+</ITRETURN:ITR>

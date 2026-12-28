@@ -14,16 +14,16 @@
 //   type      buy, sell, deposit, withdraw, fee, income (interest, dividend, reward), transfer_in, transfer_out
 //   asset     a symbol (INFY, AAPL), or empty / a money code (INR, USD) for money
 //   quantity, price, amount   a buy or sell needs the quantity and the price or the amount; the other is worked out
-//   currency  the trade's money (default the account's): INR, USD
-//   fee, fee_in   a fee, and what it was taken in: money (default the trade's), or the asset itself
+//   currency  the trade's money (default the account's): INR, USD. A code that is no money's is not guessed at: the row is not booked
+//   fee, fee_in   a fee, and what it was taken in: money (default the trade's), or the asset itself (a charge met by cancelling units)
 //   note      kept with the row (its narration)
 //   time      HH:MM or HH:MM:SS, the time in India: orders a day's rows (a purchase before the sale of what it bought) and
 //             is kept as the row's instant (tradeAt, UTC)
-//   reference the transaction's own (an order number, a UPI reference, a demat transfer's), kept in raw.reference: a row
-//             repeating another of the same account with the same reference, type, asset and quantity is read once (the import
-//             says which), and a row another file lists with the same one is held once (hash.ts `identity`); units moved out of
-//             one account and into another with the same reference pair as one move (positions.ts), money moved so is one
-//             transfer (match.ts)
+//   reference the transaction's own (an order number, a UPI reference, a demat transfer's), kept with the row
+//             (model/reference.ts): a row repeating another of the same account with the same reference, type, asset and quantity
+//             is read once (the import says which), and a row another file lists with the same one is held once (hash.ts
+//             `identity`); units moved out of one account and into another with the same reference pair as one move
+//             (positions.ts), money moved so is one transfer (match.ts)
 //
 // What it books, by the reader kit's conventions (importers/readerKit.ts) and the ledger's sign rules (enums.ts), so the same trade
 // reads the same from this file as from the institution's own report:
@@ -42,12 +42,13 @@
 import { Decimal, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { AccountType } from "@/core/model/enums";
+import { t } from "@/strings";
 import type { CanonicalRow } from "@/core/importers/types";
 import { parseAmount } from "@/core/importers/generic/parse";
 import { sheetCells } from "@/core/importers/generic/parseFile";
 import { isPdf } from "@/core/importers/loadGrid";
 import type { AccountHint, BespokeParser, InstrumentSeen, ParseInput, ParseOptions, ParseResult } from "../bespoke/types";
-import { MONEY_CODES, IST_OFFSET_MINUTES, cashRow, derivedPrice, inKindFeeRow, inKindRow, sortRows, tradeRow, type RowBase } from "../readerKit";
+import { IST_OFFSET_MINUTES, MONEY_CODES, cashRow, derivedPrice, inKindFeeRow, inKindRow, sortRows, tradeRow, type RowBase } from "../readerKit";
 import { TEMPLATE_SOURCE_ID, momentOf, timeCell, withReference } from "../interop/shared";
 
 export const TEMPLATE_SOURCE = TEMPLATE_SOURCE_ID;
@@ -57,15 +58,12 @@ export const TEMPLATE_COLUMNS = ["date", "account", "type", "asset", "quantity",
 const REQUIRED = ["date", "account", "type", "asset", "quantity", "price", "amount", "currency"] as const;
 type Column = (typeof TEMPLATE_COLUMNS)[number];
 
-/** The blank template the Import page saves: the header and two example rows, commented out (a date starting "#" is skipped). */
+/** The blank template the Import page saves: the header and example rows, commented out (a date starting "#" is skipped). */
 export function templateCsv(): string {
   return [
     TEMPLATE_COLUMNS.join(","),
     "# Example rows: copy the shape, then delete these lines. Dates YYYY-MM-DD; account as Institution · Name; time (HH:MM, India) and reference may be left empty.",
-    "#2024-06-03,Zerodha · Demat,buy,INFY,10,1430,,INR,15.40,INR,first ten,10:15,",
-    "#2024-06-10,Zerodha · Demat,sell,INFY,4,1490,,INR,16.10,INR,order 1234,14:40,1234",
-    "#2024-06-24,Zerodha · Demat,transfer_out,INFY,6,,,,,,to my other demat,,100234567",
-    "#2024-06-24,Groww · Demat,transfer_in,INFY,6,,,,,,from Zerodha,,100234567",
+    t("imports.template.exampleRows"),
     "",
   ].join("\n");
 }
@@ -143,7 +141,8 @@ function numOf(s: string): Dec | null | "bad" {
 }
 
 type Kind = "buy" | "sell" | "deposit" | "withdraw" | "fee" | "income" | "interest" | "dividend" | "reward" | "transfer_in" | "transfer_out";
-const KINDS: Record<string, Kind> = {
+/** The words the type column can have, and what each means. */
+const TYPE_WORDS: Readonly<Record<string, Kind>> = {
   buy: "buy",
   sell: "sell",
   deposit: "deposit",
@@ -157,10 +156,9 @@ const KINDS: Record<string, Kind> = {
   transfer_in: "transfer_in",
   transfer_out: "transfer_out",
 };
-const TYPE_LIST = "buy, sell, deposit, withdraw, fee, income (interest, dividend, reward), transfer_in, transfer_out";
 
 /** One line of the file, as read. */
-interface Line {
+interface TemplateLine {
   /** Line number in the file (the header is line 1 in a template as downloaded). */
   line: number;
   account: TemplateAccount | null;
@@ -181,19 +179,19 @@ interface Ctx {
   seen: Map<string, InstrumentSeen>;
 }
 
-function what(l: Line): string {
+function what(l: TemplateLine): string {
   const c = l.cells;
   return [c.date, c.type, c.quantity, c.asset].map((x) => x.trim()).filter(Boolean).join(" ");
 }
 
 /** Read one line into rows; a message of what to fill when it lacks something. */
-function readLine(l: Line, c: Ctx): string | null {
+function readLine(l: TemplateLine, c: Ctx): string | null {
   const cells = l.cells;
   const at = `row ${l.line} (${what(l)})`;
   const date = dateOf(cells.date);
   if (!date) return `${at}: the date "${cells.date.trim()}" is not YYYY-MM-DD or DD/MM/YYYY: write the date`;
-  const kind = KINDS[norm(cells.type)];
-  if (!kind) return `${at}: the type "${cells.type.trim()}" is not one of ${TYPE_LIST}: write one of them`;
+  const kind = TYPE_WORDS[norm(cells.type)];
+  if (!kind) return `${at}: the type "${cells.type.trim()}" is not one of ${t("imports.template.types")}: write one of them`;
   const time = cells.time.trim() === "" ? null : timeCell(cells.time);
   if (cells.time.trim() !== "" && !time) return `${at}: the time "${cells.time.trim()}" is not HH:MM: write the time as HH:MM, or leave it empty`;
   const at_ = time ? momentOf(`${date} ${time}`, "auto", IST_OFFSET_MINUTES) : null;
@@ -207,6 +205,9 @@ function readLine(l: Line, c: Ctx): string | null {
   const amountCell = nums.amount as Dec | null;
   const fee = (nums.fee as Dec | null) ?? ZERO;
   const feeIn = (cells.fee_in.trim() || currency).toUpperCase();
+  const known = (code: string): boolean => code === c.accountCurrency || MONEY_CODES.has(code);
+  if (!known(currency)) return `${at}: the currency "${currency}" is not one the app knows: write a currency such as INR or USD`;
+  if (!fee.isZero() && !known(feeIn) && feeIn !== asset) return `${at}: the fee is in "${feeIn}", which is not a currency the app knows: write a currency such as INR or USD`;
   const note = cells.note.replace(/\s+/g, " ").trim();
   const narrate = (s: string) => (note ? `${s} · ${note}` : s);
   const b = (narration: string, ccy: string): RowBase => ({ tradeDate: date, ...(tradeAt ? { tradeAt } : {}), currency: ccy, narration: narrate(narration), rowIndex: l.line - 1, raw: { ...l.raw, line: String(l.line), ...(note ? { note } : {}) } });
@@ -217,13 +218,13 @@ function readLine(l: Line, c: Ctx): string | null {
     if (fee.isZero() || feeIn === base.currency) return;
     if (MONEY_CODES.has(feeIn)) c.rows.push(cashRow("FEE", { ...base, currency: feeIn, narration: narrate(`Fee ${fee.toFixed()} ${feeIn} on ${onWhat}`) }, fee));
     else {
-      see(feeIn, base.currency);
+      see(feeIn, currency);
       c.rows.push(inKindFeeRow({ ...base, currency: c.accountCurrency, narration: narrate(`Fee ${fee.toFixed()} ${feeIn} on ${onWhat}`) }, feeIn, fee, null));
     }
   };
 
   if (kind === "buy" || kind === "sell") {
-    if (isMoney(asset)) return `${at}: a ${kind} needs the asset bought or sold (INFY): write the asset`;
+    if (isMoney(asset)) return `${at}: a ${kind} needs the asset bought or sold (${t("imports.template.exampleAssets")}): write the asset`;
     // any two of quantity, price and amount give the third
     const units = qty && !qty.isZero() ? qty : price && amountCell && !price.isZero() ? amountCell.div(price).toSignificantDigits(15) : null;
     if (!units) return `${at}: quantity missing: write how many ${asset} were ${kind === "buy" ? "bought" : "sold"}, or the price per ${asset} in ${currency} beside the amount`;
@@ -232,9 +233,8 @@ function readLine(l: Line, c: Ctx): string | null {
     const side = kind === "buy" ? "BUY" : "SELL";
     const p = price ?? derivedPrice(amount, units);
     const base = b(`${side} ${units.toFixed()} ${asset} @ ${p.toFixed()} ${currency}`, currency);
-    const row = tradeRow(side, base, asset, units, price, amount, feeIn === currency ? fee : ZERO);
     see(asset, currency);
-    c.rows.push(row);
+    c.rows.push(tradeRow(side, base, asset, units, price, amount, feeIn === currency ? fee : ZERO));
     feeRows(base, `${side} ${units.toFixed()} ${asset}`);
     return null;
   }
@@ -258,9 +258,7 @@ function readLine(l: Line, c: Ctx): string | null {
     const base = b(`${moved} ${qty.toFixed()} ${asset}`, value ? currency : c.accountCurrency);
     c.rows.push(inKindRow(type, base, asset, qty, value, kind.startsWith("transfer") ? { transfer: dir } : {}));
     see(asset, currency);
-    if (fee.gt(0)) {
-      feeRows({ ...base, currency: "" }, `${moved.toLowerCase()} ${asset}`);
-    }
+    feeRows({ ...base, currency: "" }, `${moved.toLowerCase()} ${asset}`);
     return null;
   }
 
@@ -307,10 +305,10 @@ function numKey(s: string): string {
 }
 
 interface Read {
-  lines: Line[];
+  lines: TemplateLine[];
   labels: TemplateAccount[];
   /** Lines with no account, in a file naming several. */
-  orphans: Line[];
+  orphans: TemplateLine[];
 }
 
 function readFile(input: ParseInput): Read | null {
@@ -318,7 +316,7 @@ function readFile(input: ParseInput): Read | null {
   const header = headerOf(cells);
   if (!header) return null;
   const headers = cells[header.at]!;
-  const lines: Line[] = [];
+  const lines: TemplateLine[] = [];
   for (let i = header.at + 1; i < cells.length; i++) {
     const r = cells[i]!;
     const get = (c: Column) => (header.col[c] !== undefined ? (r[header.col[c]!] ?? "") : "");
@@ -354,7 +352,7 @@ export const manualTemplate: BespokeParser = {
     if (!file) return { rows: [], warnings: [`Not the app's template: its header must have ${REQUIRED.join(", ")}`], checkpoints: [], instrumentsSeen: [] };
     const warnings: string[] = [];
     // the part being read: the label the folder placed (`opts.part`), else the account's own label, else its institution's
-    const forAccount = (l: Line): boolean => {
+    const forAccount = (l: TemplateLine): boolean => {
       if (!l.account) return false;
       if (opts.part !== undefined) return sameText(l.account.label, opts.part);
       if (!opts.account) return true;
@@ -366,7 +364,7 @@ export const manualTemplate: BespokeParser = {
     }
     const c: Ctx = { rows: [], toFill: [], accountCurrency: opts.accountCurrency.toUpperCase(), seen: new Map() };
     // in date order, then by the time a row gives (untimed first), then the file's order
-    const timeKey = (l: Line) => timeCell(l.cells.time) ?? "";
+    const timeKey = (l: TemplateLine) => timeCell(l.cells.time) ?? "";
     const ordered = [...mine].sort((a, b) => (dateOf(a.cells.date) ?? "").localeCompare(dateOf(b.cells.date) ?? "") || timeKey(a).localeCompare(timeKey(b)) || a.line - b.line);
     // a row repeating an earlier one of its account with the same reference, type, asset and quantity is the same transaction: read once
     const firstOf = new Map<string, number>();

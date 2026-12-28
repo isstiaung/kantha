@@ -8,29 +8,13 @@ import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { parseMoneyInput } from "@/core/model/moneyInput";
 import { isIsoDate, today } from "@/core/model/dates";
 import { t } from "@/strings";
+import { KIND_DEFAULTS } from "./kinds";
 
 /** An ESOP grant's fair value per share as typed on its form: saved as the grant's price for that day. */
 export interface GrantFairValue {
   date: string;
   price: string;
 }
-
-/** Sensible defaults when the user picks a kind. */
-const KIND_DEFAULTS: Record<InstrumentKind, Partial<InstrumentInput>> = {
-  equity: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
-  etf: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
-  mf: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
-  sgb: { assetClass: "gold", geography: "india", currency: "INR", liquidity: "locked", manualValued: false },
-  bond: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: true },
-  sdi: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: true },
-  fd: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "locked", manualValued: true },
-  option_grant: { assetClass: "projected", geography: "us", currency: "USD", liquidity: "illiquid", manualValued: false },
-  gold_physical: { assetClass: "gold", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: false },
-  real_estate: { assetClass: "real_estate", geography: "india", currency: "INR", liquidity: "illiquid", manualValued: false, priceSource: "manual" },
-  nps_scheme: { assetClass: "debt", geography: "india", currency: "INR", liquidity: "locked", manualValued: false },
-  cash: { assetClass: "cash", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
-  index: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
-};
 
 export function InstrumentForm({
   initial,
@@ -99,7 +83,7 @@ export function InstrumentForm({
             onChange={(e) => {
               const kind = e.target.value as InstrumentKind;
               setF((p) => {
-                // The identifier that only makes sense for the other kind would otherwise be persisted invisibly.
+                // a fund's code only makes sense for a fund, and would otherwise be kept unseen
                 const identifiers = { ...(p.identifiers ?? {}) };
                 if (kind !== "mf") delete identifiers.amfi;
                 return { ...p, kind, identifiers, ...(initial ? {} : KIND_DEFAULTS[kind]) };

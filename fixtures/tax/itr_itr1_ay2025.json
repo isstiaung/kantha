@@ -1,0 +1,142 @@
+{
+ "ITR": {
+  "ITR1": {
+   "CreationInfo": {
+    "SWVersionNo": "1.0",
+    "SWCreatedBy": "SW00000001",
+    "JSONCreatedBy": "SW00000001",
+    "JSONCreationDate": "2025-09-09",
+    "IntermediaryCity": "EXAMPLE CITY",
+    "Digest": "-"
+   },
+   "Form_ITR1": {
+    "FormName": "ITR-1",
+    "Description": "For individuals and HUFs",
+    "AssessmentYear": "2025",
+    "SchemaVer": "Ver1.0",
+    "FormVer": "Ver1.0"
+   },
+   "PersonalInfo": {
+    "AssesseeName": {
+     "FirstName": "A B",
+     "SurNameOrOrgName": "SAMPLE"
+    },
+    "PAN": "ABCDE1234F",
+    "Address": {
+     "ResidenceNo": "12",
+     "RoadOrStreet": "EXAMPLE ROAD",
+     "LocalityOrArea": "EXAMPLE AREA",
+     "CityOrTownOrDistrict": "EXAMPLE CITY",
+     "StateCode": "07",
+     "CountryCode": "91",
+     "PinCode": 100001,
+     "CountryCodeMobile": 91,
+     "MobileNo": 9000000001,
+     "EmailAddress": "sample@example.com"
+    },
+    "DOB": "1980-01-01",
+    "AadhaarCardNo": "900000000001"
+   },
+   "FilingStatus": {
+    "ReturnFileSec": 11,
+    "ReturnType": "O",
+    "OptOutNewTaxRegime": "N",
+    "ResidentialStatus": "RES",
+    "TaxStatus": "TR",
+    "PortugeseCC5A": "N"
+   },
+   "ITR1_IncomeDeductions": {
+    "Salary": 0,
+    "AlwnsNotExempt": 0,
+    "PerquisitesValue": 0,
+    "ProfitsInSalary": 0,
+    "DeductionUs16": 0,
+    "IncomeFromSal": 1325000,
+    "TypeOfHP": "",
+    "GrossRentReceived": 0,
+    "TaxPaidlocalAuth": 0,
+    "AnnualValue": 0,
+    "AnnualValue30Percent": 0,
+    "InterestPayable": 0,
+    "TotalIncomeOfHP": 0,
+    "IncomeOthSrc": 7800,
+    "GrossTotIncome": 1332800,
+    "UsrDeductUndChapVIA": {
+     "TotalChapVIADeductions": 0
+    },
+    "DeductUndChapVIA": {
+     "TotalChapVIADeductions": 0
+    },
+    "TotalIncome": 1332800
+   },
+   "ITR1_TaxComputation": {
+    "TotalTaxPayable": 133280,
+    "Rebate87A": 0,
+    "TaxPayableOnRebate": 133280,
+    "SurchargeOnAboveCrore": 0,
+    "EducationCess": 5331,
+    "GrossTaxLiability": 138611,
+    "Section89": 0,
+    "NetTaxLiability": 138611,
+    "IntrstPay": {
+     "IntrstPayUs234A": 0,
+     "IntrstPayUs234B": 0,
+     "IntrstPayUs234C": 0,
+     "LateFilingFee234F": 0
+    },
+    "TotTaxPlusIntrstPay": 138611
+   },
+   "TaxPaid": {
+    "TaxesPaid": {
+     "AdvanceTax": 0,
+     "TDS": 143000,
+     "TCS": 0,
+     "SelfAssessmentTax": 0,
+     "TotalTaxesPaid": 143000
+    },
+    "BalTaxPayable": 0
+   },
+   "Refund": {
+    "RefundDue": 4390,
+    "BankAccountDtls": {
+     "BankDtlsFlag": "Y",
+     "PriBankDetails": {
+      "IFSCCode": "EXMP0000001",
+      "BankName": "EXAMPLE BANK LIMITED",
+      "BankAccountNo": 100000000001
+     }
+    }
+   },
+   "TDSonSalaries": {
+    "TDSonSalary": [
+     {
+      "EmployerOrDeductorOrCollectDetl": {
+       "TAN": "EXMP30001E",
+       "EmployerOrDeductorOrCollecterName": "EXAMPLE HOSPITALS LIMITED"
+      },
+      "IncChrgSal": 850000,
+      "TotalTDSSal": 91000
+     },
+     {
+      "EmployerOrDeductorOrCollectDetl": {
+       "TAN": "EXMP30001E",
+       "EmployerOrDeductorOrCollecterName": "EXAMPLE DIAGNOSTICS LLP"
+      },
+      "IncChrgSal": 475000,
+      "TotalTDSSal": 52000
+     }
+    ],
+    "TotalTDSonSalaries": 143000
+   },
+   "Verification": {
+    "Declaration": {
+     "AssesseeVerName": "A B SAMPLE",
+     "FatherName": "C SAMPLE",
+     "AssesseeVerPAN": "ABCDE1234F"
+    },
+    "Date": "2025-09-09",
+    "Place": "EXAMPLE CITY"
+   }
+  }
+ }
+}

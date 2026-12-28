@@ -39,7 +39,9 @@
       "notABackup": "The file is not a backup of this app: there is no {file} in it.",
       "lockFileUnread": "The file that keeps the app's lock could not be read, and a backup without it could never be opened.",
       "scratchLeft": "The unlocked copy was saved, but a working copy with no password was left at {path}. Delete that file.",
-      "previewRestore": "Restore is not available in the browser preview."
+      "previewRestore": "Restore is not available in the browser preview.",
+      "keptAside": "Your own data could not be put back: it is kept in {file}.",
+      "lockAdopted": "Your own data is back as it was, but it now opens with the backup's password. You can change that under App lock."
     },
     "restoredUnfinished": "Your data is now the backup's, but something after that went wrong: {why} Close the app and open it again; if a statement or a figure is missing, restore the backup once more."
   },

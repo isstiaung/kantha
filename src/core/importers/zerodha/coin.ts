@@ -2,7 +2,7 @@
 // not fixed across years, so columns are matched loosely: a scheme name, an ISIN,
 // a folio, an order type, a date, units and a NAV; amount is optional (units × NAV
 // when absent). Emits BUY/SELL with quantity = units, price = NAV.
-// The CAMS CAS is the MF source of record; this parser exists for the
+// The CAMS CAS is the source of record for mutual funds; this parser exists for the
 // case where Coin demat-mode folios are missing from the CAS.
 
 import { ZERO } from "@/core/model/decimal";

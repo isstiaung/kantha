@@ -90,7 +90,11 @@ export function SettingsPage() {
     await run(
       t("settings.jobs.restore"),
       async () => {
-        const r = await restoreBackup(askBackupPassword, (fn) => replacingData(db, fn));
+        const r = await restoreBackup(askBackupPassword, (fn) => replacingData(db, fn)).catch(async (e: unknown) => {
+          // the lock may be the backup's by now, though the data is not
+          await vault.refresh();
+          throw e;
+        });
         if (r === false) return false;
         // the data is the backup's now, whatever follows: every page reads it again, and the side bar's Lock follows its lock
         const problems = r.unfinished === null ? [] : [r.unfinished];

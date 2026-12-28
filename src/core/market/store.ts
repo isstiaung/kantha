@@ -5,6 +5,7 @@ import { desc, and, asc, eq, gte, lte, max, min, ne, notInArray, sql } from "dri
 import type { Db } from "@/core/db/drizzle";
 import { fxRates, instruments, prices, transactions, type FxRate, type Price } from "@/core/db/schema";
 import type { IsoDate } from "@/core/model/dates";
+import * as repo from "@/core/repo";
 import { ACCRUAL_SOURCE, MANUAL_SOURCE } from "./types";
 
 export async function latestPriceDate(db: Db, instrumentId: string): Promise<IsoDate | null> {
@@ -100,11 +101,12 @@ export async function latestPrices(db: Db): Promise<Price[]> {
     .orderBy(asc(prices.instrumentId));
 }
 
-/** The newest rate per (base, quote) pair. */
+/** The newest rate per (base, quote) pair, by pair. */
 export async function latestFxRates(db: Db): Promise<FxRate[]> {
-  return db
-    .select()
-    .from(fxRates)
-    .where(sql`${fxRates.date} = (select max(f2.date) from fx_rates f2 where f2.base = ${fxRates.base} and f2.quote = ${fxRates.quote})`)
-    .orderBy(asc(fxRates.base), asc(fxRates.quote));
+  const newest = new Map<string, FxRate>();
+  for (const r of await repo.allFxRates(db)) {
+    const pair = `${r.base}\u0000${r.quote}`;
+    if ((newest.get(pair)?.date ?? "") < r.date) newest.set(pair, r);
+  }
+  return [...newest].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, r]) => r);
 }

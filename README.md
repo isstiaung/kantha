@@ -1,0 +1,69 @@
+# Kantha
+
+A Mac app that turns the statements your banks, brokers and funds already give you into one exact picture of your money: what you are
+worth over time, what each investment has really returned, and where your money goes. Built for people in India, in rupees, with US
+shares and foreign accounts alongside.
+
+Kantha is a kind of embroidery from Bengal in which layers of old cloth are stitched into something new. The app does that with old statements.
+
+- **Your data stays on your Mac.** No account, no server. The app goes online only to look up public prices and rates.
+- **It starts from files, not from typing.** Import a folder of statements, and transfers, deposits, dividends and card bills are matched up.
+- **It says what it does not know.** Every figure is checked against the balances your statements print. What does not add up is listed, with the
+  document that would settle it.
+- **It can always be rebuilt.** Delete everything, import the same files, and you get the same figures.
+
+> Kantha helps you keep track. It is not financial or tax advice, and its tax figures are estimates. Check them before you file or act.
+
+## What it reads
+
+| | |
+|---|---|
+| Banks | HDFC Bank, Axis Bank, Canara Bank, Federal Bank (Jupiter), DBS Singapore, and any bank's CSV, Excel or PDF table by matching up its columns |
+| Credit cards | American Express, Axis, HDFC, ICICI, SBI |
+| Shares and funds | Zerodha, CDSL and NSDL consolidated statements, CAMS and KFintech |
+| Bonds and deposits | Stable Bonds, Wint Wealth, HDFC deposit summary, Axis deposit statements |
+| Retirement | EPF, PPF (Canara Bank), NPS |
+| US shares and stock options | INDmoney, EquityList |
+| Tax documents | AIS, TIS, intimations, filed returns (JSON or XML) |
+| Anything else | A CSV template you fill in yourself, and Ghostfolio exports |
+
+Statement layouts change. If yours is not read correctly, [open an issue](../../issues/new/choose) and describe the layout, but **never attach a real statement**.
+
+## Run it
+
+You need a Mac with [Node](https://nodejs.org) 22, [Rust](https://rustup.rs) and the Xcode command-line tools (`xcode-select --install`).
+
+```sh
+git clone https://github.com/isstiaung/kantha.git
+cd kantha
+npm install
+npm run tauri build -- --bundles app
+open src-tauri/target/release/bundle/macos/
+```
+
+Drag Kantha into Applications. There is no ready-made download yet.
+
+To look around first, `npm run dev` opens it in a browser at `localhost:1420` with made-up data. Nothing is saved there.
+
+## How it is built
+
+Tauri 2, React and TypeScript over SQLite. All the money logic is plain TypeScript in `src/core/`, which runs without the app and is where most
+of the tests are.
+
+```
+src/core/       ledger, importers, returns, tax, matching: no Tauri, no browser
+src/features/   one folder per page
+src/platform/   the bridge to the desktop app
+src/strings/    every text the app shows
+src-tauri/      the Rust side: database, encryption, files
+fixtures/       invented statements in the layouts the importers read
+```
+
+[docs/DESIGN.md](docs/DESIGN.md) explains the rules it follows, and [docs/STATE-MACHINES.md](docs/STATE-MACHINES.md) what can be in progress and how it
+recovers when interrupted. To help, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Your data is kept in `~/Library/Application Support/me.isstiaung.kantha/`.
+
+## Licence
+
+[MIT](LICENSE)

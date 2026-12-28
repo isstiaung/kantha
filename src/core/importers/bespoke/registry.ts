@@ -29,6 +29,7 @@ import { ghostfolioActivities } from "../interop/ghostfolio";
 
 export type { BespokeParser, ParseInput, ParseOptions, ParseResult, ParsedCheckpoint } from "./types";
 
+/** In the order they are tried. An add-on's readers are put into this list when it is installed. */
 export const PARSERS: readonly BespokeParser[] = [
   zerodhaTradebook,
   zerodhaLedger,

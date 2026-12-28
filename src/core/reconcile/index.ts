@@ -12,7 +12,7 @@ import { buildValuationContext, CASH_SWEEP, valuedByInstrument, valuePositions, 
 import { closeState } from "@/core/model/closeState";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
-import { LIABILITY_ACCOUNT_TYPES, type AccountType, type CheckpointKind } from "@/core/model/enums";
+import { CASH_LEDGER_ACCOUNT_TYPES, LIABILITY_ACCOUNT_TYPES, type CheckpointKind } from "@/core/model/enums";
 import { transactionTypeLabel } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { isInflowLeg, isOutflowLeg } from "@/core/transfers/match";
@@ -82,9 +82,6 @@ export const REDEMPTION_LAG_DAYS = 45;
  */
 export const REDEMPTION_PAID_LAG_DAYS = 180;
 
-/** Account types whose "balance" checkpoint is the cash ledger rather than the whole account's value. */
-const CASH_BASIS_TYPES: ReadonlySet<AccountType> = new Set(["bank", "credit_card", "broker"]);
-
 function worst(a: ReconcileStatus, b: ReconcileStatus): ReconcileStatus {
   const rank = { ok: 0, warn: 1, fail: 2 };
   return rank[a] >= rank[b] ? a : b;
@@ -144,7 +141,7 @@ function reconcileBalance(e: Engine, account: Account, cp: Checkpoint): Reconcil
   let engine: Dec | null;
   let basis: ReconciliationLine["basis"];
   let note: string | undefined;
-  if (CASH_BASIS_TYPES.has(account.type)) {
+  if (CASH_LEDGER_ACCOUNT_TYPES.has(account.type)) {
     basis = "cash";
     // cash, read as amount owed on a card
     engine = ledgerBalance(bookAt(e, cp.date), account, cp.currency);

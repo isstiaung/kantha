@@ -14,7 +14,8 @@
 //               row and is not in the maturity's amount; interest added to the deposit raised what was put in. So each rupee
 //               is here once, and the total is Cash flow's interest plus the maturities' (and the differences below).
 //   dividends   DIVIDEND rows at amount, on the day the row is dated (the day the money arrived).
-//   TDS         `taxes` on an interest or dividend row; a TAX row whose text says so in the words the bank reader types such a row by ("TDS", "tax deducted").
+//   TDS         `taxes` on an interest or dividend row; a TAX row whose text says so in the words
+//                the bank reader types such a row by ("TDS", "tax deducted").
 //   tax paid    the rows Cash flow counts as tax, less a bank's own TDS line and less GST.
 //
 // KEPT APART, not in the totals, each with its code:
@@ -267,10 +268,7 @@ const FOREIGN_CLASSES: ReadonlySet<string> = new Set(["foreign_share", "foreign_
 const ANY_HOLDING: TaxInstrument = { kind: "cash", assetClass: "cash", subClass: null, geography: "india", exchange: null, isin: null, identifiers: {}, name: "", symbol: null };
 
 /** A TAX row that is tax deducted at source: its text says so. */
-function isTdsRow(t: Transaction): boolean {
-  if (t.type !== "TAX") return false;
-  return TDS_TEXT.test(t.narration ?? "");
-}
+const isTdsRow = (t: Transaction): boolean => t.type === "TAX" && TDS_TEXT.test(t.narration ?? "");
 
 /** A registrar's rounding booked as `taxes` (income/index.ts, the "rounded" fit): under a rupee, and a whole number of rupees arrived. */
 function isRoundingKept(t: Transaction): boolean {
@@ -354,10 +352,10 @@ export function investmentIncome(a: AnalyticsContext, report: Pick<TaxLinesRepor
       if (rate === null) unconverted.add(t.id);
       else if (!t.amount.isZero()) rewards.push({ fy, amount: t.amount.times(rate) });
     } else if (isTdsRow(t)) {
-      const type = typeOf(t.accountId);
       const rate = rateOf(t);
-      const amount = rate !== null ? t.amount.times(rate) : null;
-      tds.push({ txnId: t.id, date: t.tradeDate, fy, kind: type === "bank" ? "interest" : "other", accountId: t.accountId, instrumentId: t.instrumentId, amount });
+      // a bank cuts it on the interest it pays
+      const kind = typeOf(t.accountId) === "bank" ? "interest" : "other";
+      tds.push({ txnId: t.id, date: t.tradeDate, fy, kind, accountId: t.accountId, instrumentId: t.instrumentId, amount: rate && t.amount.times(rate) });
     }
   }
 

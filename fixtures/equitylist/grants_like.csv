@@ -1,0 +1,5 @@
+Grant ID,Grant Date,Company,Ticker,Grant Type,Quantity,Strike Price,Strike Currency,Vesting Start Date,Cliff (Months),Vesting Period (Months),Vesting Frequency,Expiry Date,Status
+G-0001,2022-03-15,Sample Corp,SMPL,ISO,4800,2.50,USD,2022-03-15,12,48,Monthly,2032-03-14,Active
+G-0002,2023-06-01,Sample Corp,SMPL,NSO,2400,4.00,USD,2023-06-01,12,48,Monthly,2033-05-31,Active
+G-0003,2024-09-10,Sample Corp,SMPL,NSO,1200,6.25,USD,2024-09-10,0,24,Quarterly,2034-09-09,Active
+G-0004,2021-01-20,Sample Corp,SMPL,ISO,1000,1.10,USD,2021-01-20,12,48,Monthly,2031-01-19,Cancelled

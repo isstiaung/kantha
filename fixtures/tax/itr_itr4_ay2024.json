@@ -1,0 +1,176 @@
+{
+ "ITR": {
+  "ITR4": {
+   "CreationInfo": {
+    "SWVersionNo": "1.0",
+    "SWCreatedBy": "SW00000001",
+    "JSONCreatedBy": "SW00000001",
+    "JSONCreationDate": "2024-07-29",
+    "IntermediaryCity": "EXAMPLE CITY",
+    "Digest": "-"
+   },
+   "Form_ITR4": {
+    "FormName": "ITR-4",
+    "Description": "For individuals and HUFs",
+    "AssessmentYear": "2024",
+    "SchemaVer": "Ver1.0",
+    "FormVer": "Ver1.0"
+   },
+   "PersonalInfo": {
+    "AssesseeName": {
+     "FirstName": "A B",
+     "SurNameOrOrgName": "SAMPLE"
+    },
+    "PAN": "ABCDE1234F",
+    "Address": {
+     "ResidenceNo": "12",
+     "RoadOrStreet": "EXAMPLE ROAD",
+     "LocalityOrArea": "EXAMPLE AREA",
+     "CityOrTownOrDistrict": "EXAMPLE CITY",
+     "StateCode": "07",
+     "CountryCode": "91",
+     "PinCode": 100001,
+     "CountryCodeMobile": 91,
+     "MobileNo": 9000000001,
+     "EmailAddress": "sample@example.com"
+    },
+    "DOB": "1980-01-01",
+    "AadhaarCardNo": "900000000001"
+   },
+   "FilingStatus": {
+    "ReturnFileSec": 11,
+    "ReturnType": "O",
+    "OptOutNewTaxRegime": "N",
+    "ResidentialStatus": "RES",
+    "TaxStatus": "TR",
+    "PortugeseCC5A": "N"
+   },
+   "IncomeDeductions": {
+    "IncomeFromBusinessProf": 930000,
+    "Salary": 0,
+    "AlwnsNotExempt": 0,
+    "PerquisitesValue": 0,
+    "ProfitsInSalary": 0,
+    "DeductionUs16": 0,
+    "IncomeFromSal": 0,
+    "TypeOfHP": "L",
+    "GrossRentReceived": 132000,
+    "TaxPaidlocalAuth": 2000,
+    "AnnualValue": 130000,
+    "AnnualValue30Percent": 39000,
+    "InterestPayable": 0,
+    "TotalIncomeOfHP": 91000,
+    "IncomeOthSrc": 32600,
+    "GrossTotIncome": 1053600,
+    "UsrDeductUndChapVIA": {
+     "TotalChapVIADeductions": 0
+    },
+    "DeductUndChapVIA": {
+     "TotalChapVIADeductions": 0
+    },
+    "TotalIncome": 1053600
+   },
+   "TaxComputation": {
+    "TotalTaxPayable": 105360,
+    "Rebate87A": 0,
+    "TaxPayableOnRebate": 105360,
+    "SurchargeOnAboveCrore": 0,
+    "EducationCess": 4214,
+    "GrossTaxLiability": 109574,
+    "Section89": 0,
+    "NetTaxLiability": 109574,
+    "IntrstPay": {
+     "IntrstPayUs234A": 0,
+     "IntrstPayUs234B": 0,
+     "IntrstPayUs234C": 0,
+     "LateFilingFee234F": 0
+    },
+    "TotTaxPlusIntrstPay": 109574
+   },
+   "TaxPaid": {
+    "TaxesPaid": {
+     "AdvanceTax": 0,
+     "TDS": 152000,
+     "TCS": 0,
+     "SelfAssessmentTax": 0,
+     "TotalTaxesPaid": 152000
+    },
+    "BalTaxPayable": 0
+   },
+   "Refund": {
+    "RefundDue": 42430,
+    "BankAccountDtls": {
+     "BankDtlsFlag": "Y",
+     "PriBankDetails": {
+      "IFSCCode": "EXMP0000001",
+      "BankName": "EXAMPLE BANK LIMITED",
+      "BankAccountNo": 100000000001
+     }
+    }
+   },
+   "Verification": {
+    "Declaration": {
+     "AssesseeVerName": "A B SAMPLE",
+     "FatherName": "C SAMPLE",
+     "AssesseeVerPAN": "ABCDE1234F"
+    },
+    "Capacity": "S",
+    "Date": "2024-07-29",
+    "Place": "EXAMPLE CITY"
+   },
+   "NatOfBus": {
+    "Code": "0607",
+    "TradeName1": "A B SAMPLE"
+   },
+   "ScheduleBP": {
+    "PersumptiveInc44ADA": {
+     "GrsReceipt": 1860000,
+     "TotPersumptiveInc44ADA": 930000
+    },
+    "PersumptiveInc44AE": {
+     "IncChargeableUnderBus": 930000
+    },
+    "TotalTurnoverGrsRcptGSTIN": 0,
+    "FinanclPartclrOfBusiness": {
+     "SundryCreditors": 0,
+     "TotCapLiabilities": 0,
+     "Inventories": 0,
+     "SundryDebtors": 0,
+     "CashInHand": 42000,
+     "TotalAssets": 42000
+    }
+   },
+   "TDSonOthThanSals": {
+    "TDSonOthThanSal": [
+     {
+      "TDSCreditName": "S",
+      "EmployerOrDeductorOrCollectDetl": {
+       "TAN": "EXMP40001P",
+       "EmployerOrDeductorOrCollecterName": "EXAMPLE ARCHITECTS"
+      },
+      "DeductedYr": 2023,
+      "RcptDtls26AS": 1100000,
+      "TaxDeductCreditDtls": {
+       "TaxDeductedOwnHands": 110000,
+       "TaxCreditedOwnHands": 110000
+      }
+     },
+     {
+      "TDSCreditName": "S",
+      "EmployerOrDeductorOrCollectDetl": {
+       "TAN": "EXMP40002P",
+       "EmployerOrDeductorOrCollecterName": "EXAMPLE STUDIO LLP"
+      },
+      "DeductedYr": 2023,
+      "RcptDtls26AS": 420000,
+      "TaxDeductCreditDtls": {
+       "TaxDeductedOwnHands": 42000,
+       "TaxCreditedOwnHands": 42000
+      }
+     }
+    ],
+    "TotalTDSonOthThanSals": 152000
+   }
+  }
+ }
+}

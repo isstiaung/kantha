@@ -34,7 +34,7 @@ export function toDec(s: string): Dec | null {
   return parseMoneyInput(s);
 }
 
-/** ESOP lifecycle types: the engine does not book them yet (enums.ts). */
+/** ESOP lifecycle types: not offered here, a grant and its vests come from the plan's own file. */
 const ESOP_TYPES = new Set<TransactionType>(["GRANT", "VEST", "EXERCISE", "EXPIRE"]);
 
 /**

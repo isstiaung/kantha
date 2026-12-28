@@ -20,7 +20,6 @@ import {
   gainsByHolding,
   isDust,
   lineRuleText,
-  lineSaleValue,
   lossRows,
   needItems,
   notCapitalGroups,
@@ -470,7 +469,7 @@ export function HoldingLines({ holding }: { holding: HoldingGains }) {
                 <td className="num px-2 py-0.5">{l.acquired === null ? t("tax.year.line.noPurchase") : fmtDate(l.acquired)}</td>
                 <td className="num px-2 py-0.5 text-right">{quantity(l.units, 4)}</td>
                 <td className="num px-2 py-0.5 text-right">
-                  <Rupees value={lineSaleValue(l)} paise />
+                  <Rupees value={l.proceeds} paise />
                 </td>
                 <td className="num px-2 py-0.5 text-right">
                   <Rupees value={l.cost} paise />

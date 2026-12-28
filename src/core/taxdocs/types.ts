@@ -156,7 +156,7 @@ export interface TaxDocReader {
 
 /**
  * Every reader's id. Kept here, apart from the readers themselves, so code that only needs to know an import is a tax
- * document (To settle, the import history) does not pull every reader in.
+ * document (To settle, the import history) does not pull every reader in. `registry.test.ts` holds the two lists together.
  */
 export const TAX_DOC_READER_IDS: ReadonlySet<string> = new Set(["ais_pdf", "tis_pdf", "itr_json", "itr_xml", "intimation_pdf"]);
 

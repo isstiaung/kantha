@@ -252,6 +252,7 @@ export const spendingMerchant = defineAction({
   accounts: noAccounts,
   retry: true,
   apply: (db, p: MerchantFiled) => setMerchantMark(db, p.keys, p.category),
+  // (worded as src/core/spending/marks.test.ts expects it)
   describe: (p) => (p.category === null ? t("core.decisions.payeeAsAppReads", { payee: p.merchant }) : t("core.decisions.payeeFiled", { payee: p.merchant, category: CATEGORY_LABEL[p.category] ?? p.category })),
 });
 

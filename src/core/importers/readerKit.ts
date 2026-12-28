@@ -1,5 +1,5 @@
-// Helpers the readers share: cells and numbers, header lookup, loading a sheet, and the rows they build.
-// Pure TS; no DB, no DOM.
+// Helpers shared by the bespoke parsers: timestamps, money codes, unit-suffixed numbers,
+// header lookup, grid loading and row builders. Pure TS; no DB, no DOM.
 
 import { Decimal, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate, IsoTimestamp } from "@/core/model/dates";
@@ -13,7 +13,7 @@ import type { ParseInput } from "./bespoke/types";
 // ---------------------------------------------------------------------------
 // Timestamps
 
-export interface ParsedTimestamp {
+interface ParsedTimestamp {
   /** UTC instant. */
   tradeAt: IsoTimestamp;
   /** Calendar date as the source wrote it (its local market day). */
@@ -90,10 +90,12 @@ export function parseTimestamp(s: string, offsetMinutes = 0): ParsedTimestamp | 
   return { tradeAt: utc.toISOString().replace(/\.000Z$/, "Z"), tradeDate: `${y}-${pad(mo)}-${pad(d)}` };
 }
 
-/** Source clock offsets. Indian sources write wall-clock IST. */
+/** India's clock offset from UTC: what an Indian source's times are in unless it says otherwise. */
 export const IST_OFFSET_MINUTES = 330;
 
 // ---------------------------------------------------------------------------
+// Money codes and numbers
+
 /** Codes that are a country's money. */
 export const MONEY_CODES: ReadonlySet<string> = new Set([
   "INR", "AED", "ARS", "AUD", "BHD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "JPY", "KES", "KRW",
@@ -205,7 +207,7 @@ export interface RowBase {
 }
 
 /** `raw` plus any parser-specific facts worth keeping (a reference, the units a charge was taken in). */
-export function withExtras(raw: Record<string, string>, extra: Record<string, string | undefined> = {}): Record<string, string> {
+function withExtras(raw: Record<string, string>, extra: Record<string, string | undefined> = {}): Record<string, string> {
   const out = { ...raw };
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") out[k] = v;
   return out;
@@ -250,12 +252,12 @@ export function inKindRow(
 }
 
 /**
- * A fee or charge taken in units of a holding rather than in money (a pension or fund charge met by cancelling units). The
- * trade's `fees` field cannot hold it without inventing a conversion, so it is its own row:
+ * A fee or charge taken in units of a holding rather than in money (a pension or fund charge met by cancelling units). The trade's `fees` field cannot hold it without inventing a conversion, so it is its own row:
  *
  *   type FEE, instrumentRef = what it was paid in, quantity = fee, amount = ZERO.
  *
- * `price` carries the unit's price when known, so the value can be recovered as quantity × price.
+ * The engine takes the units out first in, first out, with no cash leg. `price` carries the unit's price when known so the value
+ * can be recovered as quantity × price. `raw.feeIn` says what it was paid in.
  */
 export function inKindFeeRow(b: RowBase, feeIn: string, fee: Dec, unitPrice: Dec | null, extra: Record<string, string | undefined> = {}): CanonicalRow {
   return {

@@ -113,6 +113,15 @@ export const ITR_ONLY = {
   paidWithUpdatedReturn: "PartB-ATI.ScheduleIT1.Total",
 } as const;
 
+/**
+ * The rows Part B-TI adds to the total of capital gains beside the short-term and the long-term ones: those the reader has no
+ * name for, each with the form's own (itr.ts).
+ */
+export function itrOtherGains(doc: Doc | null): TaxDocEntry[] {
+  if (!doc || doc.kind !== "itr") return [];
+  return doc.entries.filter((e) => e.level === "total" && e.code.startsWith("PartB-TI.") && e.detail?.head === "CapGain");
+}
+
 // -- interest, by its kind -------------------------------------------------------------------------------------------------------
 
 export const INTEREST_TOPICS = ["interest.savings", "interest.deposit", "interest.securities", "interest.refund", "interest.other"] as const satisfies readonly TaxTopic[];

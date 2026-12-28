@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ITRETURN:ITR xmlns:ITRETURN="http://incometaxindiaefiling.gov.in/main" xmlns:ITR1FORM="http://incometaxindiaefiling.gov.in/ITR1" xmlns:ITRForm="http://incometaxindiaefiling.gov.in/master" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <ITR1FORM:ITR1>
+    <ITRForm:CreationInfo>
+      <ITRForm:SWVersionNo>1.0</ITRForm:SWVersionNo>
+      <ITRForm:SWCreatedBy>SW00000001</ITRForm:SWCreatedBy>
+      <ITRForm:XMLCreatedBy>SW00000001</ITRForm:XMLCreatedBy>
+      <ITRForm:XMLCreationDate>2017-10-23</ITRForm:XMLCreationDate>
+      <ITRForm:IntermediaryCity>EXAMPLE CITY</ITRForm:IntermediaryCity>
+      <ITRForm:Digest>-</ITRForm:Digest>
+    </ITRForm:CreationInfo>
+    <ITRForm:Form_ITR1>
+      <ITRForm:FormName>ITR-1</ITRForm:FormName>
+      <ITRForm:Description>For individuals and HUFs</ITRForm:Description>
+      <ITRForm:AssessmentYear>2017</ITRForm:AssessmentYear>
+      <ITRForm:SchemaVer>Ver1.0</ITRForm:SchemaVer>
+      <ITRForm:FormVer>Ver1.0</ITRForm:FormVer>
+    </ITRForm:Form_ITR1>
+    <ITRForm:PersonalInfo>
+      <ITRForm:AssesseeName>
+        <ITRForm:FirstName>A B</ITRForm:FirstName>
+        <ITRForm:SurNameOrOrgName>SAMPLE</ITRForm:SurNameOrOrgName>
+      </ITRForm:AssesseeName>
+      <ITRForm:PAN>ABCDE1234F</ITRForm:PAN>
+      <ITRForm:Address>
+        <ITRForm:ResidenceNo>12</ITRForm:ResidenceNo>
+        <ITRForm:RoadOrStreet>EXAMPLE ROAD</ITRForm:RoadOrStreet>
+        <ITRForm:LocalityOrArea>EXAMPLE AREA</ITRForm:LocalityOrArea>
+        <ITRForm:CityOrTownOrDistrict>EXAMPLE CITY</ITRForm:CityOrTownOrDistrict>
+        <ITRForm:StateCode>07</ITRForm:StateCode>
+        <ITRForm:CountryCode>91</ITRForm:CountryCode>
+        <ITRForm:PinCode>100001</ITRForm:PinCode>
+        <ITRForm:CountryCodeMobile>91</ITRForm:CountryCodeMobile>
+        <ITRForm:MobileNo>9000000001</ITRForm:MobileNo>
+        <ITRForm:EmailAddress>sample@example.com</ITRForm:EmailAddress>
+      </ITRForm:Address>
+      <ITRForm:DOB>1980-01-01</ITRForm:DOB>
+      <ITRForm:AadhaarCardNo>900000000001</ITRForm:AadhaarCardNo>
+    </ITRForm:PersonalInfo>
+    <ITRForm:FilingStatus>
+      <ITRForm:ReturnFileSec>17</ITRForm:ReturnFileSec>
+      <ITRForm:ReturnType>R</ITRForm:ReturnType>
+      <ITRForm:ReceiptNo>100000000000002</ITRForm:ReceiptNo>
+      <ITRForm:OrigRetFiledDate>2017-06-19</ITRForm:OrigRetFiledDate>
+      <ITRForm:ResidentialStatus>RES</ITRForm:ResidentialStatus>
+      <ITRForm:TaxStatus>TR</ITRForm:TaxStatus>
+      <ITRForm:PortugeseCC5A>N</ITRForm:PortugeseCC5A>
+    </ITRForm:FilingStatus>
+    <ITRForm:ITR1_IncomeDeductions>
+      <ITRForm:IncomeFromSal>684000</ITRForm:IncomeFromSal>
+      <ITRForm:TotalIncomeOfHP>0</ITRForm:TotalIncomeOfHP>
+      <ITRForm:IncomeOthSrc>5236</ITRForm:IncomeOthSrc>
+      <ITRForm:GrossTotIncome>689236</ITRForm:GrossTotIncome>
+      <ITRForm:UsrDeductUndChapVIA>
+        <ITRForm:Section80C>150000</ITRForm:Section80C>
+        <ITRForm:Section80CCD1B>20000</ITRForm:Section80CCD1B>
+        <ITRForm:Section80TTA>5236</ITRForm:Section80TTA>
+        <ITRForm:TotalChapVIADeductions>175236</ITRForm:TotalChapVIADeductions>
+      </ITRForm:UsrDeductUndChapVIA>
+      <ITRForm:DeductUndChapVIA>
+        <ITRForm:Section80C>150000</ITRForm:Section80C>
+        <ITRForm:Section80CCD1B>20000</ITRForm:Section80CCD1B>
+        <ITRForm:Section80TTA>5236</ITRForm:Section80TTA>
+        <ITRForm:TotalChapVIADeductions>175236</ITRForm:TotalChapVIADeductions>
+      </ITRForm:DeductUndChapVIA>
+      <ITRForm:TotalIncome>514000</ITRForm:TotalIncome>
+    </ITRForm:ITR1_IncomeDeductions>
+    <ITRForm:ITR1_TaxComputation>
+      <ITRForm:TotalTaxPayable>51400</ITRForm:TotalTaxPayable>
+      <ITRForm:Rebate87A>0</ITRForm:Rebate87A>
+      <ITRForm:TaxPayableOnRebate>51400</ITRForm:TaxPayableOnRebate>
+      <ITRForm:SurchargeOnAboveCrore>0</ITRForm:SurchargeOnAboveCrore>
+      <ITRForm:EducationCess>1542</ITRForm:EducationCess>
+      <ITRForm:GrossTaxLiability>52942</ITRForm:GrossTaxLiability>
+      <ITRForm:Section89>0</ITRForm:Section89>
+      <ITRForm:NetTaxLiability>52942</ITRForm:NetTaxLiability>
+      <ITRForm:TotalIntrstPay>0</ITRForm:TotalIntrstPay>
+      <ITRForm:IntrstPay>
+        <ITRForm:IntrstPayUs234A>0</ITRForm:IntrstPayUs234A>
+        <ITRForm:IntrstPayUs234B>0</ITRForm:IntrstPayUs234B>
+        <ITRForm:IntrstPayUs234C>0</ITRForm:IntrstPayUs234C>
+      </ITRForm:IntrstPay>
+      <ITRForm:TotTaxPlusIntrstPay>52942</ITRForm:TotTaxPlusIntrstPay>
+    </ITRForm:ITR1_TaxComputation>
+    <ITRForm:TaxPaid>
+      <ITRForm:TaxesPaid>
+        <ITRForm:AdvanceTax>0</ITRForm:AdvanceTax>
+        <ITRForm:TDS>58900</ITRForm:TDS>
+        <ITRForm:TCS>0</ITRForm:TCS>
+        <ITRForm:SelfAssessmentTax>0</ITRForm:SelfAssessmentTax>
+        <ITRForm:TotalTaxesPaid>58900</ITRForm:TotalTaxesPaid>
+      </ITRForm:TaxesPaid>
+      <ITRForm:BalTaxPayable>0</ITRForm:BalTaxPayable>
+    </ITRForm:TaxPaid>
+    <ITRForm:Refund>
+      <ITRForm:RefundDue>5960</ITRForm:RefundDue>
+      <ITRForm:BankAccountDtls>
+        <ITRForm:BankDtlsFlag>Y</ITRForm:BankDtlsFlag>
+        <ITRForm:PriBankDetails>
+          <ITRForm:IFSCCode>EXMP0000001</ITRForm:IFSCCode>
+          <ITRForm:BankName>EXAMPLE BANK LIMITED</ITRForm:BankName>
+          <ITRForm:BankAccountNo>100000000001</ITRForm:BankAccountNo>
+        </ITRForm:PriBankDetails>
+      </ITRForm:BankAccountDtls>
+    </ITRForm:Refund>
+    <ITRForm:TDSonSalaries>
+      <ITRForm:TDSonSalary>
+        <ITRForm:EmployerOrDeductorOrCollectDetl>
+          <ITRForm:TAN>EXMP30001E</ITRForm:TAN>
+          <ITRForm:EmployerOrDeductorOrCollecterName>EXAMPLE SOFTWARE PRIVATE LIMITED</ITRForm:EmployerOrDeductorOrCollecterName>
+        </ITRForm:EmployerOrDeductorOrCollectDetl>
+        <ITRForm:IncChrgSal>684000</ITRForm:IncChrgSal>
+        <ITRForm:TotalTDSSal>58900</ITRForm:TotalTDSSal>
+      </ITRForm:TDSonSalary>
+      <ITRForm:TotalTDSonSalaries>58900</ITRForm:TotalTDSonSalaries>
+    </ITRForm:TDSonSalaries>
+    <ITR1FORM:TaxExmpIntInc>1830</ITR1FORM:TaxExmpIntInc>
+    <ITRForm:Verification>
+      <ITRForm:Declaration>
+        <ITRForm:AssesseeVerName>A B SAMPLE</ITRForm:AssesseeVerName>
+        <ITRForm:FatherName>C SAMPLE</ITRForm:FatherName>
+        <ITRForm:AssesseeVerPAN>ABCDE1234F</ITRForm:AssesseeVerPAN>
+      </ITRForm:Declaration>
+      <ITRForm:Date>2017-10-23</ITRForm:Date>
+      <ITRForm:Place>EXAMPLE CITY</ITRForm:Place>
+    </ITRForm:Verification>
+  </ITR1FORM:ITR1>
+</ITRETURN:ITR>

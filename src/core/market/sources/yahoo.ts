@@ -4,6 +4,7 @@
 import type { Instrument } from "@/core/db/schema";
 import { D } from "@/core/model/decimal";
 import { addDays, type IsoDate } from "@/core/model/dates";
+import type { InstrumentKind } from "@/core/model/enums";
 import { HttpError, getJson, type HttpGet } from "../http";
 import type { CorporateAction, DailyPoint, FetchResult, PriceSource } from "../types";
 import { dedupeByDate, isoFromUnix, normalizePrice, unixSeconds } from "../util";
@@ -16,32 +17,26 @@ export const YAHOO_HEADERS: Record<string, string> = {
   Accept: "application/json",
 };
 
-/**
- * Yahoo ticker for an instrument. `identifiers.yahoo` always wins; otherwise derive from the
- * symbol: `.NS`/`.BO` for Indian listings, bare for US and indices (^NSEI, ^GSPC).
- */
+type Listed = Pick<Instrument, "geography" | "exchange">;
+const listedShare = (symbol: string, i: Listed): string | null => {
+  if (i.geography !== "india") return i.geography === "us" ? symbol : null;
+  const exchange = (i.exchange ?? "NSE").toUpperCase();
+  return exchange === "NSE" ? `${symbol}.NS` : exchange === "BSE" ? `${symbol}.BO` : null;
+};
+/** How Yahoo writes a holding's symbol, by its kind: `.NS`/`.BO` for Indian listings, bare for US and indices (^NSEI, ^GSPC); it prices no other kind. */
+const YAHOO_SYMBOLS: ReadonlyMap<InstrumentKind, (symbol: string, i: Listed) => string | null> = new Map<InstrumentKind, (symbol: string, i: Listed) => string | null>([
+  ["index", (symbol) => symbol],
+  ["equity", listedShare],
+  ["etf", listedShare],
+  ["sgb", listedShare],
+]);
+
+/** Yahoo ticker for an instrument. `identifiers.yahoo` always wins; otherwise from the symbol. */
 export function yahooSymbolFor(instr: Instrument): string | null {
   const explicit = instr.identifiers["yahoo"]?.trim();
   if (explicit) return explicit;
   const sym = instr.symbol?.trim();
-  if (!sym) return null;
-  switch (instr.kind) {
-    case "index":
-      return sym;
-    case "equity":
-    case "etf":
-    case "sgb": {
-      if (instr.geography === "india") {
-        const ex = (instr.exchange ?? "NSE").toUpperCase();
-        if (ex === "NSE") return `${sym}.NS`;
-        if (ex === "BSE") return `${sym}.BO`;
-        return null;
-      }
-      return instr.geography === "us" ? sym : null;
-    }
-    default:
-      return null;
-  }
+  return sym ? (YAHOO_SYMBOLS.get(instr.kind)?.(sym, instr) ?? null) : null;
 }
 
 export function yahooChartUrl(symbol: string, from: IsoDate, to: IsoDate): string {

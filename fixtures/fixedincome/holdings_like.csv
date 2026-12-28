@@ -1,0 +1,8 @@
+Sample FD Platform - Portfolio Holdings
+Exported on 20-10-2024
+
+Issuer,Product,Type,Invested Amount,Interest Rate (%),Start Date,Maturity Date,Payout,Units,Face Value,ISIN
+Sample Small Finance Bank,FD 24M,FD,"1,00,000",8.25,15-01-2024,15-01-2026,Cumulative,,,
+Another Bank Ltd,FD 12M Monthly,FD,50000,7.5,01-03-2024,01-03-2025,Monthly,,,
+Sample NBFC Ltd,Secured NCD 9.5% 2027,Bond,20000,9.5,10-06-2024,10-06-2027,Half Yearly,20,1000,INE0SAMPL018
+Yet Another Bank,FD 6M,FD,10000,7,01-01-2024,,Quarterly,,,

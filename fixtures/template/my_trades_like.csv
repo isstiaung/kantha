@@ -1,0 +1,14 @@
+Date,Account,Type,Asset,Quantity,Price,Amount,Currency,Fee,Fee_In,Note,My column
+# a comment line: its date starts with #,,,,,,,,,,,
+2023-03-14,ExampleX · Demat,deposit,INR,,,16000,INR,,,UPI to the broker,x
+2023-03-14,ExampleX · Demat,buy,SAMPLE,200,,16000,INR,,,first lot,
+2023-04-21,ExampleX · Demat,sell,SAMPLE,50,90,,INR,12.5,INR,order 1,
+
+2023-06-08,ExampleX · Demat,buy,OTHER,,260,,INR,,,quantity blank,
+05/07/2023,ExampleX · Demat,buy,OTHER,10,,,INR,,,price blank,
+2024-02-05,ExampleY · US shares,transfer_in,AAPL,5,,,USD,,,from another broker,
+2024-02-19,ExampleY · US shares,income,AAPL,0.1,,,USD,,,joining gift,
+2024-03-11,ExampleY · US shares,sell,AAPL,2,180,,USD,1.5,,,
+2024-04-02,exampley · us shares,withdraw,,,,300,USD,,,to the bank,
+2024-04-16,ExampleY · US shares,gift,AAPL,1,,,USD,,,,
+2024-05-06,,buy,AAPL,1,250,,USD,,,,

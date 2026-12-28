@@ -1,8 +1,9 @@
 [package]
 name = "kantha"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "Kantha: your money, worked out from your own statements"
+authors = ["Sainath (@isstiaung) and contributors"]
+license = "MIT"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

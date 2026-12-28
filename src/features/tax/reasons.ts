@@ -27,10 +27,9 @@ const SCHEDULE_REASONS: Record<Schedule112AReason, true> = { after2018_scripwise
 const SCHEDULE_LAYOUTS: Record<Schedule112ALayoutCode, true> = { ok: true, form_not_published: true, extra_field_not_confirmed: true, layout_not_checked: true, before_section_112a: true };
 const names = <K extends string>(o: Record<K, true>): K[] => Object.keys(o) as K[];
 
-/** Every code that has a text, once. */
-export const TAX_CODES: readonly TaxCode[] = [
+/** Every code that has a text but the module's own reasons, which an add-on may add to: once. */
+const OTHER_CODES: readonly TaxCode[] = [
   ...new Set<TaxCode>([
-    ...REASON_CODES,
     ...names(NEED_KINDS),
     ...TAX_ASSUMPTIONS,
     ...INCOME_REASONS,
@@ -43,7 +42,8 @@ export const TAX_CODES: readonly TaxCode[] = [
   ]),
 ];
 
-const KNOWN: ReadonlySet<string> = new Set(TAX_CODES);
+/** Every code that has a text, once. */
+export const taxCodes = (): TaxCode[] => [...new Set<TaxCode>([...REASON_CODES, ...OTHER_CODES])];
 
 /**
  * The page's words for a code the tax module gives (a line's or a year's reason, a need, an assumption, an income reason, a
@@ -51,5 +51,5 @@ const KNOWN: ReadonlySet<string> = new Set(TAX_CODES);
  * A code with no text yet is shown as it is.
  */
 export function reasonText(code: string): string {
-  return KNOWN.has(code) ? t(keyOf(code as TaxCode)) : code;
+  return taxCodes().some((c) => c === code) ? t(keyOf(code as TaxCode)) : code;
 }
