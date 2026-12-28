@@ -239,11 +239,11 @@
     "applyReady": "Apply them now",
     "applying": "Applying…",
     "cutShort": {
-      "one": "The app was closed while this decision was being applied. Look whether it is there:",
-      "other": "The app was closed while these decisions were being applied. Look whether each is there:"
+      "one": "The app was closed while this change was being made. Check whether it was made:",
+      "other": "The app was closed while these changes were being made. Check whether each was made:"
     },
-    "cutShortThere": "It is there",
-    "cutShortApply": "It is not: apply it",
+    "cutShortThere": "It was made",
+    "cutShortApply": "It was not: make it now",
     "cutShortSettled": "Noted."
   },
   "check": {
