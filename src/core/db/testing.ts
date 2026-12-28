@@ -5,6 +5,9 @@ import { join } from "node:path";
 import type { Executor, Statement } from "./executor";
 import { createDb } from "./drizzle";
 import { runMigrations, type Migration } from "./migrate";
+import { freezeKeptReads, noteWrite } from "./once";
+
+freezeKeptReads(true);
 
 export function sqliteExecutor(path = ":memory:"): Executor & { close(): void } {
   const db = new Database(path);
@@ -24,10 +27,12 @@ export function sqliteExecutor(path = ":memory:"): Executor & { close(): void } 
       return run(sql, params).rows;
     },
     async execute(sql, params) {
+      noteWrite(); // a test may write past drizzle
       const r = run(sql, params);
       return { changes: r.changes, lastInsertRowid: r.lastInsertRowid };
     },
     async batch(statements: Statement[]) {
+      noteWrite();
       db.transaction(() => {
         for (const s of statements) run(s.sql, s.params);
       })();

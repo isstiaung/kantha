@@ -36,6 +36,12 @@ export function parseIsoDate(s: IsoDate): Date {
 }
 
 export function addDays(s: IsoDate, n: number): IsoDate {
+  // most steps stay inside a month: only the day changes, and no Date is made (this runs lakhs of times for one page)
+  if (s.length === 10) {
+    const day = (s.charCodeAt(8) - 48) * 10 + s.charCodeAt(9) - 48 + n;
+    const month = (s.charCodeAt(5) - 48) * 10 + s.charCodeAt(6) - 48;
+    if (day >= 1 && day <= 28 && month >= 1 && month <= 12 && Number.isInteger(n)) return s.slice(0, 8) + (day < 10 ? "0" : "") + day;
+  }
   const d = parseIsoDate(s);
   d.setUTCDate(d.getUTCDate() + n);
   return toIsoDate(d);

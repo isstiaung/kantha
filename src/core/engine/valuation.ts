@@ -653,15 +653,28 @@ export function valuePositions(positions: readonly Position[], date: IsoDate, ct
   return out;
 }
 
-/** Build indexes and lookup maps once from raw rows. */
 /** Rows that change units without money moving: what a valuation's units are carried through. */
 const CORPORATE_TYPES: ReadonlySet<string> = new Set(["SPLIT", "BONUS", "CORP_ACTION"]);
 
+/**
+ * The index of one list of prices, made once however many figures are worked out from that list: a page asks for several,
+ * and the prices are by far the longest list. A list that has grown since is indexed again.
+ */
+const priceIndexes = new WeakMap<object, { length: number; index: PriceIndex }>();
+function priceIndexOf(rows: EngineInput["prices"]): PriceIndex {
+  const had = priceIndexes.get(rows);
+  if (had && had.length === rows.length) return had.index;
+  const index = new PriceIndex(rows);
+  priceIndexes.set(rows, { length: rows.length, index });
+  return index;
+}
+
+/** Build indexes and lookup maps once from raw rows. */
 export function buildValuationContext(input: EngineInput): ValuationContext {
   const ctx: ValuationContext = {
     instruments: new Map(input.instruments.map((i) => [i.id, i])),
     accounts: new Map(input.accounts.map((a) => [a.id, a])),
-    prices: new PriceIndex(input.prices),
+    prices: priceIndexOf(input.prices),
     fx: new FxIndex(input.fxRates),
     valuations: new ValuationIndex(input.valuations),
     cashFlows: new AccountCashFlowIndex(input.transactions),
@@ -672,7 +685,11 @@ export function buildValuationContext(input: EngineInput): ValuationContext {
   ctx.wholeAccountClass = wholeAccountClasses(ctx, input.transactions);
   // units held on a valuation's date, from the account's own rows (valuations are few: computed when asked, remembered)
   const byAccount = new Map<string, Transaction[]>();
-  for (const t of input.transactions) byAccount.set(t.accountId, [...(byAccount.get(t.accountId) ?? []), t]);
+  for (const t of input.transactions) {
+    const rows = byAccount.get(t.accountId);
+    if (rows) rows.push(t);
+    else byAccount.set(t.accountId, [t]);
+  }
   const units = new Map<string, Dec | null>();
   ctx.unitsOn = (accountId, instrumentId, date, asOf) => {
     // the valuation day's holding, and after it only what changes units without money: a split, a bonus, a corporate action

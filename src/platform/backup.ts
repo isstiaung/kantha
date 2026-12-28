@@ -9,6 +9,7 @@
 // "Export an unlocked copy" writes the same zip with nothing encrypted.
 import { invoke } from "@tauri-apps/api/core";
 import { runMigrations } from "@/core/db/migrate";
+import { noteWrite } from "@/core/db/once";
 import { asWritten, t } from "@/strings";
 import { loadMigrations } from "./migrations";
 import { tauriExecutor } from "./tauriExecutor";
@@ -274,6 +275,7 @@ export async function restoreFrom(picked: string, askPassword: AskBackupPassword
     await invoke<void>("db_restore", { src: staged });
     // A backup taken before a schema change must be brought forward before the UI reads it.
     await runMigrations(tauriExecutor, loadMigrations());
+    noteWrite();
     await prunePreRestoreSnapshots(backups, 3);
 
     const imports = await ensureImportsDir();

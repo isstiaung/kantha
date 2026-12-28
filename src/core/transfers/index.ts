@@ -6,6 +6,7 @@ import { remittanceNarration, remittanceOf, remittanceTargets, type Remittance }
 import { t } from "@/strings";
 import { money } from "@/strings/format";
 import type { Db } from "@/core/db/drizzle";
+import { once } from "@/core/db/once";
 import { transactions, transferLinks, type Account, type ImportBatch, type Transaction, type TransferLink } from "@/core/db/schema";
 import { NOT_STATEMENT_SOURCES } from "@/core/importers/interop/shared";
 import { FxIndex } from "@/core/engine/market";
@@ -174,7 +175,14 @@ export async function listTransferLinks(db: Db): Promise<TransferLinkView[]> {
 }
 
 /** Candidate outflow/inflow pairs not yet linked, rejected or classed internal, best first. */
-export async function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promise<TransferSuggestion[]> {
+export function suggestTransfers(db: Db, opts: SuggestOptions = {}): Promise<TransferSuggestion[]> {
+  return once(db, `suggestTransfers|${optionsKey(opts)}`, () => findTransfers(db, opts));
+}
+
+/** The options as one text, whatever order they were written in. */
+const optionsKey = (opts: SuggestOptions): string => JSON.stringify(Object.entries(opts).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+async function findTransfers(db: Db, opts: SuggestOptions): Promise<TransferSuggestion[]> {
   const maxDays = opts.maxDays ?? DEFAULT_MAX_DAYS;
   const fxTolerancePct = opts.fxTolerancePct ?? DEFAULT_FX_TOLERANCE_PCT;
 
@@ -445,7 +453,11 @@ export async function unplacedTransfers(db: Db, opts: SuggestOptions = {}): Prom
   return (await mirrorsAndUnplaced(db, opts)).unplaced;
 }
 
-async function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirrors: MirrorSuggestion[]; unplaced: UnplacedTransfer[] }> {
+function mirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirrors: MirrorSuggestion[]; unplaced: UnplacedTransfer[] }> {
+  return once(db, `mirrorsAndUnplaced|${optionsKey(opts)}`, () => findMirrorsAndUnplaced(db, opts));
+}
+
+async function findMirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ mirrors: MirrorSuggestion[]; unplaced: UnplacedTransfer[] }> {
   const [accounts, allTxns, allCheckpoints, allLinks, paired, declined, instruments, batches] = await Promise.all([
     repo.listAccounts(db),
     repo.allTransactions(db),

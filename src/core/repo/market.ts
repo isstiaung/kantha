@@ -1,5 +1,6 @@
 import { and, asc, eq, desc, sql } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
+import { once } from "@/core/db/once";
 import {
   prices,
   fxRates,
@@ -10,13 +11,40 @@ import {
   type Valuation,
   type Checkpoint,
 } from "@/core/db/schema";
-import type { Dec } from "@/core/model/decimal";
+import { D, type Dec } from "@/core/model/decimal";
 import { nowIso, type IsoDate } from "@/core/model/dates";
 import type { CheckpointKind } from "@/core/model/enums";
 import { newId } from "./ids";
 
+/** Every price, by instrument and then by day. Shared by everything that asks between two writes (`once`). */
 export async function allPrices(db: Db): Promise<Price[]> {
-  return db.select().from(prices).orderBy(asc(prices.instrumentId), asc(prices.date));
+  return once(db, "allPrices", () => readAllPrices(db));
+}
+
+/**
+ * There are lakhs of prices, and a row each spends most of its time on repeating the instrument, currency and source of the row
+ * before. So each instrument's days and prices come as one text per currency and source ("2024-01-01 52.1,2024-01-02 52.4"), and
+ * are put back in order here. A price is the very text stored, read as a Decimal, as everywhere.
+ */
+async function readAllPrices(db: Db): Promise<Price[]> {
+  const groups = (await db.all(
+    sql`SELECT ${prices.instrumentId}, ${prices.currency}, ${prices.source}, group_concat(${prices.date} || ' ' || ${prices.price}) FROM ${prices} GROUP BY ${prices.instrumentId}, ${prices.currency}, ${prices.source} ORDER BY ${prices.instrumentId}`,
+  )) as [string, string, string, string][];
+  const out: Price[] = [];
+  for (let i = 0; i < groups.length; ) {
+    const instrumentId = groups[i]![0];
+    const own: Price[] = [];
+    for (; i < groups.length && groups[i]![0] === instrumentId; i++) {
+      const [, currency, source, days] = groups[i]!;
+      for (const day of days.split(",")) {
+        const at = day.indexOf(" ");
+        own.push({ instrumentId, date: day.slice(0, at), price: D(day.slice(at + 1)), currency, source });
+      }
+    }
+    own.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    for (const p of own) out.push(p);
+  }
+  return out;
 }
 
 export async function pricesFor(db: Db, instrumentId: string): Promise<Price[]> {

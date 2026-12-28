@@ -1,5 +1,6 @@
 import { and, asc, count, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/core/db/drizzle";
+import { once } from "@/core/db/once";
 import { checkpoints, transactions, transferLinks, type Transaction, type NewTransaction, type TransferLink } from "@/core/db/schema";
 import type { TransactionType } from "@/core/model/enums";
 import { nowIso, type IsoDate } from "@/core/model/dates";
@@ -66,7 +67,7 @@ export async function listTransactions(
 
 /** Everything, oldest first — what the engine wants. */
 export async function allTransactions(db: Db): Promise<Transaction[]> {
-  return db.select().from(transactions).orderBy(asc(transactions.tradeDate), asc(transactions.createdAt));
+  return once(db, "allTransactions", async () => db.select().from(transactions).orderBy(asc(transactions.tradeDate), asc(transactions.createdAt)));
 }
 
 /**

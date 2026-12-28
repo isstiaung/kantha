@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDb } from "./DbProvider";
 import * as repo from "@/core/repo";
 import type { Db } from "@/core/db/drizzle";
+import { loadEngineInput } from "@/core/reconcile/load";
 
 export const keys = {
   accounts: ["accounts"] as const,
@@ -53,19 +54,8 @@ export function useEngineInput() {
   const { db } = useDb();
   return useQuery({
     queryKey: keys.engineInput,
-    queryFn: async () => {
-      const [transactions, instruments, accounts, prices, fxRates, valuations, settings] = await Promise.all([
-        repo.allTransactions(db),
-        repo.listInstruments(db),
-        repo.listAccounts(db),
-        repo.allPrices(db),
-        repo.allFxRates(db),
-        repo.allValuations(db),
-        repo.getAppSettings(db),
-      ]);
-      // the Settings toggle governs whether vested options count in net worth
-      return { transactions, instruments, accounts, prices, fxRates, valuations, esopVestedInNetWorth: settings.esopVestedInNetWorth };
-    },
+    // the same object the reconciliation and To settle read, so nothing is loaded or worked out twice
+    queryFn: () => loadEngineInput(db),
   });
 }
 

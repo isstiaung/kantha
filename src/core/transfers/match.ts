@@ -366,8 +366,43 @@ export function paysCardByNumber(narration: string | null | undefined, account: 
   return BILL_PAY_RE.test(text) && tails.some((tail) => new RegExp(`(?<![0-9a-z])\\d{2,}[x*]{4,}${tail}(?![0-9])`, "i").test(text));
 }
 
-/** `narrationNamesInstitution` for an account: its institution, or any of its other narration names. */
-export function narrationNamesAccount(narration: string | null | undefined, account: Pick<Account, "institution" | "identifiers"> & { type?: Account["type"] }): boolean {
+/** What was already answered, by what of the account the answer depends on and then by narration. */
+const namesAnswered = new Map<string, Map<string, boolean>>();
+let namesKept = 0;
+const NAMES_KEPT_MAX = 400_000;
+type NamedAccount = Pick<Account, "institution" | "identifiers"> & { type?: Account["type"]; name?: string; notes?: string | null };
+const accountKeys = new WeakMap<object, { institution: string; identifiers: unknown; type: unknown; name: unknown; notes: unknown; key: string }>();
+function accountKey(a: NamedAccount): string {
+  const had = accountKeys.get(a);
+  if (had && had.institution === a.institution && had.identifiers === a.identifiers && had.type === a.type && had.name === a.name && had.notes === a.notes) return had.key;
+  const key = JSON.stringify([a.institution, a.type, a.name, a.notes, a.identifiers]);
+  accountKeys.set(a, { institution: a.institution, identifiers: a.identifiers, type: a.type, name: a.name, notes: a.notes, key });
+  return key;
+}
+
+/**
+ * `narrationNamesInstitution` for an account: its institution, or any of its other narration names. Asked for every row
+ * against every account, several times over, so each answer is kept: it depends on nothing but the two.
+ */
+export function narrationNamesAccount(narration: string | null | undefined, account: NamedAccount): boolean {
+  if (!narration) return readNamesAccount(narration, account);
+  const key = accountKey(account);
+  let answers = namesAnswered.get(key);
+  if (!answers) namesAnswered.set(key, (answers = new Map()));
+  const had = answers.get(narration);
+  if (had !== undefined) return had;
+  const names = readNamesAccount(narration, account);
+  if (namesKept >= NAMES_KEPT_MAX) {
+    namesAnswered.clear();
+    namesAnswered.set(key, (answers = new Map()));
+    namesKept = 0;
+  }
+  answers.set(narration, names);
+  namesKept++;
+  return names;
+}
+
+function readNamesAccount(narration: string | null | undefined, account: NamedAccount): boolean {
   // "UPI/P2M/…/ICICI LOMBARD…/ICICI BANK LTD" is a premium to a group company, not money into an ICICI savings account
   const paid = p2mMerchant(narration ?? "");
   if (paid !== null && account.type !== undefined && !MERCHANT_COLLECTING_TYPES.has(account.type) && !(account.type === "credit_card" && merchantFieldCanNameCard(paid, account))) return false;
