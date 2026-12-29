@@ -269,6 +269,10 @@ settled. Background fetches are not shown here.
 in `none` and `unlocked`. `damaged` is the Rust side's `locked` with a `problem`; the ways on are to restart the app or delete all data.
 The state is asked again after unlocking, after any password or Touch ID change, whether it worked or not, and after a delete that failed.
 
+**Where statement passwords are kept** (`PasswordPlace.kind`, `src/core/importers/savedPasswords.ts`). `system | app | nowhere`, as the Rust
+side answers with every read and write; on Linux `unasked` until the first. `app` and `nowhere` are read again when App lock is set or
+removed and after a restore; a list saved to another place than it was read from is read again before it is changed.
+
 **Screen shield** (`src/app/screenShield.ts`). `{on, refused}`. `on` changes only once the system accepts.
 
 **Work a button starts** (`src/ui/task.ts`). `idle → working{of, label} → done{text} | cancelled | failed{error}`. One at a time;

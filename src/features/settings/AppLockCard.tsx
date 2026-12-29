@@ -11,6 +11,7 @@ import { useAppSettings, useDbMutation } from "@/app/queries";
 import { useVault } from "@/app/VaultGate";
 import { perform } from "@/core/decisions";
 import type * as repo from "@/core/repo";
+import { savedPasswords } from "@/features/import/savedPasswords";
 import { replacingData } from "@/features/market/runner";
 import { exportUnlockedCopy } from "@/platform/backup";
 import { isTauri } from "@/platform/env";
@@ -39,6 +40,8 @@ export function AppLockCard() {
   async function done(said: string) {
     setOpen(null);
     await task.run(async () => {
+      // before the lock's state is asked: the page is drawn again with both
+      await savedPasswords.appLockChanged();
       await vault.refresh();
       return said;
     });
@@ -100,7 +103,8 @@ export function AppLockCard() {
           >
             {t("settings.appLock.on.exportUnlocked")}
           </Button>
-          <Button variant="danger" disabled={busy} onClick={() => show("turnOff")}>
+          {/* asked first: a statement password may have been saved since, and the dialog says what becomes of it */}
+          <Button variant="danger" disabled={busy} onClick={() => void vault.refresh().then(() => show("turnOff"))}>
             {t("settings.appLock.on.turnOff")}
           </Button>
         </div>
@@ -353,7 +357,7 @@ function ChangePasswordForm({ work, onClose, onDone }: { work: ReturnType<typeof
 }
 
 /** Turn the lock off: asks the password, then everything is stored without one again. */
-function TurnOffDialog({ open, onClose, onDone }: DialogProps<void>) {
+export function TurnOffDialog({ open, onClose, onDone }: DialogProps<void>) {
   const work = useDialogWork<"password">();
   return (
     <Dialog open={open} onClose={work.closing(onClose)} title={t("settings.appLock.turnOff.title")} width="max-w-md" busy={work.working}>
@@ -364,6 +368,7 @@ function TurnOffDialog({ open, onClose, onDone }: DialogProps<void>) {
 
 function TurnOffForm({ work, onClose, onDone }: { work: ReturnType<typeof useDialogWork<"password">>; onClose: () => void; onDone: () => Promise<void> | void }) {
   const { db } = useDb();
+  const { status } = useVault();
   const password = useRef<PasswordHandle>(null);
   const [typed, setTyped] = useState(false);
 
@@ -394,6 +399,7 @@ function TurnOffForm({ work, onClose, onDone }: { work: ReturnType<typeof useDia
       }}
     >
       <p>{t("settings.appLock.turnOff.what")}</p>
+      {status.passwordsFile && <p>{t("settings.appLock.turnOff.passwords")}</p>}
       <p className="text-xs text-neutral-500">{t("settings.appLock.turnOff.backups")}</p>
       <PasswordField ref={password} label={t("settings.appLock.turnOff.password")} error={work.at("password")} onFilled={setTyped} autoFocus />
       <FormProblem text={work.at("form")} />

@@ -55,8 +55,9 @@ Get the file for your computer from [Releases](../../releases). The `.sha256` fi
 1. Install WebKitGTK 4.1 if you don't have it: `sudo apt install libwebkit2gtk-4.1-0` on Ubuntu or Debian.
 2. Unpack the file and run `./kantha`.
 
-To save statement passwords, Kantha uses your desktop's keyring. GNOME and KDE come with one. On a bare window manager, install
-`gnome-keyring` and start it when you log in, or Kantha asks for the passwords at each import.
+To save statement passwords, Kantha uses your desktop's keyring. GNOME and KDE come with one. With no keyring, turn on App lock in
+Settings: Kantha then saves them in its own encrypted file, which opens when you unlock the app. With neither, it asks for them at
+each import.
 
 Kantha is made and used on a Mac. The Windows and Linux builds are new, so please [say what breaks](../../issues/new/choose).
 

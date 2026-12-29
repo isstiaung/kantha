@@ -214,6 +214,7 @@
     "reset": {
       "title": "Delete all data",
       "what": "Without the password, the data in this app cannot be opened. This deletes all of it: every account, transaction, setting and decision, and the copy the app keeps of every statement you imported. The password is removed with it.",
+      "passwords": "The statement passwords saved in the app's encrypted file are deleted too, because they cannot be opened without the password.",
       "kept": "The folder you import your statements from and the backups you saved are not touched. A backup made with this password still needs it.",
       "next": "Afterwards the app is empty and has no password: add your accounts and import your statements again.",
       "typeToConfirm": "Type {word} to confirm",

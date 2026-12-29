@@ -196,6 +196,19 @@ describe("a backup", () => {
     expect(scratchLeft()).toEqual([]);
   });
 
+  it("nor an unlocked copy ever holds the app's own file of saved statement passwords", async () => {
+    lockedApp("k1", "synthetic-pass-1", "ledger A", { "2026-12-01/a.pdf": "statement a" });
+    h.disk.set(`${DATA}/statement-passwords.sealed`, strToU8("KSP1 sealed synthetic"));
+    for (const save of [createBackup, exportUnlockedCopy]) {
+      expect(await save()).toBe(SAVED);
+      const zip = unzipSync(h.disk.get(SAVED)!);
+      expect(Object.keys(zip).filter((name) => !["finance.sqlite", "vault.json", "imports/2026-12-01/a.pdf"].includes(name))).toEqual([]);
+      expect(Object.values(zip).some((bytes) => strFromU8(bytes).includes("KSP1"))).toBe(false);
+    }
+    // nor was the Rust side asked for the passwords
+    expect(commands().filter((c) => c.startsWith("statement_passwords"))).toEqual([]);
+  });
+
   it("is not written when the lock's file cannot be read: that backup could never be opened", async () => {
     lockedApp("k1", "synthetic-pass-1", "ledger A", { "a.pdf": "statement a" });
     h.disk.delete(`${DATA}/vault.json`);

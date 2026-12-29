@@ -6,6 +6,8 @@ import { useAppSettings, useDbMutation, useImportBatches } from "@/app/queries";
 import * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { createBackup, restoreBackup } from "@/platform/backup";
+import { isTauri } from "@/platform/env";
+import { vaultStatus } from "@/platform/vault";
 import { clearDir, importsDir } from "@/platform";
 import { bringForward, useDb } from "@/app/DbProvider";
 import { runJob } from "@/app/jobs";
@@ -25,6 +27,8 @@ import { StatementPasswords } from "./StatementPasswords";
 import { useConfirm } from "@/ui/confirm";
 import { useAskPassword } from "@/ui/password";
 import { useVault } from "@/app/VaultGate";
+import { savedPasswords } from "@/features/import/savedPasswords";
+import { passwordsAfterRestore } from "./appLock";
 import { AppLockCard } from "./AppLockCard";
 import { NewVersionCard } from "./NewVersionCard";
 import { ScreenCard } from "./ScreenCard";
@@ -104,13 +108,15 @@ export function SettingsPage() {
           problems.push(e instanceof Error ? e.message : String(e));
         }
         await qc.invalidateQueries();
+        const lock = await vaultStatus().catch(() => null);
+        const unopened = await passwordsAfterRestore(lock?.passwordsFile === true, savedPasswords);
         await vault.refresh();
-        return { how: r.how, problems };
+        return { how: r.how, problems, unopened };
       },
-      ({ how, problems }) => {
+      ({ how, problems, unopened }) => {
         const said = t(how === "adopted" ? "settings.backup.restoredAdopted" : how === "encrypted" ? "settings.backup.restoredEncrypted" : "settings.backup.restored");
         if (problems.length > 0) setErr(new Error(t("settings.backup.restoredUnfinished", { why: problems.join(" ") })));
-        return said;
+        return unopened ? `${said} ${t("settings.backup.passwordsUnopened")}` : said;
       },
     );
   }

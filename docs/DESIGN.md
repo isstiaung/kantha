@@ -102,7 +102,18 @@ kept in the database, so the app works offline.
 - The check for a new version is off until it is turned on, and then asks GitHub at most once a day. The app downloads nothing itself. The page it opens
   is built from the app's own repository and a checked version number, never from the answer. The switch belongs to the computer, like Hide
   figures: backups, setup files and rebuilds leave it out, and deleting all data does not change it.
-- Statement passwords, if saved, live in the Mac's Keychain and are read only when needed.
+- Statement passwords, if saved, live in the system's password store (the Keychain, Windows Credential Manager, the Linux keyring) and are
+  read only when needed.
+- A Linux desktop may have no keyring. Only then, and only with App lock on, they are in `statement-passwords.sealed` in the app's folder,
+  encrypted under a key of its own drawn from the lock's random key. The rules, tested in `src-tauri/src/secrets.rs`:
+  - "No keyring" is the message bus saying so: there is no session bus, or nothing on it is or can start `org.freedesktop.secrets`. A keyring
+    that is locked, refuses or fails is an error on screen, never a reason to use the file.
+  - A new App lock password keeps the file. Turning App lock off deletes it, and so does deleting all data from the lock screen, since its key
+    goes with the lock. "Delete all data" in Settings leaves it, as it leaves the system's store.
+  - A file that cannot be opened (damaged, or under the lock the app had before a restore) is never written over. It goes only when the
+    person chooses to forget it.
+  - Once there is a keyring, what the file holds is put there and read back, and then the file is deleted.
+  - It is in no backup, unlocked copy, setup file, journal or results file.
 
 ## The screens
 

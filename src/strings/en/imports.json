@@ -215,9 +215,11 @@
     "wrong": "That password did not work.",
     "label": "Password",
     "hintCannotSave": "Used for this import only, then forgotten. Passwords cannot be saved on this computer right now; Settings says why.",
+    "hintNowhere": "Used for this import only, then forgotten. This computer has no keyring. To save passwords, turn on App lock in Settings, or install a keyring.",
     "hintThisImport": "Used for this import only, then forgotten.",
     "hintUntilClosed": "Kept until this page is closed and tried on later statements before you are asked.",
     "hintKeptIn": "Kept in {store} and tried on later statements before you are asked. You can remove it in Settings.",
+    "hintKeptInApp": "Kept in an encrypted file of the app, which opens only while the app is unlocked, and tried on later statements before you are asked. You can remove it in Settings.",
     "rememberUntilClosed": "Remember this password until the page is closed",
     "saveOn": "Save this password on {computer}",
     "skip": "Skip this statement",
@@ -367,7 +369,11 @@
     "notATable": "Could not read {file} as a table.",
     "fileChanged": "Could not import: the file changed since the folder was read. Read the folder again.",
     "noAccount": "Could not import: there is no account to import into.",
-    "passwordsUnreachable": "Could not reach the saved passwords."
+    "passwordsUnreachable": "Could not reach the saved passwords.",
+    "passwordsNowhere": "This computer has no keyring. To save passwords, turn on App lock in Settings, or install a keyring.",
+    "passwordsLocked": "The app is locked. Unlock it to use the saved passwords.",
+    "passwordsUnopened": "Could not open the app's file of saved passwords. Nothing was changed.",
+    "passwordsDisk": "Could not write the app's file of saved passwords. Check that the disk is not full. Nothing was changed."
   },
   "problem": {
     "cannotOpen": "Could not read the file: {reason}",

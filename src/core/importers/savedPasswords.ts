@@ -1,6 +1,7 @@
 // Saved statement passwords. A protected PDF is tried with no password, then with each password the owner
-// chose to save, before anyone is asked. The list lives in the operating system's own password store only (the Keychain on
-// macOS, Credential Manager on Windows, the Secret Service on Linux), behind `PasswordStore` (src/platform/passwords.ts);
+// chose to save, before anyone is asked. The list lives in the operating system's own password store (the Keychain on macOS,
+// Credential Manager on Windows, the Secret Service on Linux) or, on a Linux desktop that has none, in an encrypted file of the
+// app while App lock is on, behind `PasswordStore` (src/platform/passwords.ts);
 // never in the database, a backup, the decision journal, a log or an error message. This file is
 // the list's rules: its text form, adding without duplicates, removing, and the order of trying (the one that worked last goes
 // first, so a run of one bank's statements opens each on the first saved try).
@@ -16,9 +17,16 @@ export interface SavedPassword {
 
 /** Where saved passwords are kept on this computer, in the words the owner reads. */
 export interface PasswordPlace {
+  /**
+   * - `system`: the system's own password store;
+   * - `app`: an encrypted file of the app's own, for the system has no store and App lock is on;
+   * - `nowhere`: the system has no store and App lock is off, so nothing can be saved;
+   * - `unasked`: one of these, not known until the list is first read.
+   */
+  kind: "system" | "app" | "nowhere" | "unasked";
   /** "this Mac", "this PC", "this computer". */
   computer: string;
-  /** "this Mac's Keychain", "Windows Credential Manager", "this computer's keyring". */
+  /** The system's store, where it has one: "this Mac's Keychain", "Windows Credential Manager", "this computer's keyring". */
   store: string;
 }
 
@@ -28,6 +36,10 @@ export interface PasswordStore {
   readonly place: PasswordPlace | null;
   load(): Promise<SavedPassword[]>;
   save(list: readonly SavedPassword[]): Promise<void>;
+  /** Whether the app's own file of saved passwords is there and could not be opened, when last asked. It is never written over. */
+  readonly unopened?: boolean;
+  /** Remove that file, once the owner has said so. What is saved elsewhere stays. */
+  forgetUnopened?(): Promise<void>;
 }
 
 // -- The list as text -----------------------------------------------------------------------------------------------------------
@@ -192,6 +204,27 @@ export class SavedPasswords {
     return this.failure;
   }
 
+  /** Whether a file of saved passwords is there that could not be opened (`PasswordStore.unopened`). */
+  get unopened(): boolean {
+    return this.store.unopened ?? false;
+  }
+
+  /** Forget what is in the file that could not be opened, and read what there is now. */
+  async forgetUnopened(): Promise<readonly SavedPassword[]> {
+    await this.store.forgetUnopened?.();
+    return this.reload();
+  }
+
+  /**
+   * App lock was turned on or off, or a restore brought another: where passwords are kept, and what is there, follows it when the
+   * system has no store of its own. The system's store has nothing to do with the lock and is not read again.
+   */
+  async appLockChanged(): Promise<void> {
+    const kind = this.store.place?.kind;
+    const read = this.entries !== null || this.failure !== null;
+    if ((read && kind !== undefined && kind !== "system") || this.unopened) await this.reload();
+  }
+
   /** Read the store again, for "Try again" after it could not be read. */
   async reload(): Promise<readonly SavedPassword[]> {
     await this.queue.catch(() => undefined);
@@ -253,13 +286,17 @@ export class SavedPasswords {
       if (this.failure !== null) throw new Error(this.failure);
       const next = fn(list);
       if (serialiseSavedPasswords(next) === serialiseSavedPasswords(list)) return list;
+      const was = this.store.place?.kind;
       try {
         await this.store.save(next);
       } catch (e) {
         throw new Error(reasonOf(e));
       }
       this.entries = next;
-      return next;
+      if (this.store.place?.kind === was) return next;
+      // kept in another place than the list was read from, which may have held some already
+      this.entries = null;
+      return this.list();
     };
     const done = this.queue.then(run, run);
     this.queue = done.catch(() => undefined);

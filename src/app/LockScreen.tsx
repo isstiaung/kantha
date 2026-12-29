@@ -44,7 +44,7 @@ export async function attemptTouchId(unlock: () => Promise<void> = () => vaultUn
 let touchIdOffered = false;
 
 /** `onChanged`: the lock may be in another state now (opened, or a delete that stopped half-way), and is to be asked again. */
-export function LockScreen({ touchId, onChanged }: { touchId: boolean; onChanged: () => Promise<void> | void }) {
+export function LockScreen({ touchId, passwordsFile = false, onChanged }: { touchId: boolean; passwordsFile?: boolean; onChanged: () => Promise<void> | void }) {
   const field = useRef<PasswordHandle>(null);
   const [filled, setFilled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -100,7 +100,7 @@ export function LockScreen({ touchId, onChanged }: { touchId: boolean; onChanged
         onTouchId={() => void go(() => attemptTouchId())}
         onForgot={() => setResetOpen(true)}
       />
-      <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} what={t("app.lock.reset.what")} onFailed={onChanged} />
+      <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} what={t("app.lock.reset.what")} passwordsFile={passwordsFile} onFailed={onChanged} />
     </>
   );
 }
@@ -120,7 +120,7 @@ function LockHeader({ line }: { line: string }) {
 
 /** The lock's files are not as the app left them: no password opens this, so none is asked for. What was found is said, and the one
  * way on that the app has is offered. */
-export function DamagedLock({ found, onChanged }: { found: string; onChanged: () => Promise<void> | void }) {
+export function DamagedLock({ found, passwordsFile = false, onChanged }: { found: string; passwordsFile?: boolean; onChanged: () => Promise<void> | void }) {
   const [resetOpen, setResetOpen] = useState(false);
   return (
     <div className="relative flex h-full items-center justify-center overflow-auto p-6">
@@ -135,7 +135,7 @@ export function DamagedLock({ found, onChanged }: { found: string; onChanged: ()
           {t("app.lock.damaged.action")}
         </button>
       </main>
-      <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} what={t("app.lock.damaged.resetWhat")} onFailed={onChanged} />
+      <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} what={t("app.lock.damaged.resetWhat")} passwordsFile={passwordsFile} onFailed={onChanged} />
     </div>
   );
 }
@@ -202,7 +202,7 @@ export function LockScreenView({
 export const isResetConfirmed = (typed: string): boolean => typed.trim() === t("settings.deleteAll.confirmWord");
 
 /** The way on from a forgotten password, or a lock that is damaged: everything is deleted, after the word is typed. The window then loads again, empty. */
-function ResetDialog({ open, onClose, what, onFailed }: { open: boolean; onClose: () => void; what: string; onFailed: () => Promise<void> | void }) {
+export function ResetDialog({ open, onClose, what, passwordsFile, onFailed }: { open: boolean; onClose: () => void; what: string; /** Saved statement passwords are in a file under this lock, and go with it. */ passwordsFile: boolean; onFailed: () => Promise<void> | void }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -241,6 +241,7 @@ function ResetDialog({ open, onClose, what, onFailed }: { open: boolean; onClose
           }}
         >
           <p>{what}</p>
+          {passwordsFile && <p>{t("app.lock.reset.passwords")}</p>}
           <p>{t("app.lock.reset.kept")}</p>
           <p>{t("app.lock.reset.next")}</p>
           <Field label={t("app.lock.reset.typeToConfirm", { word })}>

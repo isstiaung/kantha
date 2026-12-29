@@ -1,5 +1,6 @@
 // Settings → App lock: what the card works out apart from the screen.
 import { LOCK_AFTER_CHOICES } from "@/app/idleLock";
+import type { SavedPasswords } from "@/core/importers/savedPasswords";
 import { MIN_PASSWORD_LENGTH, toVaultError } from "@/platform/vault";
 import { vaultProblemText } from "@/platform/vaultText";
 import { t, type StringKey } from "@/strings";
@@ -27,6 +28,19 @@ export function commandProblem<F extends string>(e: unknown, where: { wrongAt: F
   if (problem.code === "wrong_password") return { at: where.wrongAt, text: t(where.wrongText) };
   if (problem.code === "weak_password") return { at: where.weakAt, text: vaultProblemText(problem) };
   return { at: "form", text: where.failed(vaultProblemText(problem)) };
+}
+
+/**
+ * After a restore, which may have brought another lock: the saved statement passwords are read again where the lock has to do with
+ * them. Resolves to whether they are in a file (`passwordsFile`) that the lock in force now cannot open.
+ */
+export async function passwordsAfterRestore(passwordsFile: boolean, saved: Pick<SavedPasswords, "appLockChanged" | "reload" | "unopened">): Promise<boolean> {
+  if (!passwordsFile) {
+    await saved.appLockChanged();
+    return false;
+  }
+  await saved.reload();
+  return saved.unopened;
 }
 
 /** The words for a time the app waits before it locks itself. */

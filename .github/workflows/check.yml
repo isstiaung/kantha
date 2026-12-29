@@ -74,6 +74,17 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo test --locked real_store -- --ignored
         working-directory: src-tauri
+      # a Linux desktop may have no keyring, which the app must tell from one that fails: tried with no message bus at all, with the
+      # address of a bus that is gone, and on a bus that knows of no keyring
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y dbus
+          bare="$RUNNER_TEMP/bare-bus.conf"
+          printf '%s' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>' > "$bare"
+          env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY XDG_RUNTIME_DIR=/nonexistent cargo test --locked no_store_here -- --ignored
+          DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus cargo test --locked no_store_here -- --ignored
+          dbus-run-session --config-file="$bare" -- cargo test --locked no_store_here -- --ignored
+        working-directory: src-tauri
       # Linux keeps them in the desktop's keyring: tried in a GNOME Keyring started for this step, with made-up text
       - if: runner.os == 'Linux'
         run: |

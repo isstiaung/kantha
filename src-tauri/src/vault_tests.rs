@@ -1097,7 +1097,7 @@ fn assert_corrupt(dir: &Path, expect: &str) {
     assert_eq!(tree(dir), on_disk, "nothing was removed or written");
     // the way out
     vault.reset(&db).unwrap();
-    assert_eq!(vault.status(), Status { state: "none", touch_id: vault.status().touch_id, key_id: None, problem: None });
+    assert_eq!(vault.status(), Status { state: "none", touch_id: vault.status().touch_id, key_id: None, passwords_file: false, problem: None });
     assert_eq!(db.query("SELECT count(*) FROM sqlite_master", &[]).unwrap(), vec![vec![json!(0)]]);
 }
 
@@ -1527,7 +1527,7 @@ fn deleting_all_data_from_the_lock_screen_leaves_an_empty_app_with_no_password()
     let (vault, db) = app_with(&tmp.0, &fake);
     assert_eq!(vault.status().state, "locked");
     vault.reset(&db).unwrap();
-    assert_eq!(vault.status(), Status { state: "none", touch_id: TouchId { available: true, enabled: false }, key_id: None, problem: None });
+    assert_eq!(vault.status(), Status { state: "none", touch_id: TouchId { available: true, enabled: false }, key_id: None, passwords_file: false, problem: None });
     assert_eq!(names(&tmp.0), vec![DB_FILE_NAME, "finance.sqlite-shm", "finance.sqlite-wal"]);
     assert!(tmp.path("imports").is_dir() && tmp.path("backups").is_dir(), "the folders stay, empty");
     assert!(fake.keys.lock().unwrap().is_empty());
@@ -1566,6 +1566,7 @@ fn status_answers_while_a_change_holds_the_state() {
         "state": "unlocked",
         "touchId": { "available": true, "enabled": false },
         "keyId": status.key_id,
+        "passwordsFile": false,
     }));
     vault.lock(&db).unwrap();
     assert_eq!(serde_json::to_value(vault.status()).unwrap()["state"], json!("locked"));
@@ -1575,6 +1576,7 @@ fn status_answers_while_a_change_holds_the_state() {
         "state": "none",
         "touchId": { "available": true, "enabled": false },
         "keyId": null,
+        "passwordsFile": false,
     }));
 }
 

@@ -13,6 +13,8 @@ export interface VaultStatus {
   /** `none`: no password is set. `locked`: one is set and the data is closed. `unlocked`: one is set and the data is open. */
   state: VaultState;
   touchId: { available: boolean; enabled: boolean };
+  /** Set when saved statement passwords are in a file of the app's own, which is deleted when the lock is. */
+  passwordsFile?: true;
   /** Set only when what is on disk is a state the app does not leave: what was found, for a person who reads logs. */
   problem?: string;
 }
@@ -92,6 +94,7 @@ export async function vaultStatus(): Promise<VaultStatus> {
   return {
     state: s.state,
     touchId: { available: s.touchId?.available === true, enabled: s.touchId?.enabled === true },
+    ...((s.passwordsFile as unknown) === true ? { passwordsFile: true as const } : {}),
     ...(typeof s.problem === "string" && s.problem !== "" ? { problem: s.problem } : {}),
   };
 }

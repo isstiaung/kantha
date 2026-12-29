@@ -32,7 +32,7 @@ const entry = (id: string, password: string, label = `Label ${id}`): SavedPasswo
 function fakeStore(initial: SavedPassword[] = []) {
   const state = { held: initial, loads: 0, saves: 0, failLoad: null as string | null, failSave: null as string | null };
   const store: PasswordStore = {
-    place: { computer: "this computer", store: "a test store" },
+    place: { kind: "system", computer: "this computer", store: "a test store" },
     async load() {
       state.loads += 1;
       if (state.failLoad) throw new Error(state.failLoad);
@@ -243,6 +243,89 @@ describe("the saved passwords of the app", () => {
     // the order is a convenience: the file still opens when it cannot be written
     expect(await saved.open(file("p2").attempt)).toMatchObject({ password: "p2" });
     expect(saved.problem()).toBeNull();
+  });
+});
+
+describe("where they are kept, on a system that may have no store of its own", () => {
+  type Kind = "system" | "app" | "nowhere";
+  /** Two places, as the Rust side has them, and which one it uses. */
+  function twoPlaces(kind: Kind) {
+    const state = { kind, system: [] as SavedPassword[], app: [] as SavedPassword[], unopened: false, loads: 0 };
+    const store: PasswordStore = {
+      get place() {
+        return { kind: state.kind, computer: "this computer", store: "a test store" };
+      },
+      get unopened() {
+        return state.unopened;
+      },
+      async load() {
+        state.loads += 1;
+        if (state.unopened) throw new Error("cannot be opened");
+        return state.kind === "nowhere" ? [] : [...state[state.kind]];
+      },
+      async save(list) {
+        if (state.kind === "nowhere") throw new Error("nowhere to save");
+        state[state.kind] = [...list];
+      },
+      async forgetUnopened() {
+        state.unopened = false;
+        state.app = [];
+      },
+    };
+    return { state, saved: new SavedPasswords(store, ids) };
+  }
+
+  it("follows App lock where the lock has to do with them, and leaves the system's store alone", async () => {
+    const { state, saved } = twoPlaces("nowhere");
+    expect(await saved.list()).toEqual([]);
+    expect(saved.problem()).toBeNull();
+    await expect(saved.add("L", "p1")).rejects.toThrow("nowhere to save");
+    // App lock turned on
+    state.kind = "app";
+    await saved.appLockChanged();
+    await saved.add("L", "p1");
+    // and off again: what was in memory goes with the file
+    state.kind = "nowhere";
+    state.app = [];
+    await saved.appLockChanged();
+    expect(saved.known()).toEqual([]);
+
+    const system = twoPlaces("system");
+    system.state.system = [entry("a", "p1")];
+    await system.saved.list();
+    await system.saved.appLockChanged();
+    expect(system.state.loads).toBe(1);
+  });
+
+  it("saved in another place than it was read from, it is read again, so a later change drops nothing that was there", async () => {
+    const { state, saved } = twoPlaces("app");
+    state.app = [entry("a", "p1")];
+    await saved.list();
+    const store = (saved as unknown as { store: PasswordStore }).store;
+    const save = store.save.bind(store);
+    // the store appears with this very change, and had one of its own
+    store.save = async (list) => {
+      state.kind = "system";
+      await save([...list, entry("own", "p9")]);
+    };
+    await saved.add("L", "p2");
+    store.save = save;
+    expect(saved.known()?.map((e) => e.password)).toEqual(["p2", "p1", "p9"]);
+    await saved.remove("a");
+    expect(state.system.map((e) => e.password)).toEqual(["p2", "p9"]);
+  });
+
+  it("a file that cannot be opened is not written until the owner forgets what is in it", async () => {
+    const { state, saved } = twoPlaces("app");
+    state.app = [entry("a", "p1")];
+    state.unopened = true;
+    expect(await saved.list()).toEqual([]);
+    expect([saved.problem(), saved.unopened]).toEqual(["cannot be opened", true]);
+    expect(await saved.remember("p2", "x.pdf")).toBe(false);
+    expect(state.app.map((e) => e.password)).toEqual(["p1"]);
+    expect(await saved.forgetUnopened()).toEqual([]);
+    expect([saved.problem(), saved.unopened]).toEqual([null, false]);
+    expect(await saved.remember("p2", "x.pdf")).toBe(true);
   });
 });
 

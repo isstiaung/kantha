@@ -154,8 +154,9 @@ export function VaultGateView({ state, children, onRetry, onUnlocked }: { state:
     );
   }
   const { touchId, problem } = state.status;
-  if (lockView(state.status) === "damaged") return <DamagedLock found={problem ?? ""} onChanged={() => onUnlocked?.()} />;
-  return <LockScreen touchId={touchId.available && touchId.enabled} onChanged={() => onUnlocked?.()} />;
+  const passwordsFile = state.status.passwordsFile === true;
+  if (lockView(state.status) === "damaged") return <DamagedLock found={problem ?? ""} passwordsFile={passwordsFile} onChanged={() => onUnlocked?.()} />;
+  return <LockScreen touchId={touchId.available && touchId.enabled} passwordsFile={passwordsFile} onChanged={() => onUnlocked?.()} />;
 }
 
 /** "Lock" at the foot of the side bar: there only while a password is set (and so the app is open behind it). */

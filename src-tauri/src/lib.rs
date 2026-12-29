@@ -31,6 +31,7 @@ pub fn run() {
             secrets::statement_passwords_get,
             secrets::statement_passwords_set,
             secrets::statement_passwords_delete,
+            secrets::statement_passwords_forget_unopened,
             vault::vault_status,
             vault::vault_set_password,
             vault::vault_unlock,

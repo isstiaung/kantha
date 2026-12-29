@@ -12,6 +12,12 @@
 //! * Each kept copy is a file of its own: `PFV1` (4 bytes), a 24-byte random nonce, then XChaCha20-Poly1305 ciphertext
 //!   with its tag (the magic is the associated data). The key is HKDF-SHA256 of the data key, info `files`. A file
 //!   without the magic is plain and is read as it is, so a half-converted folder still reads.
+//! * Saved statement passwords, only where the system has no password store of its own (src/secrets.rs chooses):
+//!   `statement-passwords.sealed`, one file beside the database. `KSP1` (4 bytes), a 24-byte nonce drawn afresh at every
+//!   write, then XChaCha20-Poly1305 ciphertext with its tag; the associated data names the kind of file and its version. The
+//!   key is HKDF-SHA256 of the data key, info `statement-passwords`. It opens only while unlocked, goes when the password is
+//!   removed or everything is deleted from the lock screen, and is in no backup. A restore that brings another lock leaves
+//!   it as it is, though the new lock cannot open it: it is never written over, only removed when the person says so.
 //! * The **password** is stretched with Argon2id (64 MiB, 3 passes, 1 lane, a 16-byte random salt) into a key that wraps
 //!   the data key with XChaCha20-Poly1305. The wrap, the salt and the cost are `vault.json`, with a second copy
 //!   `vault.json.bak`. Changing the password rewraps the data key and touches nothing else.
@@ -48,12 +54,13 @@
 //!     encrypted read as they are, and the next unlock encrypts them.
 //!
 //! Removing the password (`remove_password`): plain copy `finance.sqlite.vault-tmp` proved -> kept copies and
-//! snapshots back to plain -> journal `remove` -> rename over `finance.sqlite` -> `vault.json` (+ `.bak`) removed ->
-//! journal removed.
+//! snapshots back to plain -> journal `remove` -> rename over `finance.sqlite` -> the file of saved statement passwords
+//! removed -> `vault.json` (+ `.bak`) removed -> journal removed.
 //!  4. `vault.json`, encrypted database, a leftover plain `finance.sqlite.vault-tmp` (journal or not): the swap did not
 //!     happen. The plain copy and the journal are removed. State `locked`; the next unlock encrypts the kept copies again.
 //!  5. journal `remove`, `vault.json`, plain database: the swap happened, and everything was plain before it. The
-//!     removal is finished: `vault.json`, its copy and the journal are removed. State `none`.
+//!     removal is finished: `vault.json`, its copy, the journal and the file of saved statement passwords are removed.
+//!     State `none`.
 //!
 //! Restoring a backup that is locked with another password (`restore` after `adopt`): the backup's database staged as
 //! `finance.sqlite.restore-tmp` -> journal `adopt` (the backup's `vault.json`, the staged file's first 16 bytes, which
@@ -125,12 +132,17 @@ const VAULT_FILE: &str = "vault.json";
 const VAULT_BAK: &str = "vault.json.bak";
 const JOURNAL_FILE: &str = "vault.op.json";
 const TOUCH_ID_FILE: &str = "vault.touchid";
+const PASSWORDS_FILE: &str = "statement-passwords.sealed";
 const IMPORTS_DIR: &str = "imports";
 const BACKUPS_DIR: &str = "backups";
 /// The suffix of a file being written, to be renamed over the file it replaces.
 const TMP_SUFFIX: &str = ".vault-tmp";
 /// The first bytes of an encrypted kept copy.
 const MAGIC: &[u8; 4] = b"PFV1";
+/// The first bytes of the file of saved statement passwords; the last one is its version.
+const PASSWORDS_MAGIC: &[u8; 4] = b"KSP1";
+/// What that file is and its version, bound to its ciphertext: no other thing this app encrypts can stand in for it.
+const PASSWORDS_AAD: &[u8] = b"kantha statement passwords v1";
 const NONCE_LEN: usize = 24;
 const MIN_PASSWORD_CHARS: usize = 8;
 /// Snapshots of the database taken before a restore: the safety net, kept (the other files in `backups/` are scratch).
@@ -472,6 +484,34 @@ impl Keys {
     }
 }
 
+/// The key of the file of saved statement passwords. Drawn when it is needed, never kept.
+fn passwords_key(keys: &Keys) -> Secret {
+    subkey(&keys.dek, b"statement-passwords")
+}
+
+/// What the app's own file of saved statement passwords says (src/secrets.rs).
+pub(crate) enum SavedFile {
+    /// No password is set, so there is no key to keep such a file under.
+    NoLock,
+    Locked,
+    /// No such file: nothing was saved in it.
+    Absent,
+    /// There is one, and it cannot be read or does not open with this lock's key. Which of the two is never told apart.
+    Unopened,
+    Open(Zeroizing<String>),
+}
+
+/// Why the file was not written. No text of the system's or of the file goes with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotSaved {
+    NoLock,
+    Locked,
+    /// The file that is there cannot be opened, and is not written over.
+    Unopened,
+    /// The system would not write or remove it.
+    Disk,
+}
+
 /// Which key a kept copy was stored under.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Under {
@@ -747,9 +787,17 @@ fn wipe(dir: &Path, platform: &dyn Platform) -> Result<(), String> {
             gone.map_err(|e| io(format!("cannot remove {}: {e}", path.display())))?;
         }
     }
+    remove_passwords(dir)?;
     remove_vault_files(dir)?;
     remove(&dir.join(TOUCH_ID_FILE))?;
     remove_journal(dir)
+}
+
+/// Remove the file of saved statement passwords, and the half of one that was being written.
+fn remove_passwords(dir: &Path) -> Result<(), String> {
+    let path = dir.join(PASSWORDS_FILE);
+    remove(&with_suffix(&path, ".tmp"))?;
+    remove(&path)
 }
 
 /// Remove the `*.vault-tmp` files under the kept copies and the snapshots: each is a file that was being rewritten
@@ -788,7 +836,7 @@ fn recover(dir: &Path, platform: &dyn Platform) -> Phase {
     };
 
     // halves of an atomic write: never the file itself
-    for name in [VAULT_FILE, VAULT_BAK, JOURNAL_FILE, TOUCH_ID_FILE] {
+    for name in [VAULT_FILE, VAULT_BAK, JOURNAL_FILE, TOUCH_ID_FILE, PASSWORDS_FILE] {
         let _ = fs::remove_file(dir.join(format!("{name}.tmp")));
     }
 
@@ -883,6 +931,10 @@ fn recover(dir: &Path, platform: &dyn Platform) -> Phase {
 
     let _ = remove_journal(dir);
     remove_half_written(dir);
+    // a removal cut short before it got to the saved statement passwords: with no lock there is no key to open them
+    if matches!(phase, Phase::None) {
+        let _ = remove_passwords(dir);
+    }
     // a Touch ID setting for a lock that is not this one
     let mark = read_touch_id_mark(dir);
     let keep_mark = match (&phase, &mark) {
@@ -1556,6 +1608,8 @@ pub struct Status {
     /// The id of the lock in use (what `vault.json` calls `keyId`): a backup made under the same lock carries the same
     /// one. Null when no password is set.
     pub key_id: Option<String>,
+    /// Whether the app keeps saved statement passwords in a file of its own, which goes when the lock goes.
+    pub passwords_file: bool,
     /// Set when what is on disk is no state the app can open (the state is then `locked`): what was found.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -1695,7 +1749,13 @@ impl Vault {
                 (Some(key_id), Some(mark)) => mark.key_id == *key_id,
                 _ => false,
             };
-        Status { state: shown.state, touch_id: TouchId { available, enabled }, key_id: shown.key_id, problem: shown.problem }
+        Status {
+            state: shown.state,
+            touch_id: TouchId { available, enabled },
+            key_id: shown.key_id,
+            passwords_file: self.has_passwords_file(),
+            problem: shown.problem,
+        }
     }
 
     /// Set the first password: the database is copied into an encrypted file, the copy proved, the lock written, the
@@ -1887,7 +1947,9 @@ impl Vault {
             Err(failed) => Err(io(format!("the password is removed, but the database could not be reopened: {}", failed.why))),
         };
         self.crash("remove:swapped");
-        // the plain database is in place: the lock goes, then the journal
+        // The plain database is in place. The saved statement passwords go first, for their key goes with the lock (the
+        // next start tries again if they would not); then the lock, then the journal.
+        let _ = remove_passwords(&self.dir);
         let removed = remove_vault_files(&self.dir);
         let _ = fs::remove_file(self.dir.join(TOUCH_ID_FILE));
         let _ = self.platform.key_delete(&file.key_id);
@@ -2015,6 +2077,67 @@ impl Vault {
             None => write_atomic(&path, TMP_SUFFIX, bytes, false),
             Some(keys) if matches!(keys.open_file(bytes), Some((_, Under::Own))) => write_atomic(&path, TMP_SUFFIX, bytes, false),
             Some(keys) => write_atomic(&path, TMP_SUFFIX, &keys.seal_file(bytes)?, false),
+        }
+    }
+
+    /// Whether there is a file of saved statement passwords. Asks for no key and waits for nothing.
+    pub(crate) fn has_passwords_file(&self) -> bool {
+        self.dir.join(PASSWORDS_FILE).exists()
+    }
+
+    /// What the file of saved statement passwords holds.
+    pub(crate) fn passwords_read(&self) -> SavedFile {
+        self.passwords_of(&self.guard())
+    }
+
+    fn passwords_of(&self, inner: &Inner) -> SavedFile {
+        let keys = match &inner.phase {
+            Phase::None => return SavedFile::NoLock,
+            Phase::Locked(_) | Phase::Corrupt(_) => return SavedFile::Locked,
+            Phase::Unlocked(_, keys) => keys,
+        };
+        let stored = match fs::read(self.dir.join(PASSWORDS_FILE)) {
+            Ok(stored) => stored,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SavedFile::Absent,
+            Err(_) => return SavedFile::Unopened,
+        };
+        let start = PASSWORDS_MAGIC.len() + NONCE_LEN;
+        if stored.len() < start || !stored.starts_with(PASSWORDS_MAGIC) {
+            return SavedFile::Unopened;
+        }
+        unseal(&passwords_key(keys), &stored[PASSWORDS_MAGIC.len()..start], PASSWORDS_AAD, &stored[start..])
+            .and_then(|plain| std::str::from_utf8(&plain).ok().map(|text| Zeroizing::new(text.to_owned())))
+            .map_or(SavedFile::Unopened, SavedFile::Open)
+    }
+
+    /// Put `text` in the file of saved statement passwords, in place of what it held; None removes the file. One that is
+    /// there and cannot be opened is neither written over nor removed.
+    pub(crate) fn passwords_write(&self, text: Option<&str>) -> Result<(), NotSaved> {
+        let inner = self.guard();
+        match self.passwords_of(&inner) {
+            SavedFile::NoLock => return Err(NotSaved::NoLock),
+            SavedFile::Locked => return Err(NotSaved::Locked),
+            SavedFile::Unopened => return Err(NotSaved::Unopened),
+            SavedFile::Absent | SavedFile::Open(_) => {}
+        }
+        let (Some(text), Phase::Unlocked(_, keys)) = (text, &inner.phase) else {
+            return remove_passwords(&self.dir).map_err(|_| NotSaved::Disk);
+        };
+        let (nonce, ct) = seal(&passwords_key(keys), PASSWORDS_AAD, text.as_bytes()).map_err(|_| NotSaved::Disk)?;
+        let stored = [PASSWORDS_MAGIC.as_slice(), &nonce, &ct].concat();
+        let path = self.dir.join(PASSWORDS_FILE);
+        // a half left by an earlier write would keep whatever permissions it has
+        remove(&with_suffix(&path, ".tmp")).map_err(|_| NotSaved::Disk)?;
+        write_atomic(&path, ".tmp", &stored, true).map_err(|_| NotSaved::Disk)
+    }
+
+    /// The person chose to forget saved statement passwords that cannot be opened. A file that does open stays.
+    pub(crate) fn passwords_forget_unopened(&self) -> Result<(), NotSaved> {
+        let inner = self.guard();
+        match self.passwords_of(&inner) {
+            SavedFile::Locked => Err(NotSaved::Locked),
+            SavedFile::Unopened => remove_passwords(&self.dir).map_err(|_| NotSaved::Disk),
+            SavedFile::NoLock | SavedFile::Absent | SavedFile::Open(_) => Ok(()),
         }
     }
 
