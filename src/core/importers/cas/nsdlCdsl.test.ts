@@ -86,6 +86,9 @@ describe("CDSL-issued consolidated account statement", () => {
     expect(participantMatches("MONEYLICIOUS SECURITIES PRIVATE LIMITED", { institution: "Stable Money", name: "Bonds" })).toBe(false);
     expect(participantMatches("ZERODHA BROKING LIMITED", { institution: "Stable Money", name: "Bonds" })).toBe(false);
     expect(participantMatches("HDFC SECURITIES LIMITED", { institution: "HDFC Bank", name: "Savings" })).toBe(true);
+    // what kind of account it is, in the account's own name, names no institution
+    expect(participantMatches("OLD STOCKS AND SHARES LIMITED", { institution: "INDmoney", name: "US Stocks" })).toBe(false);
+    expect(participantMatches("TRADING SAMPLE LIMITED", { institution: "Trading Sample", name: "Demat" })).toBe(true);
   });
 
   it("a listed company's printed name spells its symbol, for a share known without an ISIN", () => {

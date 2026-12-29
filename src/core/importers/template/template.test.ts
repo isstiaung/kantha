@@ -266,6 +266,23 @@ describe("the template on the ledger", () => {
     close();
   }, 120_000);
 
+  it("a label that names no institution the app knows is an account of its own, never one whose name has the same word for its kind", async () => {
+    const rows = ["2024-01-02,SampleOne · Broker,buy,SAMPLE,50,1000,,INR", "2024-01-03,Old Broker,buy,OTHER,1,100,,INR"];
+    for (const [made, order] of [[true, rows], [false, rows], [false, [...rows].reverse()]] as const) {
+      const { db, close } = await testDb();
+      if (made) await repo.createAccount(db, { institution: "SampleOne", name: "Broker", type: "broker", currency: "INR", country: "IN" });
+      const content = bytesOf(["date,account,type,asset,quantity,price,amount,currency", ...order, ""].join("\n"));
+      const read = async () => content;
+      const plan = await planFolder(db, [{ path: "/s/own.csv", relPath: "own.csv" }], { read, passwords: new RunPasswords(async () => null) });
+      expect((await runFolderPlan(db, plan.lines, { read })).failed).toEqual([]);
+      const names = new Map((await repo.listAccounts(db)).map((a) => [a.id, a.institution]));
+      const symbols = new Map((await repo.listInstruments(db)).map((i) => [i.id, i.symbol]));
+      const bought = (await repo.allTransactions(db)).filter((t) => t.type === "BUY").map((t) => [names.get(t.accountId), symbols.get(t.instrumentId!)]);
+      expect(bought.sort()).toEqual([["Old Broker", "OTHER"], ["SampleOne", "SAMPLE"]]);
+      close();
+    }
+  }, 60_000);
+
   it("the newest version of the file stands, whichever is imported first: a corrected row replaces the old one", async () => {
     const v1 = ["date,account,type,asset,quantity,price,amount,currency", "2024-01-02,ExampleX,buy,SAMPLE,50,1000,,INR", "2024-01-03,ExampleX,buy,OTHER,1,100,,INR", ""].join("\n");
     const v2 = v1.replace("2024-01-02,ExampleX,buy,SAMPLE,50,1000", "2024-01-02,ExampleX,buy,SAMPLE,5,1000");

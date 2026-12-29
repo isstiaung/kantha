@@ -119,10 +119,20 @@ const PARTICIPANT_ALIASES: readonly [RegExp, RegExp][] = [
   [/indmoney|indstocks/i, /INDSTOCKS|INDMONEY|FINWIZARD/i],
 ];
 
+/** Words that name no institution. */
+const COMPANY_WORDS: ReadonlySet<string> = new Set(["BANK", "LIMITED", "SECURITIES", "BROKING", "ACCOUNT", "DEMAT", "SAVINGS", "BONDS", "CARD", "CARDS", "CREDIT"]);
+/** Words of an account's own name that say what kind of account it is, or what is in it: "Old Broker" is not "Sample Securities · Broker". */
+const KIND_WORDS: ReadonlySet<string> = new Set([
+  "ACCOUNTS", "BOND", "BROKER", "BROKERAGE", "CASH", "CURRENT", "DEPOSIT", "DEPOSITS", "EQUITY", "ESOP", "ESOPS", "FIXED", "FOLIO", "FOLIOS",
+  "FOREX", "FUND", "FUNDS", "GOLD", "INVESTMENT", "INVESTMENTS", "JOINT", "LOCKER", "MUTUAL", "PHYSICAL", "PLAN", "RECURRING", "SALARY", "SHARES", "STOCKS",
+  "TIER", "TRADING",
+]);
+const wordsOf = (text: string): string[] => text.toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 4 && !COMPANY_WORDS.has(w));
+
 /** Whether a demat account's participant is the target account's institution. */
 export function participantMatches(participant: string, account: { institution: string; name: string }): boolean {
   const p = participant.toUpperCase();
-  const words = `${account.institution} ${account.name}`.toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 4 && !["BANK", "LIMITED", "SECURITIES", "BROKING", "ACCOUNT", "DEMAT", "SAVINGS", "BONDS", "CARD", "CARDS", "CREDIT"].includes(w));
+  const words = [...wordsOf(account.institution), ...wordsOf(account.name).filter((w) => !KIND_WORDS.has(w))];
   if (words.some((w) => new RegExp(`\\b${w}\\b`).test(p))) return true;
   // an institution typed as one word ("WintWealth") against a participant that leads with its first ("WINT SECURITIES …"),
   // or the other way round: the leading names only, never a word further in ("Stable Money" is not "MONEYLICIOUS …")
