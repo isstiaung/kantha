@@ -60,7 +60,7 @@ describe("the lock's commands", () => {
       ["vault_remove_password", { password: "synthetic-pass-1" }],
       ["vault_touch_id_set", { enabled: true, reason: "turn on Touch ID" }],
       ["vault_touch_id_set", { enabled: false, reason: "turn on Touch ID" }],
-      ["vault_write_file", { path: "/data/imports/2026-12-28/a.pdf", bytes }],
+      ["vault_write_file", bytes, { headers: { path: "%2Fdata%2Fimports%2F2026-12-28%2Fa.pdf" } }],
       ["vault_export_plain", { dest: "/data/backups/tmp-unlocked-1.sqlite" }],
       ["vault_adopt", { vault: '{"version":1,"keyId":"aa"}', password: "synthetic-pass-2" }],
       ["vault_reset"],

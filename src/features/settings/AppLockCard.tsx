@@ -96,7 +96,7 @@ export function AppLockCard() {
             onClick={async () => {
               if (!(await ask(t("settings.appLock.exportUnlocked.warning"), t("settings.appLock.exportUnlocked.action")))) return;
               await run(async () => {
-                const path = await runJob(t("settings.jobs.unlockedCopy"), exportUnlockedCopy);
+                const path = await runJob(t("settings.jobs.unlockedCopy"), exportUnlockedCopy, t("settings.backup.progress.exporting"));
                 return path === null ? CANCELLED : t("settings.appLock.exportUnlocked.done", { path });
               });
             }}

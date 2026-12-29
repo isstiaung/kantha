@@ -2504,32 +2504,25 @@ pub async fn vault_read_file(lock: State<'_, Vault>, path: String) -> Result<tau
     lock.read_file(&path).map(tauri::ipc::Response::new)
 }
 
-/// Takes the call either way it can be made: `{ path, bytes }` as ordinary arguments (`bytes` a list of numbers, which
-/// is what a `Uint8Array` inside the arguments becomes), or the bytes as the raw body with the path, percent-encoded,
-/// in a `path` header, which costs far less for a large file.
+/// The bytes are the call's raw body and the path, percent-encoded, is in its `path` header: as an ordinary argument the bytes
+/// would come as a list of numbers, ten times slower for a statement.
 #[tauri::command]
 pub async fn vault_write_file(lock: State<'_, Vault>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    #[derive(Deserialize)]
-    struct Args {
-        path: String,
-        bytes: Vec<u8>,
-    }
-    match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => {
-            let header = request
-                .headers()
-                .get("path")
-                .ok_or_else(|| io("no path was given for the file to write"))?;
-            let path = percent_encoding::percent_decode(header.as_bytes())
-                .decode_utf8()
-                .map_err(|_| io("the path of the file to write is not text"))?;
-            lock.write_file(&path, bytes)
-        }
-        tauri::ipc::InvokeBody::Json(value) => {
-            let args = Args::deserialize(value).map_err(|_| io("the file to write needs a path and its bytes"))?;
-            lock.write_file(&args.path, &args.bytes)
-        }
-    }
+    let (path, bytes) = file_to_write(request.headers().get("path").map(|h| h.as_bytes()), request.body())?;
+    lock.write_file(&path, &bytes)
+}
+
+fn file_to_write<'a>(path: Option<&'a [u8]>, body: &'a tauri::ipc::InvokeBody) -> Result<(Cow<'a, str>, Cow<'a, [u8]>), String> {
+    let path = path.ok_or_else(|| io("no path was given for the file to write"))?;
+    let path = percent_encoding::percent_decode(path)
+        .decode_utf8()
+        .map_err(|_| io("the path of the file to write is not text"))?;
+    let bytes = match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => Cow::Borrowed(bytes.as_slice()),
+        // a window that cannot send raw bytes sends the same as a list of numbers
+        tauri::ipc::InvokeBody::Json(value) => Cow::Owned(Vec::<u8>::deserialize(value).map_err(|_| io("the file to write is not bytes"))?),
+    };
+    Ok((path, bytes))
 }
 
 #[tauri::command]

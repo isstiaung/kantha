@@ -6,6 +6,7 @@ import { useAppSettings, useDbMutation, useImportBatches } from "@/app/queries";
 import * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { createBackup, restoreBackup } from "@/platform/backup";
+import type { Say } from "@/platform/progress";
 import { vaultStatus } from "@/platform/vault";
 import { clearDir, importsDir } from "@/platform";
 import { bringForward, useDb } from "@/app/DbProvider";
@@ -56,7 +57,10 @@ export function SettingsPage() {
   // Removing an import undoes everything commitImport wrote for that batch (links first, then checkpoints,
   // rows, batch; opening balances re-derived) and rebuilds the account's reconstructed holdings, so the file can be
   // imported again after a parser fix. A decision: the journal keeps it by the file's SHA-256.
-  const deleteBatch = useDbMutation((db, id: string) => runJob(t("settings.jobs.deleteImport"), () => perform(db, "import.delete", { batchId: id })));
+  const deleteBatch = useDbMutation((db, id: string) => runJob(t("settings.jobs.deleteImport"), (say) => {
+    say(t("settings.jobs.deleting"));
+    return perform(db, "import.delete", { batchId: id });
+  }));
   const [deleting, setDeleting] = useState<{ id: string; filename: string; rowCount: number; taxDoc: boolean } | null>(null);
   const { db } = useDb();
   const qc = useQueryClient();
@@ -76,11 +80,11 @@ export function SettingsPage() {
   const save = useDbMutation((db, patch: Partial<repo.AppSettings>) => perform(db, "settings.save", patch));
 
   /** Runs an action of this page as the app's one job; `done` is what to say when it was not cancelled (null or false is a cancel). */
-  async function run<R>(job: string, fn: () => Promise<R>, done: (r: Exclude<R, null | false>) => string) {
+  async function run<R>(job: string, fn: (say: Say) => Promise<R>, done: (r: Exclude<R, null | false>) => string, title?: string) {
     setErr(null);
     setMsg(null);
     try {
-      const r = await runJob(job, fn);
+      const r = await runJob(job, fn, title);
       setMsg(r === null || r === false ? t("app.state.cancelled") : done(r as Exclude<R, null | false>));
     } catch (e) {
       setErr(e);
@@ -91,8 +95,8 @@ export function SettingsPage() {
     if (!(await ask(t("settings.backup.restoreConfirm"), t("settings.backup.restoreAction")))) return;
     await run(
       t("settings.jobs.restore"),
-      async () => {
-        const r = await restoreBackup(askBackupPassword, (fn) => replacingData(db, fn)).catch(async (e: unknown) => {
+      async (say) => {
+        const r = await restoreBackup(askBackupPassword, (fn) => replacingData(db, fn), say).catch(async (e: unknown) => {
           // the lock may be the backup's by now, though the data is not
           await vault.refresh();
           throw e;
@@ -102,10 +106,12 @@ export function SettingsPage() {
         const problems = r.unfinished === null ? [] : [r.unfinished];
         try {
           // what opening the app does for data of an older version
+          say(t("settings.backup.progress.bringing"));
           await bringForward(db);
         } catch (e) {
           problems.push(e instanceof Error ? e.message : String(e));
         }
+        say(t("settings.backup.progress.loading"));
         await qc.invalidateQueries();
         const lock = await vaultStatus().catch(() => null);
         const unopened = await passwordsAfterRestore(lock?.passwordsFile === true, savedPasswords);
@@ -117,6 +123,7 @@ export function SettingsPage() {
         if (problems.length > 0) setErr(new Error(t("settings.backup.restoredUnfinished", { why: problems.join(" ") })));
         return unopened ? `${said} ${t("settings.backup.passwordsUnopened")}` : said;
       },
+      t("settings.backup.progress.restoring"),
     );
   }
 
@@ -140,7 +147,7 @@ export function SettingsPage() {
   async function resetBackupNow() {
     setResetErr(null);
     try {
-      setResetBackup(await runJob(t("settings.jobs.backup"), createBackup));
+      setResetBackup(await runJob(t("settings.jobs.backup"), createBackup, t("settings.backup.progress.saving")));
     } catch (e) {
       setResetErr(e);
     }
@@ -149,7 +156,8 @@ export function SettingsPage() {
     if (!resetReady) return;
     setResetErr(null);
     try {
-      await runJob(t("settings.jobs.deleteAll"), async () => {
+      await runJob(t("settings.jobs.deleteAll"), async (say) => {
+        say(t("settings.jobs.deleting"));
         // alone: no refresh or rebuild in flight writes into the emptied database
         await replacingData(db, () => repo.resetAllData(db));
         // the data is gone from here on, whatever becomes of the archived statement copies: they belong to imports that no longer
@@ -189,7 +197,7 @@ export function SettingsPage() {
             {vault.status.state !== "none" && <> {t("settings.backup.lockedNote")}</>}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" disabled={busy} onClick={() => run(t("settings.jobs.backup"), createBackup, (path) => t("settings.backup.saved", { path }))}>
+            <Button variant="primary" disabled={busy} onClick={() => run(t("settings.jobs.backup"), createBackup, (path) => t("settings.backup.saved", { path }), t("settings.backup.progress.saving"))}>
               {t("settings.backup.save")}
             </Button>
             <Button

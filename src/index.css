@@ -89,6 +89,32 @@ dialog[open]::backdrop {
   }
 }
 
+/* Work with no known end: a part of the bar goes across it. Only `transform` moves, so it goes on while the page is busy. */
+.at-work {
+  animation: go-across 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes go-across {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .at-work {
+    animation: fade-in-out 2s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes fade-in-out {
+  from {
+    opacity: 0.35;
+  }
+}
+
 /* A table no wider than its place keeps its headings in view while the page scrolls. */
 .table-fits > table > thead th {
   position: sticky;
