@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
 const host = process.env.TAURI_DEV_HOST;
@@ -20,6 +21,25 @@ const ownFilesOnly: Plugin = {
   ],
 };
 
+/** What a search engine, or a chat where the demo's link is shared, says and shows of it. The picture is docs/card.png, made-up data like the demo's. */
+const DEMO_ADDRESS = "https://isstiaung.github.io/kantha/";
+const linkPreview: Plugin = {
+  name: "demo-link-preview",
+  transformIndexHtml: () => {
+    const title = "Kantha, the online demo";
+    const description = "Your money, worked out from your own statements: a desktop app for India. Try it here with made-up data; nothing is saved.";
+    const named = { description, "twitter:card": "summary_large_image" };
+    const og = { "og:type": "website", "og:url": DEMO_ADDRESS, "og:title": title, "og:description": description, "og:image": `${DEMO_ADDRESS}card.png`, "og:image:alt": "Kantha's dashboard with made-up data" };
+    return [
+      ...Object.entries(named).map(([name, content]) => ({ tag: "meta", attrs: { name, content }, injectTo: "head" as const })),
+      ...Object.entries(og).map(([property, content]) => ({ tag: "meta", attrs: { property, content }, injectTo: "head" as const })),
+    ];
+  },
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "card.png", source: readFileSync(new URL("./docs/card.png", import.meta.url)) });
+  },
+};
+
 /** The online demo is the app as published: an add-on of this clone's own is left out of it, code and all. */
 const shippedAddOnsOnly: Plugin = {
   name: "demo-shipped-add-ons-only",
@@ -31,7 +51,7 @@ const shippedAddOnsOnly: Plugin = {
 export default defineConfig(({ mode }) => ({
   // `npm run build:demo`: the online demo, served by GitHub Pages under /kantha/. Pages are addressed after the "#", so a reload works
   ...(mode === "demo" ? { base: "/kantha/", build: { outDir: "dist-demo" } } : {}),
-  plugins: [react(), tailwindcss(), ...(mode === "demo" ? [ownFilesOnly, shippedAddOnsOnly] : [])],
+  plugins: [react(), tailwindcss(), ...(mode === "demo" ? [ownFilesOnly, linkPreview, shippedAddOnsOnly] : [])],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
