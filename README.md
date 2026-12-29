@@ -6,7 +6,8 @@ shares and foreign accounts alongside.
 
 Kantha is a kind of embroidery from Bengal in which layers of old cloth are stitched into something new. The app does that with old statements.
 
-- **Your data stays on your computer.** No account, no server. The app goes online only to look up public prices and rates.
+- **Your data stays on your computer.** No account, no server. The app goes online only to look up public prices and rates and, if you ask it to, whether there is a
+  new version.
 - **It starts from files, not from typing.** Import a folder of statements, and transfers, deposits, dividends and card bills are matched up.
 - **It says what it does not know.** Every figure is checked against the balances your statements print. What does not add up is listed, with the
   document that would settle it.

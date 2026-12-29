@@ -6,6 +6,7 @@ import { t, type StringKey } from "@/strings";
 import { useAppSettings } from "./queries";
 import { RunGuard } from "./runGuard";
 import { HideFiguresControl } from "./HideFiguresControl";
+import { NewVersionNotice } from "./NewVersionNotice";
 import { ImportLeftOutNotice, UnfinishedNotice } from "./UnfinishedNotice";
 import { LockControl, useVault } from "./VaultGate";
 
@@ -100,6 +101,7 @@ export function Layout() {
         )}
         <UnfinishedNotice />
         <ImportLeftOutNotice />
+        <NewVersionNotice />
         <div className="mx-auto max-w-7xl px-6 py-6">
           <RunGuard>
             <Outlet />

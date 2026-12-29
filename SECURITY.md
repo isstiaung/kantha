@@ -10,7 +10,10 @@ Only the latest version is supported.
 
 ## What the app does and does not protect
 
-- Everything stays on your Mac. The app makes network requests only to look up public prices and rates.
+- Everything stays on your computer. The app makes network requests only to look up public prices and rates, and to ask GitHub for the
+  number of its latest version. It asks GitHub only when you press Check now, or once a day if you turn that on in Settings; it is off to begin
+  with. The request carries nothing about you or your data. GitHub sees your internet address, as any site you visit does.
+- The app does not download or install new versions. It opens the download page in your browser.
 - App lock is off until you set a password. With it on, the database and the kept copies of your statements are encrypted. With it off,
-  they are protected only by your Mac's own disk encryption (FileVault).
+  they are protected only by your computer's own disk encryption (FileVault on a Mac, BitLocker on Windows).
 - Exports and backups you save elsewhere are yours to protect.

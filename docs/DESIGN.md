@@ -8,7 +8,8 @@ the comments beside its code.
 1. **Exact.** Money is decimal, end to end. A figure that cannot be exact says so and why.
 2. **Replayable.** Files plus the decisions made in the app give the same ledger every time, whatever order the files come in.
 3. **General.** A rule holds for anyone with that kind of statement. Nothing is special-cased for one person's data.
-4. **Local.** Nothing leaves the computer. The only requests are for public prices and rates.
+4. **Local.** Nothing leaves the computer. The only requests are for public prices and rates, and for the number of the latest version when the
+   person asks for it.
 5. **Asks rather than guesses.** When evidence allows two readings, the app shows both and lets the person choose.
 
 It does not trade, pay bills, sync, or serve several people at once.
@@ -97,6 +98,9 @@ kept in the database, so the app works offline.
 - One thing writes to the ledger at a time. The order is always: price refresh, then ledger lock, then decision journal. The ledger lock cannot be taken twice by the
   same work.
 - With App lock on, the database (SQLCipher), the kept statements and working copies are encrypted under a random key, which the password or Touch ID unlocks.
+- The check for a new version is off until it is turned on, and then asks GitHub at most once a day. The app downloads nothing itself. The page it opens
+  is built from the app's own repository and a checked version number, never from the answer. The switch belongs to the computer, like Hide
+  figures: backups, setup files and rebuilds leave it out, and deleting all data does not change it.
 - Statement passwords, if saved, live in the Mac's Keychain and are read only when needed.
 
 ## The screens

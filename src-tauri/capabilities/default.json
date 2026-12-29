@@ -52,7 +52,8 @@
         { "url": "https://api.frankfurter.dev/*" },
         { "url": "https://ibjarates.com/*" },
         { "url": "https://www.bseindia.com/download/BhavCopy/Equity/*" },
-        { "url": "https://nsearchives.nseindia.com/content/historical/EQUITIES/*" }
+        { "url": "https://nsearchives.nseindia.com/content/historical/EQUITIES/*" },
+        { "url": "https://api.github.com/repos/isstiaung/kantha/releases/latest" }
       ]
     }
   ]

@@ -27,6 +27,7 @@ import { useConfirm } from "@/ui/confirm";
 import { useAskPassword } from "@/ui/password";
 import { useVault } from "@/app/VaultGate";
 import { AppLockCard } from "./AppLockCard";
+import { NewVersionCard } from "./NewVersionCard";
 import { ScreenCard } from "./ScreenCard";
 import { replacingData } from "@/features/market/runner";
 import { readerLabel } from "@/ui/readerLabel";
@@ -265,6 +266,8 @@ export function SettingsPage() {
 
       <fieldset disabled={busy} className="min-w-0">
         <ScreenCard />
+
+        <NewVersionCard />
 
         <div className="mt-4">
           <ExportPanel />

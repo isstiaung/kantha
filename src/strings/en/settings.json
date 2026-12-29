@@ -53,6 +53,18 @@
     "shieldHint": "The window shows as blank in a shared screen, a recording or a screenshot, and as usual on your own screen. Your Mac decides which apps honour this, so check once with the app you share from.",
     "shieldFailed": "Could not change this. {why}"
   },
+  "newVersion": {
+    "title": "New versions",
+    "preview": "The browser preview does not look for new versions.",
+    "inUse": "You have version {version}.",
+    "asks": "To find a newer one the app asks GitHub, where it is published, and sends nothing about you or your data.",
+    "tell": "Tell me when there is a new version (checked once a day)",
+    "check": "Check now",
+    "checking": "Checking…",
+    "none": "There is no newer version.",
+    "failedConnection": "Could not check for a new version. Check your internet connection and try again.",
+    "failedAnswer": "Could not check for a new version: GitHub did not answer as expected. Try again later."
+  },
   "appLock": {
     "title": "App lock",
     "preview": "App lock is not available in the browser preview.",

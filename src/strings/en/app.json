@@ -59,6 +59,13 @@
     "open": "Go to Import",
     "leave": "Leave it out"
   },
+  "newVersion": {
+    "available": "Version {version} of the app is available.",
+    "see": "See what's new",
+    "openFailed": "Could not open the page. Its address is {address}",
+    "ownBuild": "This copy has an add-on, which the download does not. Update it by building it again.",
+    "hide": "Hide until the next version"
+  },
   "running": {
     "title": "Still running",
     "another": "Wait for this to finish first: {what}.",
