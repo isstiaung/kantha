@@ -153,12 +153,15 @@ fn is_plain_db(path: &Path) -> bool {
     head(path) == b"SQLite format 3\0"
 }
 
-/// Every file under `dir` with its bytes: to prove that something changed nothing.
+/// Every file under `dir` with its bytes: to prove that something changed nothing. Names are written with `/` on every system.
+/// Windows does not let a file be read while an open copy of the app holds a lock on it; that it is held is what is noted then.
 fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    files_under(dir)
-        .into_iter()
-        .map(|p| (p.strip_prefix(dir).unwrap().to_string_lossy().into_owned(), fs::read(&p).unwrap()))
-        .collect()
+    let bytes = |p: &Path| match fs::read(p) {
+        Err(e) if cfg!(windows) && e.raw_os_error() == Some(33) => b"held by an open copy".to_vec(),
+        read => read.unwrap_or_else(|e| panic!("{}: {e}", p.display())),
+    };
+    let name = |p: &Path| p.strip_prefix(dir).unwrap().iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/");
+    files_under(dir).iter().map(|p| (name(p), bytes(p))).collect()
 }
 
 fn names(dir: &Path) -> Vec<String> {

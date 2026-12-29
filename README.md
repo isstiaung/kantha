@@ -70,7 +70,8 @@ Kantha is made and used on a Mac. The Windows and Linux builds are new, so pleas
 
 You need [Node](https://nodejs.org) 22, [Rust](https://rustup.rs) and, on a Mac, the Xcode command-line tools (`xcode-select --install`). For Windows and
 Linux, install [what Tauri needs](https://tauri.app/start/prerequisites/). Windows also needs Perl, such as
-[Strawberry Perl](https://strawberryperl.com), to build the encryption library.
+[Strawberry Perl](https://strawberryperl.com), to build the encryption library; run the commands from PowerShell, as Git Bash has a Perl of its own
+that cannot.
 
 ```sh
 git clone https://github.com/isstiaung/kantha.git
