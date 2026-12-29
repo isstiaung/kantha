@@ -40,6 +40,11 @@ npm run typecheck
 - A new reader for a statement needs a fixture and a test of everything it reads. [docs/DESIGN.md](docs/DESIGN.md) explains how readers work.
 - Something only you need can go in an add-on, built into your own copy of the app: see Add-ons in [docs/DESIGN.md](docs/DESIGN.md).
 
+## Making a release
+
+Set the new version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, and run `cargo check` in `src-tauri`, which puts it in
+`Cargo.lock` too. Merge it, then push a tag of the same name (`git tag v0.2.0 && git push origin v0.2.0`). GitHub builds the app and puts it on a draft release, to be looked at and published by hand.
+
 ## Licence
 
 By contributing you agree that your work is licensed under the [MIT licence](LICENSE).

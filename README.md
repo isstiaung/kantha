@@ -29,7 +29,24 @@ Kantha is a kind of embroidery from Bengal in which layers of old cloth are stit
 
 Statement layouts change. If yours is not read correctly, [open an issue](../../issues/new/choose) and describe the layout, but **never attach a real statement**.
 
-## Run it
+## Download
+
+Get the file for your computer from [Releases](../../releases). The `.sha256` file beside each one lets you check that it arrived whole.
+
+**Mac** (Apple silicon and Intel): `Kantha-mac.dmg`
+
+1. Open it and drag Kantha into Applications.
+2. Open Kantha. macOS stops it the first time, because the app is not registered with Apple.
+3. Go to **System Settings → Privacy & Security**, scroll down to Security and click **Open Anyway**. You do this once for each version.
+
+**Linux** (64-bit Intel or AMD): `Kantha-linux-x64.tar.gz`
+
+1. Install WebKitGTK 4.1 if you don't have it: `sudo apt install libwebkit2gtk-4.1-0` on Ubuntu or Debian.
+2. Unpack the file and run `./kantha`.
+
+Kantha is made and used on a Mac. The Linux build is new, so please [say what breaks](../../issues/new/choose).
+
+## Build it yourself
 
 You need a Mac with [Node](https://nodejs.org) 22, [Rust](https://rustup.rs) and the Xcode command-line tools (`xcode-select --install`).
 
@@ -41,7 +58,7 @@ npm run tauri build -- --bundles app
 open src-tauri/target/release/bundle/macos/
 ```
 
-Drag Kantha into Applications. There is no ready-made download yet.
+Drag Kantha into Applications.
 
 To look around first, `npm run dev` opens it in a browser at `localhost:1420` with made-up data. Nothing is saved there.
 
