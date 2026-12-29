@@ -70,7 +70,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev
+      # a download that hangs is given up and tried again
+      - run: for try in 1 2 3; do sudo timeout 240 sh -c 'apt-get update && apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev' && exit 0; done; exit 1
       - run: npm ci --ignore-scripts # the app needs none; they only build a database tool the tests use
       - run: node scripts/third-party-licences.mjs THIRD-PARTY.txt --target x86_64-unknown-linux-gnu
       - run: npm run tauri build -- --no-bundle
