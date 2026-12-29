@@ -4,7 +4,7 @@
 // is; the words shown for it are the screen's (vaultText.ts), never the code.
 //
 // The browser preview has no lock: its state is always `none` and every other command says so.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { isTauri } from "./env";
 
 export type VaultState = "none" | "locked" | "unlocked" | "elsewhere";
@@ -77,11 +77,11 @@ export function toVaultError(e: unknown, secrets: readonly string[] = []): Vault
 /** The code of a problem, whatever was thrown. */
 export const vaultErrorCode = (e: unknown): VaultErrorCode => toVaultError(e).code;
 
-async function call<T>(command: string, args?: Record<string, unknown>, secrets: readonly string[] = []): Promise<T> {
+async function call<T>(command: string, args?: InvokeArgs, secrets: readonly string[] = [], options?: InvokeOptions): Promise<T> {
   // the preview has no lock to set, open or close
   if (!isTauri()) throw new VaultError("not_set", "not available in the browser preview");
   try {
-    return await (args === undefined ? invoke<T>(command) : invoke<T>(command, args));
+    return await (args === undefined ? invoke<T>(command) : options === undefined ? invoke<T>(command, args) : invoke<T>(command, args, options));
   } catch (e) {
     throw toVaultError(e, secrets);
   }
@@ -142,8 +142,11 @@ function asBytes(raw: unknown): Uint8Array {
 /** A kept statement copy as it was imported, whether or not it is encrypted on disk. `path` is inside the imports folder. */
 export const vaultReadFile = async (path: string): Promise<Uint8Array> => asBytes(await call<unknown>("vault_read_file", { path }));
 
-/** Keeps a statement copy, encrypted when a password is set. `path` is inside the imports folder; its folders are made. */
-export const vaultWriteFile = (path: string, bytes: Uint8Array): Promise<void> => call<null>("vault_write_file", { path, bytes }).then(() => undefined);
+/**
+ * Keeps a statement copy, encrypted when a password is set. `path` is inside the imports folder; its folders are made. The bytes go
+ * as they are, with the path beside them: inside the arguments they would be a list of numbers, ten times slower.
+ */
+export const vaultWriteFile = (path: string, bytes: Uint8Array): Promise<void> => call<null>("vault_write_file", bytes, [], { headers: { path: encodeURIComponent(path) } }).then(() => undefined);
 
 /** Writes a copy of the data file with no password at `dest`, inside the backups folder, for "Export an unlocked copy". */
 export const vaultExportPlain = (dest: string): Promise<void> => call<null>("vault_export_plain", { dest }).then(() => undefined);

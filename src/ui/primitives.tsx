@@ -168,8 +168,17 @@ export function LongName({ text, className = "" }: { text: string; className?: s
   );
 }
 
-/** How far a long job is, where its end is known. The words beside it say the same, so a screen reader is not told twice. */
-export function ProgressBar({ done, total, className = "" }: { done: number; total: number; className?: string }) {
+/**
+ * How far a long job is; with no `total`, that it is at work. The words beside it say the same, so a screen reader is not told twice.
+ */
+export function ProgressBar({ done = 0, total, className = "" }: { done?: number | undefined; total?: number | undefined; className?: string }) {
+  if (total === undefined) {
+    return (
+      <div aria-hidden className={`h-1 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800 ${className}`}>
+        <div className="at-work h-full w-1/3 rounded-full bg-emerald-600 dark:bg-emerald-500" />
+      </div>
+    );
+  }
   const part = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
   return (
     <div aria-hidden className={`h-1 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800 ${className}`}>
@@ -303,7 +312,7 @@ export function Dialog({ open, onClose, title, children, width = "max-w-xl", bus
       }}
       // A click on the backdrop does nothing: a dialog closes only on ✕, Esc or the form's
       // own Cancel, so a stray click never throws away what was typed.
-      className={`surface-card m-auto w-full ${width} rounded-xl border border-neutral-200 bg-white p-0 text-neutral-900 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100`}
+      className={`surface-card m-auto w-full ${width} rounded-xl outline-none border border-neutral-200 bg-white p-0 text-neutral-900 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100`}
     >
       <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3 dark:border-neutral-800">
         <h2 className="text-sm font-semibold">{title}</h2>

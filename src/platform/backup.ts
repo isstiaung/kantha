@@ -12,19 +12,22 @@ import { APP_FILE_NAME } from "@/core/appName";
 import { runMigrations } from "@/core/db/migrate";
 import { noteWrite } from "@/core/db/once";
 import { AddOnMissing, unknownKinds } from "@/core/model/known";
+import { D } from "@/core/model/decimal";
 import { asWritten, t } from "@/strings";
+import { quantity } from "@/strings/format";
 import { loadMigrations } from "./migrations";
 import { tauriExecutor } from "./tauriExecutor";
 import { join } from "@tauri-apps/api/path";
 import { exists, readDir, remove } from "@tauri-apps/plugin-fs";
-import { unzipSync, zipSync } from "fflate";
 import { pickFiles, pickSavePath } from "./dialog";
 import { isTauri } from "./env";
 import { clearDir, listDirRecursive, readBytes, readBytesAsStored, writeBytes, writeBytesAsStored } from "./fs";
 import { withLockHeld } from "./lockHold";
+import type { Say } from "./progress";
 import { appDataDir, ensureBackupsDir, ensureImportsDir, importsDir } from "./paths";
 import { toVaultError, VaultError, vaultAdopt, vaultExportPlain, vaultStatus } from "./vault";
 import { vaultProblemText } from "./vaultText";
+import { unzipAway, zipFilesAway } from "./zip";
 
 const DB_ENTRY = "finance.sqlite";
 const IMPORTS_PREFIX = "imports/";
@@ -140,24 +143,47 @@ export type Replacing = <T>(fn: () => Promise<T>) => Promise<T>;
  */
 export type AskBackupPassword = (wrong: boolean) => Promise<string | null>;
 
+const quiet: Say = () => {};
+const count = (n: number): string => quantity(D(n), 0);
+
+/** The kept statement copies, each read by `read`, into `entries`. */
+async function addKeptCopies(entries: Record<string, Uint8Array>, read: (path: string) => Promise<Uint8Array>, say: Say): Promise<void> {
+  const imports = await importsDir();
+  const names = await listDirRecursive(imports);
+  for (const [i, rel] of names.entries()) {
+    say(t("settings.backup.progress.reading", { done: count(i + 1), total: count(names.length) }), i, names.length);
+    entries[`${IMPORTS_PREFIX}${rel}`] = await read(await join(imports, rel));
+  }
+}
+
+/** Packs the entries and writes the one file. */
+async function saveZip(dest: string, entries: Record<string, Uint8Array>, say: Say): Promise<void> {
+  const packing = t("settings.backup.progress.packing");
+  say(packing, 0, 1);
+  const zip = await zipFilesAway(entries, (part) => say(packing, part, 1));
+  say(t("settings.backup.progress.writing"));
+  await writeBytes(dest, zip);
+}
+
 /**
  * Zip the database plus every imported statement file and let the user choose
  * where to save it. Resolves to the saved path, or `null` if the user cancelled.
  * Throws with a readable message on failure.
  */
-export async function createBackup(): Promise<string | null> {
+export async function createBackup(say: Say = quiet): Promise<string | null> {
   const dest = await pickSavePath({
     defaultName: `${APP_FILE_NAME}-backup-${localDateStamp()}.zip`,
     extensions: ["zip"],
     title: t("settings.backup.dialogs.save"),
   });
   if (dest === null) return null;
-  return createBackupAt(dest);
+  return createBackupAt(dest, say);
 }
 
 /** The same backup, written to `dest` without asking (a rebuild saves it beside the statements). Resolves to `dest`. */
-export async function createBackupAt(dest: string): Promise<string> {
+export async function createBackupAt(dest: string, say: Say = quiet): Promise<string> {
   return withLockHeld(async () => {
+    say(t("settings.backup.progress.copying"));
     const backups = await ensureBackupsDir();
     const tmp = await join(backups, `tmp-${Date.now()}.sqlite`);
     try {
@@ -167,13 +193,9 @@ export async function createBackupAt(dest: string): Promise<string> {
       // the snapshot is encrypted by the Rust side while a password is set; the kept copies go in as they are on disk
       await invoke<void>("db_backup", { dest: tmp });
       const entries: Record<string, Uint8Array> = { [DB_ENTRY]: await readBytesAsStored(tmp) };
-      const imports = await importsDir();
-      for (const rel of await listDirRecursive(imports)) {
-        entries[`${IMPORTS_PREFIX}${rel}`] = await readBytesAsStored(await join(imports, rel));
-      }
+      await addKeptCopies(entries, readBytesAsStored, say);
       if (lock.file !== null) entries[VAULT_ENTRY] = lock.file;
-      const zip = zipSync(entries, { level: 6 });
-      await writeBytes(dest, zip);
+      await saveZip(dest, entries, say);
       return dest;
     } catch (error) {
       throw new Error(t("settings.backup.errors.backupFailed", { why: errorMessage(error) }));
@@ -187,7 +209,7 @@ export async function createBackupAt(dest: string): Promise<string> {
  * "Export an unlocked copy": a backup with nothing encrypted, whatever the app's lock. The user chooses where it goes.
  * Resolves to the saved path, or `null` if the user cancelled. Anyone who has the file can read it; the screen says so.
  */
-export async function exportUnlockedCopy(): Promise<string | null> {
+export async function exportUnlockedCopy(say: Say = quiet): Promise<string | null> {
   const dest = await pickSavePath({
     defaultName: `${APP_FILE_NAME}-unlocked-copy-${localDateStamp()}.zip`,
     extensions: ["zip"],
@@ -199,14 +221,12 @@ export async function exportUnlockedCopy(): Promise<string | null> {
     const tmp = await join(backups, `tmp-unlocked-${Date.now()}.sqlite`);
     let saved = false;
     try {
+      say(t("settings.backup.progress.copying"));
       await vaultExportPlain(tmp);
       const entries: Record<string, Uint8Array> = { [DB_ENTRY]: await readBytesAsStored(tmp) };
-      const imports = await importsDir();
       // through the lock: each kept copy comes back as it was imported
-      for (const rel of await listDirRecursive(imports)) {
-        entries[`${IMPORTS_PREFIX}${rel}`] = await readBytes(await join(imports, rel));
-      }
-      await writeBytes(dest, zipSync(entries, { level: 6 }));
+      await addKeptCopies(entries, readBytes, say);
+      await saveZip(dest, entries, say);
       saved = true;
     } catch (error) {
       throw new Error(t("settings.backup.errors.exportFailed", { why: errorMessage(error) }));
@@ -235,7 +255,7 @@ export async function exportUnlockedCopy(): Promise<string | null> {
  * The file is read and the password asked for before `replacing`: nothing waits on a person while it keeps every other
  * write in the app waiting.
  */
-export async function restoreBackup(askPassword: AskBackupPassword, replacing: Replacing = (fn) => fn()): Promise<RestoreOutcome | false> {
+export async function restoreBackup(askPassword: AskBackupPassword, replacing: Replacing = (fn) => fn(), say: Say = quiet): Promise<RestoreOutcome | false> {
   if (!isTauri()) throw new Error(t("settings.backup.errors.previewRestore"));
   const [picked] = await pickFiles({
     multiple: false,
@@ -243,13 +263,14 @@ export async function restoreBackup(askPassword: AskBackupPassword, replacing: R
     title: t("settings.backup.dialogs.choose"),
   });
   if (picked === undefined) return false;
-  return withLockHeld(() => restoreFrom(picked, askPassword, replacing));
+  return withLockHeld(() => restoreFrom(picked, askPassword, replacing, say));
 }
 
 /** The restore itself, from the zip at `picked`. */
-export async function restoreFrom(picked: string, askPassword: AskBackupPassword, replacing: Replacing = (fn) => fn()): Promise<RestoreOutcome | false> {
+export async function restoreFrom(picked: string, askPassword: AskBackupPassword, replacing: Replacing = (fn) => fn(), say: Say = quiet): Promise<RestoreOutcome | false> {
   try {
-    const archive = unzipSync(await readBytes(picked));
+    say(t("settings.backup.progress.opening"));
+    const archive = await unzipAway(await readBytes(picked));
     const dbBytes = archive[DB_ENTRY];
     if (dbBytes === undefined) {
       throw new Error(t("settings.backup.errors.notABackup", { file: asWritten(DB_ENTRY) }));
@@ -258,15 +279,17 @@ export async function restoreFrom(picked: string, askPassword: AskBackupPassword
     // a locked backup holds an encrypted database: a lock file beside a plain one says nothing about it
     const locked = backupLock !== undefined && !isPlainDatabase(dbBytes);
     const how = restoreCase({ locked, keyId: locked ? keyIdOf(backupLock) : null }, await liveLock());
-    const swap = (adopt: { vault: string; password: string } | null) => replacing(() => replaceWith(archive, dbBytes, how, adopt));
+    const swap = (adopt: { vault: string; password: string } | null) => replacing(() => replaceWith(archive, dbBytes, how, adopt, say));
     if (how !== "adopt" || !locked) return (await swap(null)) as RestoreOutcome;
 
     // The backup's own password, checked by the Rust side against the backup's lock before anything is replaced. A wrong one is
     // asked for again; giving up cancels the restore with nothing changed.
     const vault = new TextDecoder().decode(backupLock);
     for (let wrong = false; ; wrong = true) {
+      say(null); // the question is on screen
       const password = await askPassword(wrong);
       if (password === null) return false;
+      say(t("settings.backup.progress.password"));
       const outcome = await swap({ vault, password });
       if (outcome !== "wrong_password") return outcome;
     }
@@ -276,7 +299,7 @@ export async function restoreFrom(picked: string, askPassword: AskBackupPassword
 }
 
 /** Replaces the live data with the backup's. Throws only while the data is still the old one. */
-async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Array, how: RestoreCase, adopt: { vault: string; password: string } | null): Promise<RestoreOutcome | "wrong_password"> {
+async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Array, how: RestoreCase, adopt: { vault: string; password: string } | null, say: Say): Promise<RestoreOutcome | "wrong_password"> {
   const backups = await ensureBackupsDir();
   const stamp = Date.now();
   const staged = await join(backups, `restore-${stamp}.sqlite`);
@@ -291,8 +314,10 @@ async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Ar
       }
     }
     // Safety net: snapshot what is live right now before replacing it.
+    say(t("settings.backup.progress.keeping"));
     const before = await join(backups, `pre-restore-${stamp}.sqlite`);
     await invoke<void>("db_backup", { dest: before });
+    say(t("settings.backup.progress.replacing"));
     await writeBytes(staged, dbBytes);
     // The Rust side opens what it is given with the right key: the app's own, the adopted backup's, or, for a backup with no
     // lock restored into a locked app, none, after which it encrypts the restored data file with the app's key.
@@ -338,8 +363,9 @@ async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Ar
       const imports = await ensureImportsDir();
       // the kept copies of the lock that was replaced open with no password any more (or were never encrypted): none stays
       if (how === "adopt") await attempt(() => clearDir(imports));
-      for (const [name, bytes] of Object.entries(archive)) {
-        if (!name.startsWith(IMPORTS_PREFIX) || name.endsWith("/")) continue;
+      const kept = Object.entries(archive).filter(([name]) => name.startsWith(IMPORTS_PREFIX) && !name.endsWith("/"));
+      for (const [i, [name, bytes]] of kept.entries()) {
+        say(t("settings.backup.progress.putting", { done: count(i + 1), total: count(kept.length) }), i, kept.length);
         const rel = name.slice(IMPORTS_PREFIX.length);
         if (!isSafeRelativePath(rel)) continue;
         const path = await join(imports, rel);

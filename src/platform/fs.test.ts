@@ -42,7 +42,7 @@ describe("a kept statement copy", () => {
 
   it("is written through the lock, which makes its folders itself", async () => {
     await writeBytes(KEPT, bytes);
-    expect(h.invoke.mock.calls).toEqual([["vault_write_file", { path: KEPT, bytes }]]);
+    expect(h.invoke.mock.calls).toEqual([["vault_write_file", bytes, { headers: { path: encodeURIComponent(KEPT) } }]]);
     expect(h.writeFile).not.toHaveBeenCalled();
     expect(h.mkdir).not.toHaveBeenCalled();
   });

@@ -81,6 +81,7 @@
       "one": "{what} is still in progress on this page. Stay here until it finishes: its progress and any password it asks for show only on this page.",
       "other": "{what} are still in progress on this page. Stay here until they finish: their progress and any password they ask for show only on this page."
     },
+    "keepOpen": "Keep the app open until this is done.",
     "stay": "Stay on this page"
   },
   "confirm": {

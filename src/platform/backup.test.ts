@@ -74,7 +74,10 @@ const encDb = (keyId: string, plain: string) => strToU8(`SQLCIPHER[${keyId}]${pl
 const text = (b: Uint8Array | undefined) => (b === undefined ? undefined : strFromU8(b));
 const commands = () => h.invoke.mock.calls.map((c) => c[0] as string);
 
-function fakeRust(command: string, args: Record<string, unknown> = {}): unknown {
+/** Where a kept copy was written: its path goes beside its bytes. */
+const writtenTo = (options: unknown) => decodeURIComponent((options as { headers: { path: string } }).headers.path);
+
+function fakeRust(command: string, args: Record<string, unknown> = {}, options?: unknown): unknown {
   const path = (args.path ?? args.dest ?? args.src) as string;
   switch (command) {
     case "vault_status":
@@ -124,7 +127,7 @@ function fakeRust(command: string, args: Record<string, unknown> = {}): unknown 
       return strToU8(m ? m[2]! : stored).buffer;
     }
     case "vault_write_file":
-      h.disk.set(path, rust.keyId === null ? (args.bytes as Uint8Array) : enc(rust.keyId, strFromU8(args.bytes as Uint8Array)));
+      h.disk.set(writtenTo(options), rust.keyId === null ? (args as unknown as Uint8Array) : enc(rust.keyId, strFromU8(args as unknown as Uint8Array)));
       return null;
     case "vault_export_plain":
       h.disk.set(path, strToU8(rust.db));
@@ -162,7 +165,7 @@ const never = async (): Promise<string | null> => {
 beforeEach(() => {
   h.disk.clear();
   h.invoke.mockReset();
-  h.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => fakeRust(command, args));
+  h.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>, options?: unknown) => fakeRust(command, args, options));
   h.migrations.mockClear();
   h.picked = [];
   h.savePath = SAVED;
@@ -417,7 +420,7 @@ describe("restoring a backup with no lock", () => {
     expect([rust.keyId, rust.db]).toEqual(["k1", "ledger THEN"]);
     expect(commands()).not.toContain("vault_adopt");
     // each copy goes through the lock, which encrypts it
-    expect(h.invoke.mock.calls.filter((c) => c[0] === "vault_write_file").map((c) => (c[1] as { path: string }).path)).toEqual([`${DATA}/imports/2026-12-01/a.pdf`]);
+    expect(h.invoke.mock.calls.filter((c) => c[0] === "vault_write_file").map((c) => writtenTo(c[2]))).toEqual([`${DATA}/imports/2026-12-01/a.pdf`]);
     expect(keptOnDisk()).toEqual({ "old/x.pdf": "PFV1[k1]statement x", "2026-12-01/a.pdf": "PFV1[k1]statement a" });
     expect(h.disk.get(`${DATA}/vault.json`)).toEqual(vaultFile("k1"));
     expect(scratchLeft()).toEqual([]);
@@ -430,6 +433,30 @@ describe("restoring a backup with no lock", () => {
     expect([rust.keyId, rust.db]).toEqual([null, "ledger THEN"]);
     expect(keptOnDisk()).toEqual({ "2026-12-01/a.pdf": "statement a" });
     expect(h.disk.has(`${DATA}/vault.json`)).toBe(false);
+  });
+});
+
+describe("what a long one says it is at", () => {
+  const sayInto = (said: (string | null)[]) => (text: string | null, done?: number, total?: number) => void said.push(text === null ? null : total === undefined ? text : `${text} [${(done! / total).toFixed(1)}]`);
+
+  it("a backup: each statement read, then the one file", async () => {
+    plainApp("ledger A", { "a.pdf": "statement a", "b.pdf": "statement b" });
+    const said: (string | null)[] = [];
+    await createBackup(sayInto(said));
+    expect(said.filter((x, i) => x !== said[i - 1])).toEqual(["Copying your data", "Reading your statements: 1 of 2 [0.0]", "Reading your statements: 2 of 2 [0.5]", "Packing everything into one file [0.0]", expect.stringMatching(/^Packing/), expect.stringMatching(/^Packing/), "Packing everything into one file [1.0]", "Saving the file"]);
+  });
+
+  it("a restore: nothing while its question is on screen, then each statement put back", async () => {
+    rust.passwords.set("k2", "synthetic-pass-2");
+    pickBackup({ "finance.sqlite": encDb("k2", "ledger B"), "vault.json": vaultFile("k2"), "imports/a.pdf": enc("k2", "statement a") });
+    const said: (string | null)[] = [];
+    let onScreen: string | null | undefined;
+    await restoreBackup(async () => {
+      onScreen = said.at(-1);
+      return "synthetic-pass-2";
+    }, undefined, sayInto(said));
+    expect(onScreen).toBeNull();
+    expect(said).toEqual(["Opening the backup", null, "Checking the password", "Keeping a copy of the data you have now", "Putting in the data from the backup", "Putting back your statements: 1 of 1 [0.0]"]);
   });
 });
 

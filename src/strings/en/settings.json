@@ -20,6 +20,22 @@
     "restoredAdopted": "Restored from the backup. The app is now locked with that backup's password: use it from now on. Unlocking with Touch ID was turned off.",
     "restoredEncrypted": "Restored from the backup. The backup had no password, so what was restored is locked with your current password.",
     "passwordsUnopened": "The statement passwords the app had saved can no longer be opened, because the password that locked them is no longer the app's. On this page, under Statement passwords, you can forget them.",
+    "progress": {
+      "saving": "Saving a backup",
+      "exporting": "Exporting an unlocked copy",
+      "restoring": "Restoring the backup",
+      "copying": "Copying your data",
+      "reading": "Reading your statements: {done} of {total}",
+      "packing": "Packing everything into one file",
+      "writing": "Saving the file",
+      "opening": "Opening the backup",
+      "password": "Checking the password",
+      "keeping": "Keeping a copy of the data you have now",
+      "replacing": "Putting in the data from the backup",
+      "putting": "Putting back your statements: {done} of {total}",
+      "bringing": "Getting your data ready",
+      "loading": "Working out your figures"
+    },
     "dialogs": {
       "save": "Save backup",
       "saveUnlocked": "Save an unlocked copy",
@@ -682,6 +698,7 @@
     }
   },
   "jobs": {
+    "deleting": "Deleting, and working out what is left",
     "backup": "The backup",
     "restore": "The restore",
     "deleteAll": "Deleting all data",

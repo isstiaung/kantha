@@ -206,6 +206,22 @@ fn stocked(tag: &str) -> (TempDir, Arc<Fake>, Vault, Db) {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn a_file_to_write_comes_as_raw_bytes_or_as_a_list_of_numbers() {
+    use tauri::ipc::InvokeBody;
+    let path = Some(&b"/data/imports/a%20b%2F%E0%AE%86.pdf"[..]);
+    let raw = InvokeBody::Raw(vec![0, 7, 255]);
+    let listed = InvokeBody::Json(serde_json::json!([0, 7, 255]));
+    for body in [&raw, &listed] {
+        let (at, bytes) = file_to_write(path, body).unwrap();
+        assert_eq!((at.as_ref(), bytes.as_ref()), ("/data/imports/a b/\u{0B86}.pdf", &[0u8, 7, 255][..]));
+    }
+    assert!(file_to_write(None, &raw).is_err());
+    assert!(file_to_write(Some(b"%FF"), &raw).is_err());
+    assert!(file_to_write(path, &InvokeBody::Json(serde_json::json!([256]))).is_err());
+    assert!(file_to_write(path, &InvokeBody::Json(serde_json::json!({ "bytes": [1] }))).is_err());
+}
+
+#[test]
 fn an_encrypted_database_does_not_look_like_one_and_needs_its_key() {
     let tmp = TempDir::new("sqlcipher");
     let path = tmp.path("enc.sqlite");

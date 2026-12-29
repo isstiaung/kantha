@@ -6,6 +6,7 @@ import { useBlocker } from "react-router";
 import { t } from "@/strings";
 import { list } from "@/strings/format";
 import { Button, Dialog } from "@/ui/primitives";
+import { JobProgress } from "./JobProgress";
 import { noteJob, runningJobs, watchJobs } from "./jobs";
 
 /** What is running now, kept up to date on the page that asks. */
@@ -33,6 +34,7 @@ export function RunGuard({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
+      <JobProgress />
       <Dialog open={blocker.state === "blocked"} onClose={() => blocker.reset?.()} title={t("app.running.title")} width="max-w-md">
         <div className="space-y-4 text-sm">
           <p>{runs.size === 0 ? t("app.running.messageUnnamed") : t("app.running.message", { count: runs.size, what })}</p>

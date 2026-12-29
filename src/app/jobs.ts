@@ -5,11 +5,22 @@
 import { holdLock } from "@/platform/lockHold";
 import { t } from "@/strings";
 import { list } from "@/strings/format";
+import type { Say } from "@/platform/progress";
 
 let jobs: ReadonlyMap<string, string> = new Map();
 const listeners = new Set<() => void>();
 const releases = new Map<string, () => void>();
 let nextId = 0;
+
+/** What the job is at, for the window that shows it (JobProgress); null while it has nothing to say. `done` of `total` where its end is known. */
+export interface JobStep {
+  title: string;
+  text: string;
+  done?: number;
+  total?: number;
+}
+let step: JobStep | null = null;
+export const jobStep = (): JobStep | null => step;
 
 function publish(next: ReadonlyMap<string, string>): void {
   jobs = next;
@@ -41,15 +52,22 @@ export function noteJob(id: string, label: string | null): void {
 
 /**
  * Runs `fn` as the one job of the app: refused, with nothing done, while another runs. It is marked before `fn` starts, so a
- * second click in the same moment is refused too, and unmarked whatever way `fn` ends.
+ * second click in the same moment is refused too, and unmarked whatever way `fn` ends. What `fn` says it is at is shown over the
+ * page, under `title`.
  */
-export async function runJob<T>(label: string, fn: () => Promise<T>): Promise<T> {
+export async function runJob<T>(label: string, fn: (say: Say) => Promise<T>, title: string = label): Promise<T> {
   if (jobs.size > 0) throw new Error(t("app.running.another", { what: list([...jobs.values()]) }));
   const id = `job-${(nextId += 1)}`;
   noteJob(id, label);
+  const show = (next: JobStep | null) => {
+    if (!jobs.has(id)) return; // said after its end
+    step = next;
+    publish(jobs);
+  };
   try {
-    return await fn();
+    return await fn((text, done, total) => show(text === null ? null : { title, text, ...(total !== undefined ? { done: done ?? 0, total } : {}) }));
   } finally {
+    step = null;
     noteJob(id, null);
   }
 }

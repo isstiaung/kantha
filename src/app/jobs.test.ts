@@ -1,7 +1,7 @@
 // One job at a time: a rebuild, a restore, deleting all data, a backup, an import.
 import { afterEach, describe, expect, it } from "vitest";
 import { lockHeld } from "@/platform/lockHold";
-import { noteJob, runJob, runningJobs, watchJobs } from "./jobs";
+import { jobStep, noteJob, runJob, runningJobs, watchJobs } from "./jobs";
 
 afterEach(() => {
   for (const id of runningJobs().keys()) noteJob(id, null);
@@ -45,5 +45,27 @@ describe("a job", () => {
     stop();
     await runJob("The restore", async () => undefined);
     expect(seen).toEqual([["The backup"], []]);
+  });
+
+  it("shows what it says it is at, until it ends or has nothing to say", async () => {
+    let late = (_text: string) => {};
+    await runJob(
+      "The backup",
+      async (say) => {
+        expect(jobStep()).toBeNull();
+        say("Copying");
+        expect(jobStep()).toEqual({ title: "Saving a backup", text: "Copying" });
+        say("Reading", 2, 5);
+        expect(jobStep()).toEqual({ title: "Saving a backup", text: "Reading", done: 2, total: 5 });
+        say(null);
+        expect(jobStep()).toBeNull();
+        say("Writing");
+        late = say;
+      },
+      "Saving a backup",
+    );
+    expect(jobStep()).toBeNull();
+    late("Said too late");
+    expect(jobStep()).toBeNull();
   });
 });
