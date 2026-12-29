@@ -576,9 +576,24 @@ pub(crate) fn remove_journals(path: &Path) -> Result<(), String> {
 pub(crate) fn copy_synced(src: &Path, dest: &Path) -> Result<(), String> {
     fs::copy(src, dest)
         .map_err(|e| format!("cannot copy {} to {}: {e}", src.display(), dest.display()))?;
-    fs::File::open(dest)
-        .and_then(|file| file.sync_all())
-        .map_err(|e| format!("cannot write {}: {e}", dest.display()))
+    sync_file(dest).map_err(|e| format!("cannot write {}: {e}", dest.display()))
+}
+
+/// Make the app's own folder, open to its owner alone: without a password set, the folder is what keeps other people who use the
+/// same computer out of the data. (Windows gives each person's app data folder to that person already.)
+pub(crate) fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Have what was written to `path` on disk. It is opened for writing, though nothing is written: Windows lets no other handle do this.
+pub(crate) fn sync_file(path: &Path) -> std::io::Result<()> {
+    fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
 /// Have a rename or a removal inside `path`'s directory on disk (where the system can; best effort elsewhere).
@@ -661,6 +676,20 @@ mod tests {
 
     fn count(db: &Db) -> Json {
         db.query("SELECT count(*) FROM t", &[]).expect("count")[0][0].clone()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_apps_folder_is_open_to_its_owner_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("private-dir");
+        let dir = tmp.path("data/app");
+        make_private_dir(&dir).unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        // one made by an earlier version is closed to others too
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        make_private_dir(&dir).unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

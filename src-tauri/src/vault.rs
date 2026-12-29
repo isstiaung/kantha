@@ -1170,9 +1170,7 @@ fn write_copy(src: &Path, src_key: Option<&DbKey>, dest: &Path, dest_key: Option
 
     conn.execute_batch(&format!("DETACH DATABASE {COPY_SCHEMA};")).map_err(failed("finishing"))?;
     conn.close().map_err(|(_, e)| io(format!("cannot copy the database (closing): {e}")))?;
-    fs::File::open(dest)
-        .and_then(|file| file.sync_all())
-        .map_err(|e| io(format!("cannot write {}: {e}", dest.display())))
+    db::sync_file(dest).map_err(|e| io(format!("cannot write {}: {e}", dest.display())))
 }
 
 fn prove_copy(src: &Path, src_key: Option<&DbKey>, dest: &Path, dest_key: Option<&DbKey>) -> Result<(), String> {

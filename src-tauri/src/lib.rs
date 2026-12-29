@@ -13,7 +13,7 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
+            db::make_private_dir(&data_dir)?;
             // The app lock decides from what is on disk whether a password is set. With one set the app
             // starts locked: there is no database connection until `vault_unlock`, and that is not a failure to start.
             let (lock, database) = vault::start(&data_dir)?;
