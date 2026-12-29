@@ -77,6 +77,8 @@ kept in the database, so the app works offline.
 - Returns cover **investment** accounts. Bank and card accounts count in net worth, so salary and groceries never look like gains.
 - **XIRR** is the yearly return on your money, counting when it went in. **TWR** ignores when money came and went, for comparing with an index.
 - Dividends, interest and coupons usually reach a bank account, not the broker. They are linked back to the holding and count in its return.
+- **Realised gain** is from what was sold or redeemed. What an FD or RD pays over what was put in is interest, so it counts as income and never as a
+  realised gain.
 - Foreign holdings show their own return and the effect of the exchange rate apart.
 
 ## Cash flow, spending and tax

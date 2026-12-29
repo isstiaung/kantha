@@ -144,7 +144,8 @@ export function openHoldings(ledger: TaxLedger, instrumentId: string): OpenHoldi
   const accounts = [...new Set(ledger.rowsOf(instrumentId).map((t) => t.accountId))];
   if (accounts.length === 0) return [];
   const probes = accounts.map((accountId): HypotheticalSale => ({ id: `hypothetical:probe:${accountId}:${instrumentId}`, accountId, instrumentId, day: ledger.day, units: null, amount: ZERO, currency: ledger.a.ctx.baseCurrency, rateToInr: null }));
-  const sold = new Map(realisedPnl(ledgerWith(ledger, probes, "instruments")).sales.map((s) => [s.txnId, s]));
+  const { sales, deposits } = realisedPnl(ledgerWith(ledger, probes, "instruments"));
+  const sold = new Map([...sales, ...deposits].map((s) => [s.txnId, s]));
   const out: OpenHolding[] = [];
   for (const p of probes) {
     const sale = sold.get(p.id);

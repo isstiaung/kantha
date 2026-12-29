@@ -10,6 +10,10 @@
 // shrink on reverse corporate actions, same "transfer out is not a disposal". realised.test.ts asserts
 // the per-position totals agree with PositionBook.realizedNative, so a divergence would be caught.
 //
+// FDs and RDs are not sales. What one pays back over what was put in, at maturity or taken out early, is interest: income, not
+// a gain. Their closings are replayed with the rest and listed apart, in `deposits`, for the tax module to count as interest,
+// so the position book's realised figure is sales + deposits - fees paid in units. Bonds and T-bills stay sales.
+//
 // Holding-period buckets (a decision): equity-class assets long-term after 12 months, everything else
 // (debt, gold, cash-like) after 36 months, measured in calendar months from lot date to sale.
 
@@ -123,13 +127,16 @@ export interface FyRealised extends FyBucket {
 }
 
 export interface RealisedReport {
+  /** What was sold or redeemed, FDs and RDs apart. */
   sales: RealisedSale[];
+  /** FDs and RDs closed or drawn on: each one's "gain" is the interest it paid. In no total here. */
+  deposits: RealisedSale[];
   /** Ascending by FY. */
   byFy: FyRealised[];
   /** The sales' gain; the units paid as fees are apart, in `unitFeesInr`. */
   totalInr: Dec;
   unitFees: UnitFee[];
-  /** Every year's unit fees' cost, a positive figure: `totalInr - unitFeesInr` is the engine's realised figure. */
+  /** Every year's unit fees' cost, a positive figure: `totalInr - unitFeesInr`, with the interest in `deposits`, is the engine's realised figure. */
   unitFeesInr: Dec;
   warnings: string[];
 }
@@ -381,7 +388,10 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     if (opts.to && s.date > opts.to) return false;
     return true;
   };
-  const filtered = sales.filter(kept);
+  const isDeposit = (s: RealisedSale): boolean => ctx.instruments.get(s.instrumentId)?.kind === "fd"; // an RD is of this kind too
+  const all = sales.filter(kept);
+  const filtered = all.filter((s) => !isDeposit(s));
+  const deposits = all.filter(isDeposit);
   const feesKept = unitFees.filter(kept);
 
   const byFyMap = new Map<number, FyRealised>();
@@ -421,7 +431,7 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
   }
   for (const s of filtered) if (s.oversold) warnings.push(soldMoreThanHeld(a.ctx, s));
 
-  return { sales: filtered, byFy: [...byFyMap.values()].sort((x, y) => x.fy - y.fy), totalInr, unitFees: feesKept, unitFeesInr, warnings };
+  return { sales: filtered, deposits, byFy: [...byFyMap.values()].sort((x, y) => x.fy - y.fy), totalInr, unitFees: feesKept, unitFeesInr, warnings };
 }
 
 function buildSale(ctx: ValuationContext, t: Transaction, instrumentId: string, qty: Dec, consumed: Lot[], oversold: boolean): RealisedSale {

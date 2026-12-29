@@ -253,7 +253,7 @@ describe("what is not a capital gain, what is not sure, and adding up", () => {
     ]);
     const y = r.years[0]!;
     expect([y.fy, y.interest.toFixed(), y.estimate.total.toFixed(), y.buckets]).toEqual([2024, "7400", "0", []]);
-    expect([y.reconciliation.realised.toFixed(), y.reconciliation.difference.toFixed()]).toEqual(["7400", "0"]);
+    expect([y.reconciliation.realised.toFixed(), y.reconciliation.difference.toFixed()]).toEqual(["0", "0"]); // interest, so not in the realised gain either
   });
 
   it("a pension scheme's units are not a capital gain either", () => {
@@ -285,7 +285,7 @@ describe("what is not a capital gain, what is not sure, and adding up", () => {
     expect([r.lines.length, r.needs.map((n) => n.kind), r.years[0]!.reconciliation.difference.toFixed()]).toEqual([0, ["exchange_rate"], "0"]);
   });
 
-  it("every year adds up: the lines' plain gain plus what is not a capital gain is realisedPnl's total", () => {
+  it("every year adds up: the lines' plain gain plus what is not a capital gain, FD interest apart, is realisedPnl's total", () => {
     const usd = { currency: "USD" };
     const a = analytics([
       buy("broker", "SHARE", "2016-03-01", 30, 100, { fees: 3 }),
@@ -311,7 +311,7 @@ describe("what is not a capital gain, what is not sure, and adding up", () => {
     for (const y of r.years) {
       const want = realised.byFy.find((f) => f.fy === y.fy)?.totalInr.toNumber() ?? 0;
       const lines = y.lines.reduce((s, l) => s + l.gain.toNumber(), 0);
-      const outside = y.notCapital.reduce((s, l) => s + l.amount.toNumber(), 0);
+      const outside = y.notCapital.filter((l) => l.instead !== "interest").reduce((s, l) => s + l.amount.toNumber(), 0);
       expect(lines + outside, `FY ${y.fy}`).toBeCloseTo(want, 6);
       expect(y.reconciliation.difference.abs().toNumber(), `FY ${y.fy}`).toBeLessThan(1e-9);
       // and the classes are the lines

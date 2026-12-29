@@ -203,6 +203,19 @@ describe("buildSnapshot", () => {
     for (const str of snapshotStrings(s)) for (const id of ids) expect(str.includes(id), str).toBe(false);
   });
 
+  it("lists what an FD paid over what was put in as interest, before its TDS, and not as a realised gain", async () => {
+    const w = await world();
+    const fd = await repo.createInstrument(w.db, { kind: "fd", name: "Sample FD", symbol: "FD-0001", currency: "INR", assetClass: "debt", geography: "india", identifiers: {} });
+    const bank = w.account.get("canara")!;
+    const row = (type: NewTransaction["type"], tradeDate: string, amount: string, taxes = "0") =>
+      repo.createTransaction(w.db, { accountId: bank.id, instrumentId: fd.id, type, tradeDate, quantity: D(1), price: null, amount: D(amount), fees: D(0), taxes: D(taxes), currency: "INR", narration: null });
+    await row("BUY", "2024-05-01", "9000");
+    await row("MATURITY", "2024-11-01", "9300", "30");
+    const s = await buildSnapshot(w.db, AS_OF);
+    expect(s.sections.income!["FY 2024-25 | Canara Bank · Savings | INTEREST | fd:FD-0001 | INR"]).toEqual({ rows: 1, amount: "300", taxes: "30" });
+    expect(Object.keys(s.sections.realised!).filter((k) => k.includes("FD-0001"))).toEqual([]);
+  });
+
   it("keys accounts by institution and name, instruments by ISIN or kind and symbol, and rewrites ids in To settle", async () => {
     const w = await world();
     const s = await buildSnapshot(w.db, AS_OF);

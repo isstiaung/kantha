@@ -117,7 +117,7 @@ export interface Position {
   costMixed?: true;
   /** Sum of open-lot INR cost; null when any open lot lacks an FX rate (or cash in a non-INR currency). */
   costInr: Dec | null;
-  /** Realised P&L from SELL/MATURITY, net of fees and taxes, in the position currency. */
+  /** Realised P&L from SELL/MATURITY, net of fees and taxes, in the position currency; for an FD or RD it is the interest paid with the principal. */
   realizedNative: Dec;
 }
 

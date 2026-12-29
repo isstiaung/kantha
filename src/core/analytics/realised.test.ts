@@ -124,7 +124,7 @@ describe("realisedPnl", () => {
         ],
       }),
     );
-    // the INFY sale inside the bank account is an investment sale too (an FD reconstructed in a bank account works the same way)
+    // the INFY sale inside the bank account is an investment sale too
     expect(realisedPnl(a).sales).toHaveLength(3);
     expect(realisedPnl(a, { portfolioOnly: false }).sales).toHaveLength(3);
     expect(realisedPnl(a, { instrumentId: "DEBTMF" }).sales).toHaveLength(1);

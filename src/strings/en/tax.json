@@ -603,7 +603,7 @@
     },
     "notCapital": {
       "title": "Not capital gains",
-      "note": "Sales that Returns counts in its realised gain and the law does not tax as capital gains.",
+      "note": "Sales and maturities that the law does not tax as capital gains.",
       "none": "Every sale in this year is a capital gain.",
       "what": "What it is",
       "sales": "Sales",
@@ -616,8 +616,8 @@
       }
     },
     "reconcile": {
-      "agree": "The gains on the lots above ({lines}) and these amounts ({other}) add up to {realised}, the realised gain Returns shows for {year}.",
-      "differ": "The gains on the lots above ({lines}) and these amounts ({other}) differ by {difference} from the realised gain Returns shows for {year} ({realised})."
+      "agree": "The gains on the lots above ({lines}) and these amounts other than FD and RD interest ({other}) add up to {realised}, the realised gain Returns shows for {year}.",
+      "differ": "The gains on the lots above ({lines}) and these amounts other than FD and RD interest ({other}) differ by {difference} from the realised gain Returns shows for {year} ({realised})."
     },
     "income": {
       "none": "No interest, dividends, TDS or tax payments in this year."

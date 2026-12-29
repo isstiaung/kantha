@@ -398,7 +398,7 @@ function holdingsSection(c: Ctx): SnapshotSection {
   return s.section();
 }
 
-/** Realised gain per Indian FY, account and instrument (analytics' FIFO replay). */
+/** Realised gain per Indian FY, account and instrument (analytics' FIFO replay). What FDs and RDs paid is in the income section. */
 function realisedSection(c: Ctx): SnapshotSection {
   const s = new Sums();
   for (const sale of realisedPnl(buildAnalytics(c.inputAsOf)).sales) {
@@ -414,13 +414,23 @@ function realisedSection(c: Ctx): SnapshotSection {
   return s.section();
 }
 
-/** Dividends, interest and coupons per Indian FY and account, by the instrument they are attributed to. */
+/**
+ * Dividends, interest and coupons per Indian FY and account, by the instrument they are attributed to; with them, as interest,
+ * what an FD or RD paid back over what was put in (before tax taken off, as an interest row's amount is).
+ */
 function incomeSection(c: Ctx): SnapshotSection {
   const s = new Sums();
   for (const t of c.txns) {
     if (t.type !== "DIVIDEND" && t.type !== "INTEREST" && t.type !== "COUPON") continue;
     const what = t.instrumentId ? c.keys.instrument(t.instrumentId) : "unattributed";
     s.add([fy(t.tradeDate), c.keys.account(t.accountId), t.type, what, t.currency].join(SEP), { rows: 1, amount: t.amount, taxes: t.taxes });
+  }
+  const taxes = new Map(c.txns.map((t) => [t.id, t.taxes]));
+  for (const d of realisedPnl(buildAnalytics(c.inputAsOf)).deposits) {
+    const tax = taxes.get(d.txnId) ?? ZERO;
+    const amount = d.gainNative.plus(tax);
+    if (amount.isZero() && tax.isZero()) continue; // paid back what was put in: its interest came in rows of its own
+    s.add([fyKey(d.fy), c.keys.account(d.accountId), "INTEREST", c.keys.instrument(d.instrumentId), d.currency].join(SEP), { rows: 1, amount, taxes: tax });
   }
   return s.section();
 }
