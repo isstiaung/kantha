@@ -583,13 +583,25 @@ pub(crate) fn copy_synced(src: &Path, dest: &Path) -> Result<(), String> {
 }
 
 /// Make the app's own folder, open to its owner alone: without a password set, the folder is what keeps other people who use the
-/// same computer out of the data. (Windows gives each person's app data folder to that person already.)
+/// same computer out of the data. (Windows gives each person's app data folder to that person already.) A disk that keeps no
+/// such rights (a network or shared one) refuses to close it: the app opens all the same.
 pub(crate) fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    make_dir_closed_by(dir, |dir| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+        #[cfg(not(unix))]
+        let _ = dir;
+        Ok(())
+    })
+}
+
+fn make_dir_closed_by(dir: &Path, close: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    if let Err(e) = close(dir) {
+        eprintln!("the app's folder could not be closed to other users of this computer: {e}");
     }
     Ok(())
 }
@@ -693,6 +705,60 @@ mod tests {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         make_private_dir(&dir).unwrap();
         assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn a_folder_that_refuses_to_be_closed_is_used_all_the_same() {
+        let tmp = TempDir::new("shared-dir");
+        let dir = tmp.path("data/app");
+        make_dir_closed_by(&dir, |_| Err(std::io::ErrorKind::PermissionDenied.into())).unwrap();
+        Db::open(dir.join(DB_FILE_NAME)).unwrap();
+    }
+
+    /// What `src/core/db/whole.ts` asks of SQLite: triggers of the connection alone note a decision's writes, in the
+    /// writes' own transaction, those a foreign key makes included, and nobody else's.
+    #[test]
+    fn a_decisions_writes_are_noted_in_their_own_transaction() {
+        let (_tmp, db) = fresh("noted");
+        for sql in [
+            "create table a (id text primary key, v text)",
+            "create table b (id text primary key, a text references a(id) on delete set null)",
+            "create table undo (id integer primary key, decision text, kind text, was text, now text)",
+            "insert into a values ('1', 'x'), ('2', 'y')",
+            "insert into b values ('b', '1')",
+            "create temp table undoing (decision text not null)",
+        ] {
+            db.execute(sql, &[]).unwrap();
+        }
+        for (table, column) in [("a", "v"), ("b", "a")] {
+            for (when, was, now) in [("update", "old", "new"), ("delete", "old", "old")] {
+                db.execute(
+                    &format!(
+                        "create temp trigger undo_{when}_{table} after {when} on main.{table} when exists (select 1 from undoing) begin \
+                         insert into undo (decision, kind, was, now) select decision, '{when} {table}', was, now from \
+                         (select decision, json_object('{column}', {was}.{column}) as was, json_object('{column}', {now}.{column}) as now from undoing); end"
+                    ),
+                    &[],
+                )
+                .unwrap();
+            }
+        }
+        let noted = || db.query("select kind, was, now from undo order by kind", &[]).unwrap();
+        let on = || stmt("insert into undoing values ('d')", None);
+        let off = || stmt("delete from undoing", None);
+
+        db.execute("update a set v = 'z' where id = '2'", &[]).unwrap();
+        assert!(noted().is_empty(), "a write of nobody's is not noted");
+        db.batch(&[on(), stmt("delete from a where id = '1'", None), stmt("no such statement", None), off()]).unwrap_err();
+        assert!(noted().is_empty(), "a transaction that failed leaves no note, and no decision under way");
+        db.batch(&[on(), stmt("delete from a where id = '1'", None), off()]).unwrap();
+        assert_eq!(
+            noted(),
+            vec![
+                vec![json!("delete a"), json!(r#"{"v":"x"}"#), json!(r#"{"v":"x"}"#)],
+                vec![json!("update b"), json!(r#"{"a":"1"}"#), json!(r#"{"a":null}"#)],
+            ]
+        );
     }
 
     #[test]
