@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [macos-latest, windows-latest, ubuntu-22.04]
+        system: [macos-26-intel, windows-latest, ubuntu-22.04]
     defaults:
       run:
         shell: bash
