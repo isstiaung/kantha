@@ -36,6 +36,16 @@
 //! leaves, is reported as `locked` with a `problem` text in `vault_status`, and `vault_unlock` answers `vault:corrupt`
 //! with the same text; nothing is deleted, and `vault_reset` is the way out.
 //!
+//! # One copy at a time
+//!
+//! Two running copies of the app would each write over what the other did, and one could go on with a key the other has
+//! discarded. So before anything of the data is read, a copy takes the system's own exclusive lock on `open.lock` in the
+//! data directory and keeps it for as long as it runs. The system lets go of it when the process ends, however it ends, so
+//! a crash leaves nothing behind; the empty file itself stays and means nothing. Nothing the app does removes it, not a
+//! restore and not a delete of all data: a second copy would then make and lock another file of the same name. A copy that
+//! does not get the lock is in the state `elsewhere`: it has read and changed nothing, every command answers
+//! `vault:already_open`, and all it can do is close itself.
+//!
 //! # Changes that take several steps, and a crash in the middle of one
 //!
 //! The rule for every one of them: the old file is never removed or overwritten until its replacement is whole, on
@@ -132,6 +142,10 @@ const VAULT_FILE: &str = "vault.json";
 const VAULT_BAK: &str = "vault.json.bak";
 const JOURNAL_FILE: &str = "vault.op.json";
 const TOUCH_ID_FILE: &str = "vault.touchid";
+/// Locked by the copy of the app that has the data open. Never removed.
+const OPEN_FILE: &str = "open.lock";
+/// How long a starting copy waits for one that is just closing.
+const CLOSING: std::time::Duration = std::time::Duration::from_secs(2);
 const PASSWORDS_FILE: &str = "statement-passwords.sealed";
 const IMPORTS_DIR: &str = "imports";
 const BACKUPS_DIR: &str = "backups";
@@ -719,6 +733,43 @@ enum Phase {
     Unlocked(VaultFile, Keys),
     /// What is on disk is no state this app leaves. The text says what was found.
     Corrupt(String),
+    /// Another copy of the app has the data open. Nothing of it was read here.
+    Elsewhere,
+}
+
+/// What came of asking to be the one copy that has this data open.
+enum Alone {
+    /// It is: the file is locked until it is closed, at the latest when the process ends.
+    Yes(fs::File),
+    /// Another copy has it.
+    No,
+    /// The file cannot be made, or the disk it is on has no such locks. The app goes on: refusing to open here would keep
+    /// a person out of their data for good.
+    Unknown,
+}
+
+fn be_alone(dir: &Path, wait: std::time::Duration) -> Alone {
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let Ok(file) = options.open(dir.join(OPEN_FILE)) else {
+        return Alone::Unknown;
+    };
+    let until = std::time::Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Alone::Yes(file),
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(fs::TryLockError::WouldBlock) => return Alone::No,
+            Err(fs::TryLockError::Error(_)) => return Alone::Unknown,
+        }
+    }
 }
 
 /// `vault.json`, from itself or from its copy, and whether one of the two needs writing again from the other.
@@ -1602,7 +1653,7 @@ pub struct TouchId {
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// `none`, `locked` or `unlocked`.
+    /// `none`, `locked` or `unlocked`; `elsewhere` when another copy of the app has the data open.
     pub state: &'static str,
     pub touch_id: TouchId,
     /// The id of the lock in use (what `vault.json` calls `keyId`): a backup made under the same lock carries the same
@@ -1652,6 +1703,8 @@ pub struct Vault {
     shown: Mutex<Shown>,
     platform: Box<dyn Platform>,
     cost: KdfCost,
+    /// The lock that keeps other copies of the app out, held for as long as this is.
+    _alone: Option<fs::File>,
     /// Tests stop a change at a named step, as a crash would.
     #[cfg(test)]
     pub(crate) crash_at: Mutex<Option<&'static str>>,
@@ -1659,17 +1712,37 @@ pub struct Vault {
 
 /// Start-up: decide the state from what is on disk in `dir` (the app data directory) and open the database if no
 /// password is set. A locked or unreadable vault is not a failure to start: the database simply has no connection yet.
+///
+/// When another copy of the app has this data open, nothing of it is read or changed: both come back closed for good.
 pub fn start(dir: &Path) -> Result<(Vault, Db), String> {
-    start_with(dir, Box::new(system::System), REAL_COST)
+    start_alone(dir, Box::new(system::System), REAL_COST, CLOSING)
 }
 
+pub(crate) fn start_alone(dir: &Path, platform: Box<dyn Platform>, cost: KdfCost, wait: std::time::Duration) -> Result<(Vault, Db), String> {
+    match be_alone(dir, wait) {
+        Alone::Yes(file) => {
+            let (mut vault, db) = start_with(dir, platform, cost)?;
+            vault._alone = Some(file);
+            Ok((vault, db))
+        }
+        Alone::Unknown => start_with(dir, platform, cost),
+        Alone::No => started(dir, Phase::Elsewhere, platform, cost),
+    }
+}
+
+/// The same with no regard to other copies.
 pub(crate) fn start_with(dir: &Path, platform: Box<dyn Platform>, cost: KdfCost) -> Result<(Vault, Db), String> {
     let phase = recover(dir, platform.as_ref());
+    started(dir, phase, platform, cost)
+}
+
+fn started(dir: &Path, phase: Phase, platform: Box<dyn Platform>, cost: KdfCost) -> Result<(Vault, Db), String> {
     let path = dir.join(DB_FILE_NAME);
     let database = match &phase {
         Phase::None => Db::open(path)?,
         Phase::Locked(_) | Phase::Unlocked(..) => Db::closed(path, Shut::Locked),
         Phase::Corrupt(what) => Db::closed(path, Shut::Corrupt(what.clone())),
+        Phase::Elsewhere => Db::closed(path, Shut::Elsewhere),
     };
     let inner = Inner { phase, adoption: None };
     let shown = Mutex::new(shown_of(&inner));
@@ -1679,6 +1752,7 @@ pub(crate) fn start_with(dir: &Path, platform: Box<dyn Platform>, cost: KdfCost)
         shown,
         platform,
         cost,
+        _alone: None,
         #[cfg(test)]
         crash_at: Mutex::new(None),
     };
@@ -1691,6 +1765,7 @@ fn shown_of(inner: &Inner) -> Shown {
         Phase::Locked(file) => Shown { state: "locked", problem: None, key_id: Some(file.key_id.clone()) },
         Phase::Unlocked(file, _) => Shown { state: "unlocked", problem: None, key_id: Some(file.key_id.clone()) },
         Phase::Corrupt(what) => Shown { state: "locked", problem: Some(what.clone()), key_id: None },
+        Phase::Elsewhere => Shown { state: "elsewhere", problem: None, key_id: None },
     }
 }
 
@@ -1765,6 +1840,7 @@ impl Vault {
         match &inner.phase {
             Phase::None => {}
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::Locked(_) | Phase::Unlocked(..) => return Err(code("already_set")),
         }
         check_strength(password)?;
@@ -1827,6 +1903,7 @@ impl Vault {
         let file = match &inner.phase {
             Phase::None => return Err(code("not_set")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             // already open: the password is still checked, so the answer means the same thing
             Phase::Unlocked(file, _) => return file.unwrap_dek(password).map(|_| ()),
             Phase::Locked(file) => file.clone(),
@@ -1878,6 +1955,7 @@ impl Vault {
         let file = match &inner.phase {
             Phase::None => return Err(code("not_set")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::Locked(file) | Phase::Unlocked(file, _) => file.clone(),
         };
         check_strength(next)?;
@@ -1897,6 +1975,7 @@ impl Vault {
         let file = match &inner.phase {
             Phase::None => return Err(code("not_set")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::Locked(file) | Phase::Unlocked(file, _) => file.clone(),
         };
         let was_open = matches!(inner.phase, Phase::Unlocked(..));
@@ -1966,6 +2045,9 @@ impl Vault {
     /// with no password and a new, empty database that is open.
     pub fn reset(&self, db: &Db) -> Result<(), String> {
         let mut inner = self.guard();
+        if matches!(inner.phase, Phase::Elsewhere) {
+            return Err(code("already_open"));
+        }
         inner.adoption = None;
         let mut held = db.hold().map_err(coded)?;
         // the journal first: if it cannot be written nothing has changed, and once it is written the delete will be
@@ -1988,6 +2070,7 @@ impl Vault {
         let (file, keys) = match &inner.phase {
             Phase::None => return Err(code("not_set")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::Locked(_) => return Err(code("locked")),
             Phase::Unlocked(file, keys) => (file, keys),
         };
@@ -2013,6 +2096,7 @@ impl Vault {
         let file = match &inner.phase {
             Phase::None => return Err(code("not_set")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::Unlocked(..) => return Ok(()),
             Phase::Locked(file) => file.clone(),
         };
@@ -2048,6 +2132,7 @@ impl Vault {
         let keys = match &inner.phase {
             Phase::Locked(_) => return Err(code("locked")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::None => None,
             Phase::Unlocked(_, keys) => Some(keys),
         };
@@ -2069,6 +2154,7 @@ impl Vault {
         let keys = match &inner.phase {
             Phase::Locked(_) => return Err(code("locked")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::None => None,
             Phase::Unlocked(_, keys) => Some(keys),
         };
@@ -2078,6 +2164,11 @@ impl Vault {
             Some(keys) if matches!(keys.open_file(bytes), Some((_, Under::Own))) => write_atomic(&path, TMP_SUFFIX, bytes, false),
             Some(keys) => write_atomic(&path, TMP_SUFFIX, &keys.seal_file(bytes)?, false),
         }
+    }
+
+    /// Whether another copy of the app has the data open, so that this one can do nothing.
+    pub(crate) fn is_second_copy(&self) -> bool {
+        matches!(self.guard().phase, Phase::Elsewhere)
     }
 
     /// Whether there is a file of saved statement passwords. Asks for no key and waits for nothing.
@@ -2093,7 +2184,7 @@ impl Vault {
     fn passwords_of(&self, inner: &Inner) -> SavedFile {
         let keys = match &inner.phase {
             Phase::None => return SavedFile::NoLock,
-            Phase::Locked(_) | Phase::Corrupt(_) => return SavedFile::Locked,
+            Phase::Locked(_) | Phase::Corrupt(_) | Phase::Elsewhere => return SavedFile::Locked,
             Phase::Unlocked(_, keys) => keys,
         };
         let stored = match fs::read(self.dir.join(PASSWORDS_FILE)) {
@@ -2147,6 +2238,7 @@ impl Vault {
         match &inner.phase {
             Phase::Locked(_) => Err(code("locked")),
             Phase::Corrupt(what) => Err(corrupt(what)),
+            Phase::Elsewhere => Err(code("already_open")),
             Phase::None => db.backup(dest).map_err(coded),
             Phase::Unlocked(_, keys) => {
                 // held, so nothing is written to the database while the copy is made and compared
@@ -2170,6 +2262,7 @@ impl Vault {
         match &inner.phase {
             Phase::Locked(_) => return Err(code("locked")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::None | Phase::Unlocked(..) => {}
         }
         if vault_text.len() > MAX_VAULT_TEXT {
@@ -2204,6 +2297,7 @@ impl Vault {
         let own = match &inner.phase {
             Phase::Locked(_) => return Err(code("locked")),
             Phase::Corrupt(what) => return Err(corrupt(what)),
+            Phase::Elsewhere => return Err(code("already_open")),
             Phase::None => None,
             Phase::Unlocked(_, keys) => Some(keys.db()),
         };
@@ -2346,6 +2440,15 @@ fn reason_or_default(reason: Option<String>) -> String {
 #[tauri::command]
 pub async fn vault_status(lock: State<'_, Vault>) -> Result<Status, String> {
     Ok(lock.status())
+}
+
+/// Closes this copy of the app, when another has the data open. The copy that has it is never closed this way.
+#[tauri::command]
+pub async fn vault_close_second_copy(app: tauri::AppHandle, lock: State<'_, Vault>) -> Result<(), String> {
+    if lock.is_second_copy() {
+        app.exit(0);
+    }
+    Ok(())
 }
 
 #[tauri::command]

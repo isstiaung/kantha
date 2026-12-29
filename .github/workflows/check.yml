@@ -75,7 +75,7 @@ jobs:
         run: cargo test --locked real_store -- --ignored
         working-directory: src-tauri
       # a Linux desktop may have no keyring, which the app must tell from one that fails: tried with no message bus at all, with the
-      # address of a bus that is gone, and on a bus that knows of no keyring
+      # address of a bus that is gone, on a bus that knows of no keyring, and on one that takes a connection and never answers
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y dbus
@@ -84,12 +84,30 @@ jobs:
           env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY XDG_RUNTIME_DIR=/nonexistent cargo test --locked no_store_here -- --ignored
           DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus cargo test --locked no_store_here -- --ignored
           dbus-run-session --config-file="$bare" -- cargo test --locked no_store_here -- --ignored
+          python3 -c 'import socket, sys, time; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(16); time.sleep(600)' "$RUNNER_TEMP/silent-bus" &
+          silent=$!
+          for _ in $(seq 50); do [ -S "$RUNNER_TEMP/silent-bus" ] && break; sleep 0.1; done
+          DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/silent-bus" timeout 300 cargo test --locked a_silent_bus -- --ignored
+          kill "$silent"
         working-directory: src-tauri
       # Linux keeps them in the desktop's keyring: tried in a GNOME Keyring started for this step, with made-up text
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y gnome-keyring dbus
           dbus-run-session -- bash -c 'printf made-up | gnome-keyring-daemon --unlock --components=secrets && cargo test --locked real_store -- --ignored'
+        working-directory: src-tauri
+      # a GNOME Keyring that was never set up has no default keyring and can save nothing: to the app, that is none. One that was
+      # set up and is locked is there. The bus starts it by itself in both, with folders of its own.
+      - if: runner.os == 'Linux'
+        run: |
+          fresh() { mkdir -p "$RUNNER_TEMP/$1/data" "$RUNNER_TEMP/$1/$2"; chmod 700 "$RUNNER_TEMP/$1/$2"; export XDG_DATA_HOME="$RUNNER_TEMP/$1/data" XDG_RUNTIME_DIR="$RUNNER_TEMP/$1/$2"; }
+          fresh never-set-up run
+          timeout 300 dbus-run-session -- cargo test --locked no_store_here -- --ignored
+          fresh locked first
+          timeout 300 dbus-run-session -- bash -c 'printf made-up | gnome-keyring-daemon --unlock --components=secrets && cargo test --locked real_store -- --ignored'
+          ls "$XDG_DATA_HOME/keyrings"
+          fresh locked second
+          timeout 300 dbus-run-session -- cargo test --locked a_locked_keyring -- --ignored
         working-directory: src-tauri
   check:
     # the one name main's rule asks for: passes only when all of the above did

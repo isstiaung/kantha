@@ -70,6 +70,8 @@ pub enum Shut {
     Locked,
     /// What is on disk is not a state the app can open; the text says what was found.
     Corrupt(String),
+    /// Another copy of the app has this data open.
+    Elsewhere,
 }
 
 /// What the mutex guards: the live connection (None while locked, and briefly while files are swapped), the key it was
@@ -235,6 +237,7 @@ impl Slot {
         match &self.shut {
             Some(Shut::Locked) => "vault:locked".to_string(),
             Some(Shut::Corrupt(what)) => format!("vault:corrupt: {what}"),
+            Some(Shut::Elsewhere) => "vault:already_open".to_string(),
             None => not_open(),
         }
     }

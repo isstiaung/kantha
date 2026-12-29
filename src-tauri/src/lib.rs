@@ -14,6 +14,7 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             db::make_private_dir(&data_dir)?;
+            // One copy of the app at a time: a second one gets a lock and a database that refuse everything, and says so.
             // The app lock decides from what is on disk whether a password is set. With one set the app
             // starts locked: there is no database connection until `vault_unlock`, and that is not a failure to start.
             let (lock, database) = vault::start(&data_dir)?;
@@ -33,6 +34,7 @@ pub fn run() {
             secrets::statement_passwords_delete,
             secrets::statement_passwords_forget_unopened,
             vault::vault_status,
+            vault::vault_close_second_copy,
             vault::vault_set_password,
             vault::vault_unlock,
             vault::vault_unlock_touch_id,

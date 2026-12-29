@@ -11,6 +11,7 @@ const TEXT: Record<Exclude<VaultErrorCode, "weak_password" | "io" | "corrupt" | 
   touch_id_unavailable: "app.lock.problems.touchIdUnavailable",
   touch_id_cancelled: "app.lock.problems.touchIdCancelled",
   touch_id_stale: "app.lock.problems.touchIdStale",
+  already_open: "app.lock.problems.alreadyOpen",
 };
 
 /** What to show for a problem a lock command reported. Anything else thrown is shown as it says itself. */

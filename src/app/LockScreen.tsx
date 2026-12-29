@@ -118,6 +118,23 @@ function LockHeader({ line }: { line: string }) {
   );
 }
 
+/** Another copy of the app has the data open: this one has opened nothing, and closing it is all there is to do. */
+export function AlreadyOpen({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="relative flex h-full items-center justify-center overflow-auto p-6">
+      <main className="w-full max-w-sm">
+        <LockHeader line={t("app.lock.alreadyOpen.intro")} />
+        <Card className="mt-4 flex flex-col items-start gap-3 p-4 text-sm">
+          <p>{t("app.lock.alreadyOpen.what")}</p>
+          <Button variant="primary" onClick={onClose}>
+            {t("app.lock.alreadyOpen.close")}
+          </Button>
+        </Card>
+      </main>
+    </div>
+  );
+}
+
 /** The lock's files are not as the app left them: no password opens this, so none is asked for. What was found is said, and the one
  * way on that the app has is offered. */
 export function DamagedLock({ found, passwordsFile = false, onChanged }: { found: string; passwordsFile?: boolean; onChanged: () => Promise<void> | void }) {

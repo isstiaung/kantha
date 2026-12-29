@@ -25,6 +25,8 @@ interface Answer {
   place: "system" | "app" | "nowhere";
   entries: string[];
   unopened: boolean;
+  /** They are the file's though the system has a store: why they could not be moved there. */
+  unmoved?: string | null;
 }
 
 /** The Rust side's own refusals (`passwords:<code>`), in words. */
@@ -38,19 +40,24 @@ const REFUSALS: Readonly<Record<string, StringKey>> = {
 /** Where the Rust side last said they are, and whether a file it cannot open is there. */
 let kind: Answer["place"] | null = null;
 let unopened = false;
+let unmoved: string | null = null;
 
 function failure(e: unknown, secrets: readonly SavedPassword[] = []): Error {
   const said = typeof e === "string" ? e : e instanceof Error ? e.message : "";
   const refusal = REFUSALS[said];
+  // it says only that nobody was asked: what was known stays
+  if (said === "passwords:waiting") return new Error(t("imports.errors.passwordsWaiting"));
   if (refusal !== undefined) {
     // each is about the app's own file, which is asked only when the system has no store
     kind = said === "passwords:nowhere" ? "nowhere" : "app";
     unopened = said === "passwords:unopened";
+    unmoved = null;
     return new Error(t(refusal));
   }
   // anything else is a store that is there and does not work: what was so of the app's own file is not said with it
   kind = null;
   unopened = false;
+  unmoved = null;
   const safe = said !== "" && !secrets.some((s) => said.includes(s.password));
   return new Error(safe ? said : "The system's password store could not be used");
 }
@@ -63,11 +70,19 @@ const systemStore: PasswordStore = {
   get unopened() {
     return unopened;
   },
+  get unmoved() {
+    return unmoved;
+  },
+  // only a Linux keyring: the Keychain and Credential Manager are waited for as they always were
+  get mayWait() {
+    return placeFor(typeof navigator === "undefined" ? "" : navigator.userAgent).kind === "unasked";
+  },
   async load() {
     try {
       const answer = await invoke<Answer>("statement_passwords_get");
       kind = answer.place;
       unopened = answer.unopened;
+      unmoved = answer.unmoved ?? null;
       return parseSavedPasswords(answer.entries);
     } catch (e) {
       throw failure(e);
@@ -102,6 +117,12 @@ export const passwordStore: PasswordStore = {
   save: (list) => current().save(list),
   get unopened() {
     return current().unopened ?? false;
+  },
+  get unmoved() {
+    return current().unmoved ?? null;
+  },
+  get mayWait() {
+    return current().mayWait ?? false;
   },
   forgetUnopened: async () => current().forgetUnopened?.(),
 };

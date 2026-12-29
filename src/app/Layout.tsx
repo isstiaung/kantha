@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { NavLink, Outlet } from "react-router";
 import { DEMO } from "@/demo/demo";
 import { DemoFrame } from "@/demo/DemoFrame";
+import { KeyringWait } from "@/features/import/KeyringWait";
 import { isTauri } from "@/platform/env";
 import { Logo } from "@/ui/Logo";
 import { t, type StringKey } from "@/strings";
@@ -93,6 +94,7 @@ export function Layout() {
         <HideFiguresControl />
         <LockControl />
       </aside>
+      <KeyringWait />
       {/* positioned: text kept only for a screen reader (sr-only) is absolute, and unless this box holds it, it stretches the window
           itself far down the page and the whole layout scrolls away */}
       <main className="relative min-w-0 flex-1 overflow-auto">

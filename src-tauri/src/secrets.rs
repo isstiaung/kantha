@@ -1,12 +1,17 @@
 //! Saved statement passwords, kept in the operating system's own password store: the Keychain on macOS,
 //! Credential Manager on Windows, the Secret Service (GNOME Keyring, KWallet) on Linux.
 //!
-//! A Linux desktop may have no Secret Service at all. Only there, and only while App lock is on, they are kept in one
-//! small file of the app's own, encrypted under a key drawn from the lock's data key (src/vault.rs), so unlocking the app
-//! unlocks them. With no store and no lock nothing is saved. "There is none" is what the message bus itself says
-//! (`os::Store::there`). A store that is there but is locked, refuses or fails is an error, said as one, and never a
-//! reason to use the file. When a store appears later, what the file holds is put in it, read back, and only then is the
-//! file removed.
+//! A Linux desktop may have no Secret Service, or one that was never set up: it has no default keyring, and then every call
+//! to it fails. Only there, and only while App lock is on, they are kept in one small file of the app's own, encrypted
+//! under a key drawn from the lock's data key (src/vault.rs), so unlocking the app unlocks them. With no store and no lock
+//! nothing is saved. "There is none" is what the message bus and the store themselves say (`Store::there`). A store that is
+//! there but is locked, refuses or fails is an error, said as one, and never a reason to put anything in the file. When a
+//! store appears later, what the file holds is put in it, read back, and only then is the file removed; until that works
+//! the file's passwords are still read, and why they could not be moved goes with them.
+//!
+//! A store may ask the person something in a window of its own and wait for as long as they take. So every call runs on a
+//! thread of its own, away from the ones that answer the rest of the app, and another call for passwords that finds one
+//! waiting says so after a moment (`turn`).
 //!
 //! The webview cannot name an entry. The entries are fixed here: service = the app identifier, account =
 //! `statement-passwords`, then `statement-passwords-2`, `-3` and so on up to `MAX_SLOTS`. It can only read them all,
@@ -21,11 +26,14 @@
 //! Nothing here is written to SQLite, a backup, a log or an error message: every error is a fixed sentence, a fixed code
 //! (`passwords:<code>`, worded by src/platform/passwords.ts) or the store's own status text, never a value.
 
-use std::sync::Mutex;
+#[cfg(any(test, target_os = "linux"))]
+use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use tauri::State;
+use tauri::Manager;
 use zeroize::Zeroizing;
 
 use crate::vault::{NotSaved, SavedFile, Vault};
@@ -47,6 +55,9 @@ const SLOT_BUDGET: usize = usize::MAX;
 
 /// One caller at a time: Windows does not promise to apply calls on one credential in the order they were made.
 static LOCK: Mutex<()> = Mutex::new(());
+/// How long a call waits for the one before it. On Linux far more than a keyring takes, unless it is asking the person
+/// something, and the app offers to go on without it. Elsewhere a call waits its turn, however long.
+const TURN: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 2 } else { 24 * 60 * 60 });
 
 /// The numbered entries, wherever they are kept.
 trait Slots {
@@ -59,7 +70,7 @@ trait Slots {
 
 /// The system's password store: its entries, and whether this computer has one at all.
 trait Store: Slots {
-    /// False only when it is certain that there is none. A store that is there and cannot be used is true, and what is
+    /// False only when it is certain that there is none, or none that was ever set up. A store that is there and cannot be used is true, and what is
     /// wrong with it is said when it is used; not being able to tell is an error.
     fn there(&self) -> Result<bool, String>;
 }
@@ -161,12 +172,16 @@ pub struct Saved {
     entries: Vec<Zeroizing<String>>,
     /// The app's own file is there as well and cannot be opened, so what it holds could not be moved to the store.
     unopened: bool,
+    /// The entries are the file's, though the system has a store: why they could not be moved there. Nothing new is saved
+    /// until they can.
+    unmoved: Option<String>,
 }
 
 const NOWHERE: &str = "passwords:nowhere";
 const LOCKED: &str = "passwords:locked";
 const UNOPENED: &str = "passwords:unopened";
 const DISK: &str = "passwords:disk";
+const WAITING: &str = "passwords:waiting";
 
 fn not_saved(why: NotSaved) -> String {
     match why {
@@ -208,34 +223,46 @@ fn holds(list: &[Zeroizing<String>], entry: &str) -> bool {
 
 /// Put `wanted` in the store in place of what the app's file holds (`filed`), keep what the store has of its own, read it
 /// all back, and only then remove the file. Cut short anywhere, the file is still there and the next call does it again.
-fn move_to_store(store: &dyn Store, lock: &Vault, wanted: &[Zeroizing<String>], filed: &[Zeroizing<String>]) -> Result<(), String> {
+/// Answers with what the store holds then.
+fn move_to_store(
+    store: &dyn Store,
+    lock: &Vault,
+    wanted: &[Zeroizing<String>],
+    filed: &[Zeroizing<String>],
+) -> Result<Vec<Zeroizing<String>>, String> {
     let mut all = wanted.to_vec();
     all.extend(split(&read_all(store)?).into_iter().filter(|e| !holds(wanted, e) && !holds(filed, e)));
     write_all(store, &all, SLOT_BUDGET)?;
-    let back = split(&read_all(store)?);
+    let stored = read_all(store)?;
+    let back = split(&stored);
     if back.len() != all.len() || !back.iter().zip(&all).all(|(a, b)| a == b) {
         return Err("The system's password store did not keep what was saved in it".into());
     }
     // a file that will not go is moved again, to the same end, by the next call
     let _ = lock.passwords_write(None);
-    Ok(())
+    Ok(stored)
 }
 
 fn get(store: &dyn Store, lock: &Vault) -> Result<Saved, String> {
-    if store.there()? {
-        let mut unopened = false;
-        if lock.has_passwords_file() {
-            match lock.passwords_read() {
-                SavedFile::Open(text) => {
-                    let filed = split(&[text]);
-                    move_to_store(store, lock, &filed, &filed)?;
+    let there = store.there();
+    if there != Ok(false) {
+        let file = if lock.has_passwords_file() { lock.passwords_read() } else { SavedFile::Absent };
+        return match file {
+            SavedFile::Open(text) => {
+                let filed = split(std::slice::from_ref(&text));
+                match there.and_then(|_| move_to_store(store, lock, &filed, &filed)) {
+                    Ok(entries) => Ok(Saved { place: Place::System, entries, unopened: false, unmoved: None }),
+                    // what the app can open itself still opens statements
+                    Err(why) => Ok(Saved { place: Place::App, entries: vec![text], unopened: false, unmoved: Some(why) }),
                 }
-                SavedFile::Unopened => unopened = true,
-                // while locked it waits for the unlock
-                SavedFile::Locked | SavedFile::NoLock | SavedFile::Absent => {}
             }
-        }
-        return Ok(Saved { place: Place::System, entries: read_all(store)?, unopened });
+            // while locked it waits for the unlock
+            SavedFile::Unopened | SavedFile::Locked | SavedFile::NoLock | SavedFile::Absent => {
+                there?;
+                let unopened = matches!(file, SavedFile::Unopened);
+                Ok(Saved { place: Place::System, entries: read_all(store)?, unopened, unmoved: None })
+            }
+        };
     }
     let (place, entries) = match lock.passwords_read() {
         SavedFile::Open(text) => (Place::App, vec![text]),
@@ -244,7 +271,7 @@ fn get(store: &dyn Store, lock: &Vault) -> Result<Saved, String> {
         SavedFile::Locked => return Err(LOCKED.into()),
         SavedFile::Unopened => return Err(UNOPENED.into()),
     };
-    Ok(Saved { place, entries, unopened: false })
+    Ok(Saved { place, entries, unopened: false, unmoved: None })
 }
 
 /// Replace what is saved, wherever that is, and say where.
@@ -265,6 +292,56 @@ fn set(store: &dyn Store, lock: &Vault, entries: &[Zeroizing<String>]) -> Result
         Ok(()) => Ok(Place::App),
         Err(NotSaved::NoLock) if entries.is_empty() => Ok(Place::Nowhere),
         Err(why) => Err(not_saved(why)),
+    }
+}
+
+/// The next turn at the passwords, or `passwords:waiting` when the call before is still at it after `wait`: the store is
+/// asking the person something.
+fn turn(lock: &Mutex<()>, wait: Duration) -> Result<MutexGuard<'_, ()>, String> {
+    let until = Instant::now() + wait;
+    loop {
+        match lock.try_lock() {
+            Ok(turn) => return Ok(turn),
+            Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            Err(TryLockError::WouldBlock) => return Err(WAITING.into()),
+        }
+    }
+}
+
+/// A question that may never be answered, asked on a thread of its own and waited for only so long. While one is still
+/// out, the next to ask waits for that one: a silent bus is left with one waiting thread, not one more at every try.
+#[cfg(any(test, target_os = "linux"))]
+struct Limited<T>(Mutex<Option<mpsc::Receiver<T>>>);
+
+#[cfg(any(test, target_os = "linux"))]
+impl<T: Send + 'static> Limited<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// None: no answer in time.
+    fn ask(&self, question: impl FnOnce() -> T + Send + 'static, wait: Duration) -> Option<T> {
+        let mut out = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let answer = match out.take() {
+            Some(answer) if matches!(answer.try_recv(), Err(mpsc::TryRecvError::Empty)) => answer,
+            // none is out, or the last one was answered after nobody waited for it any more: that answer is old
+            _ => {
+                let (tell, answer) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tell.send(question());
+                });
+                answer
+            }
+        };
+        match answer.recv_timeout(wait) {
+            Ok(said) => Some(said),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                *out = Some(answer);
+                None
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => None,
+        }
     }
 }
 
@@ -349,28 +426,44 @@ mod os {
         }
     }
 
-    /// Linux may have none. The message bus is asked, not the store: a store that is running, or that the bus would
-    /// start when it is called, is there, whatever comes of using it. No question reaches the person here. The errors of
-    /// the keyring crate cannot serve: it gives no bus, no store and a store that failed all as `PlatformFailure`.
+    /// Linux may have none, or one that was never set up. The errors of the keyring crate cannot tell: it gives no bus, no
+    /// store and a store that failed all as `PlatformFailure`. So the bus is asked whether a store runs or can be started,
+    /// and then the store whether it has a default keyring, by the very call the crate makes before it saves anything. With
+    /// no default keyring the crate can save nothing and makes none. One that is locked has its place on the bus, so it is
+    /// there. No question reaches the person here.
+    #[cfg(target_os = "linux")]
+    fn ask() -> Result<bool, String> {
+        use dbus::blocking::Connection;
+        use std::time::Duration;
+        const SECRETS: &str = "org.freedesktop.secrets";
+        const BUS: &str = "org.freedesktop.DBus";
+        let failed = |e: dbus::Error| format!("{NAME} could not be used: {e}");
+        let bus = match Connection::new_session() {
+            Ok(bus) => bus,
+            Err(e) if super::no_session_bus(e.name()) => return Ok(false),
+            Err(e) => return Err(failed(e)),
+        };
+        let names = bus.with_proxy(BUS, "/org/freedesktop/DBus", Duration::from_secs(2));
+        let (running,): (bool,) = names.method_call(BUS, "NameHasOwner", (SECRETS,)).map_err(failed)?;
+        if !running {
+            let (startable,): (Vec<String>,) = names.method_call(BUS, "ListActivatableNames", ()).map_err(failed)?;
+            if !startable.iter().any(|name| name == SECRETS) {
+                return Ok(false);
+            }
+        }
+        // the first call may have to start it
+        let secrets = bus.with_proxy(SECRETS, "/org/freedesktop/secrets", Duration::from_secs(5));
+        let (keyring,): (dbus::Path<'static>,) =
+            secrets.method_call("org.freedesktop.Secret.Service", "ReadAlias", ("default",)).map_err(failed)?;
+        Ok(&*keyring != "/")
+    }
+
+    /// Connecting to a bus that never answers has no limit of its own, so the whole question has one.
     #[cfg(target_os = "linux")]
     impl Store for Keyring {
         fn there(&self) -> Result<bool, String> {
-            use dbus::blocking::Connection;
-            const SECRETS: &str = "org.freedesktop.secrets";
-            const BUS: &str = "org.freedesktop.DBus";
-            let failed = |e: dbus::Error| format!("{NAME} could not be used: {e}");
-            let bus = match Connection::new_session() {
-                Ok(bus) => bus,
-                Err(e) if super::no_session_bus(e.name()) => return Ok(false),
-                Err(e) => return Err(failed(e)),
-            };
-            let ask = bus.with_proxy(BUS, "/org/freedesktop/DBus", std::time::Duration::from_secs(2));
-            let (running,): (bool,) = ask.method_call(BUS, "NameHasOwner", (SECRETS,)).map_err(failed)?;
-            if running {
-                return Ok(true);
-            }
-            let (startable,): (Vec<String>,) = ask.method_call(BUS, "ListActivatableNames", ()).map_err(failed)?;
-            Ok(startable.iter().any(|name| name == SECRETS))
+            static ASKED: super::Limited<Result<bool, String>> = super::Limited::new();
+            ASKED.ask(ask, std::time::Duration::from_secs(10)).unwrap_or_else(|| Err(format!("{NAME} did not answer")))
         }
     }
 
@@ -409,35 +502,45 @@ mod os {
     }
 }
 
-fn locked() -> std::sync::MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+/// Run `work` when it is its turn, on a thread that may wait for the person without holding up the rest of the app.
+async fn in_turn<T: Send + 'static>(
+    app: tauri::AppHandle,
+    work: impl FnOnce(&Vault) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = app.state::<Vault>();
+        if lock.is_second_copy() {
+            return Err(LOCKED.into());
+        }
+        let _one = turn(&LOCK, TURN)?;
+        work(&lock)
+    })
+    .await
+    .unwrap_or_else(|_| Err("The system's password store could not be used".into()))
 }
 
 /// What is saved, and where.
 #[tauri::command]
-pub async fn statement_passwords_get(lock: State<'_, Vault>) -> Result<Saved, String> {
-    let _one = locked();
-    get(&os::store(), &lock)
+pub async fn statement_passwords_get(app: tauri::AppHandle) -> Result<Saved, String> {
+    in_turn(app, |lock| get(&os::store(), lock)).await
 }
 
 /// Replace what is saved. `entries`: one JSON text per saved password, in order. Answers where they are.
 #[tauri::command]
-pub async fn statement_passwords_set(lock: State<'_, Vault>, entries: Vec<Zeroizing<String>>) -> Result<Place, String> {
-    let _one = locked();
-    set(&os::store(), &lock, &entries)
+pub async fn statement_passwords_set(app: tauri::AppHandle, entries: Vec<Zeroizing<String>>) -> Result<Place, String> {
+    in_turn(app, move |lock| set(&os::store(), lock, &entries)).await
 }
 
 /// Forget everything saved; not an error when there is nothing. A file that cannot be opened stays (the next one).
 #[tauri::command]
-pub async fn statement_passwords_delete(lock: State<'_, Vault>) -> Result<Place, String> {
-    let _one = locked();
-    set(&os::store(), &lock, &[])
+pub async fn statement_passwords_delete(app: tauri::AppHandle) -> Result<Place, String> {
+    in_turn(app, |lock| set(&os::store(), lock, &[])).await
 }
 
-/// Remove the app's own file when it cannot be opened, once the person has said so. It touches nothing else.
+/// Remove the app's own file when it cannot be opened, once the person has said so. It touches nothing else, and so waits
+/// for no store.
 #[tauri::command]
-pub async fn statement_passwords_forget_unopened(lock: State<'_, Vault>) -> Result<(), String> {
-    let _one = locked();
+pub async fn statement_passwords_forget_unopened(lock: tauri::State<'_, Vault>) -> Result<(), String> {
     lock.passwords_forget_unopened().map_err(not_saved)
 }
 
@@ -763,14 +866,86 @@ mod tests {
             assert_eq!(set(system, &vault, &[]), Err(says.to_string()));
             assert!(!tmp.file().exists());
         }
-        // nor is a file from before touched or read then
-        set(&System::none(), &vault, &entries(2)).unwrap();
+    }
+
+    #[test]
+    fn what_the_file_holds_still_opens_statements_when_the_store_beside_it_does_not_work() {
+        let tmp = TempDir::new("unmoved");
+        let (vault, db) = locked_app(&tmp.0);
+        set(&System::none(), &vault, &entries(3)).unwrap();
         let before = tmp.bytes();
-        for (system, says) in [(&refusing, "The keyring is locked"), (&unsure, "The bus did not answer")] {
-            assert_eq!(problem(system, &vault), says);
+        let refusing = System::store();
+        refusing.refuses.set(true);
+        let forgetful = System::store();
+        forgetful.forgets.set(true);
+        let unsure = System::with(Err("The bus did not answer".into()));
+        for (system, says) in [
+            (&refusing, "The keyring is locked"),
+            (&forgetful, "The system's password store did not keep what was saved in it"),
+            (&unsure, "The bus did not answer"),
+        ] {
+            let answer = get(system, &vault).ok().unwrap();
+            assert_eq!((answer.place, split(&answer.entries)), (Place::App, entries(3)));
+            assert_eq!(answer.unmoved.as_deref(), Some(says));
+            // but nothing new goes in the file
             assert_eq!(set(system, &vault, &entries(1)), Err(says.to_string()));
             assert_eq!(tmp.bytes(), before);
         }
+        // locked, the file is no help, and the store's own trouble is what is said
+        vault.lock(&db).unwrap();
+        assert_eq!(problem(&refusing, &vault), "The keyring is locked");
+        vault.unlock(&db, PASSWORD).unwrap();
+        // and it moves as soon as the store works
+        refusing.refuses.set(false);
+        let answer = get(&refusing, &vault).ok().unwrap();
+        assert_eq!((answer.place, split(&answer.entries), answer.unmoved), (Place::System, entries(3), None));
+        assert!(!tmp.file().exists());
+        assert_eq!(refusing.held(), entries(3));
+    }
+
+    #[test]
+    fn a_call_that_finds_another_waiting_says_so_and_does_not_wait_with_it() {
+        let lock = Mutex::new(());
+        let held = turn(&lock, Duration::ZERO).unwrap();
+        let from = Instant::now();
+        assert_eq!(turn(&lock, Duration::from_millis(60)).err().as_deref(), Some(WAITING));
+        assert!(from.elapsed() >= Duration::from_millis(60) && from.elapsed() < Duration::from_secs(5));
+        // one that ends in time lets the next go on
+        std::thread::scope(|s| {
+            let next = s.spawn(|| turn(&lock, Duration::from_secs(20)).is_ok());
+            std::thread::sleep(Duration::from_millis(50));
+            drop(held);
+            assert!(next.join().unwrap());
+        });
+        assert!(turn(&lock, Duration::ZERO).is_ok());
+    }
+
+    #[test]
+    fn a_question_that_is_never_answered_is_given_up_and_leaves_one_thread_however_often_it_is_asked() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked = Arc::new(AtomicUsize::new(0));
+        let limited: Limited<usize> = Limited::new();
+        let (answer, waits) = mpsc::channel::<()>();
+        let waits = Arc::new(Mutex::new(waits));
+        let question = || {
+            let (asked, waits) = (asked.clone(), waits.clone());
+            move || {
+                let n = asked.fetch_add(1, Ordering::SeqCst) + 1;
+                if n == 1 {
+                    let _ = waits.lock().unwrap().recv();
+                }
+                n
+            }
+        };
+        for _ in 0..3 {
+            assert_eq!(limited.ask(question(), Duration::from_millis(30)), None);
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // answered at last while somebody waits: that is the answer
+        answer.send(()).unwrap();
+        assert_eq!(limited.ask(question(), Duration::from_secs(20)), Some(1));
+        assert_eq!(limited.ask(question(), Duration::from_secs(20)), Some(2));
     }
 
     #[test]
@@ -994,10 +1169,10 @@ mod tests {
 
         // a store that refuses, or does not keep what it is given: the file stays
         system.refuses.set(true);
-        assert_eq!(problem(&system, &vault), "The keyring is locked");
+        assert_eq!(saved(&system, &vault), Ok((Place::App, entries(3))));
         system.refuses.set(false);
         system.forgets.set(true);
-        assert_eq!(problem(&system, &vault), "The system's password store did not keep what was saved in it");
+        assert_eq!(saved(&system, &vault), Ok((Place::App, entries(3))));
         assert_eq!(tmp.bytes(), before);
         system.forgets.set(false);
 
@@ -1052,12 +1227,34 @@ mod tests {
         assert!(!no_session_bus(None));
     }
 
-    /// Run where there is no Secret Service: with no session bus, and on a bus that knows of none (check.yml).
+    /// Run where there is no Secret Service: with no session bus, on a bus that knows of none, and with one that was never
+    /// set up (check.yml).
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs a session without a Secret Service"]
     fn no_store_here() {
         assert_eq!(os::store().there(), Ok(false));
+    }
+
+    /// Run with a keyring that was set up and is locked (check.yml): it is there, and with nothing saved it reads as empty.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a session with a locked keyring"]
+    fn a_locked_keyring_is_there() {
+        assert_eq!(os::store().there(), Ok(true));
+        assert_eq!(read_all(&os::Keyring { service: "me.isstiaung.kantha.selftest", account: "nothing" }), Ok(vec![]));
+    }
+
+    /// Run on a session bus that takes a connection and never says a word (check.yml).
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a session bus that never answers"]
+    fn a_silent_bus_is_an_error_and_not_a_wait() {
+        let from = Instant::now();
+        for _ in 0..2 {
+            assert!(os::store().there().unwrap_err().ends_with("did not answer"));
+        }
+        assert!(from.elapsed() < Duration::from_secs(40));
     }
 
     /// The real store of this computer, under a name of its own (never the app's), with made-up text; it removes what

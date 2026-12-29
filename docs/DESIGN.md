@@ -104,15 +104,23 @@ kept in the database, so the app works offline.
   figures: backups, setup files and rebuilds leave it out, and deleting all data does not change it.
 - Statement passwords, if saved, live in the system's password store (the Keychain, Windows Credential Manager, the Linux keyring) and are
   read only when needed.
+- One copy of the app has the data open at a time. Before it reads anything, a copy takes the system's exclusive lock on `open.lock` in the
+  app's folder and keeps it while it runs. The system lets go of it when the process ends, also after a crash. No restore and no delete
+  removes the file. A second copy opens nothing, says that Kantha is already open, and can only close itself. On a disk that has no such
+  locks the app opens without one. Tested in `src-tauri/src/vault_tests.rs`.
 - A Linux desktop may have no keyring. Only then, and only with App lock on, they are in `statement-passwords.sealed` in the app's folder,
   encrypted under a key of its own drawn from the lock's random key. The rules, tested in `src-tauri/src/secrets.rs`:
   - "No keyring" is the message bus saying so: there is no session bus, or nothing on it is or can start `org.freedesktop.secrets`. A keyring
-    that is locked, refuses or fails is an error on screen, never a reason to use the file.
+    that was installed and never set up counts as none too: it has no default collection, so nothing can be saved in it. One that
+    is locked, refuses or fails is an error on screen, never a reason to put anything in the file.
+  - The check has a time limit, for a bus may take a connection and never answer. A keyring may also wait for the person to answer a window
+    of its own. After three seconds the app offers to go on without it; the wait holds up nothing else.
   - A new App lock password keeps the file. Turning App lock off deletes it, and so does deleting all data from the lock screen, since its key
     goes with the lock. "Delete all data" in Settings leaves it, as it leaves the system's store.
   - A file that cannot be opened (damaged, or under the lock the app had before a restore) is never written over. It goes only when the
     person chooses to forget it.
-  - Once there is a keyring, what the file holds is put there and read back, and then the file is deleted.
+  - Once there is a keyring, what the file holds is put there and read back, and then the file is deleted. While that does not
+    work, the file stays and still opens statements, the card in Settings says why, and nothing is added or removed.
   - It is in no backup, unlocked copy, setup file, journal or results file.
 
 ## The screens

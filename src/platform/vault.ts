@@ -7,10 +7,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./env";
 
-export type VaultState = "none" | "locked" | "unlocked";
+export type VaultState = "none" | "locked" | "unlocked" | "elsewhere";
 
 export interface VaultStatus {
-  /** `none`: no password is set. `locked`: one is set and the data is closed. `unlocked`: one is set and the data is open. */
+  /** `none`: no password is set. `locked`: one is set and the data is closed. `unlocked`: one is set and the data is open.
+   * `elsewhere`: another copy of the app has the data open, so this one opened nothing and can do nothing with it. */
   state: VaultState;
   touchId: { available: boolean; enabled: boolean };
   /** Set when saved statement passwords are in a file of the app's own, which is deleted when the lock is. */
@@ -38,6 +39,7 @@ export const VAULT_ERROR_CODES = [
   "touch_id_stale",
   "io",
   "corrupt",
+  "already_open",
 ] as const;
 export type VaultErrorCode = (typeof VAULT_ERROR_CODES)[number] | "unknown";
 
@@ -111,6 +113,9 @@ export const vaultUnlock = (password: string): Promise<void> => call<null>("vaul
 
 /** Asks for Touch ID and opens the data. `touch_id_cancelled`, `touch_id_unavailable`, `touch_id_stale` leave it locked. */
 export const vaultUnlockTouchId = (reason: string): Promise<void> => call<null>("vault_unlock_touch_id", { reason }).then(() => undefined);
+
+/** Closes this copy of the app, when its state is `elsewhere`; the copy that has the data open is not closed by it. */
+export const vaultCloseSecondCopy = (): Promise<void> => call<null>("vault_close_second_copy").then(() => undefined);
 
 /** Closes the data and forgets the key. Nothing to do when no password is set. */
 export const vaultLock = (): Promise<void> => call<null>("vault_lock").then(() => undefined);

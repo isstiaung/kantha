@@ -56,6 +56,17 @@ describe("the gate", () => {
     expect(buttons(html)).not.toContain("Unlock with Touch ID");
   });
 
+  it("open in another copy of the app, says so, opens nothing, and offers only to close this one", () => {
+    const html = gate(status("elsewhere"));
+    expect(gateShowsApp(status("elsewhere"))).toBe(false);
+    expect(html).not.toContain(APP);
+    expect(html).not.toMatch(/<input/);
+    expect(leaks(html)).toEqual([]);
+    expect(words(html)).toContain("Kantha is already open.");
+    expect(words(html)).toContain("Nothing was opened or changed here.");
+    expect(buttons(html)).toEqual(["Close this window"]);
+  });
+
   it("with no password, or unlocked, shows the app and no lock screen", () => {
     for (const state of ["none", "unlocked"] as const) {
       const html = gate(status(state));

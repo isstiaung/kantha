@@ -19,8 +19,8 @@ export interface SavedPassword {
 export interface PasswordPlace {
   /**
    * - `system`: the system's own password store;
-   * - `app`: an encrypted file of the app's own, for the system has no store and App lock is on;
-   * - `nowhere`: the system has no store and App lock is off, so nothing can be saved;
+   * - `app`: an encrypted file of the app's own, for the system has no store (or none that was set up) and App lock is on;
+   * - `nowhere`: the system has no store (or none that was set up) and App lock is off, so nothing can be saved;
    * - `unasked`: one of these, not known until the list is first read.
    */
   kind: "system" | "app" | "nowhere" | "unasked";
@@ -38,6 +38,13 @@ export interface PasswordStore {
   save(list: readonly SavedPassword[]): Promise<void>;
   /** Whether the app's own file of saved passwords is there and could not be opened, when last asked. It is never written over. */
   readonly unopened?: boolean;
+  /**
+   * Set when the list was read from the app's own file though the system has a store: why it could not be moved there. It still
+   * opens statements; nothing can be saved until it is moved, which every read tries again.
+   */
+  readonly unmoved?: string | null;
+  /** Whether a call may wait for the person to answer a window of the store's own, and so for any length of time. */
+  readonly mayWait?: boolean;
   /** Remove that file, once the owner has said so. What is saved elsewhere stays. */
   forgetUnopened?(): Promise<void>;
 }
@@ -158,6 +165,9 @@ export async function tryPasswords<T>(saved: readonly SavedPassword[], attempt: 
  * `problem()` saying why; nothing is written to it then, so what it holds is not overwritten.
  */
 export class SavedPasswords {
+  /** The calls the person is offered to go on without, each with its way to give up. */
+  private readonly waits = new Set<() => void>();
+  private readonly listeners = new Set<() => void>();
   private entries: SavedPassword[] | null = null;
   private failure: string | null = null;
   private reading: Promise<void> | null = null;
@@ -166,6 +176,8 @@ export class SavedPasswords {
   constructor(
     private readonly store: PasswordStore,
     private readonly newId: () => string = () => crypto.randomUUID(),
+    /** How long the store may take before the person is offered to go on without it. */
+    private readonly patienceMs = 3000,
   ) {}
 
   /** Where a saved password is kept; null when only in memory until the page closes. */
@@ -176,8 +188,7 @@ export class SavedPasswords {
   /** The saved entries, the one that worked last first. Empty when the store cannot be read. */
   async list(): Promise<readonly SavedPassword[]> {
     if (this.entries === null && this.failure === null) {
-      this.reading ??= this.store
-        .load()
+      this.reading ??= this.waitedFor(this.store.load())
         .then(
           (list) => {
             this.entries = list;
@@ -207,6 +218,47 @@ export class SavedPasswords {
   /** Whether a file of saved passwords is there that could not be opened (`PasswordStore.unopened`). */
   get unopened(): boolean {
     return this.store.unopened ?? false;
+  }
+
+  /** Why the list is still in the app's own file though the system has a store (`PasswordStore.unmoved`); null when it is not so. */
+  get unmoved(): string | null {
+    return this.store.unmoved ?? null;
+  }
+
+  /** Whether the store has kept the person waiting long enough to be offered a way on. An arrow, as a page subscribes with it. */
+  readonly waiting = (): boolean => this.waits.size > 0;
+
+  /** Told whenever `waiting` may have changed; answers with the way to stop. */
+  readonly onWaiting = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  /**
+   * Go on without the store: what waits for it fails as if the store could not be used, and it is not asked again until
+   * `reload`. What it was asked may still be done once it is answered, so the list is read again before it is changed.
+   */
+  goOnWithout(): void {
+    for (const giveUp of [...this.waits]) giveUp();
+  }
+
+  private async waitedFor<T>(work: Promise<T>): Promise<T> {
+    if (this.store.mayWait !== true) return work;
+    const tell = () => this.listeners.forEach((l) => l());
+    let giveUp: () => void = () => undefined;
+    const given = new Promise<never>((_, reject) => {
+      giveUp = () => reject(new NotWaitedFor(t("imports.errors.passwordsNotWaitedFor")));
+    });
+    const timer = setTimeout(() => {
+      this.waits.add(giveUp);
+      tell();
+    }, this.patienceMs);
+    try {
+      return await Promise.race([work, given]);
+    } finally {
+      clearTimeout(timer);
+      if (this.waits.delete(giveUp)) tell();
+    }
   }
 
   /** Forget what is in the file that could not be opened, and read what there is now. */
@@ -274,7 +326,8 @@ export class SavedPasswords {
   }
 
   private async used(id: string): Promise<void> {
-    if (this.entries?.[0]?.id === id) return;
+    // nor while it cannot be written: a locked keyring would ask for its password at every statement
+    if (this.entries?.[0]?.id === id || this.failure !== null || this.unmoved !== null) return;
     // the order is a convenience: when it cannot be written, the list stays as it was
     await this.change((list) => usedFirst(list, id)).catch(() => undefined);
   }
@@ -283,13 +336,16 @@ export class SavedPasswords {
   private change(fn: (list: readonly SavedPassword[]) => SavedPassword[]): Promise<readonly SavedPassword[]> {
     const run = async () => {
       const list = await this.list();
-      if (this.failure !== null) throw new Error(this.failure);
+      const cannot = this.failure ?? this.unmoved;
+      if (cannot !== null) throw new Error(cannot);
       const next = fn(list);
       if (serialiseSavedPasswords(next) === serialiseSavedPasswords(list)) return list;
       const was = this.store.place?.kind;
       try {
-        await this.store.save(next);
+        await this.waitedFor(this.store.save(next));
       } catch (e) {
+        // it may be saved yet: the list still opens statements, and is read again before the next change
+        if (e instanceof NotWaitedFor) this.failure = e.message;
         throw new Error(reasonOf(e));
       }
       this.entries = next;
@@ -303,6 +359,9 @@ export class SavedPasswords {
     return done;
   }
 }
+
+/** The person chose not to wait for the store. */
+class NotWaitedFor extends Error {}
 
 function reasonOf(e: unknown): string {
   const text = e instanceof Error ? e.message : typeof e === "string" ? e : "";

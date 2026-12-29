@@ -18,7 +18,7 @@ interface Pending {
 
 /** Where a password ticked "save" would go: its place on this computer, or "memory" (the browser preview); null when it cannot be saved. */
 export function saveTarget(): PasswordPlace | "memory" | null {
-  if (savedPasswords.problem() !== null || savedPasswords.place?.kind === "nowhere") return null;
+  if (savedPasswords.problem() !== null || savedPasswords.unmoved !== null || savedPasswords.place?.kind === "nowhere") return null;
   return savedPasswords.place ?? "memory";
 }
 

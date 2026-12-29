@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "@/core/db/testing";
 import { planFolder, RunPasswords } from "./folder";
 import { PdfPasswordError } from "./pdf/extract";
@@ -409,4 +409,104 @@ describe("a run's passwords with saved ones behind them", () => {
     expect(again.lines[0]!.detail).not.toMatch(/none was given/);
     expect(again.lines[0]!.file.problem).toBeNull();
   }, 30_000);
+});
+
+describe("a store that keeps the person waiting", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  /** A store whose calls end only when told to. */
+  function slowStore(held: SavedPassword[], mayWait = true) {
+    const state = { held, saves: 0, answer: [] as (() => void)[] };
+    const wait = () => new Promise<void>((done) => void state.answer.push(done));
+    const store: PasswordStore = {
+      place: { kind: "system", computer: "this computer", store: "a test store" },
+      mayWait,
+      load: async () => (await wait(), [...state.held]),
+      save: async (list) => {
+        state.saves += 1;
+        await wait();
+        state.held = [...list];
+      },
+    };
+    const answer = async () => {
+      state.answer.shift()!();
+      await settle();
+    };
+    return { store, state, answer };
+  }
+
+  it("offers after a moment to go on without it, and the statement is then asked for", async () => {
+    const { store, answer } = slowStore([entry("a", "p1")]);
+    const saved = new SavedPasswords(store);
+    const told = vi.fn();
+    const stop = saved.onWaiting(told);
+    const opened = saved.open(file("p1").attempt);
+    await vi.advanceTimersByTimeAsync(2900);
+    expect([saved.waiting(), told.mock.calls.length]).toEqual([false, 0]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect([saved.waiting(), told.mock.calls.length]).toEqual([true, 1]);
+    saved.goOnWithout();
+    expect(await opened).toBeNull();
+    expect([saved.waiting(), told.mock.calls.length]).toEqual([false, 2]);
+    expect(saved.problem()).toContain("go on without it");
+    // the next statement does not wait again
+    expect(await saved.open(file("p1").attempt)).toBeNull();
+    // answered at last, and asked for again
+    await answer();
+    const again = saved.reload();
+    await settle();
+    await answer();
+    expect((await again).map((e) => e.password)).toEqual(["p1"]);
+    expect(saved.problem()).toBeNull();
+    stop();
+  });
+
+  it("one that answers in time, or in the end, offers nothing any more", async () => {
+    const { store, answer } = slowStore([entry("a", "p1")]);
+    const saved = new SavedPasswords(store);
+    const quick = saved.list();
+    await answer();
+    expect(await quick).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(saved.waiting()).toBe(false);
+    const late = saved.reload();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(saved.waiting()).toBe(true);
+    await answer();
+    expect(await late).toHaveLength(1);
+    expect(saved.waiting()).toBe(false);
+  });
+
+  it("a save given up: what was read still opens statements, and the list is read again before it is changed", async () => {
+    const { store, state, answer } = slowStore([entry("a", "p1")]);
+    const saved = new SavedPasswords(store, () => "new");
+    const first = saved.list();
+    await answer();
+    await first;
+    const add = saved.add("New", "p2").catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(3100);
+    saved.goOnWithout();
+    expect(await add).toContain("go on without it");
+    expect((await saved.open(file("p1").attempt))?.password).toBe("p1");
+    await expect(saved.add("Other", "p3")).rejects.toThrow("go on without it");
+    expect(state.saves).toBe(1);
+    // the save lands after all, and nothing of it is lost
+    await answer();
+    const again = saved.reload();
+    await settle();
+    await answer();
+    expect((await again).map((e) => e.password).sort()).toEqual(["p1", "p2"]);
+  });
+
+  it("the Keychain and Credential Manager are waited for as they always were", async () => {
+    const { store, answer } = slowStore([entry("a", "p1")], false);
+    const saved = new SavedPasswords(store);
+    const list = saved.list();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(saved.waiting()).toBe(false);
+    await answer();
+    expect(await list).toHaveLength(1);
+  });
 });

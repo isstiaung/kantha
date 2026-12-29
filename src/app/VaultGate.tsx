@@ -9,12 +9,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { DEFAULT_SETTINGS } from "@/core/repo/settings";
 import { whenQuiet } from "@/core/quiet";
 import { lockHeld } from "@/platform/lockHold";
-import { lockView, vaultLock, vaultStatus, type VaultStatus } from "@/platform/vault";
+import { lockView, vaultCloseSecondCopy, vaultLock, vaultStatus, type VaultStatus } from "@/platform/vault";
 import { vaultProblemText } from "@/platform/vaultText";
 import { t } from "@/strings";
 import { Button, Dialog } from "@/ui/primitives";
 import { isLockShortcut, startIdleLock } from "./idleLock";
-import { DamagedLock, LockScreen } from "./LockScreen";
+import { AlreadyOpen, DamagedLock, LockScreen } from "./LockScreen";
 
 export interface VaultContextValue {
   status: VaultStatus;
@@ -139,7 +139,7 @@ export function VaultGate({ children }: { children: ReactNode }) {
 }
 
 /** What the gate shows for a state: the app only when `gateShowsApp`; locked, the lock screen alone; damaged, what was found and the
- * way on, and no password field, for none can open it. */
+ * way on, and no password field, for none can open it; open in another copy of the app, that and the way to close this one. */
 export function VaultGateView({ state, children, onRetry, onUnlocked }: { state: GateState; children: ReactNode; onRetry?: () => void; onUnlocked?: () => Promise<void> | void }) {
   if (gateShowsApp(state)) return <>{children}</>;
   if (state.phase === "checking") return <div className="h-full" aria-busy="true" />;
@@ -153,6 +153,7 @@ export function VaultGateView({ state, children, onRetry, onUnlocked }: { state:
       </div>
     );
   }
+  if (lockView(state.status) === "elsewhere") return <AlreadyOpen onClose={() => void vaultCloseSecondCopy()} />;
   const { touchId, problem } = state.status;
   const passwordsFile = state.status.passwordsFile === true;
   if (lockView(state.status) === "damaged") return <DamagedLock found={problem ?? ""} passwordsFile={passwordsFile} onChanged={() => onUnlocked?.()} />;

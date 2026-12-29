@@ -198,6 +198,11 @@
       "action": "Delete all data and start again…",
       "resetWhat": "This deletes everything in the app: every account, transaction, setting and decision, and the copy the app keeps of every statement you imported. The lock is removed with it."
     },
+    "alreadyOpen": {
+      "intro": "Kantha is already open.",
+      "what": "Another window of Kantha has your data open, and only one can use it at a time. Nothing was opened or changed here. Close this window and go on in the other one. If you have already closed the other one, close this one too and open Kantha again.",
+      "close": "Close this window"
+    },
     "wrong": "That is not the password. Try again.",
     "couldNotUnlock": "Could not unlock the app. {why}",
     "forgotten": "A forgotten password cannot be recovered. The only way back is to delete all data, import your statements again and load the decisions file you saved.",
@@ -233,6 +238,7 @@
       },
       "touchIdUnavailable": "Touch ID is not available on this computer right now.",
       "touchIdCancelled": "Touch ID was cancelled.",
+      "alreadyOpen": "Kantha is already open in another window. Close this one.",
       "touchIdStale": "Touch ID can no longer open the app. Unlock with your password, then turn Touch ID on again in Settings.",
       "io": "The app could not read or write its data on this computer.",
       "ioWhy": "The app could not read or write its data on this computer: {why}",

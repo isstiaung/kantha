@@ -207,6 +207,12 @@
     "viewTransactions": "View transactions",
     "importMore": "Import more statements"
   },
+  "keyringWait": {
+    "title": "Waiting for the keyring",
+    "what": "This computer's keyring has not answered yet. It may be asking for its password in a window of its own, perhaps behind this one.",
+    "goOn": "You can go on without it. Nothing already saved is lost, and imports ask for each statement password they need.",
+    "action": "Go on without it"
+  },
   "password": {
     "title": "PDF password",
     "protected": {
@@ -215,7 +221,7 @@
     "wrong": "That password did not work.",
     "label": "Password",
     "hintCannotSave": "Used for this import only, then forgotten. Passwords cannot be saved on this computer right now; Settings says why.",
-    "hintNowhere": "Used for this import only, then forgotten. This computer has no keyring. To save passwords, turn on App lock in Settings, or install a keyring.",
+    "hintNowhere": "Used for this import only, then forgotten. This computer has no keyring set up. To save passwords, turn on App lock in Settings, or set up a keyring.",
     "hintThisImport": "Used for this import only, then forgotten.",
     "hintUntilClosed": "Kept until this page is closed and tried on later statements before you are asked.",
     "hintKeptIn": "Kept in {store} and tried on later statements before you are asked. You can remove it in Settings.",
@@ -370,10 +376,12 @@
     "fileChanged": "Could not import: the file changed since the folder was read. Read the folder again.",
     "noAccount": "Could not import: there is no account to import into.",
     "passwordsUnreachable": "Could not reach the saved passwords.",
-    "passwordsNowhere": "This computer has no keyring. To save passwords, turn on App lock in Settings, or install a keyring.",
+    "passwordsNowhere": "This computer has no keyring set up. To save passwords, turn on App lock in Settings, or set up a keyring.",
     "passwordsLocked": "The app is locked. Unlock it to use the saved passwords.",
     "passwordsUnopened": "Could not open the app's file of saved passwords. Nothing was changed.",
-    "passwordsDisk": "Could not write the app's file of saved passwords. Check that the disk is not full. Nothing was changed."
+    "passwordsDisk": "Could not write the app's file of saved passwords. Check that the disk is not full. Nothing was changed.",
+    "passwordsWaiting": "The keyring is still waiting for an answer. Look for its window and answer or close it, then try again.",
+    "passwordsNotWaitedFor": "The keyring had not answered when you chose to go on without it. If it asks for a password, answer it, then try again."
   },
   "problem": {
     "cannotOpen": "Could not read the file: {reason}",

@@ -17,11 +17,11 @@ type Shown = Pick<SavedPassword, "id" | "label">;
 const shown = (list: readonly SavedPassword[]): Shown[] => list.map(({ id, label }) => ({ id, label }));
 
 /** Where they are kept on this computer, as far as it is known. */
-function whereText(place: PasswordPlace | null): string {
+function whereText(place: PasswordPlace | null, unmoved: boolean): string {
   if (place === null) return t("settings.passwords.preview");
   switch (place.kind) {
     case "app":
-      return t("settings.passwords.savedInApp");
+      return t(unmoved ? "settings.passwords.savedInAppStill" : "settings.passwords.savedInApp");
     case "nowhere":
       return t("settings.passwords.nowhere");
     case "unasked":
@@ -43,7 +43,7 @@ export function StatementPasswords() {
   const known = savedPasswords.known();
   const list = known && shown(known);
   const problem = savedPasswords.problem();
-  const { place, unopened } = savedPasswords;
+  const { place, unopened, unmoved } = savedPasswords;
   const nowhere = place?.kind === "nowhere";
 
   /** Resolves to whether it was done: what was typed stays when it was not. */
@@ -70,7 +70,7 @@ export function StatementPasswords() {
       {confirmDialog}
       <h2 className="mb-1 text-sm font-semibold">{t("settings.passwords.title")}</h2>
       <p className="mb-3 text-xs text-neutral-500">
-        {t("settings.passwords.intro")} {whereText(place)}
+        {t("settings.passwords.intro")} {whereText(place, unmoved !== null)}
       </p>
       {problem !== null && unopened ? (
         <div className="flex flex-col items-start gap-2 text-xs">
@@ -103,6 +103,14 @@ export function StatementPasswords() {
               {forget}
             </div>
           )}
+          {unmoved !== null && (
+            <div className="mb-3 flex flex-col items-start gap-2 text-xs">
+              <div className="text-amber-700 dark:text-amber-400">{t("settings.passwords.unmoved", { why: unmoved.replace(/[.\s]+$/, "") })}</div>
+              <Button size="sm" disabled={busy} onClick={() => void read(true)}>
+                {t("settings.passwords.tryAgain")}
+              </Button>
+            </div>
+          )}
           {list === null ? (
             <Button size="sm" className="mb-3" disabled={busy} onClick={() => void read(false)}>
               {t("settings.passwords.show")}
@@ -114,43 +122,49 @@ export function StatementPasswords() {
               {list.map((e) => (
                 <li key={e.id} className="flex items-center justify-between gap-3 py-1.5">
                   <span className="min-w-0 break-words">{e.label}</span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t("settings.passwords.removeAria", { label: asWritten(e.label) })}
-                    disabled={busy}
-                    onClick={async () => {
-                      if (await ask(t("settings.passwords.removeConfirm", { label: asWritten(e.label) }), t("terms.actions.remove"))) await run(() => savedPasswords.remove(e.id));
-                    }}
-                  >
-                    {t("terms.actions.remove")}
-                  </Button>
+                  {unmoved === null && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={t("settings.passwords.removeAria", { label: asWritten(e.label) })}
+                      disabled={busy}
+                      onClick={async () => {
+                        if (await ask(t("settings.passwords.removeConfirm", { label: asWritten(e.label) }), t("terms.actions.remove"))) await run(() => savedPasswords.remove(e.id));
+                      }}
+                    >
+                      {t("terms.actions.remove")}
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
           )}
-          <form
-            className="flex items-end gap-2"
-            onSubmit={async (ev) => {
-              ev.preventDefault();
-              if (password === "" || label.trim() === "") return;
-              if (await run(() => savedPasswords.add(label, password))) {
-                setLabel("");
-                setPassword("");
-              }
-            }}
-          >
-            <Field label={t("settings.passwords.opens")} className="flex-1">
-              <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("settings.passwords.opensPlaceholder")} maxLength={80} autoComplete="off" />
-            </Field>
-            <Field label={t("settings.passwords.password")} className="flex-1">
-              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
-            </Field>
-            <Button type="submit" variant="primary" disabled={busy || password === "" || label.trim() === ""}>
-              {t("terms.actions.save")}
-            </Button>
-          </form>
-          <div className="mt-1 text-[11px] text-neutral-500">{t("settings.passwords.savedOnce")}</div>
+          {unmoved === null && (
+            <>
+              <form
+                className="flex items-end gap-2"
+                onSubmit={async (ev) => {
+                  ev.preventDefault();
+                  if (password === "" || label.trim() === "") return;
+                  if (await run(() => savedPasswords.add(label, password))) {
+                    setLabel("");
+                    setPassword("");
+                  }
+                }}
+              >
+                <Field label={t("settings.passwords.opens")} className="flex-1">
+                  <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("settings.passwords.opensPlaceholder")} maxLength={80} autoComplete="off" />
+                </Field>
+                <Field label={t("settings.passwords.password")} className="flex-1">
+                  <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+                </Field>
+                <Button type="submit" variant="primary" disabled={busy || password === "" || label.trim() === ""}>
+                  {t("terms.actions.save")}
+                </Button>
+              </form>
+              <div className="mt-1 text-[11px] text-neutral-500">{t("settings.passwords.savedOnce")}</div>
+            </>
+          )}
         </>
       )}
       {(problem === null || unopened) && <TaskLine state={task.state} className="mt-2" />}

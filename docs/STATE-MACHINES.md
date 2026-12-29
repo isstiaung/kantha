@@ -271,7 +271,8 @@ The state is asked again after unlocking, after any password or Touch ID change,
 
 **Where statement passwords are kept** (`PasswordPlace.kind`, `src/core/importers/savedPasswords.ts`). `system | app | nowhere`, as the Rust
 side answers with every read and write; on Linux `unasked` until the first. `app` and `nowhere` are read again when App lock is set or
-removed and after a restore; a list saved to another place than it was read from is read again before it is changed.
+removed and after a restore. `app` with `unmoved` set: there is a keyring now and the file could not be moved to it yet; the list is read-only
+until a read moves it. A list saved to another place than it was read from is read again before it is changed.
 
 **Screen shield** (`src/app/screenShield.ts`). `{on, refused}`. `on` changes only once the system accepts.
 

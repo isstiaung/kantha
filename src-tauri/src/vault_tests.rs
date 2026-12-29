@@ -1581,6 +1581,137 @@ fn status_answers_while_a_change_holds_the_state() {
 }
 
 // ---------------------------------------------------------------------------
+// One copy of the app at a time
+// ---------------------------------------------------------------------------
+
+fn copy_of_the_app(dir: &Path) -> (Vault, Db) {
+    start_alone(dir, Box::new(Shared(Fake::new())), LIGHT, std::time::Duration::ZERO).expect("start")
+}
+
+#[test]
+fn a_second_copy_of_the_app_opens_nothing_and_changes_nothing() {
+    let tmp = TempDir::new("second");
+    let (first, first_db) = copy_of_the_app(&tmp.0);
+    seed(&first_db);
+    first.set_password(&first_db, PASSWORD).unwrap();
+    let kept = s(&tmp.path("imports/a.pdf"));
+    first.write_file(&kept, b"statement").unwrap();
+    // what a start would finish or tidy away: the second copy leaves it to the first
+    fs::write(tmp.path("vault.json.tmp"), b"half").unwrap();
+    let before = tree(&tmp.0);
+
+    let (second, db) = copy_of_the_app(&tmp.0);
+    assert!(second.is_second_copy() && !first.is_second_copy());
+    assert_eq!(second.status(), Status { state: "elsewhere", key_id: None, problem: None, ..second.status() });
+    let already = "vault:already_open";
+    for said in [
+        second.set_password(&db, OTHER).map(|_| ()).unwrap_err(),
+        second.unlock(&db, PASSWORD).unwrap_err(),
+        second.unlock_touch_id(&db, "x").unwrap_err(),
+        second.change_password(PASSWORD, OTHER).unwrap_err(),
+        second.remove_password(&db, PASSWORD).unwrap_err(),
+        second.reset(&db).unwrap_err(),
+        second.touch_id_set(true, "x").unwrap_err(),
+        second.read_file(&kept).unwrap_err(),
+        second.write_file(&kept, b"other").unwrap_err(),
+        second.export_plain(&db, &tmp.path("backups/plain.sqlite")).unwrap_err(),
+        second.adopt("{}", PASSWORD).unwrap_err(),
+        second.restore(&db, &tmp.path("finance.sqlite")).unwrap_err(),
+        db.query("SELECT 1", &[]).unwrap_err(),
+        db.execute("DELETE FROM accounts", &[]).unwrap_err(),
+    ] {
+        assert_eq!(said, already);
+    }
+    second.lock(&db).unwrap();
+    assert_eq!(second.passwords_write(Some("[]")), Err(NotSaved::Locked));
+    assert_eq!(tree(&tmp.0), before);
+
+    // the first goes on as if nothing had been, and once it closes the next one opens
+    assert_eq!(first_db.query("SELECT count(*) FROM accounts", &[]).unwrap()[0][0], json!(3));
+    drop((first, first_db, second, db));
+    let (next, _db) = copy_of_the_app(&tmp.0);
+    assert_eq!(next.status().state, "locked");
+}
+
+#[test]
+fn nothing_the_app_does_to_its_data_lets_a_second_copy_in() {
+    let tmp = TempDir::new("held");
+    let (vault, db) = copy_of_the_app(&tmp.0);
+    let shut_out = |after: &str| {
+        let (second, _db) = copy_of_the_app(&tmp.0);
+        assert!(second.is_second_copy(), "after {after}");
+        assert!(tmp.path(OPEN_FILE).exists(), "after {after}");
+    };
+    seed(&db);
+    let plain = tmp.path("backups/plain.sqlite");
+    db.backup(&plain).unwrap();
+    vault.restore(&db, &plain).unwrap();
+    shut_out("a restore");
+    vault.set_password(&db, PASSWORD).unwrap();
+    shut_out("a password set");
+    vault.lock(&db).unwrap();
+    vault.unlock(&db, PASSWORD).unwrap();
+    shut_out("a lock and an unlock");
+    let theirs = other_backup();
+    vault.adopt(&theirs.vault_text, OTHER).unwrap();
+    vault.restore(&db, &theirs.snapshot).unwrap();
+    shut_out("a restore that brought another lock");
+    vault.remove_password(&db, OTHER).unwrap();
+    shut_out("a password removed");
+    vault.set_password(&db, PASSWORD).unwrap();
+    vault.lock(&db).unwrap();
+    vault.reset(&db).unwrap();
+    shut_out("a delete of all data from the lock screen");
+}
+
+/// Not a test of its own: the process the next one starts and kills. It opens the app on the folder it is given and waits.
+#[test]
+fn the_copy_that_is_killed() {
+    let Ok(dir) = std::env::var("KANTHA_TEST_HOLD") else { return };
+    let dir = PathBuf::from(dir);
+    let _app = copy_of_the_app(&dir);
+    fs::write(dir.join("ready"), b"").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(60));
+}
+
+#[test]
+fn a_copy_that_was_killed_leaves_nothing_that_keeps_the_next_one_out() {
+    let tmp = TempDir::new("killed");
+    let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "vault::tests::the_copy_that_is_killed"])
+        .env("KANTHA_TEST_HOLD", &tmp.0)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !tmp.path("ready").exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let held = copy_of_the_app(&tmp.0).0.is_second_copy();
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(held, "another process has it");
+    // the file is still there, and locks nobody out
+    assert!(tmp.path(OPEN_FILE).exists());
+    let (vault, _db) = copy_of_the_app(&tmp.0);
+    assert_eq!(vault.status().state, "none");
+}
+
+#[test]
+fn a_copy_that_starts_as_another_closes_waits_for_it() {
+    let tmp = TempDir::new("closing");
+    let first = copy_of_the_app(&tmp.0);
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(first);
+        });
+        let (next, _db) = start_alone(&tmp.0, Box::new(Shared(Fake::new())), LIGHT, std::time::Duration::from_secs(20)).unwrap();
+        assert_eq!(next.status().state, "none");
+    });
+}
+
+// ---------------------------------------------------------------------------
 // A copy of a real database (run by hand)
 // ---------------------------------------------------------------------------
 

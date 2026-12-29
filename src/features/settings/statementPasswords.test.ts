@@ -18,6 +18,7 @@ import { perform } from "@/core/decisions";
 import { serialiseSetup } from "@/core/decisions/file";
 import { exportCsvBundle } from "@/core/export";
 import { buildSnapshot } from "@/core/snapshot/build";
+import { PdfPasswordError } from "@/core/importers/pdf/extract";
 import { savedPasswords } from "@/features/import/savedPasswords";
 import { PasswordForm, saveTarget } from "@/features/import/usePasswordPrompt";
 import { vaultStatus, type VaultStatus } from "@/platform/vault";
@@ -36,6 +37,9 @@ const rust = {
 };
 const FILE_COMMANDS: Record<string, (args: { entries?: string[] }) => unknown> = {
   statement_passwords_get() {
+    if (rust.store === "refuses" && rust.lock && rust.file && !rust.unopened) {
+      return { place: "app", entries: list(rust.file), unopened: false, unmoved: "The system keyring (Secret Service) could not be opened: it is locked" };
+    }
     if (rust.store === "refuses") throw "The system keyring (Secret Service) could not be opened: it is locked";
     if (rust.store === "works") {
       if (rust.lock && rust.file && !rust.unopened) {
@@ -96,7 +100,7 @@ describe("Settings → Statement passwords", () => {
   // first: nothing has been asked of the Rust side in this file yet
   it("before anything was read says both places they may be in, and reads neither", () => {
     const html = card();
-    expect(words(html)).toContain("They are saved in this computer's keyring. If it has none, they are saved in an encrypted file of the app while App lock is on.");
+    expect(words(html)).toContain("They are saved in this computer's keyring. If none is set up, they are saved in an encrypted file of the app while App lock is on.");
     expect(buttons(html)).toEqual(["Show what is saved", "Save"]);
     expect(h.invoke).not.toHaveBeenCalled();
   });
@@ -115,8 +119,8 @@ describe("Settings → Statement passwords", () => {
   it("with no keyring and no App lock says what would let them be saved, and offers no field to type one in", async () => {
     await savedPasswords.reload();
     const html = card();
-    expect(words(html)).toContain("They cannot be saved now, because this computer has no keyring and App lock is off.");
-    expect(words(html)).toContain("turn on App lock on this page, or install a keyring");
+    expect(words(html)).toContain("They cannot be saved now, because this computer has no keyring set up and App lock is off.");
+    expect(words(html)).toContain("turn on App lock on this page, or set up a keyring");
     expect(html).not.toMatch(/<input/);
     expect(buttons(html)).toEqual(["Check again"]);
   });
@@ -127,7 +131,7 @@ describe("Settings → Statement passwords", () => {
     await savedPasswords.add("Synthetic Bank", "synthetic-1");
     expect(rust.file).toHaveLength(1);
     const html = card();
-    expect(words(html)).toContain("This computer has no keyring, so they are saved in an encrypted file of the app, which opens only while the app is unlocked.");
+    expect(words(html)).toContain("This computer has no keyring set up, so they are saved in an encrypted file of the app, which opens only while the app is unlocked.");
     expect(words(html)).toContain("Turning off App lock deletes it.");
     expect(words(html)).toContain("Synthetic Bank");
     expect(buttons(html)).toEqual(["Remove", "Save"]);
@@ -187,6 +191,49 @@ describe("Settings → Statement passwords", () => {
     expect(words(card())).toContain("They are saved in this computer's keyring, not in the app's data");
   });
 
+  it("a keyring that appeared and cannot take them yet: those in the file are still listed and tried, and nothing is changed", async () => {
+    rust.lock = true;
+    await savedPasswords.reload();
+    await savedPasswords.add("Synthetic Bank", "synthetic-1");
+    await savedPasswords.add("Synthetic Card", "synthetic-2");
+    const file = rust.file;
+    rust.store = "refuses";
+    await savedPasswords.reload();
+    const html = card();
+    expect(words(html)).toContain("This computer now has a keyring, and they will be moved there.");
+    expect(words(html)).toContain("They could not be moved to the keyring yet. The system keyring (Secret Service) could not be opened: it is locked. Imports still use the ones below.");
+    expect(words(html)).toContain("Synthetic Bank");
+    expect(words(html)).not.toContain("has no keyring");
+    expect(html).not.toMatch(/<input/);
+    expect(buttons(html)).toEqual(["Try again"]);
+    expect(saveTarget()).toBeNull();
+    // a statement opens with one of them, and the keyring is not asked again for the sake of their order
+    const before = called().length;
+    const last = savedPasswords.known()!.at(-1)!.password;
+    const opened = await savedPasswords.open(async (p) => {
+      if (p !== last) throw new PdfPasswordError("needed");
+      return "open";
+    });
+    expect(opened?.password).toBe(last);
+    await expect(savedPasswords.add("L", "synthetic-3")).rejects.toThrow("it is locked");
+    expect(called()).toHaveLength(before);
+    expect(rust.file).toBe(file);
+    // unlocked, they move
+    rust.store = "works";
+    await savedPasswords.reload();
+    expect([rust.file, rust.inStore.length]).toEqual([null, 2]);
+    expect(buttons(card())).toEqual(["Remove", "Remove", "Save"]);
+  });
+
+  it("a keyring still waiting for an answer to an earlier call is said, with the way to try again", async () => {
+    rust.store = "works";
+    await savedPasswords.reload();
+    h.invoke.mockRejectedValueOnce("passwords:waiting");
+    await savedPasswords.reload();
+    expect(words(card())).toContain("The keyring is still waiting for an answer. Look for its window and answer or close it, then try again. Imports still work");
+    expect(buttons(card())).toEqual(["Try again"]);
+  });
+
   it("what goes wrong never repeats a password", async () => {
     rust.lock = true;
     await savedPasswords.reload();
@@ -203,7 +250,7 @@ describe("the prompt at an import", () => {
     await savedPasswords.reload();
     expect(saveTarget()).toBeNull();
     expect(prompt()).not.toMatch(/type="checkbox"/);
-    expect(words(prompt())).toContain("This computer has no keyring. To save passwords, turn on App lock in Settings, or install a keyring.");
+    expect(words(prompt())).toContain("This computer has no keyring set up. To save passwords, turn on App lock in Settings, or set up a keyring.");
     expect(await savedPasswords.remember("synthetic-1", "a.pdf")).toBe(false);
 
     rust.lock = true;

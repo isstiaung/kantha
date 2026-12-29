@@ -5,6 +5,8 @@ description = "Kantha: your money, worked out from your own statements"
 authors = ["Sainath (@isstiaung) and contributors"]
 license = "MIT"
 edition = "2024"
+# std::fs::File::try_lock (src/vault.rs)
+rust-version = "1.89"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
