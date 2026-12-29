@@ -1,5 +1,5 @@
 // What an add-on can bring, shown with a small one made up here: a wine cellar, with a reader for its list, a price source, a
-// tax rule, a guide and words of its own.
+// tax rule, a guide and words of its own. (The one that ships with the app has its own tests: src/addons/property.)
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "@/core/db/drizzle";
 import { testDb } from "@/core/db/testing";
@@ -26,7 +26,7 @@ import { CLASS_OF_KIND } from "@/core/tax/classify";
 import { capitalGains } from "@/core/tax/gains";
 import { GAIN_RULES, TAX_CLASSES, type TaxClass } from "@/core/tax/rules";
 import { t, type StringKey } from "@/strings";
-import { installAddOn } from "./install";
+import { hasAddOns, installAddOn } from "./install";
 import { ADD_ON_INTERFACE, type AddOn } from "./types";
 
 /** The ids it brings, as the app's own types. (A kind of account, holding or asset can also be declared: see model/enums.ts.) */
@@ -154,6 +154,17 @@ describe("an add-on and the app it is put into", () => {
   it("one written for another version of the interface is refused, and nothing of it stays", () => {
     expect(() => installAddOn({ ...cellar, interface: ADD_ON_INTERFACE + 1 })).toThrow(/version/);
     expect(ACCOUNT_TYPES).not.toContain(CELLAR);
+  });
+
+  it("one that ships with the app is in every copy, so it does not make this one a copy with an add-on", () => {
+    const had = hasAddOns(); // a clone may have one of its own
+    const withShipped = installAddOn({ ...cellar, shipped: true });
+    expect(hasAddOns()).toBe(had);
+    withShipped();
+    const withOwn = installAddOn(cellar);
+    expect(hasAddOns()).toBe(true);
+    withOwn();
+    expect(hasAddOns()).toBe(had);
   });
 
   it("taken out, every list is as it was; one that fails half-way leaves nothing behind", () => {

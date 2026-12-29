@@ -1,0 +1,104 @@
+{
+  "app": {
+    "labels": {
+      "assetClass": {
+        "real_estate": "Real estate"
+      },
+      "instrumentKind": {
+        "real_estate": "Property"
+      },
+      "accountType": {
+        "property": "Property"
+      }
+    }
+  },
+  "accounts": {
+    "property": {
+      "add": "+ Property",
+      "title": "Add a property",
+      "valueWord": "value",
+      "intro": "Net worth counts your share of the property's value. The history below is optional: it matters for capital gains and returns, not for net worth.",
+      "name": "Name",
+      "namePlaceholder": "My flat",
+      "share": "Your share (%)",
+      "shareHint": "100 if it is all yours. You can change it at any time.",
+      "sharePlaceholder": "50",
+      "value": "Whole property's value",
+      "valueLabel": "Whole property's value (₹)",
+      "valueHint": "Your best figure: the going rate per sq ft in the locality times the area, or a valuer's figure",
+      "zeroPlaceholder": "0",
+      "valuedOn": "Valued on",
+      "history": "History (optional)",
+      "how": "How it came to you",
+      "inherited": "Inherited",
+      "bought": "Bought",
+      "cameOn": "On",
+      "valueThen": "Value then",
+      "valueThenLabel": "Value then (₹, whole property)",
+      "valueThenHint": "A rough figure is fine. Without it, earlier years count the property at the value above.",
+      "originallyBoughtOn": "Originally bought on",
+      "boughtOn": "Bought on",
+      "byPreviousOwner": "By the previous owner",
+      "boughtFor": "Bought for",
+      "boughtForLabel": "Bought for (₹, whole property)",
+      "newValue": "New value",
+      "newValueLabel": "New value of the whole property (₹)",
+      "newValuePlaceholder": "Leave empty to keep the last value",
+      "whatHappened": "What happened",
+      "shareChanged": "Your share changed on a date (a part bought, sold or given)",
+      "shareCorrected": "It was entered wrong: it was always this",
+      "changedOn": "On",
+      "paidOrReceived": "Paid or received",
+      "paidOrReceivedLabel": "Paid or received (₹)",
+      "paidOrReceivedHint": "Leave empty for a gift or an inheritance",
+      "typeHint": "A property is added with + Property, which records its value and your share.",
+      "valueAndShare": "Value and share…",
+      "errors": {
+        "figure": "{field} must be a number written in digits, with commas and a decimal point if needed (a ₹ or Rs. in front is fine), not in words.",
+        "percent": "{field} must be a plain number, such as 50 or 12.5.",
+        "share": "Your share must be a percentage above 0 and at most 100.",
+        "name": "Name must not be empty.",
+        "aboveZero": "{field} must be above zero, or left empty.",
+        "valueDateFuture": "The date of the value must not be in the future.",
+        "cameOnFuture": "The date the property came to you must not be in the future.",
+        "noProperty": "Could not change the share: this account holds no property. Nothing was changed.",
+        "correctionToNothing": "A correction cannot take the first share to nothing. Record the change with its date instead.",
+        "changeDateMissing": "The date the share changed must be given.",
+        "changeDateFuture": "The date the share changed must not be in the future.",
+        "changeBeforeFirst": "The date the share changed must be on or after {date}, when the share came to you."
+      }
+    }
+  },
+  "allocation": {
+    "outside": {
+      "property": "property"
+    }
+  },
+  "core": {
+    "decisions": {
+      "propertyCreate": "Add property {name}"
+    }
+  },
+  "reconcile": {
+    "sources": {
+      "groups": {
+        "property": "Property"
+      }
+    },
+    "health": {
+      "property": {
+        "noEstimate": "{name} has no estimate of its value",
+        "noEstimateDetail": "Net worth counts your share of the whole property's value. Add an estimate with “Value and share…” on the Accounts page: the local price per sq ft × the area is a fair start.",
+        "oldEstimate": "{name}: its estimate is from {date}",
+        "oldEstimateDetail": "An estimate stands for a year. Add a new one with “Value and share…” on the Accounts page."
+      }
+    }
+  },
+  "tax": {
+    "year": {
+      "class": {
+        "property": "Land and buildings"
+      }
+    }
+  }
+}

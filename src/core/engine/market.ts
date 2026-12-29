@@ -5,14 +5,26 @@
 import type { FxRate, Price, Valuation } from "@/core/db/schema";
 import { ONE, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
+import type { InstrumentKind } from "@/core/model/enums";
+import type { StringKey } from "@/strings";
 
 export const DEFAULT_STALE_DAYS = 7;
-/** A property is valued from estimates entered now and then: one stands for a year before it is old. */
+
+/** What Reconcile says of a holding with no estimate yet ({name}), and of one whose estimate is old ({name}, {date}). */
+export interface EstimateTexts {
+  none: StringKey;
+  noneDetail: StringKey;
+  old: StringKey;
+  oldDetail: StringKey;
+}
+/** Kinds valued by estimates the person enters now and then, never by a feed. None of the app's own; an add-on's (src/addons/property). */
+export const ESTIMATED_KINDS: ReadonlyMap<InstrumentKind, EstimateTexts> = new Map();
+/** An estimate stands for a year before it is old. */
 export const ESTIMATE_STALE_DAYS = 365;
 
-/** How old an instrument's latest price may be before it is stale: a property's estimate, a year; anything else, `fallback`. */
-export function staleDaysFor(kind: string | undefined, fallback: number): number {
-  return kind === "real_estate" ? Math.max(ESTIMATE_STALE_DAYS, fallback) : fallback;
+/** How old an instrument's latest price may be before it is stale: an estimate, a year; anything else, `fallback`. */
+export function staleDaysFor(kind: InstrumentKind | undefined, fallback: number): number {
+  return valuedByEstimates(kind) ? Math.max(ESTIMATE_STALE_DAYS, fallback) : fallback;
 }
 
 /** Index of the last element of `sorted` that is ≤ `value`, or -1 when none. */
@@ -144,7 +156,7 @@ export class PriceIndex {
   }
 
   /**
-   * A property's value on `date` from its estimates: between two it grows (or falls) at the steady yearly rate that joins them;
+   * An asset's value on `date` from its estimates: between two it grows (or falls) at the steady yearly rate that joins them;
    * before the first it is the first; after the last, the last until a new one is entered. Held flat between
    * estimates years apart, the value jumped on the later estimate's date.
    */
@@ -162,12 +174,12 @@ export class PriceIndex {
 }
 
 /**
- * Before a property's first estimate it is worth that estimate: the best figure there is. Valued at what it cost
- * until then, entering the estimate read as a gain made on the day it was dated, whatever the years before it
+ * Whether a kind is valued by estimates. Before the first one it is worth that estimate: the best figure there is. Valued at what
+ * it cost until then, entering the estimate read as a gain made on the day it was dated, whatever the years before it
  * had brought.
  */
-export function estimatesCarryBack(kind: string | undefined): boolean {
-  return kind === "real_estate";
+export function valuedByEstimates(kind: InstrumentKind | undefined): boolean {
+  return kind !== undefined && ESTIMATED_KINDS.has(kind);
 }
 
 // -- FX ----------------------------------------------------------------------

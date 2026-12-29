@@ -43,6 +43,12 @@ export interface ActionDef<K extends string = string, I = unknown, P extends Pay
   retry?: boolean;
 }
 
+/**
+ * Kinds of decision that make an account together with the holding it is for (accountWithHolding.ts), from one form. None of the
+ * app's own; an add-on's (src/addons/property).
+ */
+export const ACCOUNT_WITH_HOLDING_KINDS: ReadonlySet<string> = new Set();
+
 /** Without `prepare`, the input is the payload. */
 export function defineAction<K extends string, P extends Payload, R, I = P>(def: ActionDef<K, I, P, R>): ActionDef<K, I, P, R> {
   return def;

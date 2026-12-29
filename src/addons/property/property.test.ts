@@ -1,16 +1,19 @@
 // A property owned in whole or part: its own account, a holding whose units are the user's share, the whole property's
 // value as dated estimates. Net worth counts share × the latest estimate; the history is optional; it replays. Synthetic data.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testDb } from "@/core/db/testing";
 import { netWorthAt } from "@/core/engine/networth";
 import { loadEngineInput } from "@/core/reconcile/load";
 import * as repo from "@/core/repo";
 import { sourceForAccount } from "@/core/settle/catalogue";
-import { addProperty, changePropertyShare, propertyShareRow } from "@/features/accounts/PropertyDialog";
+import { addProperty, changePropertyShare, propertyShareRow } from "./PropertyDialog";
 import { dataHealth } from "@/core/reconcile";
 import { longTermMonths } from "@/core/analytics/realised";
-import { loadSetup, parseSetup, serialiseSetup } from "./file";
-import { perform } from "./journal";
+import { loadSetup, parseSetup, serialiseSetup } from "@/core/decisions/file";
+import { perform } from "@/core/decisions/journal";
+import { ACCOUNT_TYPES, ASSET_CLASSES, INSTRUMENT_KINDS } from "@/core/model/enums";
+import { STACK_ORDER } from "@/features/dashboard/palette";
+import { ACCOUNT_TYPE_LABELS, ASSET_CLASS_LABELS, KIND_LABELS } from "@/ui/labels";
 
 type Db = Awaited<ReturnType<typeof testDb>>["db"];
 const worth = async (db: Db, on: string) => {
@@ -91,6 +94,30 @@ describe("a property owned in part", () => {
     expect(await worth(db, "2015-04-01")).toBeCloseTo(800_000, -3);
     expect(await worth(db, "2020-04-01")).toBe(1_600_000);
     expect(await worth(db, "2021-04-01")).toBe(1_600_000);
+    close();
+  });
+});
+
+describe("property as an add-on that ships with the app", () => {
+  it("its kinds stand in their places in the lists the pages show", () => {
+    const among = <T>(list: readonly T[], some: readonly T[]) => list.filter((x) => some.includes(x));
+    expect(among(ACCOUNT_TYPES, ["bank", "physical", "property"])).toEqual(["bank", "physical", "property"]);
+    expect(among(INSTRUMENT_KINDS, ["gold_physical", "real_estate", "nps_scheme"])).toEqual(["gold_physical", "real_estate", "nps_scheme"]);
+    for (const list of [ASSET_CLASSES, STACK_ORDER]) expect(among(list, ["gold", "real_estate", "cash"])).toEqual(["gold", "real_estate", "cash"]);
+    expect([ACCOUNT_TYPE_LABELS.property, KIND_LABELS.real_estate, ASSET_CLASS_LABELS.real_estate]).toEqual(["Property", "Property", "Real estate"]);
+  });
+
+  it("data with a property, opened in a copy of the app without the add-on: the data is told apart, and its setup file is refused whole", async () => {
+    const { db, exec, close } = await testDb();
+    await addProperty(db, { name: "Sample flat", sharePct: "50", value: "6000000", valueDate: "2025-01-01", how: "bought", cameOn: "", originalDate: "", originalPrice: "", valueThen: "" });
+    const setup = await serialiseSetup(db);
+    // the app's modules loaded again, and no add-on put into them
+    vi.resetModules();
+    const known = await import("@/core/model/known");
+    const { parseSetup: parseWithout } = await import("@/core/decisions/file");
+    expect(await known.unknownKinds(exec)).toEqual(["property", "real_estate"]);
+    expect(() => parseWithout(setup)).toThrow(known.AddOnMissing);
+    expect(() => parseWithout(setup)).toThrow(/made with an add-on that this copy of the app does not have \(it holds: property, real_estate\)/);
     close();
   });
 });

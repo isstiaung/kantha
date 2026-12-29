@@ -5,6 +5,7 @@ import type * as repo from "@/core/repo";
 import { useAccounts, useAppSettings, useDbMutation, useEngineInput } from "@/app/queries";
 import { netWorthAt } from "@/core/engine/networth";
 import { today } from "@/core/model/dates";
+import type { AccountType } from "@/core/model/enums";
 import { Badge, Button, Dialog, EmptyState, ErrorText, Field, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState, LongName } from "@/ui/primitives";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
@@ -12,7 +13,7 @@ import { money } from "@/strings/format";
 import { fmtDate, fmtMoney } from "@/ui/format";
 import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS, countryLabel } from "@/ui/labels";
 import { AccountForm } from "./AccountForm";
-import { NewPropertyForm, PropertyUpdateForm, propertyHolding as heldProperty } from "./PropertyDialog";
+import { OWN_FORMS } from "./ownForms";
 import { MoneyIn } from "./MoneyIn";
 import { moneyText } from "@/core/model/moneyInput";
 
@@ -51,14 +52,15 @@ export function AccountsPage() {
   // a statement balance entered by hand: a card started from its latest statement, or any account brought to a printed balance
   const balanceOf = useSavingDialog<Account>();
   const balanceFor = balanceOf.target;
-  // a property owned in whole or part
-  const addingProperty = useSavingDialog<true>();
-  const propertyOf = useSavingDialog<Account>();
-  const propertyFor = propertyOf.target;
-  const propertyHolding = (a: Account) => {
-    const h = input.data ? heldProperty(input.data.transactions, a.id) : null;
-    return h ? { instrumentId: h.instrumentId, share: h.share.toFixed() } : null;
+  // a kind of account with forms of its own: adding one, and changing what is in one
+  const adding = useSavingDialog<AccountType>();
+  const addForm = adding.target === null ? undefined : OWN_FORMS.get(adding.target)?.add;
+  const updating = useSavingDialog<Account>();
+  const updateForm = (a: Account) => {
+    const own = OWN_FORMS.get(a.type)?.update;
+    return own && input.data && own.has(a, input.data.transactions) ? { ...own, rows: input.data.transactions } : undefined;
   };
+  const changing = updating.target === null ? undefined : updateForm(updating.target);
   const [balanceDate, setBalanceDate] = useState("");
   const [balanceAmount, setBalanceAmount] = useState("");
   const [balanceStarts, setBalanceStarts] = useState(false);
@@ -75,7 +77,11 @@ export function AccountsPage() {
         subtitle={t("accounts.page.subtitle")}
         actions={
           <div className="flex gap-2">
-            <Button onClick={() => addingProperty.open(true)}>{t("accounts.page.addProperty")}</Button>
+            {[...OWN_FORMS].map(([type, own]) => (
+              <Button key={type} onClick={() => adding.open(type)}>
+                {t(own.add.button)}
+              </Button>
+            ))}
             <Button variant="primary" onClick={() => editing.open("new")}>
               {t("accounts.page.addAccount")}
             </Button>
@@ -147,9 +153,9 @@ export function AccountsPage() {
                     <Button size="sm" variant="ghost" onClick={() => editing.open(a)}>
                       {t("accounts.row.edit")}
                     </Button>
-                    {a.type === "property" && propertyHolding(a) && (
-                      <Button size="sm" variant="ghost" onClick={() => propertyOf.open(a)}>
-                        {t("accounts.row.valueAndShare")}
+                    {updateForm(a) && (
+                      <Button size="sm" variant="ghost" onClick={() => updating.open(a)}>
+                        {t(updateForm(a)!.button)}
                       </Button>
                     )}
                     <Button
@@ -206,13 +212,11 @@ export function AccountsPage() {
           </div>
         )}
       </Dialog>
-      <Dialog open={addingProperty.target !== null} onClose={addingProperty.close} busy={addingProperty.busy} title={t("accounts.property.title")} width="max-w-lg">
-        {addingProperty.target && <NewPropertyForm dialog={addingProperty} />}
+      <Dialog open={adding.target !== null} onClose={adding.close} busy={adding.busy} title={addForm ? t(addForm.title) : ""} width="max-w-lg">
+        {addForm && <addForm.Form dialog={adding} />}
       </Dialog>
-      <Dialog open={propertyFor !== null} onClose={propertyOf.close} busy={propertyOf.busy} title={propertyFor ? propertyFor.name : t("accounts.property.fallbackTitle")} width="max-w-md">
-        {propertyFor && propertyHolding(propertyFor) && (
-          <PropertyUpdateForm account={propertyFor} instrumentId={propertyHolding(propertyFor)!.instrumentId} currentShare={propertyHolding(propertyFor)!.share} dialog={propertyOf} />
-        )}
+      <Dialog open={updating.target !== null} onClose={updating.close} busy={updating.busy} title={updating.target?.name ?? ""} width="max-w-md">
+        {updating.target && changing && <changing.Form account={updating.target} rows={changing.rows} dialog={updating} />}
       </Dialog>
       <Dialog open={balanceFor !== null} onClose={balanceOf.close} busy={balanceOf.busy} title={t("terms.statementBalance")} width="max-w-md">
         {balanceFor && (

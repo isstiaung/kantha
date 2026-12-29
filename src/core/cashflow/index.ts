@@ -1,7 +1,7 @@
 // Cash flow: what came in, what was saved of it, and what was invested. Pure over the ledger: no DB, no Tauri, no DOM.
 //
 // The owner's accounts are one household with two sides: money (banks, cards) and investments (PORTFOLIO_ACCOUNT_TYPES and
-// property, and any holding wherever it is kept). Only money crossing the household's edge is earned or spent:
+// HAND_VALUED_ACCOUNT_TYPES, and any holding wherever it is kept). Only money crossing the household's edge is earned or spent:
 //
 //   Income        pay (payers.ts), interest, coupons and dividends wherever they were paid, and an EPF account's contributions,
 //                 less income tax and GST paid to the government from the bank: what an employer deducts never arrives, and what
@@ -55,7 +55,7 @@ import type { Account, Transaction, TransferLink } from "@/core/db/schema";
 import { cashEffect, isBalancePlug } from "@/core/credits";
 import { ONE, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
-import { PAYS_BACK_ACCOUNT_TYPES, PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
+import { HAND_VALUED_ACCOUNT_TYPES, PAYS_BACK_ACCOUNT_TYPES, PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
 import { addYears, fyLabel, indianFy } from "@/core/analytics/periods";
 import { paidToOwnBy, readPayers, type CreditMarks, type Payer, type PayerMarks } from "./payers";
 import { spending } from "@/core/spending";
@@ -130,7 +130,7 @@ export function cashFlow(input: CashFlowInput): CashFlow {
   const accountById = new Map(input.accounts.map((a) => [a.id, a]));
   const txnById = new Map(input.transactions.map((t) => [t.id, t]));
   const typeOf = (t: Transaction) => accountById.get(t.accountId)?.type ?? "bank";
-  const investSide = (t: Transaction): boolean => PORTFOLIO_ACCOUNT_TYPES.has(typeOf(t)) || typeOf(t) === "property";
+  const investSide = (t: Transaction): boolean => PORTFOLIO_ACCOUNT_TYPES.has(typeOf(t)) || HAND_VALUED_ACCOUNT_TYPES.has(typeOf(t));
   const entries: CashFlowEntry[] = [];
   const unconverted = new Set<string>();
   const rateOf = (t: Transaction): Dec | null => (t.currency === "INR" ? ONE : t.fxRateToInr !== null && !t.fxRateToInr.isZero() ? t.fxRateToInr : input.rate(t.currency, t.tradeDate));

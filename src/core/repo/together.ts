@@ -34,7 +34,7 @@ export async function createInstrumentWith(db: Db, instrument: InstrumentInput, 
   return { instrument: (await getInstrument(db, id))!, rows: await Promise.all(rows.map(async (r) => (await getTransaction(db, r.id))!)) };
 }
 
-/** An account made for one holding (a property): the account, the instrument, the row that brings it in and its prices. */
+/** An account made for one holding: the account, the instrument, the row that brings it in and its prices. */
 export async function createAccountWithHolding(
   db: Db,
   p: { account: AccountInput; instrument: InstrumentInput; row: Omit<TransactionInput, "accountId" | "instrumentId">; prices: readonly OwnPrice[] },

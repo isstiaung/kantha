@@ -70,7 +70,6 @@ export const CLASS_OF_KIND: ReadonlyMap<InstrumentKind, { instead: NotCapitalKin
   ["cash", { instead: "cash" }],
   ["index", { instead: "none" }],
   ["gold_physical", { taxClass: "physical_gold" }],
-  ["real_estate", { taxClass: "property" }],
 ]);
 
 const INDIAN_EXCHANGES: ReadonlySet<string> = new Set(["NSE", "BSE"]);
@@ -144,7 +143,7 @@ export function classify(i: TaxInstrument, accountType: AccountType | null, fund
   const text = namesOf(i);
   const settled = CLASS_OF_KIND.get(i.kind);
   if (settled) return "instead" in settled ? not(settled.instead) : is(settled.taxClass, false);
-  switch (i.kind as Exclude<OwnInstrumentKind, "fd" | "nps_scheme" | "option_grant" | "cash" | "index" | "gold_physical" | "real_estate">) {
+  switch (i.kind as Exclude<OwnInstrumentKind, "fd" | "nps_scheme" | "option_grant" | "cash" | "index" | "gold_physical">) {
     case "sgb":
       return is("sgb", true);
     case "sdi":

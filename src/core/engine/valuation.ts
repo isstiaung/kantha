@@ -6,6 +6,7 @@ import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import {
   LIABILITY_ACCOUNT_TYPES,
+  HAND_VALUED_ACCOUNT_TYPES,
   PORTFOLIO_ACCOUNT_TYPES,
   type AccountType,
   type AssetClass,
@@ -13,7 +14,7 @@ import {
   type Liquidity,
 } from "@/core/model/enums";
 import { ACCRUAL_SOURCE } from "@/core/market/types";
-import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, estimatesCarryBack, lastIndexLE, staleDaysFor, type ValuationPoint } from "./market";
+import { DEFAULT_STALE_DAYS, FxIndex, PriceIndex, ValuationIndex, lastIndexLE, staleDaysFor, valuedByEstimates, type ValuationPoint } from "./market";
 import { buildPositionBook, instrumentKey, type Position } from "./positions";
 
 /**
@@ -210,7 +211,6 @@ export const ACCOUNT_CLASS: ReadonlyMap<AccountType, AssetClass> = new Map<Accou
   ["credit_card", "liability"],
   ["bank", "cash"],
   ["physical", "gold"],
-  ["property", "real_estate"],
   ["epf", "debt"],
   ["ppf", "debt"],
   ["nps", "debt"],
@@ -232,6 +232,7 @@ export function cashClassForAccount(type: AccountType): AssetClass {
 }
 
 function liquidityForAccount(type: AccountType): Liquidity {
+  if (HAND_VALUED_ACCOUNT_TYPES.has(type)) return "illiquid";
   switch (type) {
     case "epf":
     case "ppf":
@@ -239,7 +240,6 @@ function liquidityForAccount(type: AccountType): Liquidity {
     case "esop_plan":
       return "locked";
     case "physical":
-    case "property":
       return "illiquid";
     default:
       return "liquid";
@@ -427,7 +427,7 @@ export const CASH_SWEEP = "sweep";
 /**
  * What a holding of an account is marked at on `date`, picked as the valuation picks it: the newer of its latest valuation and
  * its latest price, the valuation when both are of one day (`manualValued` no longer orders them). A
- * price is the latest on or before the day, or for a kind whose estimates carry back (a property) the estimate that
+ * price is the latest on or before the day, or for a kind valued by estimates the one that
  * stands for the day. A valuation is of the units held on its own date (`units`): `heldOn`, the units held at the end of
  * `date`, stands in when those are unknown or none. Null when neither exists (the holding is then counted at cost).
  */
@@ -440,7 +440,7 @@ function holdingMark(ctx: ValuationContext, accountId: string, instrumentId: str
   const staleDays = ctx.staleDays ?? DEFAULT_STALE_DAYS;
   const fromPrice = (): HoldingMark | null => {
     const days = staleDaysFor(inst?.kind, staleDays);
-    const p = estimatesCarryBack(inst?.kind) ? ctx.prices.estimate(instrumentId, date, days) : ctx.prices.latest(instrumentId, date, days);
+    const p = valuedByEstimates(inst?.kind) ? ctx.prices.estimate(instrumentId, date, days) : ctx.prices.latest(instrumentId, date, days);
     return p ? { kind: "price", price: p.price, source: p.source, date: p.date, stale: p.stale, currency: p.currency } : null;
   };
   const fromValuation = (): HoldingMark | null => {

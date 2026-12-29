@@ -61,7 +61,7 @@ import {
   wholeAccountClasses,
   type ValuationContext,
 } from "@/core/engine/valuation";
-import { estimatesCarryBack } from "@/core/engine/market";
+import { valuedByEstimates } from "@/core/engine/market";
 import { InKindMoves, grantKeys } from "@/core/engine/positions";
 import { scopeValue, type AnalyticsContext } from "./context";
 import type { Scope } from "./scope";
@@ -542,7 +542,7 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     //  - A row with no amount is counted at that worth (at cost when the holding has no price yet and is itself at cost).
     //  - A row that says the units were acquired before its own date (an inherited or long-held property entered now) is
     //    counted at that worth too: its amount is a price from years before, not money that moved on this day. So is any
-    //    arrival of a kind whose estimate is carried back (a property): it is valued at that estimate from its first
+    //    arrival of a kind valued by estimates (a property): it is valued at that estimate from its first
     //    day, so an arrival at any other figure would show the difference as that day's gain.
     //  - Any other in-kind row keeps its amount as the money put in (a holding a statement lists at what was paid for it on
     //    the day it was bought), so the gain and the money-weighted return rest on money actually paid. The time-weighted
@@ -555,7 +555,7 @@ export function extractFlows(a: AnalyticsContext, scope: Scope, from: IsoDate, t
     let atDayRate = false;
     const worth = amountNative === null || mv.atMarket ? worthOf(a.ctx, t, a.txns) : null;
     let twrWorth: typeof worth = null;
-    if (amountNative === null || (mv.atMarket && worth && (acquiredEarlier(t) || estimatesCarryBack(a.ctx.instruments.get(t.instrumentId ?? "")?.kind)))) {
+    if (amountNative === null || (mv.atMarket && worth && (acquiredEarlier(t) || valuedByEstimates(a.ctx.instruments.get(t.instrumentId ?? "")?.kind)))) {
       if (worth) {
         amountNative = worth.amount;
         currency = worth.currency;

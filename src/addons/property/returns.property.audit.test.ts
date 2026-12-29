@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 import type { EngineInput } from "@/core/engine/valuation";
 import { buy, deposit, mkAccount, mkInstrument, mkPrice, mkTxn } from "@/core/engine/testutil";
 import { D } from "@/core/model/decimal";
-import { buildAnalytics } from "./context";
-import { returnsReport } from "./returns";
+import { buildAnalytics } from "@/core/analytics/context";
+import { returnsReport } from "@/core/analytics/returns";
 
 const ledger = (o: Partial<EngineInput>): EngineInput => ({ accounts: [], instruments: [], transactions: [], prices: [], fxRates: [], valuations: [], ...o });
 

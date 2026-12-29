@@ -12,14 +12,13 @@ export const ASSET_CLASS_COLORS: Readonly<Record<OwnAssetClass, Colour> & Partia
   equity: { light: "#2a78d6", dark: "#3987e5" },
   debt: { light: "#eb6834", dark: "#d95926" },
   gold: { light: "#eda100", dark: "#c98500" },
-  real_estate: { light: "#8a6a4a", dark: "#b08d68" },
   cash: { light: "#008300", dark: "#008300" },
   liability: { light: "#e34948", dark: "#e66767" },
   projected: { light: "#6250d6", dark: "#9085e9" },
 };
 
 /** Stack order bottom→top. Liabilities stack below zero; projected is not stacked. */
-export const STACK_ORDER: readonly AssetClass[] = ["equity", "debt", "gold", "real_estate", "cash"];
+export const STACK_ORDER: readonly AssetClass[] = ["equity", "debt", "gold", "cash"];
 
 /** The colour of a class; one with none of its own has the projected one. */
 export const classColour = (c: AssetClass): Colour => ASSET_CLASS_COLORS[c] ?? ASSET_CLASS_COLORS.projected;

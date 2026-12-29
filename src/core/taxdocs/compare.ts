@@ -104,8 +104,8 @@ export const REFUND_MATCH_DAYS = 7;
 /** With no refund on record: a refund of the order's amount that arrived within this many days of the order is its refund. */
 export const REFUND_AFTER_ORDER_DAYS = 180;
 
-/** Sales the department's sources report (depositories and registrars): not gold, property or holdings abroad. */
-const NOT_REPORTED_SALES: ReadonlySet<TaxClass> = new Set<TaxClass>(["physical_gold", "property", "foreign_share", "foreign_fund"]);
+/** Sales the department's sources report (depositories and registrars): not gold or holdings abroad. */
+export const NOT_REPORTED_SALES: ReadonlySet<TaxClass> = new Set<TaxClass>(["physical_gold", "foreign_share", "foreign_fund"]);
 
 // -- shapes ------------------------------------------------------------------------------------------------------------------------
 

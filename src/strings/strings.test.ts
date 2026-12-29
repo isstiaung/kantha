@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import propertyWords from "@/addons/property/strings/en.json";
 import { addCatalog, currentLocale, DEFAULT_LOCALE, en, isForms, placeholders, setLocale, t, type Catalog, type StringKey } from "./index";
 
 const k = (s: string) => s as StringKey;
@@ -42,7 +43,8 @@ describe("t", () => {
 });
 
 describe("the English catalog", () => {
-  const all = leaves(en as unknown as Catalog);
+  // and the texts of the add-on that ships with the app
+  const all = [...leaves(en as unknown as Catalog), ...leaves(propertyWords)];
   const byKey = new Map(all.map(([key, text]) => [key.split("#")[0]!, text]));
 
   it("has no empty text, and the forms of one text name the same things", () => {

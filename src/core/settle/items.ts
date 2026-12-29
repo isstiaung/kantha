@@ -10,12 +10,12 @@
 
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Account, type Checkpoint, type Instrument, type Transaction } from "@/core/db/schema";
-import { FxIndex } from "@/core/engine/market";
+import { FxIndex, valuedByEstimates } from "@/core/engine/market";
 import { netWorthAt } from "@/core/engine/networth";
 import type { ValuedPosition } from "@/core/engine/valuation";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { addDays, daysBetween, today, type IsoDate } from "@/core/model/dates";
-import { CASH_LEDGER_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
+import { CASH_LEDGER_ACCOUNT_TYPES, HAND_VALUED_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { dataHealth, reconcileAccounts, type ReconciliationLine } from "@/core/reconcile";
 import { balanceReader, fundRailFloat, type BalanceReader } from "@/core/reconcile/balance";
@@ -563,7 +563,7 @@ async function doubtedHoldings(db: Db, ctx: Context): Promise<OpenItem[]> {
   }
 
   // a value typed in (a valuation, a manual price) more than HAND_VALUE_STALE_DAYS old that the holding is counted at: what
-  // it is worth now may be far from it. A property's estimate stands for a year and is said on Reconcile; a
+  // it is worth now may be far from it. An estimate (ESTIMATED_KINDS) stands for a year and is said on Reconcile; a
   // holding whose feed ended or that has no price is listed above already
   const staleBefore = addDays(ctx.asOf, -HAND_VALUE_STALE_DAYS);
   const handValued = new Map<string, { positions: ValuedPosition[]; date: IsoDate; byPrice: boolean }>();
@@ -580,7 +580,7 @@ async function doubtedHoldings(db: Db, ctx: Context): Promise<OpenItem[]> {
     let byPrice = false;
     if (v.accountLevel) key = `account:${v.position.accountId}`;
     else {
-      if (!id || v.position.quantity.lte(0) || seen.has(id) || ctx.instruments.get(id)?.kind === "real_estate") continue;
+      if (!id || v.position.quantity.lte(0) || seen.has(id) || valuedByEstimates(ctx.instruments.get(id)?.kind)) continue;
       // a value with no unit price is a valuation, always typed in; a unit price counts when it was typed in on Market data
       // there, and always does for an instrument marked as priced by hand: nothing else brings it a newer one
       byPrice = v.valuedBy?.kind !== "valuation";
@@ -1227,8 +1227,8 @@ function emptyAccountItems(ctx: Context, stages: ReadonlyMap<string, SourceStage
     if (a.status !== "active" || filled.has(a.id)) return [];
     const source = sourceForAccount(a);
     if (source && isPending(stages.get(source.id)!)) return [];
-    // a property has no statement, and some documents have no reader: what is there is entered by hand
-    const guideId = a.type === "property" ? null : statementGuideFor(a);
+    // of an asset valued by hand there is no statement, and some documents have no reader: what is there is entered by hand
+    const guideId = HAND_VALUED_ACCOUNT_TYPES.has(a.type) ? null : statementGuideFor(a);
     const byHand = guideId === null || noStatementExists(guideId);
     return [
       {

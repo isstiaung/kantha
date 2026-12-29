@@ -11,8 +11,10 @@
 
 import type { IsoDate } from "@/core/model/dates";
 
-/** The class the law puts a holding in. */
-export const TAX_CLASSES = [
+/** The classes an add-on brings, declared by it as `{ id: true }`, with their entries for GAIN_RULES. */
+export interface AddOnTaxClasses {}
+
+const OWN_TAX_CLASSES = [
   "listed_equity", // a share listed in India, STT paid
   "equity_fund", // an equity-oriented fund's unit, listed or not
   "business_trust", // a REIT's or InvIT's unit
@@ -28,9 +30,10 @@ export const TAX_CLASSES = [
   "foreign_share", // a share listed only abroad
   "foreign_fund", // a fund's unit listed only abroad
   "unlisted_share", // an unlisted share, an employer's share from an ESOP or RSU
-  "property", // land or a building
 ] as const;
-export type TaxClass = (typeof TAX_CLASSES)[number];
+/** The class the law puts a holding in. */
+export type TaxClass = (typeof OWN_TAX_CLASSES)[number] | keyof AddOnTaxClasses;
+export const TAX_CLASSES: readonly TaxClass[] = [...OWN_TAX_CLASSES];
 
 /** Why a figure is not sure; the page words each code. Stable: stored nowhere, but tests and pages name them. */
 export const REASON_CODES = [
@@ -81,7 +84,7 @@ export interface TermRule {
   /** The section to show, under the 1961 Act and under the 2025 Act (null: the normal rates, no special section). */
   act1961: string | null;
   act2025: string | null;
-  /** Cost is raised by the cost inflation index (sales before 23 Jul 2024 only, and the property comparison). */
+  /** Cost is raised by the cost inflation index (sales before 23 Jul 2024 only, and the comparison for land and buildings). */
   indexed?: boolean;
 }
 
@@ -120,12 +123,13 @@ const flat = (percent: string): RateSpec => ({ type: "flat", percent });
 const SLAB: RateSpec = { type: "slab" };
 
 /** Short-term at the person's slab rates: no special section. */
-const ST_SLAB: TermRule = { rate: SLAB, charge: "normal", act1961: null, act2025: null };
+export const ST_SLAB: TermRule = { rate: SLAB, charge: "normal", act1961: null, act2025: null };
 /** Deemed short-term whatever the holding period (s.50AA; 2025 Act s.76). */
 const ST_50AA: TermRule = { rate: SLAB, charge: "normal", act1961: "50AA", act2025: "76" };
 const st111A = (percent: string): TermRule => ({ rate: flat(percent), charge: "111A", act1961: "111A", act2025: "196" });
 const lt112A = (percent: string): TermRule => ({ rate: flat(percent), charge: "112A", act1961: "112A", act2025: "198" });
-const lt112 = (percent: string, indexed = false): TermRule => ({ rate: flat(percent), charge: "112", act1961: "112", act2025: "197", ...(indexed ? { indexed: true } : {}) });
+/** Long-term under s.112, the section for what has none of its own. */
+export const lt112 = (percent: string, indexed = false): TermRule => ({ rate: flat(percent), charge: "112", act1961: "112", act2025: "197", ...(indexed ? { indexed: true } : {}) });
 const LT_EXEMPT_10_38: TermRule = { rate: { type: "exempt" }, charge: "exempt", act1961: "10(38)", act2025: null };
 const SGB_EXEMPT: TermRule = { rate: { type: "exempt" }, charge: "exempt", act1961: "47(viic)", act2025: "70(1)(x)" };
 
@@ -144,7 +148,8 @@ export const ACT_2025_FROM: IsoDate = "2026-04-01";
 /** The rules cover sales from this day. */
 export const RULES_FROM: IsoDate = "2017-04-01";
 
-const D2024_BEFORE: IsoDate = "2024-07-22";
+/** The last day of the periods and rates before it. */
+export const D2024_BEFORE: IsoDate = "2024-07-22";
 const EQUITY: readonly TaxClass[] = ["listed_equity", "equity_fund"];
 
 /** The first entry that matches applies. */
@@ -205,10 +210,6 @@ export const GAIN_RULES: readonly GainRule[] = [
   { row: "foreign fund, to Jul 2024", classes: ["foreign_fund"], soldTo: D2024_BEFORE, longTermMonths: 36, short: ST_SLAB, long: lt112("20", true), sure: false, reason: "foreign_fund_holding_before_2024" },
   { row: "unlisted share, to Jul 2024", classes: ["unlisted_share"], soldTo: D2024_BEFORE, longTermMonths: 24, short: ST_SLAB, long: lt112("20", true), sure: true },
   { row: "unlisted share", classes: ["unlisted_share"], soldFrom: CHANGE_2024, longTermMonths: 24, short: ST_SLAB, long: lt112("12.5"), sure: true },
-  // -- land and buildings -------------------------------------------------------------------------------------------------
-  { row: "property, to Jul 2024", classes: ["property"], soldTo: D2024_BEFORE, longTermMonths: 24, short: ST_SLAB, long: lt112("20", true), sure: true },
-  { row: "property, bought to Jul 2024", classes: ["property"], soldFrom: CHANGE_2024, acquiredTo: D2024_BEFORE, longTermMonths: 24, short: ST_SLAB, long: lt112("12.5"), longAlt: lt112("20", true), sure: true },
-  { row: "property", classes: ["property"], soldFrom: CHANGE_2024, acquiredFrom: CHANGE_2024, longTermMonths: 24, short: ST_SLAB, long: lt112("12.5"), sure: true },
 ];
 
 export interface RuleQuery {

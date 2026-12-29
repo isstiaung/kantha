@@ -1,5 +1,5 @@
 // Coverage: a feature that changes data does it through an action, so the journal sees every decision. This scans the UI
-// (src/features, src/app) for direct calls to functions that change data and fails on any not listed below.
+// (src/features, src/app, and the add-on that ships with the app) for direct calls to functions that change data and fails on any not listed below.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { ACTIONS } from "./actions";
 
 const ROOT = process.cwd();
-const SCANNED = ["src/features", "src/app"];
+const SCANNED = ["src/features", "src/app", "src/addons/property"];
 
 /** `repo.create*`, `repo.update*`, `repo.delete*`, `repo.save*`, `repo.set*`. */
 const REPO_MUTATION = /\brepo\.((?:create|update|delete|save|set)\w*)/g;

@@ -10,7 +10,7 @@ import { localDate, nowIso, type IsoTimestamp } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { t } from "@/strings";
 import { ACTIONS, isActionKind, type ActionKind, type Actions } from "./actions";
-import type { AnyAction, ApplyContext, InputOf, Payload, ResultOf } from "./registry";
+import { ACCOUNT_WITH_HOLDING_KINDS, type AnyAction, type ApplyContext, type InputOf, type Payload, type ResultOf } from "./registry";
 import { NoLongerNeeded, resolveAccount, type AccountRef } from "./refs";
 import { importedStatementBatches, isStatementBatch, presentFiles, rememberedFileInfo, rememberFileInfo, statementFilesOf, type StatementFile } from "./statements";
 
@@ -248,7 +248,7 @@ async function fileNames(db: Db): Promise<Map<string, string>> {
  * never a second one an import names its own way, and never money filed into the wrong one of two.
  */
 // (a delete too: the account decisions stay in their own order among themselves, so a create never jumps the delete before it)
-const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "property.create", "account.update", "account.delete", "account.statementBalance"]);
+const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "account.update", "account.delete", "account.statementBalance"]);
 
 /**
  * Decisions about nothing on the ledger, by what they are about: a goal, a target or a tax setting needs no statement, so one
@@ -312,7 +312,7 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
   let blocked: ReplayResult["blocked"] = null;
   let done = 0;
   for (const d of waiting) {
-    const accountKind = ACCOUNT_KINDS.has(d.kind);
+    const accountKind = ACCOUNT_KINDS.has(d.kind) || ACCOUNT_WITH_HOLDING_KINDS.has(d.kind);
     // the app was closed in the middle of it, and only the user can say whether it was made: what came after it may stand on it,
     // so that waits for the answer in its place (`settleCutShort` goes on from there)
     if (asksUser(d, begun)) {

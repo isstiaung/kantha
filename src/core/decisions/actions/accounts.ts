@@ -13,7 +13,7 @@ import * as repo from "@/core/repo";
 import { t, type StringKey } from "@/strings";
 import { money } from "@/strings/format";
 import { accountRefOf, accountsInCreationOrder, describeAccount, need, resolveAccount, type AccountRef } from "../refs";
-import { accountsNamedIn, noAccounts, defineAction } from "../registry";
+import { ACCOUNT_WITH_HOLDING_KINDS, accountsNamedIn, noAccounts, defineAction } from "../registry";
 import { changedFields } from "./fields";
 
 /** An account's fields as an edit's line names them. */
@@ -59,14 +59,14 @@ const spelling = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
 export const sameAccount = (a: Pick<repo.AccountInput, "institution" | "name" | "type" | "currency">): string => JSON.stringify([spelling(a.institution), spelling(a.name), a.type, a.currency]);
 /**
  * How many accounts alike (`key` of `sameAccount`) the applied decisions, in their order, have made and left there: on their own or
- * with the property in them, less those deleted since, each under the name it has by now.
+ * with their holding in them, less those deleted since, each under the name it has by now.
  */
 export function accountsMade(decisions: readonly { kind: string; status: string; payload: unknown }[], key: string): number {
   const there: string[] = [];
   for (const d of decisions) {
     if (d.status !== "applied") continue;
     if (d.kind === "account.create") there.push(sameAccount(d.payload as repo.AccountInput));
-    else if (d.kind === "property.create") there.push(sameAccount((d.payload as { account: repo.AccountInput }).account));
+    else if (ACCOUNT_WITH_HOLDING_KINDS.has(d.kind)) there.push(sameAccount((d.payload as { account: repo.AccountInput }).account));
     else if (d.kind === "account.delete" || d.kind === "account.update") {
       const { account, patch } = d.payload as { account: AccountRef; patch?: Partial<repo.AccountInput> };
       // one the import made is not among them

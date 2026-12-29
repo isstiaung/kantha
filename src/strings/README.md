@@ -1,6 +1,6 @@
 # The app's text
 
-The text of the app's screens is in `src/strings/en/*.json`, one file a part of the app, and is asked for by its key: `t("cashflow.payers.title")` reads `payers.title` in `cashflow.json`. `terms.json` holds words several parts share. The notes a reader leaves about one file (a row it could not read) are still written in English in the readers.
+The text of the app's screens is in `src/strings/en/*.json`, one file a part of the app, and is asked for by its key: `t("cashflow.payers.title")` reads `payers.title` in `cashflow.json`. `terms.json` holds words several parts share. The texts of an add-on are in its own folder (`src/addons/property/strings/en.json`), at the keys the app or the add-on asks for. The notes a reader leaves about one file (a row it could not read) are still written in English in the readers.
 
 ## Adding or changing a text
 - Add the text to the JSON file of its part and use `t("part.group.name", { value })`. Keys are typed: a key that is not in the English catalog does not compile.

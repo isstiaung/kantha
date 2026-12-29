@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { testDb } from "@/core/db/testing";
 import { buildAnalytics, returnsReport } from "@/core/analytics";
 import { dataHealth, loadEngineInput } from "@/core/reconcile";
-import { addProperty } from "@/features/accounts/PropertyDialog";
+import { addProperty } from "./PropertyDialog";
 
 const house = { name: "Sample row house", sharePct: "50", value: "12000000", valueDate: "2024-08-15", how: "bought", cameOn: "2004-02-20", originalDate: "2004-02-20", originalPrice: "1600000", valueThen: "" } as const;
 

@@ -174,11 +174,12 @@ export interface RealisedOptions {
 /** Sales from this day follow the Finance (No. 2) Act 2024: 12 months for what is listed, 24 for the rest. */
 const TERMS_CHANGED: IsoDate = "2024-07-23";
 
-/** Months after which a disposal is long-term, by asset class; for a fund that does not hold shares, by the day it was sold too. */
+/** Months after which a disposal is long-term, by asset class; 36 for one not here. */
+export const LONG_TERM_MONTHS: ReadonlyMap<AssetClass, number> = new Map<AssetClass, number>([["equity", 12]]);
+/** The months for a disposal; for a fund that does not hold shares, by the day it was sold too. */
 export function longTermMonths(assetClass: AssetClass, fund?: { kind: string; sold: IsoDate }): number {
   if (fund && assetClass !== "equity" && (fund.kind === "etf" || fund.kind === "mf") && fund.sold >= TERMS_CHANGED) return fund.kind === "etf" ? 12 : 24;
-  // land and buildings are long-term after 24 months (Income-tax Act s.2(42A))
-  return assetClass === "equity" ? 12 : assetClass === "real_estate" ? 24 : 36;
+  return LONG_TERM_MONTHS.get(assetClass) ?? 36;
 }
 
 // -- FIFO replay (mirrors engine/positions.ts) -----------------------------------

@@ -11,7 +11,7 @@
 //   Interest                INTEREST and COUPON (savings and deposit interest alike), net of any taken back
 //   Dividends               DIVIDEND, net of any taken back
 //   From your investments   SELL / MATURITY in the bank account, and a DEPOSIT linked as the in-leg of a transfer whose
-//                           out-leg is in a portfolio account (PORTFOLIO_ACCOUNT_TYPES) or a property account
+//                           out-leg is in a portfolio account (PORTFOLIO_ACCOUNT_TYPES) or one for an asset valued by hand (a property)
 //   From your own accounts  a DEPOSIT linked as the in-leg of a transfer whose out-leg is in another own account (a bank, a
 //                           card), and a DEPOSIT the ledger marks as a transfer (flowClass "internal") with no link at all
 //   Other money in          everything else that adds cash (salary, refunds, an unlinked deposit)
@@ -29,7 +29,7 @@
 import type { Db } from "@/core/db/drizzle";
 import { transferLinks, type Account, type Transaction, type TransferLink } from "@/core/db/schema";
 import { ZERO, type Dec } from "@/core/model/decimal";
-import { PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
+import { HAND_VALUED_ACCOUNT_TYPES, PORTFOLIO_ACCOUNT_TYPES } from "@/core/model/enums";
 import { addDays, type IsoDate } from "@/core/model/dates";
 import { t, type StringKey } from "@/strings";
 
@@ -161,7 +161,7 @@ export function creditsByAccount(input: CreditsInput): AccountCredits[] {
     if (!acc) continue;
     linkedFrom.set(l.inTxnId, (linkedFrom.get(l.inTxnId) ?? new Set()).add(acc.type));
   }
-  const fromInvestments = (ty: Account["type"]) => PORTFOLIO_ACCOUNT_TYPES.has(ty) || ty === "property";
+  const fromInvestments = (ty: Account["type"]) => PORTFOLIO_ACCOUNT_TYPES.has(ty) || HAND_VALUED_ACCOUNT_TYPES.has(ty);
   const bucketOf = (t: Transaction): CreditBucket => {
     switch (t.type) {
       case "INTEREST":

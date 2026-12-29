@@ -7,7 +7,6 @@ export const ASSET_CLASS_KEYS: Readonly<Record<OwnAssetClass, StringKey> & Parti
   equity: "app.labels.assetClass.equity",
   debt: "app.labels.assetClass.debt",
   gold: "app.labels.assetClass.gold",
-  real_estate: "app.labels.assetClass.real_estate",
   cash: "app.labels.assetClass.cash",
   liability: "app.labels.assetClass.liability",
   projected: "app.labels.assetClass.projected",
@@ -23,7 +22,6 @@ export const INSTRUMENT_KIND_KEYS: Readonly<Record<OwnInstrumentKind, StringKey>
   fd: "app.labels.instrumentKind.fd",
   option_grant: "app.labels.instrumentKind.option_grant",
   gold_physical: "app.labels.instrumentKind.gold_physical",
-  real_estate: "app.labels.instrumentKind.real_estate",
   nps_scheme: "app.labels.instrumentKind.nps_scheme",
   cash: "app.labels.instrumentKind.cash",
   index: "app.labels.instrumentKind.index",
@@ -41,5 +39,4 @@ export const ACCOUNT_TYPE_KEYS: Readonly<Record<OwnAccountType, StringKey> & Par
   nps: "app.labels.accountType.nps",
   credit_card: "app.labels.accountType.credit_card",
   physical: "app.labels.accountType.physical",
-  property: "app.labels.accountType.property",
 };

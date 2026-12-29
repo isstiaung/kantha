@@ -8,6 +8,7 @@ import { Button, ErrorText, Field, Input, Select, Textarea, NAME_MAX } from "@/u
 import { t } from "@/strings";
 import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS, countryLabel } from "@/ui/labels";
 import { CurrencySelect } from "@/features/common/CurrencySelect";
+import { OWN_FORMS } from "./ownForms";
 
 const COUNTRIES = ["IN", "US", "SG"];
 
@@ -62,10 +63,10 @@ export function AccountForm({
         <Field label={t("accounts.form.name")}>
           <Input maxLength={NAME_MAX} required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={t("accounts.form.namePlaceholder")} />
         </Field>
-        <Field label={t("accounts.columns.type")} hint={initial?.type === "property" ? undefined : t("accounts.form.typeHint")}>
+        <Field label={t("accounts.columns.type")} hint={initial && OWN_FORMS.has(initial.type) ? undefined : [...OWN_FORMS.values()].map((own) => t(own.hint)).join(" ") || undefined}>
           <Select value={f.type} onChange={(e) => set("type", e.target.value as AccountInput["type"])}>
-            {/* a property account made here would have no holding to value: only + Property makes one */}
-            {ACCOUNT_TYPES.filter((type) => type !== "property" || initial?.type === "property").map((type) => (
+            {/* a kind with a form of its own, made here, would have no holding to value: only its own form makes one */}
+            {ACCOUNT_TYPES.filter((type) => !OWN_FORMS.has(type) || type === initial?.type).map((type) => (
               <option key={type} value={type}>
                 {ACCOUNT_TYPE_LABELS[type]}
               </option>

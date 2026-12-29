@@ -1200,7 +1200,6 @@ export const TYPE_WORD: Readonly<Record<OwnAccountType, string> & Partial<Record
   nps: "NPS",
   credit_card: "credit card",
   physical: "physical",
-  property: "property",
 };
 
 /**

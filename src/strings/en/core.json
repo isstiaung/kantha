@@ -254,7 +254,6 @@
     "accountCreate": "Add account {account}",
     "accountUpdate": "Edit account {account}: {fields}",
     "accountUpdateNothing": "Edit account {account}",
-    "propertyCreate": "Add property {name}",
     "accountDelete": "Delete account {account} and everything in it",
     "statementBalance": "Statement balance of {account} on {date}: {balance}",
     "statementBalanceStart": "Statement balance of {account} on {date}: {balance} (the account starts here)",

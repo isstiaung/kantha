@@ -23,7 +23,7 @@ import { D } from "@/core/model/decimal";
 import { addDays, today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { mirrorTransfer } from "@/core/transfers";
-import { addProperty, changePropertyShare, updateProperty, type NewProperty } from "@/features/accounts/PropertyDialog";
+import { addProperty, changePropertyShare, updateProperty, type NewProperty } from "@/addons/property/PropertyDialog";
 import { describeDecision, finishCutShortDecisions, withDecisionsHeld } from "./journal";
 
 const FD_TERMS: FixedIncomeTerms = { kind: "fd", principal: D(100000), rate: D(7), startDate: "2025-01-01", maturityDate: "2025-04-01", payout: "cumulative", compounding: "quarterly", unit: "deposit" };

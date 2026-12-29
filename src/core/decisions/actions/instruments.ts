@@ -13,7 +13,7 @@ import { fieldList, priceText } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { t, type StringKey } from "@/strings";
 import { describeInstrument, instrumentRefOf, instrumentsInCreationOrder, need, resolveInstrument, type InstrumentRef } from "../refs";
-import { defineAction } from "../registry";
+import { ACCOUNT_WITH_HOLDING_KINDS, defineAction } from "../registry";
 import { changedFields } from "./fields";
 
 /** An instrument's fields as an edit's line names them. */
@@ -53,10 +53,10 @@ function checkFairValue(f: FairValue | undefined): WithFairValue {
 const pricesOf = (p: WithFairValue): repo.OwnPrice[] => (p.fairValue ? [readManualPrice(p.fairValue)] : []);
 const fairValueText = (f: FairValue) => ({ price: priceText(D(f.price), f.currency), date: f.date });
 
-/** The instrument a decision made, if it made one: a property's comes with its account. */
+/** The instrument a decision made, if it made one: on its own or with its account. */
 export function instrumentMadeBy(d: { kind: string; payload: unknown }): repo.InstrumentInput | null {
   if (d.kind === "instrument.create") return d.payload as repo.InstrumentInput;
-  return d.kind === "property.create" ? (d.payload as { instrument: repo.InstrumentInput }).instrument : null;
+  return ACCOUNT_WITH_HOLDING_KINDS.has(d.kind) ? (d.payload as { instrument: repo.InstrumentInput }).instrument : null;
 }
 
 export const instrumentCreate = defineAction({
@@ -104,7 +104,7 @@ const sameInstrument = (a: Identity, b: Identity): boolean => {
 };
 
 /**
- * How many instruments alike the decisions, in their order, have made and left there: on their own or with the property in them,
+ * How many instruments alike the decisions, in their order, have made and left there: on their own or with their account,
  * less those deleted since, each as it has been edited by now. A delete that was refused on this replay counts too: an import had
  * put rows on the instrument first, and the user had it gone before they made the next.
  */

@@ -4,7 +4,7 @@
 import type { Db } from "@/core/db/drizzle";
 import type { Account, ImportBatch, Transaction } from "@/core/db/schema";
 import { today, type IsoDate } from "@/core/model/dates";
-import type { AccountType, OwnAccountType } from "@/core/model/enums";
+import type { AccountType, AddOnAccountTypes, OwnAccountType } from "@/core/model/enums";
 import * as repo from "@/core/repo";
 import { PARSERS } from "@/core/importers/bespoke/registry";
 import { BUILTIN_PRESETS, type PresetConfidence } from "@/core/importers/presets";
@@ -24,10 +24,12 @@ import { t, type StringKey } from "@/strings";
 
 // -- Groups ---------------------------------------------------------------------------------------------------------------
 
-export type SourceGroupId = "banks" | "indian" | "bonds" | "fds" | "retirement" | "cards" | "us" | "gold" | "property";
+type OwnSourceGroupId = "banks" | "indian" | "bonds" | "fds" | "retirement" | "cards" | "us" | "gold";
+/** An add-on's kind of account may have a group of its own, of the same name. */
+export type SourceGroupId = OwnSourceGroupId | keyof AddOnAccountTypes;
 
 /** The groups in the order the pages list them, each with the key of its name. */
-const SOURCE_GROUP_KEY: Record<SourceGroupId, StringKey> = {
+const SOURCE_GROUP_KEY: Record<OwnSourceGroupId, StringKey> = {
   banks: "reconcile.sources.groups.banks",
   indian: "reconcile.sources.groups.indian",
   bonds: "reconcile.sources.groups.bonds",
@@ -36,7 +38,6 @@ const SOURCE_GROUP_KEY: Record<SourceGroupId, StringKey> = {
   cards: "reconcile.sources.groups.cards",
   us: "reconcile.sources.groups.us",
   gold: "reconcile.sources.groups.gold",
-  property: "reconcile.sources.groups.property",
 };
 
 /** A group with its name, which is asked for when it is read, never when this module loads. */
@@ -47,7 +48,7 @@ export const sourceGroup = (id: SourceGroupId, name: StringKey): { id: SourceGro
   },
 });
 
-export const SOURCE_GROUPS: readonly { id: SourceGroupId; readonly label: string }[] = (Object.keys(SOURCE_GROUP_KEY) as SourceGroupId[]).map((id) => sourceGroup(id, SOURCE_GROUP_KEY[id]));
+export const SOURCE_GROUPS: readonly { id: SourceGroupId; readonly label: string }[] = (Object.keys(SOURCE_GROUP_KEY) as OwnSourceGroupId[]).map((id) => sourceGroup(id, SOURCE_GROUP_KEY[id]));
 
 const SOURCE_GROUP_OF_PLAN_GROUP: Readonly<Record<Exclude<PlanGroup, "fixed_income">, SourceGroupId>> = {
   banks: "banks",
@@ -78,7 +79,6 @@ export const GROUP_OF_ACCOUNT_TYPE: Readonly<Record<OwnAccountType, SourceGroupI
   credit_card: "cards",
   esop_plan: "us",
   physical: "gold",
-  property: "property",
 };
 // -- Overview -------------------------------------------------------------------------------------------------------------
 

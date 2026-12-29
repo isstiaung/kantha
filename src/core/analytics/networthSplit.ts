@@ -6,52 +6,25 @@
 
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { ValuedPosition } from "@/core/engine/valuation";
-import { t } from "@/strings";
+import type { AddOnAccountTypes } from "@/core/model/enums";
+import { t, type StringKey } from "@/strings";
 
-/** Where money outside the portfolio sits. */
-export type OutsidePart = "banks" | "cards" | "property" | "bankDeposits" | "other";
+/** Where money outside the portfolio sits. An add-on's kind of account can be a part of its own, of the same name. */
+export type OutsidePart = "banks" | "cards" | "bankDeposits" | "other" | keyof AddOnAccountTypes;
 
-/** What a page calls each part, in the middle of a sentence. */
-export function outsidePartLabel(part: OutsidePart): string {
-  switch (part) {
-    case "banks":
-      return t("allocation.outside.banks");
-    case "cards":
-      return t("allocation.outside.cards");
-    case "property":
-      return t("allocation.outside.property");
-    case "bankDeposits":
-      return t("allocation.outside.bankDeposits");
-    case "other":
-      return t("allocation.outside.elsewhere");
-  }
-}
-
-/** The same labels by part, read when asked for (the language is set after this file loads): `outsidePartLabel` is the way in. */
-export const OUTSIDE_PART_LABELS: Record<OutsidePart, string> = {
-  get banks() {
-    return outsidePartLabel("banks");
-  },
-  get cards() {
-    return outsidePartLabel("cards");
-  },
-  get property() {
-    return outsidePartLabel("property");
-  },
-  get bankDeposits() {
-    return outsidePartLabel("bankDeposits");
-  },
-  get other() {
-    return outsidePartLabel("other");
-  },
+/** What a page calls each part, in the middle of a sentence; in the order the pages list them. */
+export const OUTSIDE_PART_KEYS: Readonly<Partial<Record<OutsidePart, StringKey>>> = {
+  banks: "allocation.outside.banks",
+  bankDeposits: "allocation.outside.bankDeposits",
+  cards: "allocation.outside.cards",
+  other: "allocation.outside.elsewhere",
 };
-
-const ORDER: readonly OutsidePart[] = ["banks", "bankDeposits", "cards", "property", "other"];
+export const outsidePartLabel = (part: OutsidePart): string => t(OUTSIDE_PART_KEYS[part]!);
 
 export interface OutsidePortfolio {
   /** Net worth less the portfolio, in INR: the sum of `parts`. */
   totalInr: Dec;
-  /** The non-zero parts, in a fixed order (banks, deposits in banks, cards, property, other). */
+  /** The non-zero parts, in the order of OUTSIDE_PART_KEYS. */
   parts: { part: OutsidePart; valueInr: Dec }[];
 }
 
@@ -63,10 +36,8 @@ function partOf(v: ValuedPosition): OutsidePart {
       return v.position.instrumentId !== null && !v.accountLevel ? "bankDeposits" : "banks";
     case "credit_card":
       return "cards";
-    case "property":
-      return "property";
     default:
-      return "other";
+      return Object.hasOwn(OUTSIDE_PART_KEYS, v.accountType) ? (v.accountType as keyof AddOnAccountTypes) : "other";
   }
 }
 
@@ -81,7 +52,7 @@ export function outsidePortfolio(valued: readonly ValuedPosition[]): OutsidePort
     sums.set(part, (sums.get(part) ?? ZERO).plus(v.valueInr));
     totalInr = totalInr.plus(v.valueInr);
   }
-  const parts = ORDER.flatMap((part) => {
+  const parts = (Object.keys(OUTSIDE_PART_KEYS) as OutsidePart[]).flatMap((part) => {
     const valueInr = sums.get(part);
     return valueInr && !valueInr.isZero() ? [{ part, valueInr }] : [];
   });

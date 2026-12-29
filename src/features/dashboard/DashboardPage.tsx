@@ -6,7 +6,7 @@ import { addDays, eachDay, eachMonthEnd, today, type IsoDate } from "@/core/mode
 import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/app/queries";
 import { Badge, Button, Card, EmptyState, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState, LongName } from "@/ui/primitives";
 import { fmtDate, fmtInrCompact, fmtMoney, fmtPct, fmtQty, fmtPrice } from "@/ui/format";
-import { OUTSIDE_PART_LABELS, outsidePortfolio } from "@/core/analytics/networthSplit";
+import { outsidePartLabel, outsidePortfolio } from "@/core/analytics/networthSplit";
 import { describeLedgerWarning } from "@/core/reconcile";
 import { ACCOUNT_TYPE_LABELS, ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS, LIQUIDITY_LABELS } from "@/ui/labels";
 import { t, type StringKey } from "@/strings";
@@ -269,8 +269,8 @@ function OutsideLine({ valued }: { valued: ValuedPosition[] }) {
   const out = outsidePortfolio(valued);
   if (out.parts.length === 0) return null;
   // a list of parts, each a text of its own; the list is joined, never a sentence built from words
-  const text = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: OUTSIDE_PART_LABELS[p.part], amount: fmtInrCompact(p.valueInr) })).join(" · ");
-  const full = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: OUTSIDE_PART_LABELS[p.part], amount: money(p.valueInr, "INR") })).join(", ");
+  const text = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: outsidePartLabel(p.part), amount: fmtInrCompact(p.valueInr) })).join(" · ");
+  const full = out.parts.map((p) => t("dashboard.tiles.outsidePart", { part: outsidePartLabel(p.part), amount: money(p.valueInr, "INR") })).join(", ");
   return (
     <div className="num mt-0.5 text-[11px] text-neutral-500" title={t("dashboard.tiles.outsideHint", { total: money(out.totalInr, "INR"), parts: full })}>
       {t("dashboard.tiles.outside", { parts: text })}

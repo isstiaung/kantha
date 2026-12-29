@@ -257,11 +257,12 @@ export async function updateProperty(db: Db, accountId: string, instrumentId: st
   else if (estimate) await perform(db, "price.manual.add", { instrumentId, ...estimate });
 }
 
-/** A new estimate of a property's value, or a new share: each a decision. */
-export function PropertyUpdateForm({ account, instrumentId, currentShare, dialog }: { account: Account; instrumentId: string; currentShare: string | null; dialog: SavingWork }) {
+/** A new estimate of a property's value, or a new share: each a decision. Shown for an account that has a property. */
+export function PropertyUpdateForm({ account, rows, dialog }: { account: Account; rows: readonly Transaction[]; dialog: SavingWork }) {
+  const { instrumentId, share } = propertyHolding(rows, account.id)!;
   const [value, setValue] = useState("");
   const [valueDate, setValueDate] = useState(today());
-  const was = currentShare ? D(currentShare).times(100).toDecimalPlaces(4).toFixed() : "";
+  const was = share.times(100).toDecimalPlaces(4).toFixed();
   const [change, setChange] = useState<ShareChange>({ sharePct: was, how: "changed", date: today(), amount: "" });
   const setC = <K extends keyof ShareChange>(k: K, v: ShareChange[K]) => setChange((x) => ({ ...x, [k]: v }));
   const shareMoved = change.sharePct.trim() !== "" && change.sharePct.trim() !== was;

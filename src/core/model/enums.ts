@@ -3,7 +3,7 @@
 // An add-on (src/addons) may bring kinds of its own, which are put into these same lists and sets when the app starts. So read
 // a list where it is used; never copy one when a module loads.
 
-/** The kinds an add-on brings, declared by it as `{ id: true }`. */
+/** The kinds an add-on brings, declared by it as `{ id: true }` (src/addons/property does). */
 export interface AddOnAccountTypes {}
 export interface AddOnInstrumentKinds {}
 export interface AddOnAssetClasses {}
@@ -20,7 +20,6 @@ const OWN_ACCOUNT_TYPES = [
   "nps",
   "credit_card",
   "physical",
-  "property",
 ] as const;
 export type OwnAccountType = (typeof OWN_ACCOUNT_TYPES)[number];
 export type AccountType = OwnAccountType | keyof AddOnAccountTypes;
@@ -39,7 +38,6 @@ const OWN_INSTRUMENT_KINDS = [
   "fd",
   "option_grant",
   "gold_physical",
-  "real_estate",
   "nps_scheme",
   "cash",
   "index",
@@ -48,7 +46,7 @@ export type OwnInstrumentKind = (typeof OWN_INSTRUMENT_KINDS)[number];
 export type InstrumentKind = OwnInstrumentKind | keyof AddOnInstrumentKinds;
 export const INSTRUMENT_KINDS: readonly InstrumentKind[] = [...OWN_INSTRUMENT_KINDS];
 
-const OWN_ASSET_CLASSES = ["equity", "debt", "gold", "real_estate", "cash", "liability", "projected"] as const;
+const OWN_ASSET_CLASSES = ["equity", "debt", "gold", "cash", "liability", "projected"] as const;
 export type OwnAssetClass = (typeof OWN_ASSET_CLASSES)[number];
 export type AssetClass = OwnAssetClass | keyof AddOnAssetClasses;
 export const ASSET_CLASSES: readonly AssetClass[] = [...OWN_ASSET_CLASSES];
@@ -151,6 +149,12 @@ export const PORTFOLIO_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set([
   "nps",
   "physical",
 ]);
+
+/**
+ * Accounts made for one asset the person values by hand: there is no statement of it, and money put into it is invested, though the
+ * account is outside the portfolio. None of the app's own; an add-on's (src/addons/property).
+ */
+export const HAND_VALUED_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set();
 
 /** Account types whose printed balance is their cash ledger rather than the whole account's value. */
 export const CASH_LEDGER_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["bank", "credit_card", "broker"]);

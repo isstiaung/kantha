@@ -1,19 +1,17 @@
-import { existsSync, readdirSync } from "node:fs";
 import { defineConfig, type Plugin } from "vitest/config";
 import { fileURLToPath, URL } from "node:url";
 
 const src = fileURLToPath(new URL("./src", import.meta.url));
 
-/** The add-ons this clone has (src/addons) go in before a test reads what they bring: each test file asks for them first. */
+/** The add-ons (src/addons) go in before a test reads what they bring: each test file asks for them first, as the app does. */
 const addOnsFirst: Plugin = {
   name: "add-ons-first",
   enforce: "pre",
   transform: (code, id) => (id.startsWith(`${src}/`) && id.endsWith(".test.ts") ? { code: `import "@/addons"; ${code}`, map: null } : null),
 };
-const addOns = readdirSync(`${src}/addons`).some((name) => existsSync(`${src}/addons/${name}/index.ts`));
 
 export default defineConfig({
-  plugins: addOns ? [addOnsFirst] : [],
+  plugins: [addOnsFirst],
   resolve: {
     alias: { "@": src },
   },

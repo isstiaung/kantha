@@ -1,4 +1,4 @@
-// Every action, by kind.
+// Every action, by kind. An add-on may bring its own (src/addons/property does).
 
 import { accountCreate, accountDelete, accountStatementBalance, accountUpdate } from "./accounts";
 import { depositAdd, depositClosure, depositIgnore, depositInstalments, depositsAddAll, depositUnignore, fixedIncomeCreate, fixedIncomePaidOut, fixedIncomeUpdate } from "./deposits";
@@ -7,7 +7,6 @@ import { cashflowCredit, cashflowPayer, goalCreate, goalDelete, goalLinkAdd, goa
 import { importAgain, importAssign, importDelete } from "./imports";
 import { importPick, importReader } from "./folderChoices";
 import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instruments";
-import { propertyCreate } from "./property";
 import { payoutAccept, payoutReject } from "./payouts";
 import { decisionSkipFile } from "./setup";
 import { reconcileAdjust, reconcileReconstruct, settleAccept, settleApply, settleReopen } from "./settle";
@@ -16,12 +15,14 @@ import { taxFmv2018 } from "./taxFmv2018";
 import { txnCreate, txnDelete, txnUpdate } from "./transactions";
 import { transferConfirm, transferDecline, transferKeep, transferMirror, transferReject, transfersAutoConfirm, transfersMirrorAll, transferUnlink } from "./transfers";
 
-export const ACTIONS = {
+/** The actions an add-on brings, declared by it as `{ kind: typeof theAction }`. */
+export interface AddOnActions {}
+
+const OWN_ACTIONS = {
   "account.create": accountCreate,
   "account.update": accountUpdate,
   "account.delete": accountDelete,
   "account.statementBalance": accountStatementBalance,
-  "property.create": propertyCreate,
   "instrument.create": instrumentCreate,
   "instrument.update": instrumentUpdate,
   "instrument.delete": instrumentDelete,
@@ -80,7 +81,8 @@ export const ACTIONS = {
   "decision.skipFile": decisionSkipFile,
 } as const;
 
-export type Actions = typeof ACTIONS;
+export type Actions = typeof OWN_ACTIONS & AddOnActions;
+export const ACTIONS: Readonly<typeof OWN_ACTIONS & Partial<AddOnActions>> = { ...OWN_ACTIONS };
 export type ActionKind = keyof Actions;
 
 export const isActionKind = (k: string): k is ActionKind => Object.hasOwn(ACTIONS, k);

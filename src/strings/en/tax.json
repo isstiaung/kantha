@@ -494,8 +494,7 @@
       "sdi": "Securitised debt instruments",
       "foreign_share": "Shares listed abroad",
       "foreign_fund": "Funds listed abroad",
-      "unlisted_share": "Unlisted shares",
-      "property": "Land and buildings"
+      "unlisted_share": "Unlisted shares"
     },
     "bucket": {
       "short111A": "Short-term, listed shares and equity funds (section {section}), {rate}",

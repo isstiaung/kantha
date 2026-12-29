@@ -31,7 +31,7 @@ import { transferLinks } from "@/core/db/schema";
 import { eq, or } from "drizzle-orm";
 
 /** Account types that hold things, never cash. */
-export const CASHLESS_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["physical", "property"]);
+export const CASHLESS_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["physical"]);
 /** Account types whose purchases are paid from outside and whose sales' proceeds leave: the cashless ones, bond and FD platforms, fund folios. */
 /**
  * A set of fund folios is one of the last: a purchase is paid by the bank and a redemption paid to it, so a BUY gets the

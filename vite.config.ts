@@ -20,18 +20,18 @@ const ownFilesOnly: Plugin = {
   ],
 };
 
-/** The online demo is the app as published: an add-on in this clone is left out of it, code and all. */
-const noAddOns: Plugin = {
-  name: "demo-no-add-ons",
+/** The online demo is the app as published: an add-on of this clone's own is left out of it, code and all. */
+const shippedAddOnsOnly: Plugin = {
+  name: "demo-shipped-add-ons-only",
   enforce: "pre",
-  load: (id) => (id.split("?")[0]!.endsWith("/src/addons/index.ts") ? "export {};" : null),
+  load: (id) => (id.split("?")[0]!.endsWith("/src/addons/index.ts") ? 'import "./shipped";' : null),
 };
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   // `npm run build:demo`: the online demo, served by GitHub Pages under /kantha/. Pages are addressed after the "#", so a reload works
   ...(mode === "demo" ? { base: "/kantha/", build: { outDir: "dist-demo" } } : {}),
-  plugins: [react(), tailwindcss(), ...(mode === "demo" ? [ownFilesOnly, noAddOns] : [])],
+  plugins: [react(), tailwindcss(), ...(mode === "demo" ? [ownFilesOnly, shippedAddOnsOnly] : [])],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

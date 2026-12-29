@@ -21,7 +21,7 @@ import { INCOME_WINDOW_DAYS, overdueReportedIncome } from "@/core/income";
 import { fundRailFloat, ledgerBalance } from "./balance";
 import { allDepositChecks, holdingLife, printedValueBasis, termsOf } from "@/core/fixedincome";
 import { loadEngineInput } from "./load";
-import { estimatesCarryBack, staleDaysFor } from "@/core/engine/market";
+import { ESTIMATED_KINDS, staleDaysFor } from "@/core/engine/market";
 import { CASHLESS_ACCOUNT_TYPES } from "@/core/holdings/cashless";
 import { settlementDay } from "./exchangeHolidays";
 import { t } from "@/strings";
@@ -580,8 +580,9 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       }
       continue;
     }
+    const estimate = ESTIMATED_KINDS.get(inst.kind);
     if (held) {
-      const p = ctx.prices.latest(inst.id, date, staleDaysFor(inst.kind, staleDays)) ?? (estimatesCarryBack(inst.kind) ? ctx.prices.earliest(inst.id) : null);
+      const p = ctx.prices.latest(inst.id, date, staleDaysFor(inst.kind, staleDays)) ?? (estimate ? ctx.prices.earliest(inst.id) : null);
       // a price there is, yet no value (vested options with no strike): the price is not what is missing
       const missing = p === null && without.length > 0;
       // a dated value newer than the price is what the holding is counted at: the price's age is not its value's (To settle
@@ -608,8 +609,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
           route: "/accounts",
           instrumentId: inst.id,
         });
-      } else if (missing && inst.kind === "real_estate") {
-        issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t("reconcile.health.property.noEstimate", { name: inst.name }), detail: t("reconcile.health.property.noEstimateDetail"), route: "/accounts", instrumentId: inst.id });
+      } else if (missing && estimate) {
+        issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t(estimate.none, { name: inst.name }), detail: t(estimate.noneDetail), route: "/accounts", instrumentId: inst.id });
       } else if (missing) {
         // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
         const cost = without.filter((h) => h.position.quantity.gt(0)).reduce((sum, h) => (h.position.costInr ? sum.plus(h.position.costInr) : sum), ZERO);
@@ -621,8 +622,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", subtype: "matured_unpaid", severity: "warn", title: t("reconcile.health.maturedUnpaid.title", { name: inst.name, date: termsOf(inst)!.maturityDate }), detail: t("reconcile.health.maturedUnpaid.detail"), route: "/fixed-income", instrumentId: inst.id, accountId: holder });
       } else if (old && inst.priceSource === "accrual") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: t("reconcile.health.accrualStopped.title", { name: inst.name, date: p.date }), detail: t("reconcile.health.accrualStopped.detail"), route: "/instruments", instrumentId: inst.id });
-      } else if (old && inst.kind === "real_estate") {
-        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "info", title: t("reconcile.health.property.oldEstimate", { name: inst.name, date: p.date }), detail: t("reconcile.health.property.oldEstimateDetail"), route: "/accounts", instrumentId: inst.id });
+      } else if (old && estimate) {
+        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "info", title: t(estimate.old, { name: inst.name, date: p.date }), detail: t(estimate.oldDetail), route: "/accounts", instrumentId: inst.id });
       } else if (old) {
         const age = daysBetween(p.date, date);
         // a feed ended only when a refresh of everything ran long after the last price and still found nothing newer; an app left
@@ -647,8 +648,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
     if (held && goldPurityAssumed(inst)) {
       issues.push({ id: `assumed_purity:${inst.id}`, kind: "assumed_purity", severity: "info", title: t("reconcile.health.purity.title", { name: inst.name }), detail: t("reconcile.health.purity.detail"), route: "/instruments", instrumentId: inst.id });
     }
-    // a property is priced by the estimates entered for it, not by a feed
-    if (!inst.manualValued && inst.priceSource !== "manual" && inst.kind !== "real_estate" && sourceIdsFor(inst).length === 0) {
+    // a kind valued by estimates is priced by those entered for it, not by a feed
+    if (!inst.manualValued && inst.priceSource !== "manual" && !estimate && sourceIdsFor(inst).length === 0) {
       issues.push({ id: `no_price_source:${inst.id}`, kind: "no_price_source", severity: held ? "warn" : "info", title: t("reconcile.health.noPriceSource.title", { name: inst.name }), detail: held ? t("reconcile.health.noPriceSource.detailHeld") : t("reconcile.health.noPriceSource.detailNotHeld"), route: "/instruments", instrumentId: inst.id });
     }
   }

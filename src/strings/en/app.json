@@ -134,7 +134,6 @@
       "fd": "FD",
       "option_grant": "ESOP grant",
       "gold_physical": "Physical gold",
-      "real_estate": "Property",
       "nps_scheme": "NPS scheme",
       "cash": "Cash",
       "index": "Index"
@@ -150,8 +149,7 @@
       "ppf": "PPF",
       "nps": "NPS",
       "credit_card": "Credit card",
-      "physical": "Physical assets",
-      "property": "Property"
+      "physical": "Physical assets"
     },
     "accountStatus": {
       "active": "Active",
@@ -168,7 +166,6 @@
       "equity": "Equity",
       "debt": "Debt",
       "gold": "Gold and silver",
-      "real_estate": "Real estate",
       "cash": "Cash",
       "liability": "Liabilities",
       "projected": "Projected"

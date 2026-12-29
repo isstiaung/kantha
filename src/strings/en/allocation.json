@@ -21,7 +21,6 @@
     "part": "{name} {value}",
     "banks": "bank balances",
     "cards": "credit cards",
-    "property": "property",
     "bankDeposits": "FDs held in banks",
     "elsewhere": "other"
   },

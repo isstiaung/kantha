@@ -9,7 +9,7 @@ import { fakeHttp, fixtureText, response } from "@/core/market/testutil";
 import { netWorthAt } from "@/core/engine/networth";
 import { loadEngineInput } from "@/core/reconcile/load";
 import * as repo from "@/core/repo";
-import { addProperty } from "@/features/accounts/PropertyDialog";
+import { addProperty } from "@/addons/property/PropertyDialog";
 
 const noSleep = async () => undefined;
 const http = () =>

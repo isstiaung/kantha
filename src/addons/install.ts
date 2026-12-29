@@ -6,8 +6,8 @@ import { addWords } from "@/strings";
 import { ADD_ON_INTERFACE, type AddOn, type Fill } from "./types";
 
 const installed = new Set<AddOn>();
-/** Whether this copy of the app has an add-on, which the published download does not. */
-export const hasAddOns = (): boolean => installed.size > 0;
+/** Whether this copy of the app has an add-on that the published download does not. */
+export const hasAddOns = (): boolean => [...installed].some((a) => !a.shipped);
 
 /** Installs an add-on; what comes back takes it out again. */
 export function installAddOn(addOn: AddOn): () => void {
