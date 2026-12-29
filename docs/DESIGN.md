@@ -27,8 +27,11 @@ thrown away and made again.
 - **Checkpoints** are balances and holdings a statement printed. The ledger is compared with them, never bent to them silently.
 - **Decisions** are what a person did in the app: created an account, confirmed a pair, answered a question. Each is written to a journal before it
   applies, and can be saved to a setup file and replayed over the same statements. One Save is one decision: a form that makes two things (an option
-  grant and its fair value, a property and its account, share and value) saves both or neither. A decision that writes in several steps and fails in one takes back the others, and only its own: what a price refresh wrote
-  meanwhile stays. So saving again after an error starts from what was there before, and never makes a second.
+  grant and its fair value, a property and its account, share and value) saves both or neither. While a decision is applied, by a click or a
+  replay, each row it writes is noted as it was in the same transaction (`decision_undo`, empty otherwise). A step that fails takes back the
+  others, and only the decision's own: what a price refresh wrote meanwhile stays. So saving again after an error starts from what was there
+  before, and never makes a second. An app that closed in the middle takes back what was written when it opens, and applies the decision. Where
+  taking back fails too (a full disk) the app says so, and nothing else is written to the ledger until it is done.
 
 ## Importing
 

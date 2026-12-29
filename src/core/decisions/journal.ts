@@ -2,7 +2,7 @@
 // once every statement file it requires is imported again, and stops at the first whose files are not all back.
 
 import type { Db } from "@/core/db/drizzle";
-import { wholeOrNothing } from "@/core/db/whole";
+import { NotTakenBack, takeBackCutShort, wholeOrNothing } from "@/core/db/whole";
 import type { DecisionRow } from "@/core/db/schema";
 import { withLedgerLock, dataReplaced } from "@/core/ledgerLock";
 import { writeUnderWay } from "@/core/quiet";
@@ -43,7 +43,7 @@ export function exclusive<T>(db: Db, fn: () => Promise<T>): Promise<T> {
  */
 export function withDecisionsHeld<T>(db: Db, fn: () => Promise<T>): Promise<T> {
   // the data is replaced under these locks: work that holds the lock file by file stops at its next file
-  return withLedgerLock(db, () => exclusive(db, () => (dataReplaced(db), fn())));
+  return withLedgerLock(db, () => exclusive(db, () => (dataReplaced(db), fn())), true);
 }
 
 const contextAt = (recordedAt: IsoTimestamp, replay: boolean): ApplyContext => ({ recordedAt, today: localDate(new Date(recordedAt)), replay });
@@ -51,6 +51,11 @@ const contextAt = (recordedAt: IsoTimestamp, replay: boolean): ApplyContext => (
 const actionOf = (kind: string): AnyAction | undefined => (isActionKind(kind) ? (ACTIONS[kind] as AnyAction) : undefined);
 
 const safeTwice = (d: DecisionRow): boolean => actionOf(d.kind)?.retry === true;
+/**
+ * Cut short, and only the user can say whether it was made: nothing noted that it began, as in data an earlier build left. One
+ * that `begun` holds had what it wrote taken back, so it is applied as if for the first time.
+ */
+const asksUser = (d: DecisionRow, begun: ReadonlySet<string>): boolean => d.status === "applying" && !begun.has(d.id) && !safeTwice(d);
 
 /** One line for a decision; its kind when the payload cannot be read. */
 export function describeDecision(kind: string, payload: unknown): string {
@@ -66,8 +71,8 @@ export function describeDecision(kind: string, payload: unknown): string {
  * to the journal with the statement files imported now. The click applies the payload as the journal keeps it (through JSON),
  * so a replay does exactly what the click did.
  *
- * It is written down as `applying` first and marked applied after: closed in between, the app finds it on the next open
- * and says so, where a change would otherwise be on the ledger and in no journal, and lost by the next rebuild.
+ * It is written down as `applying` first, and marked applied with its last write: closed in between, the app finds it on the next
+ * open, takes back what it had written and applies it, where a change would otherwise be on the ledger and in no journal.
  */
 export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Actions[K]>): Promise<ResultOf<Actions[K]>> {
   const def = ACTIONS[kind] as AnyAction;
@@ -82,29 +87,39 @@ export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Ac
     const recordedAt = nowIso();
     await rememberFileInfo(db, files);
     const row = await repo.appendDecision(db, { kind, payload, requires: Object.keys(files).sort(), recordedAt, status: "applying" });
-    let result: ResultOf<Actions[K]>;
-    try {
-      // whole or not at all: a step that fails takes back the ones before it, so choosing it again finds everything as it was
-      result = (await wholeOrNothing(db, (d) => def.apply(d, payload, contextAt(recordedAt, false)))) as ResultOf<Actions[K]>;
-    } catch (e) {
-      await repo.deleteDecision(db, row.id);
-      throw e;
-    }
-    // the change is made: said to have failed because its mark could not be written, it would be made a second time. Left
-    // `applying`, it is found and settled as one the app was closed in the middle of
-    await repo.markDecision(db, row.id, { status: "applied", message: null, appliedAt: nowIso() }).catch(() => undefined);
-    return result;
+    // whole or not at all: a step that fails takes back the ones before it, so choosing it again finds everything as it was
+    return (await wholeOrNothing(db, row.id, (d) => def.apply(d, payload, contextAt(recordedAt, false)), {
+      done: () => repo.endDecision(db, row.id, { status: "applied", message: null, appliedAt: nowIso() }),
+      failed: () => repo.dropDecision(db, row.id),
+    })) as ResultOf<Actions[K]>;
   });
   return def.ledger ? withLedgerLock(db, run) : run();
 }
 
 /**
- * Finishes the decisions the app was closed in the middle of that are safe to apply twice, in their order, before anything newer
- * is decided. One that writes the ledger only where the caller holds the ledger lock. Inside `exclusive`.
+ * Finishes the decisions the app was closed in the middle of, in their order, before anything newer is decided: what each had
+ * written is taken back, and it is applied. One that writes the ledger only where the caller holds the ledger lock. Inside
+ * `exclusive`.
  */
 async function finishCutShort(db: Db, ledgerHeld: boolean): Promise<void> {
+  const mayWrite = (d: DecisionRow) => ledgerHeld || actionOf(d.kind)?.ledger !== true;
+  const cut = (await repo.listDecisions(db)).filter((d) => d.status === "applying" && mayWrite(d)).map((d) => d.id);
+  if (cut.length === 0) return;
+  await takeBackCutShort(db, (id) => cut.includes(id));
+  const begun = await repo.begunDecisions(db);
   const all = await repo.listDecisions(db);
-  for (const d of all) if (d.status === "applying" && safeTwice(d) && (ledgerHeld || actionOf(d.kind)?.ledger !== true)) await applyOne(db, d, all);
+  const present = await presentFiles(db, waivedFiles(all));
+  for (const d of all) {
+    if (!cut.includes(d.id) || asksUser(d, begun)) continue;
+    // the import it stood on was cut short too, and undone: it waits for the file again
+    if (begun.has(d.id) && !(await allThere(d, present))) await repo.markDecision(db, d.id, { status: "waiting", message: null, appliedAt: null });
+    else await applyOne(db, d, all);
+  }
+}
+
+async function allThere(d: DecisionRow, present: (sha: string) => Promise<boolean>): Promise<boolean> {
+  for (const sha of d.requires) if (!(await present(sha))) return false;
+  return true;
 }
 
 /** The same on its own, for when the app opens. The caller holds the ledger lock, or nothing else runs yet. */
@@ -279,8 +294,10 @@ function chosenAgainSince(d: DecisionRow, all: readonly DecisionRow[]): boolean 
 }
 
 async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<ReplayResult> {
+  await takeBackCutShort(db);
   await noteImportsAgain(db);
   const all = await repo.listDecisions(db);
+  const begun = await repo.begunDecisions(db);
   const superseded = supersededDeletes(all);
   // a decision that could not apply is tried again, in its place, whenever the replay passes it: what it needed may be
   // there now (a link the app's steps make, a price, a later statement); one that fails again keeps its newest reason
@@ -298,7 +315,7 @@ async function replay(db: Db, opts: { accountsOnly?: boolean } = {}): Promise<Re
     const accountKind = ACCOUNT_KINDS.has(d.kind);
     // the app was closed in the middle of it, and only the user can say whether it was made: what came after it may stand on it,
     // so that waits for the answer in its place (`settleCutShort` goes on from there)
-    if (d.status === "applying" && !safeTwice(d)) {
+    if (asksUser(d, begun)) {
       if (accountKind) accountsBlocked = true;
       if (ABOUT[d.kind]) heldAbout.add(ABOUT[d.kind]!);
       if (!opts.accountsOnly) blocked ??= { seq: d.seq, what: describeDecision(d.kind, d.payload), files: [] };
@@ -353,26 +370,32 @@ async function applyOne(db: Db, d: DecisionRow, all: readonly DecisionRow[] = []
   const def = actionOf(d.kind);
   const what = describeDecision(d.kind, d.payload);
   let message: string | null = null;
-  let done = false;
+  let status: "applied" | "failed" = "failed";
   const payload = d.kind === "settings.save" ? settingsNotChosenSince(d, all) : chosenAgainSince(d, all) ? null : d.payload;
-  if (!def) message = t("core.journal.unknownDecision", { kind: d.kind });
-  else if (payload === null) {
-    message = t("core.journal.chosenAgainSince");
-    done = true;
+  const end = () => repo.endDecision(db, d.id, { status, message, appliedAt: status === "applied" ? nowIso() : null });
+  if (!def || payload === null) {
+    message = def ? t("core.journal.chosenAgainSince") : t("core.journal.unknownDecision", { kind: d.kind });
+    if (def) status = "applied";
+    const [mark, letGo] = end();
+    await db.batch([mark!, letGo!]);
   } else {
-    // marked first: closed while it applies, the app does not apply it a second time on the next open
-    await repo.markDecision(db, d.id, { status: "applying", message: null, appliedAt: null });
+    // marked first: closed while it applies, the app finds what it had written and takes it back
+    await repo.beginDecision(db, d.id);
     try {
-      await def.apply(db, payload, contextAt(d.recordedAt, true));
-      done = true;
+      await wholeOrNothing(db, d.id, (w) => def.apply(w, payload, contextAt(d.recordedAt, true)), {
+        done: () => ((status = "applied"), end()),
+        failed: (e) => {
+          message = e instanceof Error ? e.message : String(e);
+          // nothing left to act on is the decision's end, not a failure
+          status = e instanceof NoLongerNeeded ? "applied" : "failed";
+          return end();
+        },
+      });
     } catch (e) {
-      message = e instanceof Error ? e.message : String(e);
-      // nothing left to act on is the decision's end, not a failure
-      if (e instanceof NoLongerNeeded) done = true;
+      // left half made, it stays `applying` to be taken back, and nothing after it is applied over it
+      if (e instanceof NotTakenBack) throw e;
     }
   }
-  const status = done ? "applied" : "failed";
-  await repo.markDecision(db, d.id, { status, message, appliedAt: status === "applied" ? nowIso() : null });
   return { seq: d.seq, kind: d.kind, what, status, message };
 }
 
@@ -434,8 +457,8 @@ export function loadDecisions(
 }
 
 /**
- * What the user says of a decision the app was closed in the middle of: it is there (it is marked applied), or it is not (it is
- * applied now). Then what waited behind it goes on. Decisions safe to apply twice never ask: the app finishes them itself.
+ * What the user says of a decision an earlier build was closed in the middle of (`asksUser`): it is there (it is marked applied),
+ * or it is not (it is applied now). Then what waited behind it goes on.
  */
 export function settleCutShort(db: Db, seq: number, isThere: boolean): Promise<DecisionOutcome> {
   return withLedgerLock(db, () =>
@@ -465,7 +488,7 @@ export interface SetupStatus {
    * they wait for that answer, and go on by themselves after it.
    */
   ready: number;
-  /** The app closed while they were being applied, and they are not safe to apply twice: the user says whether each is there. */
+  /** The app closed while they were being applied, and nothing says what they had written (`asksUser`): the user says whether each is there. */
   cutShort: { seq: number; what: string }[];
   failed: { seq: number; what: string; message: string }[];
   /** Applied with a note: what they were about was no longer there. Shown so nothing goes silently. */
@@ -482,11 +505,12 @@ async function readSetupStatus(db: Db): Promise<SetupStatus> {
   const all = await repo.listDecisions(db);
   const present = await presentFiles(db, waivedFiles(all));
   const names = await fileNames(db);
+  const begun = await repo.begunDecisions(db);
   const waitingFor = new Map<string, RequiredFile>();
-  const cutShort = all.filter((d) => d.status === "applying" && !safeTwice(d));
+  const cutShort = all.filter((d) => asksUser(d, begun));
   let ready = 0;
   for (const d of all) {
-    if (d.status !== "waiting" && !(d.status === "applying" && safeTwice(d))) continue;
+    if (d.status !== "waiting" && (d.status !== "applying" || asksUser(d, begun))) continue;
     let whole = true;
     for (const sha of d.requires) {
       if (await present(sha)) continue;

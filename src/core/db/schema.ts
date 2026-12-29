@@ -424,6 +424,24 @@ export const settings = sqliteTable("settings", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/**
+ * What the decision being made has written so far, row by row, so it can be taken back whole: by the step that fails, or on the
+ * next open when the app closed in the middle (src/core/db/whole.ts). Empty unless a decision is under way or was cut short.
+ */
+export const decisionUndo = sqliteTable("decision_undo", {
+  /** In the order written. */
+  id: integer("id").primaryKey(),
+  decisionId: text("decision_id")
+    .notNull()
+    .references(() => decisions.id, { onDelete: "cascade" }),
+  /** `begun`: the decision is under way. The rest: a row written. */
+  kind: text("kind", { enum: ["begun", "insert", "update", "delete"] }).notNull(),
+  tableName: text("table_name"),
+  /** The row before and after, as JSON by column name (an added row by its key alone). */
+  was: text("was"),
+  now: text("now"),
+});
+
 // Row types ------------------------------------------------------------------
 
 export type Account = typeof accounts.$inferSelect;

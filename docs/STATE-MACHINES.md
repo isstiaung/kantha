@@ -9,11 +9,14 @@ reproduced by a test under `src/**/*.statemachine.test.ts`. Code refs are `file:
 One row per decision (`decisions` table). `src/core/decisions/journal.ts`.
 
 **States** (per decision): `applying` · `applied` · `waiting` · `failed`. `applying` is written before the change and seen only when the app
-closed in between: a `retry` action is finished when the app opens and before the next decision, any other asks the user (`settleCutShort`), and what came after it waits for the answer.
+closed in between, or a step failed and could not be taken back. What it had written is noted in `decision_undo` (`src/core/db/whole.ts`): it is
+taken back when the app opens, and before anything else writes the ledger, and the decision is applied. One an earlier build left has no
+notes: a `retry` action is applied again, any other asks the user (`settleCutShort`), and what came after it waits for the answer.
 
 **Invariants**
 - `seq` strictly increases; a click appends at the next seq inside the insert (`repo/decisions.ts:21`).
-- A click is journalled as `applying`, applied, then marked `applied`; an action that throws leaves no row.
+- A click is journalled as `applying`, applied, then marked `applied`; an action that throws leaves no row, and nothing of what it wrote.
+- The last write of a decision, its mark and the end of its notes are one transaction, and so is taking it back.
 - Goals, targets and tax settings do not wait behind a decision that waits for a statement, only behind an earlier one about the
   same thing (`ABOUT`, `NAMES_NOTHING` in `journal.ts`).
 - `requires` is the set of statement files imported when the decision was made, narrowed to the accounts it names
@@ -93,15 +96,15 @@ and its account's follow-ups run again in the end-of-run block, before Confirm a
 - writing → none: the commit failed and was compensated, or it was a holdings reconstruction
 - removing: an import being deleted by hand, or an earlier one being replaced, from before its first row goes until its last step
 - rebuilding: holdings being worked out again, with the user's edits to those rows, until they are in
-- an account being deleted has its own mark (`accounts.deleting`, `core/importers/deleteAccount.ts`): begun → out → forgotten on the next open
+- an account being deleted has its own mark (`accounts.deleting`, `core/importers/deleteAccount.ts`): begun → forgotten with its last step
 - due → none: after `afterStatements` on the Import page, or after the folder run's closing steps; an account whose steps failed stays due
 
-**On open** (`finishImports`, the first maintenance task): writing is undone, removing is finished, due gets its follow-ups. Each part
+**On open** (`finishImports`, the first maintenance task): what a decision cut short had written is taken back; writing is undone, removing is finished, due gets its follow-ups. Each part
 clears its own mark, so another quit resumes there. The ledger lock keeps it to one import being written at a time.
 
 ## 4. Locks: ledger, journal, market runner
 
-- Ledger lock (`src/core/ledgerLock.ts`): FIFO, not re-entrant. Holders: import commit (page), folder run (per line),
+- Ledger lock (`src/core/ledgerLock.ts`): FIFO, not re-entrant. Who takes it finds nothing half made (`takeBackCutShort`). Holders: import commit (page), folder run (per line),
   `perform` of a `ledger: true` action, replay callers, price follow-ups (`holdings/afterRefresh.ts:18,37`),
   `afterPricesFetched`, `withDecisionsHeld` (Start over, Restore, Rebuild step 3).
 - Journal queue (`journal.ts:20`): every `perform`, replay, Load setup, `withDecisionsHeld`.

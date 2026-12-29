@@ -1,5 +1,5 @@
-// A decision is written down before it applies: the app closed in between finds it on the next open, applies it again only
-// where that is safe, and otherwise asks. And a decision that needs no statement does not wait behind one that does.
+// A decision is written down before it applies. One an earlier build was closed in the middle of has no note of what it had
+// written: it is applied again only where that is safe, and otherwise the app asks (one of this build: replayWhole.test.ts). And a decision that needs no statement does not wait behind one that does.
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { Db } from "@/core/db/drizzle";

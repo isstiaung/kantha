@@ -1,6 +1,6 @@
 // Deleting an import by hand (`import.delete`): the import goes, then what stood on it. Marked from before its first row
-// goes until the last of this is done (unfinished.ts), so that a delete cut off by the app closing ends on the next open as the
-// uncut delete would.
+// goes until the last of this is done (unfinished.ts). The mark goes with the decision's last write: a delete cut off by the app
+// closing is taken back on the next open, mark and all, and made again (journal.ts).
 
 import type { Db } from "@/core/db/drizzle";
 import type { ImportBatch } from "@/core/db/schema";
@@ -9,7 +9,7 @@ import { reconstructAfterLedgerChange, reconstructHoldings, RECONSTRUCTION_SOURC
 import { linkOvernightFoliosWithBroker, linkPensionContributionsWithBank, settleOvernightFunds } from "@/core/holdings/settlement";
 import * as repo from "@/core/repo";
 import { deleteImport, othersStandingOn, type DeleteImportResult } from "./commit";
-import { markRemoved, markRemoving, type RemovedImport } from "./unfinished";
+import { forgetRemoved, markRemoving, type RemovedImport } from "./unfinished";
 
 export async function deleteImportByHand(db: Db, batch: ImportBatch): Promise<DeleteImportResult> {
   // deposits and bonds whose rows (their bank credits included) go with the import: valued again afterwards
@@ -20,7 +20,7 @@ export async function deleteImportByHand(db: Db, batch: ImportBatch): Promise<De
   await markRemoving(db, going);
   const result = await deleteImport(db, batch.id);
   await afterImportDeleted(db, going);
-  await markRemoved(db, batch.id);
+  await forgetRemoved(db, [batch.id]);
   return result;
 }
 

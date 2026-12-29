@@ -213,6 +213,7 @@
     "noLongerNeeded": "No longer needed: nothing raises \"{title}\" any more.",
     "chosenAgainSince": "Not applied: you chose this again later, and the later choice stands.",
     "notCutShort": "This decision is already settled.",
+    "notTakenBack": "This could not be saved, and what was already written could not be taken back yet: {reason}. If the disk is full, make some room and save it again. If you close Kantha first, it finishes this save when it next opens, so check before you enter it again.",
     "payoutAccepted": "{instrument}: its credits from that sender now count as its interest.",
     "payoutRejected": "{instrument}: credits from that sender will not be suggested for it again."
   },

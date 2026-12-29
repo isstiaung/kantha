@@ -1,182 +1,167 @@
-// Work that writes in several steps, each needing what the last one wrote, done whole or not at all. One batch is one
-// transaction, but a transaction cannot be held open over the steps, so what each table held is read before the work's first write to
-// it, and written back in one transaction when a step fails.
+// A decision that writes in several steps, each needing what the last one wrote, is applied whole or not at all. One batch is one
+// transaction, but a transaction cannot be held open over the steps, so each row the decision writes is noted as it was, in the
+// same transaction as the write (`decision_undo`). A step that fails has the notes taken back, last first; an app that
+// closed in the middle has them on the disk, and takes them back on the next open.
 //
-// Only the work's own writes are taken back. The caller holds what keeps every other writer of the ledger out; a price refresh
-// is not kept out, and writes a few tables beside it (`SHARED`, prices): there, only the rows this work named in a write to that
-// table are put back.
+// Only the decision's own writes are noted: triggers of this connection do it, and only within a batch that names the decision
+// (`undoing`). A price refresh writes a few tables beside it, and what it writes stays.
 
 import { is } from "drizzle-orm";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
+import { t } from "@/strings";
 import { createDb, executorOf, type Db } from "./drizzle";
 import type { Executor, Statement } from "./executor";
 import { noteWrite, onlyReads } from "./once";
 import * as schema from "./schema";
 
-type Cell = string | number | null;
-type Row = Cell[];
-interface Table {
-  name: string;
-  columns: string[];
-  /** Where the key's columns are among `columns`. */
-  key: number[];
-  /** Where the instrument it is about is, if it is about one. */
-  instrument: number;
-  /** Tables a delete here changes by itself (a foreign key "on delete set null"). */
-  follows: string[];
-}
+type Cells = Record<string, string | number | null>;
 
-const TABLES: ReadonlyMap<string, Table> = (() => {
-  const configs = Object.values(schema as Record<string, unknown>).flatMap((t) => (is(t, SQLiteTable) ? [getTableConfig(t)] : []));
-  return new Map(
-    configs.map((c): [string, Table] => {
-      const columns = c.columns.map((x) => x.name);
-      const key = [...c.columns.filter((x) => x.primary), ...c.primaryKeys.flatMap((k) => k.columns)].map((x) => columns.indexOf(x.name));
-      const follows = configs.flatMap((o) => (o.foreignKeys.some((f) => f.onDelete !== undefined && f.onDelete !== "no action" && getTableConfig(f.reference().foreignTable).name === c.name) ? [o.name] : []));
-      return [c.name, { name: c.name, columns, key, instrument: columns.indexOf("instrument_id"), follows }];
-    }),
-  );
-})();
-const PRICES = TABLES.get("prices")!;
-const SHARED: ReadonlySet<string> = new Set(["instruments", "settings", "corporate_actions", "fx_rates"]);
+const UNDO = getTableConfig(schema.decisionUndo).name;
+const TABLES: readonly { name: string; columns: string[]; key: string[] }[] = Object.values(schema as Record<string, unknown>)
+  .flatMap((x) => (is(x, SQLiteTable) ? [getTableConfig(x)] : []))
+  .filter((c) => c.name !== UNDO)
+  .map((c) => ({ name: c.name, columns: c.columns.map((x) => x.name), key: [...c.columns.filter((x) => x.primary), ...c.primaryKeys.flatMap((k) => k.columns)].map((x) => x.name) }));
+const keyOf = new Map(TABLES.map((x) => [x.name, x.key]));
 
 const q = (name: string): string => `"${name}"`;
-const list = (names: readonly string[]): string => names.map(q).join(", ");
-const keyOf = (t: Table, r: Row): string => JSON.stringify(t.key.map((i) => r[i]));
-/** SQLite takes at most 999 values in a statement in its older builds. */
-const MAX_VALUES = 900;
+const cells = (row: "old" | "new", columns: readonly string[]): string => `json_object(${columns.map((c) => `'${c}', ${row}.${q(c)}`).join(", ")})`;
 
-function writtenTable(sql: string): Table | undefined {
-  const m = /^\s*(?:insert(?:\s+or\s+\w+)?\s+into|replace\s+into|update|delete\s+from)\s+"?(\w+)"?/i.exec(sql);
-  return m ? TABLES.get(m[1]!) : undefined;
+/** Of this connection alone (TEMP): the data file has none of it, and an app that opens again starts with no decision under way. */
+const NOTING: readonly Statement[] = [
+  "create temp table if not exists undoing (decision text not null)",
+  ...TABLES.flatMap(({ name, columns, key }) => {
+    const note = (when: "insert" | "update" | "delete", was: string, now: string) =>
+      `create temp trigger if not exists ${q(`undo_${when}_${name}`)} after ${when} on main.${q(name)} when exists (select 1 from undoing) begin ` +
+      `insert into ${UNDO} (decision_id, kind, table_name, was, now) select decision, '${when}', '${name}', was, now from (select decision, ${was} as was, ${now} as now from undoing) where was is not now; end`;
+    return [note("insert", "null", cells("new", key)), note("update", cells("old", columns), cells("new", columns)), note("delete", cells("old", columns), "null")];
+  }),
+].map((sql) => ({ sql }));
+
+async function noteWrites(exec: Executor): Promise<void> {
+  const [row] = await exec.query("select count(*) from sqlite_temp_master where name like 'undo%'");
+  if (Number(row?.[0]) < NOTING.length) await exec.batch([...NOTING]);
 }
 
-/** What the tables held before the work wrote to them, and the values its writes to each named. */
-class Before {
-  readonly tables = new Map<string, Promise<Row[]>>();
-  readonly prices = new Map<string, Promise<Row[]>>();
-  private readonly named = new Map<string, Set<unknown>>();
-  private instrumentIds: Promise<Set<unknown>> | null = null;
-
-  constructor(private readonly exec: Executor) {}
-
-  rowsOf(t: Table): Promise<Row[]> {
-    return this.exec.query(`select ${list(t.columns)} from ${q(t.name)}`) as Promise<Row[]>;
-  }
-
-  pricesOf(instrumentId: string): Promise<Row[]> {
-    return this.exec.query(`select ${list(PRICES.columns)} from "prices" where "instrument_id" = ?`, [instrumentId]) as Promise<Row[]>;
-  }
-
-  names(t: Table, value: unknown): boolean {
-    return this.named.get(t.name)?.has(value) === true;
-  }
-
-  /** Called before the statements run: every statement of the work waits here for what its table held to be read. */
-  async writing(statements: readonly Statement[]): Promise<void> {
-    for (const { sql, params = [] } of statements) {
-      const t = writtenTable(sql);
-      if (!t) continue;
-      const named = this.named.get(t.name) ?? new Set();
-      this.named.set(t.name, named);
-      for (const p of params) named.add(p);
-      if (t === PRICES) {
-        // by instrument: there are too many prices to read them all. A new instrument has none to put back
-        this.instrumentIds ??= this.exec.query(`select "id" from "instruments"`).then((rows) => new Set(rows.map((r) => r[0])));
-        const ids = await this.instrumentIds;
-        for (const p of new Set(params)) if (typeof p === "string" && ids.has(p) && !this.prices.has(p)) this.prices.set(p, this.pricesOf(p));
-        continue;
-      }
-      for (const name of [t.name, ...t.follows]) if (!this.tables.has(name)) this.tables.set(name, this.rowsOf(TABLES.get(name)!));
-    }
-    await Promise.all([...this.tables.values(), ...this.prices.values()]);
-  }
-}
-
-function* parts<T>(all: readonly T[], size: number): Generator<T[]> {
-  for (let i = 0; i < all.length; i += size) yield all.slice(i, i + size);
-}
-
-function deletes(t: Table, rows: readonly Row[]): Statement[] {
-  const one = `(${t.key.map((i) => `${q(t.columns[i]!)} = ?`).join(" and ")})`;
-  return [...parts(rows, Math.floor(MAX_VALUES / t.key.length))].map((some) => ({ sql: `delete from ${q(t.name)} where ${some.map(() => one).join(" or ")}`, params: some.flatMap((r) => t.key.map((i) => r[i])) }));
-}
-
-function writes(t: Table, rows: readonly Row[]): Statement[] {
-  const rest = t.columns.filter((_, i) => !t.key.includes(i));
-  const one = `(${t.columns.map(() => "?").join(", ")})`;
-  const sets = rest.map((c) => `${q(c)} = excluded.${q(c)}`).join(", ");
-  return [...parts(rows, Math.floor(MAX_VALUES / t.columns.length))].map((some) => ({
-    sql: `insert into ${q(t.name)} (${list(t.columns)}) values ${some.map(() => one).join(", ")} on conflict (${list(t.key.map((i) => t.columns[i]!))}) do ${sets ? `update set ${sets}` : "nothing"}`,
-    params: some.flat(),
-  }));
-}
-
-/** The rows that are new, those that are changed or gone (as they were), and what the changed ones are now. */
-function difference(t: Table, was: readonly Row[], now: readonly Row[]): { fresh: Row[]; gone: Row[]; changed: { was: Row; now: Row }[] } {
-  const by = new Map(now.map((r) => [keyOf(t, r), r]));
-  const known = new Set(was.map((r) => keyOf(t, r)));
-  const out = { fresh: now.filter((r) => !known.has(keyOf(t, r))), gone: [] as Row[], changed: [] as { was: Row; now: Row }[] };
-  for (const r of was) {
-    const n = by.get(keyOf(t, r));
-    if (!n) out.gone.push(r);
-    else if (JSON.stringify(n) !== JSON.stringify(r)) out.changed.push({ was: r, now: n });
-  }
-  return out;
-}
-
-async function putBack(exec: Executor, before: Before): Promise<void> {
-  const taken: Statement[] = [];
-  const back: Statement[] = [];
-  for (const [name, reading] of before.tables) {
-    const t = TABLES.get(name)!;
-    const own = (r: Row): boolean => !SHARED.has(name) || t.key.every((i) => before.names(t, r[i])) || (t.instrument >= 0 && before.names(t, r[t.instrument]));
-    const { fresh, gone, changed } = difference(t, await reading, await before.rowsOf(t));
-    const mine = fresh.filter(own);
-    if (name === "instruments") {
-      // a price or a split stored for a holding that is not to be goes with it, whoever stored it
-      const ids = mine.map((r) => r[t.key[0]!]);
-      for (const some of parts(ids, MAX_VALUES)) for (const about of ["prices", "corporate_actions"]) taken.push({ sql: `delete from ${q(about)} where "instrument_id" in (${some.map(() => "?").join(", ")})`, params: some });
-    }
-    taken.push(...deletes(t, mine));
-    back.push(...writes(t, [...gone, ...changed.map((c) => c.was)].filter(own)));
-  }
-  const [date, source] = [PRICES.columns.indexOf("date"), PRICES.columns.indexOf("source")];
-  const priced = (r: Row): boolean => before.names(PRICES, r[date]) && before.names(PRICES, r[source]);
-  for (const [id, reading] of before.prices) {
-    const { fresh, gone, changed } = difference(PRICES, await reading, await before.pricesOf(id));
-    taken.push(...deletes(PRICES, fresh.filter(priced)));
-    back.push(...writes(PRICES, [...gone, ...changed.filter((c) => priced(c.now)).map((c) => c.was)]));
-  }
-  if (taken.length + back.length === 0) return;
-  // the rows name each other: checked once all of them are back
-  await exec.batch([{ sql: "PRAGMA defer_foreign_keys = ON" }, ...taken, ...back]);
-  noteWrite();
-}
-
-/** Runs `work` with a database whose writes are taken back when it throws; what it threw is thrown on. */
-export async function wholeOrNothing<T>(db: Db, work: (db: Db) => Promise<T>): Promise<T> {
-  const exec = executorOf(db);
-  const before = new Before(exec);
-  const noted = createDb({
+/** A database whose every write is noted as the decision's. */
+function noting(exec: Executor, decisionId: string): Db {
+  const batch = (statements: readonly Statement[]) => exec.batch([{ sql: "insert into undoing (decision) values (?)", params: [decisionId] }, ...statements, { sql: "delete from undoing" }]);
+  return createDb({
     async query(sql, params) {
-      if (!onlyReads(sql)) await before.writing([{ sql, params }]);
+      if (!onlyReads(sql)) throw new Error("a decision's write returns no rows");
       return exec.query(sql, params);
     },
     async execute(sql, params) {
-      await before.writing([{ sql, params }]);
-      return exec.execute(sql, params);
+      await batch([{ sql, params }]);
+      return { changes: 0, lastInsertRowid: 0 };
     },
-    async batch(statements) {
-      await before.writing(statements);
-      return exec.batch(statements);
-    },
+    batch,
   });
+}
+
+const where = (key: readonly string[]): string => key.map((k) => `${q(k)} = ?`).join(" and ");
+
+/** What puts one row back as it was. */
+function putBack(kind: string, table: string, was: Cells | null, now: Cells | null): Statement[] {
+  const key = keyOf.get(table)!;
+  if (kind === "insert") {
+    const row = { sql: `delete from ${q(table)} where ${where(key)}`, params: key.map((k) => now![k]) };
+    // a price or a split stored for a holding that is not to be goes with it, whoever stored it
+    return table === "instruments" ? [...["prices", "corporate_actions"].map((about) => ({ sql: `delete from ${q(about)} where "instrument_id" = ?`, params: [now!.id] })), row] : [row];
+  }
+  if (kind === "update") {
+    // only what this write changed: a price refresh may have set something else on the row since
+    const changed = Object.keys(was!).filter((c) => was![c] !== now![c]);
+    return [{ sql: `update ${q(table)} set ${changed.map((c) => `${q(c)} = ?`).join(", ")} where ${where(key)}`, params: [...changed.map((c) => was![c]), ...key.map((k) => now![k])] }];
+  }
+  const columns = Object.keys(was!);
+  const sets = columns.filter((c) => !key.includes(c)).map((c) => `${q(c)} = excluded.${q(c)}`);
+  return [{ sql: `insert into ${q(table)} (${columns.map(q).join(", ")}) values (${columns.map(() => "?").join(", ")}) on conflict (${key.map(q).join(", ")}) do ${sets.length ? `update set ${sets.join(", ")}` : "nothing"}`, params: columns.map((c) => was![c]) }];
+}
+
+/** Takes back all the decision wrote, last first, and does `then` in the same transaction. */
+async function takeBack(exec: Executor, decisionId: string, then: readonly Statement[]): Promise<void> {
+  const rows = await exec.query(`select kind, table_name, was, now from ${UNDO} where decision_id = ? and table_name is not null order by id desc`, [decisionId]);
+  const read = (v: unknown) => (v === null ? null : (JSON.parse(String(v)) as Cells));
+  await exec.batch([
+    // the rows name each other: checked once all of them are back
+    { sql: "PRAGMA defer_foreign_keys = ON" },
+    ...rows.flatMap(([kind, table, was, now]) => putBack(String(kind), String(table), read(was), read(now))),
+    { sql: `delete from ${UNDO} where decision_id = ? and table_name is not null`, params: [decisionId] },
+    ...then,
+  ]);
+  noteWrite();
+}
+
+/** What this run of the app knows of its decisions. */
+interface Known {
+  /** Being applied now: what they wrote is not left over. */
+  underWay: Set<string>;
+  /** Failed, and not taken back yet: what ends each in the journal once it is. */
+  ends: Map<string, readonly Statement[]>;
+  turn: Promise<unknown>;
+}
+const known = new WeakMap<Executor, Known>();
+const knownOf = (exec: Executor): Known => known.get(exec) ?? known.set(exec, { underWay: new Set(), ends: new Map(), turn: Promise.resolve() }).get(exec)!;
+
+/**
+ * Takes back what is left of the decisions that were cut short: the app closed in the middle, or their step failed and so did
+ * taking it back (a full disk). One that failed in this run of the app ends as it would have then; any other is as when it began, to be
+ * applied. Called before anything else writes the ledger: a half-made decision is never written over.
+ */
+export function takeBackCutShort(db: Db, which: (decisionId: string) => boolean = () => true): Promise<void> {
+  const exec = executorOf(db);
+  const mine = knownOf(exec);
+  const run = async () => {
+    const left = await exec.query(`select decision_id from ${UNDO} group by decision_id having count(table_name) > 0 order by max(id) desc`);
+    for (const id of new Set([...left.map(([x]) => String(x)), ...mine.ends.keys()])) {
+      if (mine.underWay.has(id) || !which(id)) continue;
+      await takeBack(exec, id, mine.ends.get(id) ?? []);
+      mine.ends.delete(id);
+    }
+  };
+  // one at a time: taken back twice, a row would be put over what came after
+  const turn = mine.turn.then(run).catch((e: unknown) => {
+    throw new NotTakenBack(e);
+  });
+  mine.turn = turn.catch(() => undefined);
+  return turn;
+}
+
+/**
+ * A step failed, and what the steps before it wrote could not be taken back either. It is still noted: the next save takes it back,
+ * and an app that is closed first finishes the decision when it opens.
+ */
+export class NotTakenBack extends Error {
+  constructor(cause: unknown) {
+    super(t("core.journal.notTakenBack", { reason: cause instanceof Error ? cause.message : String(cause) }), { cause });
+  }
+}
+
+type Query = { toSQL(): { sql: string; params: unknown[] } };
+const statements = (queries: readonly Query[]): Statement[] => queries.map((x) => x.toSQL());
+
+/**
+ * Applies a decision that has begun (`repo.beginDecision`) with a database that notes its writes. What ends it in the journal goes
+ * in the last transaction: `done` once every step is written, `failed` with everything taken back; what was thrown is thrown on.
+ */
+export async function wholeOrNothing<T>(db: Db, decisionId: string, work: (db: Db) => Promise<T>, end: { done: () => readonly Query[]; failed: (e: unknown) => readonly Query[] }): Promise<T> {
+  const exec = executorOf(db);
+  const { underWay, ends } = knownOf(exec);
+  underWay.add(decisionId);
   try {
-    return await work(noted);
+    await noteWrites(exec);
+    const result = await work(noting(exec, decisionId));
+    await exec.batch(statements(end.done()));
+    noteWrite();
+    return result;
   } catch (e) {
-    // the first failure is the one to tell
-    await putBack(exec, before).catch(() => undefined);
+    const ended = statements(end.failed(e));
+    await takeBack(exec, decisionId, ended).catch((why: unknown) => {
+      ends.set(decisionId, ended);
+      throw new NotTakenBack(why);
+    });
     throw e;
+  } finally {
+    underWay.delete(decisionId);
   }
 }

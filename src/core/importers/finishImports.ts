@@ -5,6 +5,7 @@
 // Each part clears its own mark when it is done, so a failure or another quit here leaves the rest for the next open.
 
 import type { Db } from "@/core/db/drizzle";
+import { takeBackCutShort } from "@/core/db/whole";
 import { afterImportCommitted } from "@/core/decisions";
 import { accountDelete } from "@/core/decisions/actions/accounts";
 import { importDelete } from "@/core/decisions/actions/imports";
@@ -22,6 +23,8 @@ import { afterStatements } from "./statementImport";
 import { forgetRemoved, markFollowed, markRebuilt, markRemoved, markUndone, unfinishedImports, type RemovedImport } from "./unfinished";
 
 export async function finishImports(db: Db): Promise<void> {
+  // what a decision cut short had written goes first: it was written last. The decision itself is made after this (journal.ts)
+  await takeBackCutShort(db);
   const { writing, removing, rebuilding } = await unfinishedImports(db);
   if (writing) {
     await undoCommit(db, writing.batchId, writing.accountId, writing.before);
@@ -52,13 +55,14 @@ async function takeOut(db: Db, going: RemovedImport): Promise<void> {
 }
 
 /**
- * The imports the user deleted, as the journal has them: a delete that was only written down is carried out, and one whose import
+ * The imports the user deleted, as the journal of an earlier build has them (one that began is taken back and made by journal.ts): a delete that was only written down is carried out, and one whose import
  * is out is marked done. Asking the user whether it was made would leave a half-deleted import listed until they answer.
  */
 async function finishDeletes(db: Db): Promise<void> {
   const out = (await unfinishedImports(db)).removing.filter((r) => r.out && r.replacedBy === null);
+  const begun = await repo.begunDecisions(db);
   for (const d of await repo.listDecisions(db)) {
-    if (d.kind !== "import.delete" || d.status !== "applying") continue;
+    if (d.kind !== "import.delete" || d.status !== "applying" || begun.has(d.id)) continue;
     const ref = (d.payload as { import: ImportRef }).import;
     const account = ref.account ? await resolveAccount(db, ref.account) : null;
     const isOut = out.some((r) => (ref.sha256 === null ? r.source === ref.source : r.sha256 === ref.sha256) && (!account || !("found" in account) || r.accountId === account.found.id));
@@ -78,8 +82,9 @@ async function finishDeletes(db: Db): Promise<void> {
 /** The accounts the user deleted, the same way: one begun is ended, one only written down is carried out, and nothing is asked. */
 async function finishAccountDeletes(db: Db): Promise<void> {
   const ended = await finishAccountDelete(db);
+  const begun = await repo.begunDecisions(db);
   for (const d of await repo.listDecisions(db)) {
-    if (d.kind !== "account.delete" || d.status !== "applying") continue;
+    if (d.kind !== "account.delete" || d.status !== "applying" || begun.has(d.id)) continue;
     if (d.recordedAt !== ended) {
       const payload = d.payload as Parameters<typeof accountDelete.apply>[1];
       // an account that cannot be found was not deleted by this decision: the user is asked, as before

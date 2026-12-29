@@ -1,6 +1,6 @@
 // Deleting an account by hand (`account.delete`): its imports and rows go, then what stood on them. Marked from before its
-// first row goes until the last of this is done, as an import deleted by hand is (deleteByHand.ts), so that a delete cut off by
-// the app closing ends on the next open as the uncut delete would. The caller holds the ledger lock.
+// first row goes until the last of this is done, as an import deleted by hand is (deleteByHand.ts). The caller holds the ledger
+// lock.
 
 import type { Db } from "@/core/db/drizzle";
 import { attributeInterestPaidToBank, holdingsOfRows, revalueAfterDeletion } from "@/core/fixedincome/payouts";
@@ -44,6 +44,7 @@ export async function deleteAccountByHand(db: Db, accountId: string, opts: { kee
   await repo.setSetting(db, DELETING_ACCOUNT_KEY, going);
   const result = await deleteAccountWithData(db, accountId, { keepStanding: opts.keepStanding });
   await afterAccountDeleted(db, going);
+  await repo.deleteSetting(db, DELETING_ACCOUNT_KEY);
   return result;
 }
 

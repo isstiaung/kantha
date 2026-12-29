@@ -4,20 +4,27 @@ import { describe, expect, it } from "vitest";
 import { D } from "@/core/model/decimal";
 import * as repo from "@/core/repo";
 import type { Db } from "./drizzle";
-import { corporateActions, reportedIncome, transactions } from "./schema";
+import { corporateActions, decisionUndo, reportedIncome, transactions } from "./schema";
 import { testDb } from "./testing";
 import { wholeOrNothing } from "./whole";
 
 const share = (name: string) => ({ kind: "equity", name, currency: "INR", assetClass: "equity", geography: "india" }) as const;
 const price = (instrumentId: string, date: string, p: number, source: string) => ({ instrumentId, date, price: D(p), currency: "INR", source });
 const pricesOf = async (db: Db, id: string) => (await repo.pricesFor(db, id)).map((p) => `${p.date} ${p.price.toFixed()} ${p.source}`).sort();
-const failing = (db: Db, work: (d: Db) => Promise<unknown>) =>
-  expect(
-    wholeOrNothing(db, async (d) => {
+/** `work` as a decision that has begun: marked applied when it ends well, out of the journal when it does not. */
+async function decided<T>(db: Db, work: (d: Db) => Promise<T>): Promise<T> {
+  const { id } = await repo.appendDecision(db, { kind: "sample", payload: {}, requires: [], recordedAt: "2026-01-05T00:00:00Z", status: "applying" });
+  return wholeOrNothing(db, id, work, { done: () => repo.endDecision(db, id, { status: "applied", message: null, appliedAt: "2026-01-05T00:00:00Z" }), failed: () => repo.dropDecision(db, id) });
+}
+const failing = async (db: Db, work: (d: Db) => Promise<unknown>) => {
+  await expect(
+    decided(db, async (d) => {
       await work(d);
       throw new Error("disk full");
     }),
   ).rejects.toThrow("disk full");
+  expect([await repo.listDecisions(db), await db.select().from(decisionUndo)]).toEqual([[], []]);
+};
 
 describe("wholeOrNothing", () => {
   it("leaves what a price refresh wrote meanwhile: another instrument's feed, its splits, the market settings, prices", async () => {
@@ -71,6 +78,22 @@ describe("wholeOrNothing", () => {
     expect((await db.select().from(reportedIncome))[0]!.matchedTxnId).toBe(t.id);
   });
 
+  it("rows that exchanged their statement marks come back as they were", async () => {
+    const { db } = await testDb();
+    const bank = await repo.createAccount(db, { institution: "Testbank", name: "Savings", type: "bank", currency: "INR", country: "IN" });
+    const row = (mark: string, amount: number) => repo.createTransaction(db, { accountId: bank.id, instrumentId: null, type: "DEPOSIT", tradeDate: "2026-01-05", quantity: null, price: null, amount: D(amount), fees: D(0), taxes: D(0), currency: "INR", narration: mark, sourceRowHash: mark });
+    const [x, y] = [await row("h1", 1), await row("h2", 2)];
+    const was = await repo.allTransactions(db);
+    await failing(db, async (d) => {
+      const mark = (id: string, to: string) => d.update(transactions).set({ sourceRowHash: to }).where(eq(transactions.id, id));
+      await mark(x.id, "moving");
+      await mark(y.id, "h1");
+      await mark(x.id, "h2");
+      await repo.updateAccount(d, bank.id, { name: "half" });
+    });
+    expect([await repo.allTransactions(db), (await repo.getAccount(db, bank.id))!.name]).toEqual([was, "Savings"]);
+  });
+
   it("puts back many rows at once", async () => {
     const { db } = await testDb();
     const i = await repo.createInstrument(db, share("Sample"));
@@ -86,7 +109,8 @@ describe("wholeOrNothing", () => {
 
   it("work that ends well is left as it is", async () => {
     const { db } = await testDb();
-    expect((await wholeOrNothing(db, (d) => repo.createInstrument(d, share("Sample")))).name).toBe("Sample");
+    expect((await decided(db, (d) => repo.createInstrument(d, share("Sample")))).name).toBe("Sample");
     expect(await repo.listInstruments(db)).toHaveLength(1);
+    expect([(await repo.listDecisions(db)).map((d) => d.status), await db.select().from(decisionUndo)]).toEqual([["applied"], []]);
   });
 });

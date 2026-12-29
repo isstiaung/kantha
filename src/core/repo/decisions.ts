@@ -3,7 +3,7 @@
 import { asc, count, eq, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "@/core/db/drizzle";
-import { decisions, settings, type DecisionRow } from "@/core/db/schema";
+import { decisions, decisionUndo, settings, type DecisionRow } from "@/core/db/schema";
 import { nowIso } from "@/core/model/dates";
 import { getSetting, setSetting } from "./settings";
 import { newId } from "./ids";
@@ -19,13 +19,13 @@ export async function countDecisions(db: Db): Promise<number> {
   return n;
 }
 
-/** Append one at the next seq; the number is taken inside the insert, so two appends never share one. */
+/** Append one at the next seq; the number is taken inside the insert, so two appends never share one. One `applying` has begun. */
 export async function appendDecision(
   db: Db,
   d: { kind: string; payload: Record<string, unknown>; requires: string[]; recordedAt: string; status: DecisionStatus; message?: string | null; appliedAt?: string | null },
 ): Promise<DecisionRow> {
   const id = newId();
-  await db.insert(decisions).values({
+  const row = db.insert(decisions).values({
     id,
     seq: sql`(SELECT COALESCE(MAX(${decisions.seq}), 0) + 1 FROM ${decisions})`,
     kind: d.kind,
@@ -36,6 +36,7 @@ export async function appendDecision(
     message: d.message ?? null,
     appliedAt: d.appliedAt ?? null,
   });
+  await (d.status === "applying" ? db.batch([row, db.insert(decisionUndo).values({ decisionId: id, kind: "begun" })]) : row);
   return (await db.query.decisions.findFirst({ where: eq(decisions.id, id) }))!;
 }
 
@@ -66,9 +67,24 @@ export async function insertDecisions(
   if (first) await db.batch([first, ...rest]);
 }
 
-/** Takes back a decision that did not apply when it was made: nothing happened, so nothing is kept. */
-export async function deleteDecision(db: Db, id: string): Promise<void> {
-  await db.delete(decisions).where(eq(decisions.id, id));
+/** A waiting decision is applied from here on: what it writes is noted until it ends (src/core/db/whole.ts). */
+export async function beginDecision(db: Db, id: string): Promise<void> {
+  await db.batch([
+    db.update(decisions).set({ status: "applying", message: null, appliedAt: null }).where(eq(decisions.id, id)),
+    db.delete(decisionUndo).where(eq(decisionUndo.decisionId, id)),
+    db.insert(decisionUndo).values({ decisionId: id, kind: "begun" }),
+  ]);
+}
+
+/** The end of a decision that began: how it went, and the notes of what it wrote are let go. For the transaction that ends it. */
+export const endDecision = (db: Db, id: string, s: { status: DecisionStatus; message: string | null; appliedAt: string | null }) => [db.update(decisions).set(s).where(eq(decisions.id, id)), db.delete(decisionUndo).where(eq(decisionUndo.decisionId, id))];
+
+/** The same for one that did not apply when it was made: nothing happened, so nothing is kept (its notes go with it). */
+export const dropDecision = (db: Db, id: string) => [db.delete(decisions).where(eq(decisions.id, id))];
+
+/** The decisions that began and have not ended: cut short, once nothing is being applied. */
+export async function begunDecisions(db: Db): Promise<Set<string>> {
+  return new Set((await db.select({ id: decisionUndo.decisionId }).from(decisionUndo).where(eq(decisionUndo.kind, "begun"))).map((r) => r.id));
 }
 
 export async function markDecision(db: Db, id: string, s: { status: DecisionStatus; message: string | null; appliedAt: string | null }): Promise<void> {

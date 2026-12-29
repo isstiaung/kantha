@@ -1,10 +1,11 @@
 // One Save that makes a thing and then a second thing: both are saved or neither, so pressing Save again after a failure makes
 // one of it, with what the form says by then. Invented names and amounts.
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { createDb, type Db } from "@/core/db/drizzle";
 import type { Executor } from "@/core/db/executor";
-import { transferLinks } from "@/core/db/schema";
-import { testDb } from "@/core/db/testing";
+import { decisionUndo, transferLinks } from "@/core/db/schema";
+import { closingAt, testDb } from "@/core/db/testing";
 import { loadSetup, parseSetup, perform, serialiseSetup, setupStatus } from "@/core/decisions";
 import { addMonths } from "@/core/fixedincome/accrual";
 import { listAppAddedDeposits } from "@/core/fixedincome/appAdded";
@@ -17,12 +18,13 @@ import type { HashedRow } from "@/core/importers/hash";
 import { afterStatements } from "@/core/importers/statementImport";
 import type { CanonicalRow } from "@/core/importers/types";
 import { withLedgerLock } from "@/core/ledgerLock";
+import { runMaintenance } from "@/core/maintenance";
 import { D } from "@/core/model/decimal";
 import { addDays, today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { mirrorTransfer } from "@/core/transfers";
 import { addProperty, changePropertyShare, updateProperty, type NewProperty } from "@/features/accounts/PropertyDialog";
-import { describeDecision, finishCutShortDecisions } from "./journal";
+import { describeDecision, finishCutShortDecisions, withDecisionsHeld } from "./journal";
 
 const FD_TERMS: FixedIncomeTerms = { kind: "fd", principal: D(100000), rate: D(7), startDate: "2025-01-01", maturityDate: "2025-04-01", payout: "cumulative", compounding: "quarterly", unit: "deposit" };
 const GRANT = { kind: "option_grant", name: "Bluepeak options", currency: "USD", assetClass: "projected", geography: "us" } as const;
@@ -231,6 +233,25 @@ function failingOnce(exec: Executor, n: number): { db: Db; failed: () => boolean
   return { db, failed: () => failed };
 }
 
+/** The same database with every write failing from its `n`th on, until `mend`: a full disk. */
+function fullFrom(exec: Executor, n: number): { db: Db; failed: () => boolean; mend: () => void } {
+  let left = n;
+  let full = true;
+  let failed = false;
+  const write = <T>(run: () => Promise<T>): Promise<T> => {
+    left -= 1;
+    if (!full || left > 0) return run();
+    failed = true;
+    return Promise.reject(new Error("disk full"));
+  };
+  const db = createDb({
+    query: (sql, params) => (/^\s*select/i.test(sql) ? exec.query(sql, params) : write(() => exec.query(sql, params))),
+    execute: (sql, params) => write(() => exec.execute(sql, params)),
+    batch: (statements) => write(() => exec.batch(statements)),
+  });
+  return { db, failed: () => failed, mend: () => (full = false) };
+}
+
 /** What there is, without ids and times. */
 async function ledgerOf(db: Db) {
   const held = new Map((await repo.listInstruments(db)).map((i) => [i.id, i.name]));
@@ -385,6 +406,18 @@ const SAVES: Record<string, { before: (db: Db) => Promise<unknown>; save: (db: D
   },
 };
 
+/** What an open of the app finds without the save and with it. */
+async function opened(before: (db: Db) => Promise<unknown>, save: (db: Db) => Promise<unknown>) {
+  const after = async (saved: boolean) => {
+    const { db } = await testDb();
+    await before(db);
+    if (saved) await save(db);
+    await runMaintenance(db);
+    return ledgerOf(db);
+  };
+  return { untouched: await after(false), wanted: await after(true) };
+}
+
 describe("a save in several steps", () => {
   it.each(Object.entries(SAVES))("%s: whichever write fails, everything is as it was, and saving again does it once", async (_what, { before, save }) => {
     const clean = await testDb();
@@ -413,6 +446,85 @@ describe("a save in several steps", () => {
     }
     expect(n).toBeGreaterThan(3);
   }, 60_000);
+
+  it.each(Object.entries(SAVES))("%s: closed at whichever write, the next open finishes it once and asks nothing", async (_what, { before, save }) => {
+    const { untouched, wanted } = await opened(before, save);
+    let n = 1;
+    for (; ; n++) {
+      const { exec, db: first } = await testDb();
+      await before(first);
+      const dying = closingAt(exec, n);
+      const ended = save(dying.db).then(() => true);
+      if (await Promise.race([dying.closed.then(() => false), ended])) break;
+      const db = createDb(exec);
+      await runMaintenance(db);
+      const begun = (await kinds(db)).length > 0;
+      expect([n, await ledgerOf(db)]).toEqual([n, begun ? wanted : untouched]);
+      expect([n, await setupStatus(db), await db.select().from(decisionUndo)]).toMatchObject([n, { failed: [], waiting: 0, ready: 0, cutShort: [] }, []]);
+    }
+    expect(n).toBeGreaterThan(3);
+  }, 60_000);
+
+  it.each(Object.entries(SAVES))("%s: on a full disk it says so and stays noted; saved again it is there once, closed first the next open finishes it", async (_what, { before, save }) => {
+    const { untouched, wanted } = await opened(before, save);
+    let noted = 0;
+    for (const again of [true, false]) {
+      for (let n = 1; ; n++) {
+        const { exec, db } = await testDb();
+        await before(db);
+        const was = await ledgerOf(db);
+        const disk = fullFrom(exec, n);
+        const said = await save(disk.db).then(() => null, (e: Error) => e.message);
+        if (!disk.failed()) break;
+        const begun = (await kinds(db)).length > 0;
+        if (begun) {
+          noted += 1;
+          expect(said).toMatch(/^This could not be saved, .*disk full/);
+          expect((await repo.listDecisions(db)).map((d) => d.status)).toEqual(["applying"]);
+          // nor is anything else written over it
+          await expect(withLedgerLock(disk.db, async () => undefined)).rejects.toThrow("disk full");
+        } else expect(await ledgerOf(db)).toEqual(was);
+        disk.mend();
+        if (again) {
+          // whatever writes the ledger next takes it back first, and it is in the journal no more
+          await withLedgerLock(disk.db, async () => undefined);
+          expect([await ledgerOf(db), await kinds(db)]).toEqual([was, []]);
+          await save(disk.db);
+        }
+        await runMaintenance(createDb(exec));
+        expect([again, n, await ledgerOf(db)]).toEqual([again, n, again || begun ? wanted : untouched]);
+        expect(await db.select().from(decisionUndo)).toEqual([]);
+        if (again) expect(await kinds(db)).toHaveLength(1);
+      }
+    }
+    expect(noted).toBeGreaterThan(3);
+  }, 60_000);
+
+  it("a goal saved while a ledger decision is left over is saved, and leaves the ledger as it is", async () => {
+    const { exec, db } = await testDb();
+    await transferWithOtherSide(db);
+    const was = await ledgerOf(db);
+    const disk = fullFrom(exec, 4);
+    await expect(perform(disk.db, "account.delete", { id: await bankId(db) })).rejects.toThrow("disk full");
+    disk.mend();
+    const half = await ledgerOf(db);
+    await perform(disk.db, "goal.create", { name: "House", targetAmount: D(500000), targetDate: "2030-03-31", expectedReturnPct: D(8) });
+    expect([await ledgerOf(db), (await repo.listGoals(db)).length]).toEqual([half, 1]);
+    await withLedgerLock(disk.db, async () => undefined);
+    expect([await ledgerOf(db), (await repo.listGoals(db)).length, await kinds(db)]).toEqual([was, 1, ["goal.create"]]);
+  });
+
+  it("the data can be replaced whatever was left over", async () => {
+    const { exec, db } = await testDb();
+    await transferWithOtherSide(db);
+    const disk = fullFrom(exec, 4);
+    await expect(perform(disk.db, "account.delete", { id: await bankId(db) })).rejects.toThrow("disk full");
+    await db.update(decisionUndo).set({ tableName: "gone" }).where(eq(decisionUndo.kind, "delete"));
+    disk.mend();
+    await withDecisionsHeld(disk.db, () => repo.resetAllData(disk.db));
+    expect([await repo.listAccounts(db), await repo.listDecisions(db), await db.select().from(decisionUndo)]).toEqual([[], [], []]);
+    expect((await perform(disk.db, "account.create", BANK)).name).toBe("Savings");
+  });
 
   it("an edit saved again after it failed is in the journal as the edit it is, so a replay gives the new amount", async () => {
     const amounts = async (db: Db) => (await repo.allTransactions(db)).map((x) => `${x.type} ${x.amount.toFixed()}`).sort();

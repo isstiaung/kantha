@@ -68,7 +68,7 @@ export const MAINTENANCE_TASKS: readonly MaintenanceTask[] = [
   {
     key: "finish-decisions",
     every: true,
-    // a decision the app was closed in the middle of, safe to apply twice, is finished before the user can choose anything newer
+    // a decision the app was closed in the middle of is finished before the user can choose anything newer
     get what() {
       return t("settings.maintenance.tasks.unfinishedDecisions");
     },
