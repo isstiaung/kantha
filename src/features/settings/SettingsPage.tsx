@@ -6,7 +6,6 @@ import { useAppSettings, useDbMutation, useImportBatches } from "@/app/queries";
 import * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { createBackup, restoreBackup } from "@/platform/backup";
-import { isTauri } from "@/platform/env";
 import { clearDir, importsDir } from "@/platform";
 import { bringForward, useDb } from "@/app/DbProvider";
 import { runJob } from "@/app/jobs";
@@ -57,7 +56,6 @@ export function SettingsPage() {
   const deleteBatch = useDbMutation((db, id: string) => runJob(t("settings.jobs.deleteImport"), () => perform(db, "import.delete", { batchId: id })));
   const [deleting, setDeleting] = useState<{ id: string; filename: string; rowCount: number; taxDoc: boolean } | null>(null);
   const { db } = useDb();
-  const showDev = import.meta.env.DEV || !isTauri();
   const qc = useQueryClient();
   // a maintenance task that failed on open: the open went on; shown here so it is not lost
   const maintenanceFailed = useQuery({ queryKey: ["settings", MAINTENANCE_FAILED_KEY], queryFn: async () => (await repo.getSetting<Record<string, string>>(db, MAINTENANCE_FAILED_KEY)) ?? {} });
@@ -361,7 +359,7 @@ export function SettingsPage() {
         </div>
       </Dialog>
 
-      {showDev && (
+      {import.meta.env.DEV && (
         <Card className="mt-4 p-4">
           <h2 className="mb-1 text-sm font-semibold">{t("settings.developer.title")}</h2>
           <p className="mb-3 text-xs text-neutral-500">{t("settings.developer.intro")}</p>

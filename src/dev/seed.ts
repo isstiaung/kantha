@@ -1,7 +1,7 @@
 // Deterministic sample data for UI work and screenshots. Never run against real data.
 import type { Db } from "@/core/db/drizzle";
 import { D } from "@/core/model/decimal";
-import { eachMonthEnd, type IsoDate } from "@/core/model/dates";
+import { addDays, eachMonthEnd, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { confirmTransfer } from "@/core/transfers";
 import type { FxRate, Price } from "@/core/db/schema";
@@ -19,10 +19,22 @@ function monthStart(iso: IsoDate, day: number): IsoDate {
   return `${iso.slice(0, 7)}-${String(day).padStart(2, "0")}`;
 }
 
-export async function seedDemo(db: Db): Promise<void> {
+/** The first day of the month `back` months before the day's own. */
+function monthsBefore(day: IsoDate, back: number): IsoDate {
+  const at = Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1 - back;
+  return `${Math.floor(at / 12)}-${String((at % 12) + 1).padStart(2, "0")}-01`;
+}
+
+/**
+ * 34 months of made-up life up to `end`, its last prices of that very day. The dev server keeps one fixed end, so its pages look the
+ * same every run; the online demo ends today, so nothing on it is ever old.
+ */
+export async function seedDemo(db: Db, end: IsoDate = "2026-10-25"): Promise<void> {
   if ((await repo.listAccounts(db)).length > 0) throw new Error("Database is not empty; refusing to seed");
   const rand = rng(42);
-  const months = eachMonthEnd("2024-01-01", "2026-10-25").filter((d) => d.endsWith("-28") || d.endsWith("-29") || d.endsWith("-30") || d.endsWith("-31") || d === "2026-10-25");
+  const start = monthsBefore(end, 33);
+  const dayBefore = addDays(start, -1);
+  const months = eachMonthEnd(start, end);
 
   const bank = await repo.createAccount(db, { name: "Savings ••0001", institution: "State Bank of India", type: "bank", currency: "INR", country: "IN", openedAt: "2018-01-01" });
   const zerodha = await repo.createAccount(db, { name: "Demat", institution: "Zerodha", type: "broker", currency: "INR", country: "IN" });
@@ -45,8 +57,8 @@ export async function seedDemo(db: Db): Promise<void> {
   const linkLastTwo = () => pairs.push([txns.length - 2, txns.length - 1]);
 
   // opening balances
-  t({ accountId: bank.id, type: "OPENING_BALANCE", tradeDate: "2023-12-31", amount: D(412_350), currency: "INR", narration: "Opening balance" });
-  t({ accountId: zerodha.id, instrumentId: infy.id, type: "OPENING_BALANCE", tradeDate: "2023-12-31", quantity: D(40), amount: D(52_000), currency: "INR" });
+  t({ accountId: bank.id, type: "OPENING_BALANCE", tradeDate: dayBefore, amount: D(412_350), currency: "INR", narration: "Opening balance" });
+  t({ accountId: zerodha.id, instrumentId: infy.id, type: "OPENING_BALANCE", tradeDate: dayBefore, quantity: D(40), amount: D(52_000), currency: "INR" });
 
   // prices / fx – monthly, drifting upward with noise
   const priceRows: Price[] = [];
@@ -108,9 +120,12 @@ export async function seedDemo(db: Db): Promise<void> {
     }
   });
 
-  const ids: string[] = [];
-  for (const x of txns) ids.push((await repo.createTransaction(db, x)).id);
-  for (const [out, into] of pairs) await confirmTransfer(db, { fromTxnId: ids[out]!, toTxnId: ids[into]!, madeBy: "you" });
+  // the last month stops at `end`; a transfer that arrives after it has not left yet either
+  const future = new Set(txns.flatMap((x, i) => (x.tradeDate > end ? [i] : [])));
+  for (const [out, into] of pairs) if (future.has(into)) future.add(out);
+  const ids = new Map<number, string>();
+  for (const [i, x] of txns.entries()) if (!future.has(i)) ids.set(i, (await repo.createTransaction(db, x)).id);
+  for (const [out, into] of pairs) if (!future.has(out)) await confirmTransfer(db, { fromTxnId: ids.get(out)!, toTxnId: ids.get(into)!, madeBy: "you" });
   await Promise.all(pendingValuations);
   await repo.upsertPrices(db, priceRows);
   await repo.upsertFxRates(db, fxRows);
