@@ -9,6 +9,7 @@ import { useLatestFx, useLatestPrices, useMarketSettings, useNoFeed, useHeldValu
 import { priceBadge, type PriceBadge } from "./badge";
 import { ManualPriceDialog } from "./ManualPriceDialog";
 import { useSavingDialog } from "@/ui/savingDialog";
+import { DEMO } from "@/demo/demo";
 import { t } from "@/strings";
 import { quantity } from "@/strings/format";
 
@@ -98,16 +99,17 @@ export function MarketPage() {
             <Button onClick={() => byHand.open("any")} disabled={(instruments.data?.length ?? 0) === 0}>
               {t("market.page.addByHand")}
             </Button>
-            <Button disabled={refresh.underWay} onClick={() => refresh.start({ force: true })} title={t("market.page.refreshHistoryHint")}>
+            <Button disabled={DEMO || refresh.underWay} onClick={() => refresh.start({ force: true })} title={t("market.page.refreshHistoryHint")}>
               {t("market.page.refreshHistory")}
             </Button>
-            <Button variant="primary" disabled={refresh.underWay} onClick={() => refresh.start({})} title={ratesOnly ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
+            <Button variant="primary" disabled={DEMO || refresh.underWay} onClick={() => refresh.start({})} title={ratesOnly ? t("market.page.refreshAllRatesOnlyHint") : t("market.page.refreshAllHint")}>
               {refresh.underWay ? t("market.page.refreshing") : ratesOnly ? t("market.page.refreshAllRatesOnly") : t("market.page.refreshAll")}
             </Button>
           </>
         }
       />
 
+      {DEMO && <p className="mb-4 text-xs text-neutral-500">{t("demo.prices")}</p>}
       <Card className="mb-4 px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-neutral-600 dark:text-neutral-400">
           {!pricesWaiting && (
@@ -215,7 +217,7 @@ export function MarketPage() {
                       {t("market.prices.addPrice")}
                     </Button>
                     {sources.length > 0 && (
-                      <Button size="sm" variant="ghost" disabled={refresh.underWay} onClick={() => refresh.start({ instrumentIds: [instr.id] })}>
+                      <Button size="sm" variant="ghost" disabled={DEMO || refresh.underWay} onClick={() => refresh.start({ instrumentIds: [instr.id] })}>
                         {t("market.prices.refresh")}
                       </Button>
                     )}

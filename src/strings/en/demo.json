@@ -1,0 +1,18 @@
+{
+  "line": "This is a demo with made-up data. Nothing is saved.",
+  "download": "Download Kantha",
+  "import": {
+    "title": "Import is turned off in this demo",
+    "why": "A real statement does not belong on a web page, so the demo does not take one.",
+    "inTheApp": "In the app you choose a folder of statements. They are read on your own computer, and their transfers, deposits, dividends and card bills are matched up."
+  },
+  "settings": {
+    "title": "Only in the app",
+    "intro": "These need the app on your computer, so the demo leaves them out:",
+    "backup": "Backup and restore",
+    "lock": "App lock, with a password or Touch ID, which encrypts what the app keeps",
+    "passwords": "Saved passwords for protected statements",
+    "rebuild": "Rebuilding everything from your statements"
+  },
+  "prices": "The prices and exchange rates here are made up, and the demo does not look up real ones. The app fetches them when you ask it to."
+}

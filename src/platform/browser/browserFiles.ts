@@ -40,6 +40,15 @@ export async function browserWriteBytes(path: string, bytes: Uint8Array): Promis
   store.set(path, bytes);
 }
 
+/** Hands the visitor a file the app made, as the browser's own download. */
+export function browserDownload(name: string, bytes: Uint8Array): void {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>]));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
 export function browserDir(name: string): string {
   return `${PREFIX}${name}`;
 }

@@ -4,11 +4,15 @@
 //
 // Cmd+Shift+H (Ctrl+Shift+H elsewhere) switches it from anywhere in the app, the lock screen included.
 
+import { DEMO } from "@/demo/demo";
+
 const KEY = "hideFigures";
 const CLASS = "hide-figures";
 const listeners = new Set<() => void>();
 
 function stored(): boolean {
+  // the demo keeps nothing in the browser: the page itself is what remembers
+  if (DEMO) return globalThis.document.documentElement.classList.contains(CLASS);
   try {
     return globalThis.localStorage?.getItem(KEY) === "1";
   } catch {
@@ -26,7 +30,7 @@ export function figuresHidden(): boolean {
 
 export function setFiguresHidden(on: boolean): void {
   try {
-    if (on) globalThis.localStorage?.setItem(KEY, "1");
+    if (on && !DEMO) globalThis.localStorage?.setItem(KEY, "1");
     else globalThis.localStorage?.removeItem(KEY);
   } catch {
     // a window that cannot keep the choice still hides for now

@@ -1,5 +1,6 @@
 import { downloadDir, join } from "@tauri-apps/api/path";
 import { open, save, type DialogFilter } from "@tauri-apps/plugin-dialog";
+import { DEMO } from "@/demo/demo";
 import { isTauri } from "./env";
 import { browserPickFiles } from "./browser/browserFiles";
 
@@ -48,6 +49,8 @@ export async function pickFiles(options: PickFilesOptions = {}): Promise<string[
 
 /** Save-file dialog. Resolves to the chosen absolute path, or `null` when cancelled. */
 export async function pickSavePath(options: PickSavePathOptions = {}): Promise<string | null> {
+  // the browser puts a download where its own settings say
+  if (DEMO) return options.defaultName ?? null;
   if (!isTauri()) throw new Error("Saving files is not available in the browser preview");
   const dir = options.defaultDir ?? (await downloadDir().catch(() => undefined));
   let defaultPath = options.defaultName;

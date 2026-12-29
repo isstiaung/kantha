@@ -15,6 +15,7 @@ import {
   type Schedule112ARow,
 } from "@/core/tax";
 import { pickSavePath, writeBytes } from "@/platform";
+import { DEMO } from "@/demo/demo";
 import { httpGet } from "@/platform/http";
 import { t } from "@/strings";
 import { dayTime, financialYear, money, price, quantity } from "@/strings/format";
@@ -265,11 +266,11 @@ function Fmv2018Section({ tax, names }: { tax: TaxData; names: Names }) {
       ) : (
         <>
           <div className="mb-2 flex flex-wrap items-center gap-2">
-            <Button variant="primary" disabled={fetchValues.isPending || toFetch === 0} onClick={() => fetchValues.mutate(false)}>
+            <Button variant="primary" disabled={DEMO || fetchValues.isPending || toFetch === 0} onClick={() => fetchValues.mutate(false)}>
               {fetchValues.isPending ? t("tax.schedule.fmv.fetching") : t("tax.schedule.fmv.fetch")}
             </Button>
             {toFetchAgain > toFetch && (
-              <Button disabled={fetchValues.isPending} onClick={() => fetchValues.mutate(true)}>
+              <Button disabled={DEMO || fetchValues.isPending} onClick={() => fetchValues.mutate(true)}>
                 {t("tax.schedule.fmv.fetchAgain")}
               </Button>
             )}

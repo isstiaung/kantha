@@ -23,6 +23,7 @@ import { heldValuedBy } from "@/core/reconcile/load";
 import * as repo from "@/core/repo";
 import { marketRunner } from "./runner";
 import { newestOnly } from "./newestOnly";
+import { DEMO } from "@/demo/demo";
 import { t } from "@/strings";
 
 export const marketKeys = {
@@ -136,6 +137,7 @@ export function useAutoPrices() {
   const fetchNew = useCallback(
     (ids: string[] | Promise<string[]>) =>
       void (async () => {
+        if (DEMO) return;
         // the line of a fetch that ended goes; that of one still running stays
         setStatus((s) => (s?.state === "fetching" ? s : null));
         let need: PricesNeeded[];
@@ -165,7 +167,7 @@ export function useAutoPrices() {
   /** Fetches an edited instrument's whole history again when its feed changed. */
   const refetchEdited = useCallback(
     (before: Instrument, after: Instrument) => {
-      if (!refetchAfterEdit(before, after)) return;
+      if (DEMO || !refetchAfterEdit(before, after)) return;
       // the old feed's prices go first, so no date keeps the old symbol's close
       void track([after], after.name, () => marketRunner(db).refresh({ instrumentIds: [after.id], force: true, replaceFeedPrices: true, fx: false }));
     },

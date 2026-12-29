@@ -3,12 +3,15 @@
 // window.fetch, which most price hosts reject with CORS, so the error says so.
 
 import type { HttpGet } from "@/core/market/http";
+import { DEMO } from "@/demo/demo";
+import { t } from "@/strings";
 import { isTauri } from "./env";
 
 /** A price request that has not finished in this long is stalled; it fails so the refresh can retry or move on instead of waiting forever. */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
 export const httpGet: HttpGet = async (url, init) => {
+  if (DEMO) throw new Error(t("demo.prices"));
   const headers = init?.headers ?? {};
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   if (isTauri()) {

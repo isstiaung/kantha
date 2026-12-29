@@ -26,6 +26,7 @@ import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { Badge, Button, Card, EmptyState, ErrorText, Input, loadGate, PageHeader, Table, Td, Th, LongName } from "@/ui/primitives";
 import { fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { ASSET_CLASS_LABELS } from "@/ui/labels";
+import { DEMO } from "@/demo/demo";
 import { t, type StringKey } from "@/strings";
 import { rupeesInWords } from "@/strings/format";
 import { ASSET_CLASS_COLORS, BENCHMARK_COLORS, INK } from "@/features/dashboard/palette";
@@ -353,10 +354,10 @@ function CompareWith() {
               key={id}
               size="sm"
               variant={on ? "primary" : "secondary"}
-              disabled={busy || fixed}
+              disabled={DEMO || busy || fixed}
               aria-pressed={on !== undefined}
               title={
-                fixed
+                DEMO ? t("demo.prices") : fixed
                   ? t("returns.compare.isYourHolding", { name: on.name, benchmark: BENCHMARKS[id].label })
                   : on
                     ? t("returns.compare.stop", { benchmark: BENCHMARKS[id].label })

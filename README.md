@@ -15,6 +15,11 @@ Kantha is a kind of embroidery from Bengal in which layers of old cloth are stit
 
 > Kantha helps you keep track. It is not financial or tax advice, and its tax figures are estimates. Check them before you file or act.
 
+## Try it
+
+[Open the demo](https://isstiaung.github.io/kantha/): the app in your browser, on made-up data. Nothing is saved, and it sends nothing anywhere.
+Importing statements, price updates, backups and App lock are only in the app itself.
+
 ## What it reads
 
 | | |

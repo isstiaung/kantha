@@ -1,13 +1,37 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
 
 const host = process.env.TAURI_DEV_HOST;
 
+/** The browser itself refuses any request the online demo would make beyond its own files. */
+const ownFilesOnly: Plugin = {
+  name: "demo-own-files-only",
+  transformIndexHtml: () => [
+    {
+      tag: "meta",
+      attrs: {
+        "http-equiv": "Content-Security-Policy",
+        content: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+      },
+      injectTo: "head-prepend",
+    },
+  ],
+};
+
+/** The online demo is the app as published: an add-on in this clone is left out of it, code and all. */
+const noAddOns: Plugin = {
+  name: "demo-no-add-ons",
+  enforce: "pre",
+  load: (id) => (id.split("?")[0]!.endsWith("/src/addons/index.ts") ? "export {};" : null),
+};
+
 // https://vite.dev/config/
-export default defineConfig(() => ({
-  plugins: [react(), tailwindcss()],
+export default defineConfig(({ mode }) => ({
+  // `npm run build:demo`: the online demo, served by GitHub Pages under /kantha/. Pages are addressed after the "#", so a reload works
+  ...(mode === "demo" ? { base: "/kantha/", build: { outDir: "dist-demo" } } : {}),
+  plugins: [react(), tailwindcss(), ...(mode === "demo" ? [ownFilesOnly, noAddOns] : [])],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

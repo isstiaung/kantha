@@ -12,6 +12,9 @@ import { startScreenShield } from "./app/screenShield";
 import { isTauri } from "./platform/env";
 import "./index.css";
 
+// the test is written out, here and in DbProvider.tsx: with the DEMO constant the build would still add the file to the desktop app
+if (import.meta.env.MODE === "demo") void import("./demo/demo.css");
+
 // Hide figures: the kept choice is on the page before anything is drawn, the lock screen included
 startHideFigures();
 void startScreenShield();

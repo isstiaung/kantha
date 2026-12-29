@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { NavLink, Outlet } from "react-router";
+import { DEMO } from "@/demo/demo";
+import { DemoFrame } from "@/demo/DemoFrame";
 import { isTauri } from "@/platform/env";
 import { Logo } from "@/ui/Logo";
 import { t, type StringKey } from "@/strings";
@@ -54,7 +56,7 @@ export function Layout() {
   useEffect(() => {
     if (lockAfter !== undefined) setLockAfter(lockAfter);
   }, [lockAfter, setLockAfter]);
-  return (
+  const shell = (
     <div className="flex h-full">
       <aside className="flex w-52 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex items-center gap-2.5 px-4 py-4 text-sm font-semibold tracking-tight">
@@ -94,7 +96,7 @@ export function Layout() {
       {/* positioned: text kept only for a screen reader (sr-only) is absolute, and unless this box holds it, it stretches the window
           itself far down the page and the whole layout scrolls away */}
       <main className="relative min-w-0 flex-1 overflow-auto">
-        {!isTauri() && (
+        {!DEMO && !isTauri() && (
           <div className="border-b border-amber-200 bg-amber-50 px-6 py-1.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
             {t("app.preview.before")} <code>{t("app.preview.command")}</code> {t("app.preview.after")}
           </div>
@@ -110,4 +112,5 @@ export function Layout() {
       </main>
     </div>
   );
+  return DEMO ? <DemoFrame>{shell}</DemoFrame> : shell;
 }

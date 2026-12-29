@@ -1,7 +1,8 @@
 import { dirname, join } from "@tauri-apps/api/path";
 import { exists, mkdir, readDir, readFile, remove, stat, writeFile } from "@tauri-apps/plugin-fs";
+import { DEMO } from "@/demo/demo";
 import { isTauri } from "./env";
-import { browserReadBytes, browserWriteBytes } from "./browser/browserFiles";
+import { browserDownload, browserReadBytes, browserWriteBytes } from "./browser/browserFiles";
 import { importsDir } from "./paths";
 import { vaultReadFile, vaultWriteFile } from "./vault";
 
@@ -67,6 +68,7 @@ export async function fileDay(path: string): Promise<string | null> {
  * encrypted on its way to disk while a password is set.
  */
 export async function writeBytes(path: string, bytes: Uint8Array): Promise<void> {
+  if (DEMO) return browserDownload(path, bytes);
   if (!isTauri()) return browserWriteBytes(path, bytes);
   if (await isKeptCopy(path)) return vaultWriteFile(path, bytes);
   return writeBytesAsStored(path, bytes);

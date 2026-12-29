@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { today } from "@/core/model/dates";
 import { createDb, type Db } from "@/core/db/drizzle";
 import type { Executor } from "@/core/db/executor";
 import { runMigrations } from "@/core/db/migrate";
@@ -51,6 +52,8 @@ function openDatabase(): Promise<DbContextValue> {
     await bringForward(db);
     // the browser preview on the dev server only: the sample data its address asks for (?data=worst)
     if (import.meta.env.DEV && !isTauri()) await (await import("@/dev/sampleData")).loadSampleData(db);
+    // the online demo: made-up data up to today, on every load
+    if (import.meta.env.MODE === "demo") await (await import("@/dev/seed")).seedDemo(db, today());
     return { db, exec };
   })().catch((e: unknown) => {
     openOnce = null; // let a reload (or the next mount) try again

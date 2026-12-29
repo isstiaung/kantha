@@ -17,6 +17,9 @@ import { TaxPage } from "@/features/tax/TaxPage";
 import { SpendingPage } from "@/features/spending/SpendingPage";
 import { AllocationPage } from "@/features/allocation/AllocationPage";
 import { GoalsPage } from "@/features/goals/GoalsPage";
+import { DEMO } from "@/demo/demo";
+import { DemoImportPage } from "@/demo/DemoImportPage";
+import { DemoSettingsPage } from "@/demo/DemoSettingsPage";
 import { FixedIncomePage } from "@/features/fixedincome/FixedIncomePage";
 
 export const router = createHashRouter([
@@ -42,9 +45,9 @@ export const router = createHashRouter([
       { path: "fixed-income", Component: FixedIncomePage },
       { path: "transfers", Component: TransfersPage },
       { path: "reconcile", Component: ReconcilePage },
-      { path: "import", Component: ImportPage },
+      { path: "import", Component: DEMO ? DemoImportPage : ImportPage },
       { path: "sources", Component: SourcesPage },
-      { path: "settings", Component: SettingsPage },
+      { path: "settings", Component: DEMO ? DemoSettingsPage : SettingsPage },
       { path: "*", Component: NotFoundPage },
         ],
       },

@@ -1,0 +1,73 @@
+/* The demo opens on phones, which the desktop app never does. Below 768px the menu is a row across the top, what stands side by side
+   stands one below the other, and tables scroll sideways as a whole. */
+@media (max-width: 767px) {
+  .demo > div:last-child > div {
+    flex-direction: column;
+  }
+
+  .demo aside {
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    border-right: 0;
+    border-bottom-width: 1px;
+  }
+  .demo aside > div {
+    padding-block: 0.25rem;
+    border-top: 0;
+  }
+  .demo aside > nav {
+    flex: 1 0 100%;
+    flex-direction: row;
+    order: 1;
+    overflow-x: auto;
+    padding-bottom: 0.5rem;
+  }
+  .demo aside > nav > div {
+    flex-direction: row;
+    margin-bottom: 0;
+  }
+  .demo aside > nav > div > div {
+    display: none;
+  }
+  .demo aside > nav a {
+    white-space: nowrap;
+  }
+
+  /* a page's title, then its buttons under it */
+  .demo main div:has(> div > h1),
+  .demo main div:has(> div > h1) .flex {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .demo main :is(.grid-cols-2:not(.lg\:grid-cols-4, .lg\:grid-cols-5), .grid-cols-3) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .demo main .grid-cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .demo main .grid > * {
+    grid-column: auto;
+  }
+
+  .demo main li.flex,
+  .demo main .surface-card > .flex.justify-between {
+    flex-wrap: wrap;
+  }
+  .demo main .surface-card > .flex.justify-between > .items-end {
+    align-items: flex-start;
+  }
+  .demo main .surface-card > .flex.justify-between span.whitespace-nowrap {
+    flex-shrink: 1;
+    white-space: normal;
+  }
+  .demo main .min-w-0.flex-1 {
+    flex-basis: 14rem;
+  }
+
+  .demo main .table-wide.table-pinned > table > :is(thead, tbody) > tr > :last-child:not([colspan]) {
+    position: static;
+  }
+}

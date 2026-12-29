@@ -12,6 +12,7 @@ import app from "./en/app.json";
 import cashflow from "./en/cashflow.json";
 import core from "./en/core.json";
 import dashboard from "./en/dashboard.json";
+import demoTexts from "./en/demo.json";
 import fixedincome from "./en/fixedincome.json";
 import goals from "./en/goals.json";
 import imports from "./en/imports.json";
@@ -27,7 +28,10 @@ import terms from "./en/terms.json";
 import transactions from "./en/transactions.json";
 import transfers from "./en/transfers.json";
 
-export const en = { terms, app, accounts, allocation, cashflow, core, dashboard, fixedincome, goals, imports, instruments, market, reconcile, returns, settings, sources, spending, tax, transactions, transfers };
+/** What only the online demo says: left out of the desktop app. */
+const demo = import.meta.env.MODE === "production" ? ({} as typeof demoTexts) : demoTexts;
+
+export const en = { terms, app, accounts, allocation, cashflow, core, dashboard, demo, fixedincome, goals, imports, instruments, market, reconcile, returns, settings, sources, spending, tax, transactions, transfers };
 
 /** A text, or its forms by number. */
 type Forms = { readonly other: string; readonly zero?: string; readonly one?: string; readonly two?: string; readonly few?: string; readonly many?: string };

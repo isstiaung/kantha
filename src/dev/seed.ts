@@ -1,10 +1,12 @@
 // Deterministic sample data for UI work and screenshots. Never run against real data.
 import type { Db } from "@/core/db/drizzle";
 import { D } from "@/core/model/decimal";
-import { addDays, eachMonthEnd, type IsoDate } from "@/core/model/dates";
+import { benchmarkInstrumentInput } from "@/core/analytics/benchmarkChoice";
+import { createFixedIncomeHolding } from "@/core/fixedincome/book";
+import { addDays, daysBetween, eachMonthEnd, type IsoDate } from "@/core/model/dates";
 import * as repo from "@/core/repo";
 import { confirmTransfer } from "@/core/transfers";
-import type { FxRate, Price } from "@/core/db/schema";
+import type { FxRate, Instrument, Price } from "@/core/db/schema";
 
 /** Tiny seeded PRNG so the demo is identical every run. */
 function rng(seed: number) {
@@ -47,6 +49,8 @@ export async function seedDemo(db: Db, end: IsoDate = "2026-10-25"): Promise<voi
   const flexi = await repo.createInstrument(db, { kind: "mf", name: "UTI Flexi Cap Fund – Direct Growth", currency: "INR", assetClass: "equity", subClass: "Flexi cap MF", geography: "india", identifiers: { amfi: "120662" } });
   const gold = await repo.createInstrument(db, { kind: "etf", name: "Nippon Gold BeES", symbol: "GOLDBEES", exchange: "NSE", currency: "INR", assetClass: "gold", subClass: "Gold ETF", geography: "india" });
   const aapl = await repo.createInstrument(db, { kind: "equity", name: "Apple Inc.", symbol: "AAPL", exchange: "NASDAQ", currency: "USD", assetClass: "equity", subClass: "US direct", geography: "us", identifiers: { yahoo: "AAPL" } });
+  // what Returns compares the portfolio with; its prices follow the Nifty fund's
+  const niftyIndex = await repo.createInstrument(db, benchmarkInstrumentInput("nifty50"));
 
   const txns: repo.TransactionInput[] = [];
   const t = (x: Omit<repo.TransactionInput, "fees" | "taxes"> & { fees?: repo.TransactionInput["fees"]; taxes?: repo.TransactionInput["taxes"] }) =>
@@ -60,7 +64,7 @@ export async function seedDemo(db: Db, end: IsoDate = "2026-10-25"): Promise<voi
   t({ accountId: bank.id, type: "OPENING_BALANCE", tradeDate: dayBefore, amount: D(412_350), currency: "INR", narration: "Opening balance" });
   t({ accountId: zerodha.id, instrumentId: infy.id, type: "OPENING_BALANCE", tradeDate: dayBefore, quantity: D(40), amount: D(52_000), currency: "INR" });
 
-  // prices / fx – monthly, drifting upward with noise
+  // prices / fx – drifting upward with noise from month to month, and straight between, every few days so that none is ever old
   const priceRows: Price[] = [];
   const fxRows: FxRate[] = [];
   const pendingValuations: Promise<unknown>[] = [];
@@ -74,13 +78,27 @@ export async function seedDemo(db: Db, end: IsoDate = "2026-10-25"): Promise<voi
   const pInfy = walk(1550, 0.006, 0.08), pNifty = walk(240, 0.008, 0.05), pFlexi = walk(68, 0.009, 0.04), pGold = walk(55, 0.012, 0.04), pAapl = walk(185, 0.007, 0.07);
   let usd = 83.1;
 
+  let last: { date: IsoDate; usd: number; epf: number; px: number[] } | null = null;
+  const seriesTo = (date: IsoDate, usdNow: number, epfNow: number, now: readonly (readonly [inst: Instrument, price: number, currency: string])[]) => {
+    const px = now.map(([, p]) => p);
+    const from = last ?? { date: dayBefore, usd: usdNow, epf: epfNow, px };
+    const days = daysBetween(from.date, date);
+    for (let d = last ? 1 : 0; d <= days; d++) {
+      if (d % 5 !== 0 && d !== days) continue;
+      const at = (a: number, b: number) => a + ((b - a) * d) / days;
+      const day = addDays(from.date, d);
+      const rate = at(from.usd, usdNow);
+      pendingValuations.push(repo.addValuation(db, { accountId: epf.id, date: day, value: D(at(from.epf, epfNow).toFixed(0)), currency: "INR", note: "EPFO passbook" }));
+      fxRows.push({ base: "USD", quote: "INR", date: day, rate: D(rate.toFixed(4)), source: "demo" });
+      now.forEach(([inst, p, currency], k) => priceRows.push({ instrumentId: inst.id, date: day, price: D(at(from.px[k]!, p).toFixed(4)), currency, source: "demo" }));
+    }
+    last = { date, usd: usdNow, epf: epfNow, px };
+  };
+
   months.forEach((m, i) => {
     usd = usd * (1 + 0.0015 + (rand() - 0.5) * 0.01);
-    fxRows.push({ base: "USD", quote: "INR", date: m, rate: D(usd.toFixed(4)), source: "demo" });
     const px = { infy: pInfy(), nifty: pNifty(), flexi: pFlexi(), gold: pGold(), aapl: pAapl() };
-    for (const [inst, p, ccy] of [[infy, px.infy, "INR"], [nifty, px.nifty, "INR"], [flexi, px.flexi, "INR"], [gold, px.gold, "INR"], [aapl, px.aapl, "USD"]] as const) {
-      priceRows.push({ instrumentId: inst.id, date: m, price: D(p.toFixed(4)), currency: ccy, source: "demo" });
-    }
+    seriesTo(m, usd, 1_480_000 + i * 31_000, [[infy, px.infy, "INR"], [nifty, px.nifty, "INR"], [flexi, px.flexi, "INR"], [gold, px.gold, "INR"], [aapl, px.aapl, "USD"], [niftyIndex, px.nifty * 90, "INR"]]);
 
     // salary in, spending out, card cycle
     t({ accountId: bank.id, type: "DEPOSIT", tradeDate: monthStart(m, 1), amount: D(285_000), currency: "INR", narration: `NEFT CR-DEMO0000001-ACME TECHNOLOGIES PVT LTD-DEMO USER-DEMON${m.replace(/-/g, "")}` });
@@ -113,11 +131,6 @@ export async function seedDemo(db: Db, end: IsoDate = "2026-10-25"): Promise<voi
       linkLastTwo();
       t({ accountId: us.id, instrumentId: aapl.id, type: "BUY", tradeDate: monthStart(m, 13), quantity: D((usdAmt / px.aapl).toFixed(4)), price: D(px.aapl.toFixed(2)), amount: D(usdAmt), currency: "USD", fxRateToInr: D(usd.toFixed(4)) });
     }
-
-    // EPF passbook valuation each quarter
-    if (i % 3 === 0) {
-      pendingValuations.push(repo.addValuation(db, { accountId: epf.id, date: m, value: D((1_480_000 + i * 31_000).toFixed(0)), currency: "INR", note: "EPFO passbook" }));
-    }
   });
 
   // the last month stops at `end`; a transfer that arrives after it has not left yet either
@@ -129,4 +142,15 @@ export async function seedDemo(db: Db, end: IsoDate = "2026-10-25"): Promise<voi
   await Promise.all(pendingValuations);
   await repo.upsertPrices(db, priceRows);
   await repo.upsertFxRates(db, fxRows);
+
+  // an FD opened about a year before the end, with two more to run, and something to save for
+  await createFixedIncomeHolding(db, {
+    accountId: bank.id,
+    name: "SBI FD, 36 months",
+    booking: "buy",
+    terms: { kind: "fd", principal: D(500_000), rate: D("6.75"), startDate: monthStart(monthsBefore(end, 12), 12), maturityDate: monthStart(monthsBefore(end, -24), 12), compounding: "quarterly", payout: "cumulative", issuer: "State Bank of India", unit: "deposit" },
+  });
+  const goal = await repo.createGoal(db, { name: "Down payment on a flat", targetAmount: D(7_500_000), targetDate: monthsBefore(end, -60), expectedReturnPct: D(10) });
+  await repo.addGoalLink(db, { goalId: goal.id, instrumentId: nifty.id, allocationPct: D(100) });
+  await repo.addGoalLink(db, { goalId: goal.id, instrumentId: flexi.id, allocationPct: D(100) });
 }
