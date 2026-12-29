@@ -16,6 +16,7 @@ describe.skipIf(!file)("balance audit", () => {
     await runMigrations(exec, loadMigrationsFromDisk());
     const db = createDb(exec);
     const input = await loadEngineInput(db);
+    const symbolOf = new Map(input.instruments.map((i) => [i.id, i.symbol]));
     const all = await repo.allCheckpoints(db);
     const out: string[] = [];
     for (const account of await repo.listAccounts(db)) {
@@ -26,7 +27,7 @@ describe.skipIf(!file)("balance audit", () => {
       }
       const off: { date: string; diff: string; source: string }[] = [];
       for (const c of cps) {
-        const engine = ledgerBalance(buildPositionBook(input.transactions, c.date), account, c.currency);
+        const engine = ledgerBalance(buildPositionBook(input.transactions, c.date), account, c.currency, (id) => symbolOf.get(id));
         const diff = engine.minus(c.value!);
         if (diff.abs().gte("0.01")) off.push({ date: c.date, diff: diff.toFixed(2), source: c.source });
       }

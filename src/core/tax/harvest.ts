@@ -41,7 +41,7 @@ import { addDays, type IsoDate } from "@/core/model/dates";
 import type { AnalyticsContext } from "@/core/analytics/context";
 import { indianFy } from "@/core/analytics/periods";
 import { classify } from "./classify";
-import type { CapitalGainsOptions, TaxLine, TaxNeed, YearSettlement } from "./gains";
+import { EXEMPT_GAINS, type CapitalGainsOptions, type TaxLine, type TaxNeed, type YearSettlement } from "./gains";
 import type { ReasonCode, TaxClass } from "./rules";
 import {
   WHAT_IF_WAIT_DAYS,
@@ -401,8 +401,7 @@ export function harvest(analytics: AnalyticsContext, day: IsoDate, options: Harv
   let lossSetsOffNothing = 0;
   for (const h of holdings) {
     if (!h.lines[0]!.gainForTax.lt(0)) continue;
-    // a gain the law exempts has a loss that sets off nothing
-    if (h.lines.some((l) => l.charge === "exempt")) {
+    if (h.lines.some((l) => EXEMPT_GAINS.has(l.charge))) {
       lossSetsOffNothing++;
       continue;
     }

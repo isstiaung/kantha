@@ -11,6 +11,7 @@ import { reasonText } from "./reasons";
 import { OnRecordSection } from "./OnRecordSection";
 import { useNames, type Names } from "./yearNames";
 import {
+  GAIN_NOTES,
   bucketKeyText,
   bucketText,
   classText,
@@ -20,6 +21,7 @@ import {
   gainsByHolding,
   isDust,
   lineRuleText,
+  lineSaleValue,
   lossRows,
   needItems,
   notCapitalGroups,
@@ -173,8 +175,7 @@ function GainsSection({ year, go }: { year: TaxYear; go: TaxPanelProps["go"] }) 
               </tbody>
             </Table>
           )}
-          {!isDust(year.exempt) && <Note>{t("tax.year.gains.taxFree", { amount: money(year.exempt) })}</Note>}
-          {year.unitFees.count > 0 && <Note>{t("tax.year.gains.unitFees", { count: year.unitFees.count, amount: money(year.unitFees.costInr) })}</Note>}
+          {GAIN_NOTES.map(({ id, text }) => ({ id, said: text(year) })).map(({ id, said }) => said !== null && <Note key={id}>{said}</Note>)}
 
           <h3 className="mb-1 mt-4 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("tax.year.byClass.title")}</h3>
           <Table>
@@ -469,7 +470,7 @@ export function HoldingLines({ holding }: { holding: HoldingGains }) {
                 <td className="num px-2 py-0.5">{l.acquired === null ? t("tax.year.line.noPurchase") : fmtDate(l.acquired)}</td>
                 <td className="num px-2 py-0.5 text-right">{quantity(l.units, 4)}</td>
                 <td className="num px-2 py-0.5 text-right">
-                  <Rupees value={l.proceeds} paise />
+                  <Rupees value={lineSaleValue(l)} paise />
                 </td>
                 <td className="num px-2 py-0.5 text-right">
                   <Rupees value={l.cost} paise />

@@ -78,9 +78,17 @@ export async function deletePrice(db: Db, instrumentId: string, date: IsoDate): 
   await db.delete(prices).where(and(eq(prices.instrumentId, instrumentId), eq(prices.date, date)));
 }
 
+/** The rates stored. */
+export async function storedFxRates(db: Db): Promise<FxRate[]> {
+  return db.select().from(fxRates).orderBy(asc(fxRates.base), asc(fxRates.date));
+}
+
+/** What `allFxRates` reads. */
+export const FX_RATES_FROM: readonly ((db: Db) => Promise<FxRate[]>)[] = [storedFxRates];
+
 /** Every rate the app converts money at. Every consumer (valuation, flows, realised, cohort, To settle, transfers) reads its rates from here. */
 export async function allFxRates(db: Db): Promise<FxRate[]> {
-  return db.select().from(fxRates).orderBy(asc(fxRates.base), asc(fxRates.date));
+  return (await Promise.all(FX_RATES_FROM.map((read) => read(db)))).flat();
 }
 
 export async function upsertFxRates(db: Db, rows: FxRate[]): Promise<void> {

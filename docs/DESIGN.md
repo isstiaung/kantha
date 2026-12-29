@@ -62,8 +62,18 @@ say, or a kind of holding with its prices and its guide. `src/addons/types.ts` s
 account, holding and asset class; the forms that add a property and change its value and share, with the decision they save; the words for an estimate
 that is missing or old; the tax on a sale; and its texts. Any asset a person values by hand can be added the same way.
 
-Git ignores every other folder there, so an add-on of your own can be kept in a repository of its own; `src/addons/addons.test.ts` shows a small one.
-Data made with an add-on that this copy does not have is left exactly as it is, and the app says so.
+To use one, put its folder there and build the app; there can be as many as you like. Git ignores every folder there but the app's own, so each can be a
+repository of its own, cloned into place:
+
+```sh
+git clone <the add-on's repository> src/addons/<name>
+```
+
+- **No file of the app changes.** What an add-on fills are the lists the app reads: readers, kinds, price and rate sources, steps after an import
+  (`src/core/importers/accountSteps.ts`), tax. `src/addons/addons.test.ts` shows a small one. If two add-ons replace the same entry, the later folder by name wins.
+- **A site it asks** must be allowed: its `capability.json`, a Tauri capability, is taken into the build with it.
+- **Its tests** run with the app's, in `npm test`.
+- **Data made with an add-on** that this copy does not have is left exactly as it is, and the app says so.
 
 ## What things are worth
 

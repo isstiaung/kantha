@@ -3,7 +3,7 @@
 // Pure TS: no DB, no DOM.
 
 import type { IsoDate } from "@/core/model/dates";
-import { REFERENCE_KEY } from "@/core/model/reference";
+import { REFERENCE } from "@/core/model/reference";
 import type { CanonicalRow } from "@/core/importers/types";
 import { IST_OFFSET_MINUTES } from "../readerKit";
 
@@ -31,9 +31,9 @@ export function withReference(row: CanonicalRow, reference: string): CanonicalRo
   if (!id) return row;
   return {
     ...row,
-    raw: { ...row.raw, [REFERENCE_KEY]: id },
-    identity: `ref:${id.toLowerCase()}|${row.type}|${row.instrumentRef?.symbol ?? row.currency}|${row.quantity?.toFixed() ?? row.amount.toFixed()}`,
-    dedupeAs: REFERENCE_KEY,
+    raw: { ...row.raw, [REFERENCE.key]: id },
+    identity: `${REFERENCE.prefix}:${id.toLowerCase()}|${row.type}|${row.instrumentRef?.symbol ?? row.currency}|${row.quantity?.toFixed() ?? row.amount.toFixed()}`,
+    dedupeAs: REFERENCE.key,
   };
 }
 
@@ -102,6 +102,21 @@ export function numericOrder(cell: string): "dmy" | "mdy" | "both" | null {
   return a <= 12 && b <= 12 ? "both" : null;
 }
 
+/**
+ * The order a file's numeric dates are in, from the dates themselves: day first when some can only be day first and none can only
+ * be month first, and the other way round; "auto" when nothing settles it (each row's date must then settle itself).
+ */
+export function orderOfFile(
+  cells: readonly string[],
+  fixed: DateOrder,
+): DateOrder {
+  if (fixed !== "auto") return fixed;
+  const seen = new Set(
+    cells.map(numericOrder).filter((o) => o === "dmy" || o === "mdy"),
+  );
+  return seen.size === 1 ? ([...seen][0] as DateOrder) : "auto";
+}
+
 /** A date cell read: its parts, "ambiguous" (a numeric date the file's order does not settle), or null (no date). */
 function partsOf(cell: string, order: DateOrder): Parts | "ambiguous" | null {
   const t = cell.trim();
@@ -140,7 +155,7 @@ function partsOf(cell: string, order: DateOrder): Parts | "ambiguous" | null {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** A moment a file names: the day it is in India (the app's day, Asia/Kolkata) and, when the cell has a time, the UTC instant. */
-interface Moment {
+export interface Moment {
   tradeDate: IsoDate;
   tradeAt?: string;
 }

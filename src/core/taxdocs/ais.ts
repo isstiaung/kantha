@@ -344,7 +344,7 @@ const saysSecurities = (code: string, description: string): boolean => /-193\b/.
  * The department's names for its categories of information, and the topic each is kept under. A name is matched whole from
  * its start, in small letters. A category that is not here is kept as "other" under its printed name, with a note.
  */
-const CATEGORY_TOPICS: readonly [RegExp, TaxTopic | ((code: string, description: string) => TaxTopic)][] = [
+export const AIS_CATEGORY_TOPICS: readonly [RegExp, TaxTopic | ((code: string, description: string) => TaxTopic)][] = [
   [/^salary\b/, "salary"],
   [/^rent received\b/, "rent"],
   [/^dividend\b/, "dividend"],
@@ -365,7 +365,7 @@ const CATEGORY_TOPICS: readonly [RegExp, TaxTopic | ((code: string, description:
 /** The topic a category's figures are kept under, or null for a category the table lacks. */
 export function aisTopic(category: string, code = "", description = ""): TaxTopic | null {
   const name = category.replace(/\s+/g, " ").trim().toLowerCase();
-  const hit = CATEGORY_TOPICS.find(([re]) => re.test(name))?.[1];
+  const hit = AIS_CATEGORY_TOPICS.find(([re]) => re.test(name))?.[1];
   if (hit === undefined) return null;
   return typeof hit === "function" ? hit(code, description) : hit;
 }

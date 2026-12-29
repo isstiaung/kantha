@@ -20,10 +20,11 @@ describe.skipIf(!file || !accountName)("checkpoint walk", () => {
     if (!account) throw new Error(`no account named ${accountName}`);
     const input = await loadEngineInput(db);
     const cps = (await repo.allCheckpoints(db)).filter((c) => c.accountId === account.id && c.kind === "balance" && c.value).sort((a, b) => a.date.localeCompare(b.date));
+    const symbolOf = new Map(input.instruments.map((i) => [i.id, i.symbol]));
     const out: string[] = [];
     let prevDiff = null as null | ReturnType<typeof ledgerBalance>;
     for (const c of cps) {
-      const engine = ledgerBalance(buildPositionBook(input.transactions, c.date), account, c.currency);
+      const engine = ledgerBalance(buildPositionBook(input.transactions, c.date), account, c.currency, (id) => symbolOf.get(id));
       const diff = engine.minus(c.value!);
       const step = prevDiff === null ? "" : `  (change ${diff.minus(prevDiff).toFixed(2)})`;
       out.push(`${c.date}  statement ${c.value!.toFixed(2).padStart(14)}  ledger ${engine.toFixed(2).padStart(14)}  diff ${diff.toFixed(2).padStart(14)}${step}`);

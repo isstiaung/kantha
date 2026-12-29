@@ -45,7 +45,7 @@ export function soFarRows(e: Pick<AdvanceTaxEstimate, "gains" | "interest" | "di
   ];
 }
 
-const TDS_KEY: Record<TdsKind, StringKey> = { interest: "tax.advance.tds.interest", dividend: "tax.advance.tds.dividend", other: "tax.advance.tds.otherIncome" };
+export const TDS_KEY: Readonly<Record<TdsKind, StringKey>> = { interest: "tax.advance.tds.interest", dividend: "tax.advance.tds.dividend", other: "tax.advance.tds.otherIncome" };
 
 /** What the TDS was cut on, as a list: "₹300 on interest and ₹77 on dividends"; null when there is none. */
 export function tdsKindsText(e: Pick<AdvanceTaxEstimate, "tds">): string | null {

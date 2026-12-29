@@ -12,12 +12,11 @@ import * as repo from "@/core/repo";
 import { getText, isNotFound, realSleep, withRetry, type HttpGet, type RetryOptions, type Sleep } from "./http";
 import { dayClosedAt } from "./closes";
 import { feedKey, quietNoFeed } from "./noFeed";
-import { createDefaultSources, resolveSources } from "./resolve";
-import { frankfurterSource } from "./sources/frankfurter";
+import { createDefaultSources, createFxSources, resolveSources } from "./resolve";
 import { AMFI_NAVALL_URL, fundsWithoutCode, parseNavAll, resolveAmfiCodes, type AmfiScheme } from "./sources/amfiCodes";
 import { MFAPI_SOURCE_ID, mfapiSource } from "./sources/mfapi";
 import { clearFeedPrices, currenciesInUse, earliestFxDate, earliestTransactionDate, latestFxDate, latestFeedPriceDate, latestFeedPriceSource, manualPriceDates, earliestFeedPriceDate } from "./store";
-import { priceSourceLabel, type CorporateAction, type FetchResult, type FxSource, type PriceSource } from "./types";
+import { MANUAL_SOURCE, priceSourceLabel, type CorporateAction, type FetchResult, type FxSource, type PriceSource } from "./types";
 import { errorMessage, glitchDates } from "./util";
 import { t } from "@/strings";
 import { day } from "@/strings/format";
@@ -28,7 +27,7 @@ export const DEFAULT_BACKFILL_START: IsoDate = "2014-01-01";
 export const BACKFILL_LEAD_DAYS = 7;
 /** Pause between network calls (ms). */
 export const DEFAULT_DELAY_MS = 300;
-const BASE_CURRENCY = "INR";
+export const BASE_CURRENCY = "INR";
 
 export type SkipReason = "manual" | "no-source" | "up-to-date";
 
@@ -115,7 +114,7 @@ export interface RefreshOptions {
   delayMs?: number;
   retry?: RetryOptions;
   sources?: PriceSource[];
-  fxSource?: FxSource;
+  fxSources?: FxSource[];
   now?: () => IsoTimestamp;
 }
 
@@ -187,7 +186,7 @@ export async function refreshMarketData(db: Db, rawHttp: HttpGet, opts: RefreshO
 
   const wantFx = opts.fx ?? opts.instrumentIds === undefined;
   const fxBackfilled = { ...((await getMarketSettings(db)).fxBackfilled ?? {}) };
-  const fx = wantFx ? await refreshFx(ctx, opts.fxSource ?? frankfurterSource, fxBackfilled) : [];
+  const fx = wantFx ? await refreshFx(ctx, opts.fxSources ?? (await createFxSources(db)), fxBackfilled) : [];
 
   // Gold needs USD/INR for every GC=F date; index what the FX step just stored.
   const fxIndex = new FxIndex(await repo.allFxRates(db));
@@ -616,6 +615,14 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
     ctx.note(t("market.refresh.pricesLeftOut", { name: instr.name, count: glitches.size, source: priceSourceLabel(sourceId), dates: [...glitches].sort().map((d) => day(d)).join(", ") }));
   }
   await repo.upsertPrices(ctx.db, rows);
+  // a holding whose leading feed begins after the range asked has the days before its
+  // first close filled by a later source that serves them (`fillsEarlierDays`), never over a day the leading feed served or stored
+  const firstServed = result.points.reduce((m, p) => (p.date < m ? p.date : m), result.points[0]!.date);
+  if (!nowAtNav && !result.partial && firstServed > usedFrom) {
+    for (const filler of candidates.slice(candidates.indexOf(used) + 1).filter((s) => s.fillsEarlierDays)) {
+      if ((await fillEarlierDays(ctx, instr, filler, usedFrom, addDays(firstServed, -1), memo, manual)) > 0) break;
+    }
+  }
   // a backfill counts as done only once a source served the whole range; a failed or partial attempt is tried again next time
   if (nowAtNav) {
     // the whole history came from the NAV source, which leads from the next refresh on
@@ -644,6 +651,49 @@ async function refreshInstrument(ctx: RunContext, instr: Instrument, sources: re
   return { ...base, source: sourceId, fetched: rows.length, from: usedFrom, corporateActions: result.corporateActions ?? [], splitsStored, splitsRemoved, ...(incompleteFrom ? { incompleteFrom } : {}) };
 }
 
+/**
+ * The days in [from, to] without a price from another source, asked of `src` and stored as its own. Asked once for the
+ * same window and the same stored series: `backfilled` keeps "<from>|<to>|<its earliest stored day>", so prices cleared since
+ * (a feed edited) or a Re-fetch full history ask again, and a source with nothing for the window is not asked every refresh.
+ * Returns the number of days stored.
+ */
+async function fillEarlierDays(ctx: RunContext, instr: Instrument, src: PriceSource, from: IsoDate, to: IsoDate, memo: RefreshMemo, manual: Set<IsoDate>): Promise<number> {
+  const stored = await repo.pricesFor(ctx.db, instr.id);
+  const taken = new Set([...stored.filter((p) => p.source !== src.id).map((p) => p.date), ...manual]);
+  const own = stored.filter((p) => p.source === src.id);
+  const earliestOwn = (): IsoDate | "-" => own.reduce<IsoDate | "-">((m, p) => (m === "-" || p.date < m ? p.date : m), "-");
+  const key = `${instr.id}|${src.id}`;
+  if (!ctx.force && memo.backfilled[key] === `${from}|${to}|${earliestOwn()}`) return 0;
+  let open = false;
+  for (let d = from; d <= to && !open; d = addDays(d, 1)) open = !taken.has(d);
+  if (!open) return 0;
+  let result: FetchResult;
+  try {
+    await ctx.pace();
+    result = await src.fetchDaily(instr, from, to, ctx.http);
+  } catch (e) {
+    // that the source does not list it is an answer; any other failure is asked again at the next refresh
+    if (isNotFound(e)) memo.backfilled[key] = `${from}|${to}|${earliestOwn()}`;
+    else ctx.note(t("market.refresh.earlierFailed", { name: instr.name, date: addDays(to, 1), source: priceSourceLabel(src.id), reason: errorMessage(e) }));
+    return 0;
+  }
+  let rows: Price[] = result.points
+    .filter((p) => p.date >= from && p.date <= to && !taken.has(p.date))
+    .map((p) => ({ instrumentId: instr.id, date: p.date, price: p.price, currency: p.currency, source: src.id }));
+  const merged = new Map<IsoDate, Dec>(own.map((p) => [p.date, p.price]));
+  for (const r of rows) merged.set(r.date, r.price);
+  const glitches = new Set(glitchDates([...merged].map(([date, price]) => ({ date, price }))));
+  if (glitches.size > 0) {
+    rows = rows.filter((r) => !glitches.has(r.date));
+    await repo.deleteFeedPrices(ctx.db, instr.id, src.id, [...glitches]);
+  }
+  await repo.upsertPrices(ctx.db, rows);
+  for (const r of rows) own.push(r);
+  if (!result.partial) memo.backfilled[key] = `${from}|${to}|${earliestOwn()}`;
+  if (rows.length > 0) ctx.note(t("market.refresh.earlierFilled", { name: instr.name, count: rows.length, date: addDays(to, 1), source: priceSourceLabel(src.id) }));
+  return rows.length;
+}
+
 /** Whether a weekday (Monday to Friday) lies strictly between two dates. */
 export function weekdayBetween(after: IsoDate, before: IsoDate): boolean {
   for (let d = addDays(after, 1); d < before; d = addDays(d, 1)) {
@@ -662,7 +712,7 @@ export function fxPairsFor(inUse: Iterable<string>, ofAccounts: Iterable<string>
   return [["USD", BASE_CURRENCY], ...foreign(inUse).map((c): [string, string] => [c, BASE_CURRENCY]), ...foreign(ofAccounts).map((c): [string, string] => ["USD", c])];
 }
 
-async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record<string, string>): Promise<FxRefreshResult[]> {
+async function refreshFx(ctx: RunContext, sources: readonly FxSource[], backfilled: Record<string, string>): Promise<FxRefreshResult[]> {
   const { db, asOf, force } = ctx;
   const firstTxn = await earliestTransactionDate(db);
   const since = firstTxn ? addDays(firstTxn, -BACKFILL_LEAD_DAYS) : DEFAULT_BACKFILL_START;
@@ -676,12 +726,14 @@ async function refreshFx(ctx: RunContext, fxSource: FxSource, backfilled: Record
 
   const results: FxRefreshResult[] = [];
   for (const [base, quote] of fxPairsFor(await currenciesInUse(db), (await repo.listAccounts(db)).map((a) => a.currency))) {
-    const result = { base, quote, source: fxSource.id, to: asOf };
-    if (!fxSource.supports(base, quote)) {
-      // a currency the source does not have is said once
-      if (quote === BASE_CURRENCY) results.push({ ...result, fetched: 0, from: asOf, unsupported: true, error: t("market.refresh.pairNotPublished", { pair: `${base}/${quote}`, source: priceSourceLabel(fxSource.id) }) });
+    const fxSource = sources.find((s) => s.supports(base, quote));
+    if (!fxSource) {
+      // a currency no source has against INR is said once
+      const source = sources[0]?.id ?? MANUAL_SOURCE;
+      if (quote === BASE_CURRENCY) results.push({ base, quote, source, fetched: 0, from: asOf, to: asOf, unsupported: true, error: t("market.refresh.pairNotPublished", { pair: `${base}/${quote}`, source: priceSourceLabel(source) }) });
       continue;
     }
+    const result = { base, quote, source: fxSource.id, to: asOf };
     const key = `${base}/${quote}`;
     const memo = `${since}|${fxSource.id}`;
     const gap = backfilled[key] === memo ? null : await earlierGap(base, quote);

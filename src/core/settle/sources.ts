@@ -50,7 +50,7 @@ export const sourceGroup = (id: SourceGroupId, name: StringKey): { id: SourceGro
 
 export const SOURCE_GROUPS: readonly { id: SourceGroupId; readonly label: string }[] = (Object.keys(SOURCE_GROUP_KEY) as OwnSourceGroupId[]).map((id) => sourceGroup(id, SOURCE_GROUP_KEY[id]));
 
-const SOURCE_GROUP_OF_PLAN_GROUP: Readonly<Record<Exclude<PlanGroup, "fixed_income">, SourceGroupId>> = {
+export const SOURCE_GROUP_OF_PLAN_GROUP: Readonly<Record<Exclude<PlanGroup, "fixed_income">, SourceGroupId>> = {
   banks: "banks",
   broker: "indian",
   mf: "indian",
@@ -434,7 +434,7 @@ export interface ReaderGroup {
 }
 
 /** The file types each parser reads (what its detect accepts). A parser missing here reads a table: CSV or XLSX. */
-const PARSER_FORMATS: Readonly<Record<string, ReadFormat[]>> = {
+export const PARSER_FORMATS: Readonly<Record<string, ReadFormat[]>> = {
   zerodha_tradebook: ["CSV", "XLSX"],
   zerodha_ledger: ["XLSX", "CSV"],
   zerodha_coin: ["CSV", "XLSX"],

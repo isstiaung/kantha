@@ -8,6 +8,7 @@ import { addManualPrice, removeManualPrice } from "./manual";
 import { latestPrices, latestFxRates } from "./store";
 import { derivedGoldInrPerGram } from "./sources/gold";
 import { fakeHttp, fixtureText, response } from "./testutil";
+import type { PriceSource } from "./types";
 
 let db: Db;
 let close: () => void;
@@ -218,6 +219,31 @@ describe("refreshMarketData", () => {
     // a refresh of the rates that works takes its own old lines away, whatever language they were written in
     await refreshMarketData(db, marketHttp(), { asOf: ASOF, sleep: noSleep });
     expect((await getMarketSettings(db)).lastErrors).toEqual([]);
+  });
+});
+
+describe("a listing the leading source has only from its later days", () => {
+  it("the days before its first close come from a later source that serves them, never over a day the leading one served", async () => {
+    const i = await repo.createInstrument(db, { kind: "equity", name: "Sample Ltd", symbol: "SAMPLE", exchange: "NSE", currency: "INR", assetClass: "equity", geography: "india" });
+    const broker = await repo.createAccount(db, { name: "Demat", institution: "Broker", type: "broker", currency: "INR", country: "IN" });
+    await repo.createTransaction(db, { accountId: broker.id, instrumentId: i.id, type: "BUY", tradeDate: "2024-01-08", quantity: D(1), price: D(100), amount: D(100), fees: D(0), taxes: D(0), currency: "INR" });
+    const days = ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-08"];
+    const source = (id: string, price: number, first: string, fillsEarlierDays: boolean): PriceSource => ({
+      id,
+      fillsEarlierDays,
+      supports: () => true,
+      fetchDaily: async (_, from, to) => ({ points: days.filter((d) => d >= first && d >= from && d <= to).map((date) => ({ date, price: D(price), currency: "INR" })) }),
+    });
+    const sources = [source("leading", 100, "2024-01-04", false), source("no-history", 1, "2024-01-01", false), source("older-days", 90, "2024-01-01", true)];
+    await refreshMarketData(db, marketHttp(), { asOf: ASOF, sleep: noSleep, sources });
+    expect((await repo.pricesFor(db, i.id)).map((p) => [p.date, p.price.toFixed(), p.source]).sort()).toEqual([
+      ["2024-01-01", "90", "older-days"],
+      ["2024-01-02", "90", "older-days"],
+      ["2024-01-03", "90", "older-days"],
+      ["2024-01-04", "100", "leading"],
+      ["2024-01-05", "100", "leading"],
+      ["2024-01-08", "100", "leading"],
+    ]);
   });
 });
 

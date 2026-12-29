@@ -9,9 +9,11 @@ import { dropMirrorsDisprovedByRows, replaceMirrorsWithRows } from "@/core/trans
 import { sourceListsCashMovements } from "./bespoke/registry";
 import { unattributeReportedIncome } from "@/core/income";
 import { adjustToStatementCheckpoints, hasStatementStarts, heldStartsHeldBy, openingParam, rederiveOpeningPlugs, resizeAdjustments, settleCloseWriteOff, statementStartOf, type ImpliedOpening, type PlugChange } from "./opening";
+import { runAccountSteps } from "./accountSteps";
 import { toNewTransactions } from "./toTransactions";
 import { balanceCashlessAccounts, TRADES_SETTLED_OUTSIDE_TYPES } from "@/core/holdings/cashless";
 import { LIABILITY_ACCOUNT_TYPES } from "@/core/model/enums";
+import type { CanonicalRow } from "./types";
 import { applyFundEvents } from "@/core/fundevents";
 import { deleteTaxDocsOfBatch } from "@/core/taxdocs/store";
 import { markRemoved, markRemoving, markUndone, markWriting, markWritten, type AccountBefore, type FileNamed } from "./unfinished";
@@ -40,6 +42,8 @@ export interface CommitImportParams {
   /** Sold lots a report describes (entry date, cost), stored for reconstructing acquisitions the ledger never saw. */
   lots?: readonly { instrumentId: string | null; symbol?: string; isin?: string; section: string; entryDate: IsoDate; exitDate: IsoDate; quantity: Dec; buyValue: Dec; sellValue: Dec }[];
   instrumentIdFor?: (ref: { symbol?: string; isin?: string; name?: string }) => string | null;
+  /** A row as it is booked, and what is booked with it (accountSteps.ts). */
+  booked?: (row: CanonicalRow, hash: string) => CanonicalRow[];
   /** Numbers the statement prints for this account (its demat), merged into the account's identifiers. */
   accountIdentifiers?: Record<string, string>;
   /** The follow-up steps (`afterStatements`) are the caller's to run: until they have, the account is marked as due for them. */
@@ -100,6 +104,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
       accountId: p.accountId,
       importBatchId: batch.id,
       instrumentIdFor: p.instrumentIdFor,
+      ...(p.booked ? { booked: p.booked } : {}),
       now: nowIso(),
       makeId: repo.newId,
       // the rows' printed balances read as the account's statements print them: amount owed on a card
@@ -201,6 +206,7 @@ export async function commitImport(db: Db, p: CommitImportParams): Promise<Commi
     await markWritten(db, { batchId, accountId: p.accountId, sha256: p.sha256, followUpsDue: p.followUpsDue ?? false });
     return {
       batchId: batch.id,
+      // what an add-on books with a row is not a row of the file
       inserted: fresh.length + (openingRecorded ? 1 : 0),
       checkpointed,
       holdingCheckpoints: holdingsWritten,
@@ -350,6 +356,8 @@ export async function deleteImport(db: Db, batchId: string): Promise<DeleteImpor
   if (batch?.accountId && batch.source !== "holdings_reconstruction") {
     for (const b of await repo.listImportBatches(db)) if (b.source === "holdings_reconstruction" && b.accountId === batch.accountId) await deleteImport(db, b.id);
   }
+  // an add-on's own rows follow the rows and imports that remain
+  for (const accountId of new Set([...accountIds, ...(goingBatch?.accountId ? [goingBatch.accountId] : [])])) await runAccountSteps(db, accountId);
   const openingChanges: PlugChange[] = [];
   if (earliest !== null) for (const accountId of accountIds) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, heldFrom.has(accountId) && heldFrom.get(accountId)! < earliest ? heldFrom.get(accountId)! : earliest)));
   for (const [accountId, from] of heldFrom) if (!accountIds.has(accountId) || earliest === null) openingChanges.push(...(await rederiveOpeningPlugs(db, accountId, from)));

@@ -38,6 +38,7 @@ import { markCovered, markFollowed } from "./unfinished";
 import { applyMapping, type ColumnMapping } from "./generic/mapping";
 import { hashRows, legacyHashRows, partitionByHash } from "./hash";
 import { adjustToStatementCheckpoints, hasStatementStarts, recordHeldStart, rederiveOpeningPlugs, startRecorded } from "./opening";
+import { ACCOUNT_STEPS, runAccountSteps, type FileStep } from "./accountSteps";
 import { toColumnMapping, type BuiltinPreset } from "./presets";
 import { instrumentIdLookup, resolveInstruments } from "./resolve";
 import { checkpointFromRows, openingBalanceFromRows, PRINTED_BALANCE, printedPlaceOf, type InstrumentRef } from "./toTransactions";
@@ -537,6 +538,15 @@ function fileDayParam(file: StatementFileInput): { fileDay?: IsoDate } {
   return { fileDay: file.day < now ? file.day : now };
 }
 
+async function fileSteps(db: Db, account: Account, read: ReadStatement): Promise<FileStep[]> {
+  const out: FileStep[] = [];
+  for (const step of ACCOUNT_STEPS) {
+    const own = await step.before?.(db, account, read);
+    if (own) out.push(own);
+  }
+  return out;
+}
+
 /** Write one read file into its account: what the Import page's commit does for one file of a pick (see the head of this file). */
 export async function commitStatement(db: Db, account: Account, read: ReadStatement, opts: CommitStatementOptions = {}): Promise<StatementOutcome> {
   const out: StatementOutcome = { filename: read.file.filename, commit: null, skipped: null, nothingNew: false, superseded: [], instrumentsCreated: 0, termsUpdated: 0 };
@@ -563,8 +573,10 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
 
   // every referenced instrument, once (creating the unknown ones); a deposit already held takes the printed terms
   let instrumentIdFor: ((ref: InstrumentRef) => string | null) | undefined;
+  const steps = await fileSteps(db, account, read);
+  const booked = steps.find((step) => step.booked)?.booked;
   if (parsed && read.reader.kind === "parser") {
-    const refs = parsed.instrumentsSeen;
+    const refs = steps.reduce((seen, step) => step.seen ?? seen, parsed.instrumentsSeen);
     const hints = new Map<string, { segment?: string; exchange?: string }>();
     // the last day the file shows each instrument on: its ISIN is the one the latest evidence prints
     const lastSeen = new Map<string, IsoDate>();
@@ -701,9 +713,10 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     sha256: sha,
     storedPath,
     params: parsed
-      ? { parser: read.source, files: opts.filesInPick ?? 1, ...recordedOf(read), ...fileDayParam(read.file), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.toFill?.length ? { toFill: parsed.toFill } : {}), features: featuresOf(parsed) }
+      ? { parser: read.source, files: opts.filesInPick ?? 1, ...recordedOf(read), ...fileDayParam(read.file), ...(parsed.orders?.length ? { orders: parsed.orders.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...(parsed.overnight?.length ? { overnight: parsed.overnight.map((o) => ({ ...o, amount: o.amount.toFixed() })) } : {}), ...Object.assign({}, ...steps.map((step) => step.params ?? {})), ...(parsed.toFill?.length ? { toFill: parsed.toFill } : {}), features: featuresOf(parsed) }
       : { mapping: read.mapping as unknown as Record<string, unknown>, files: opts.filesInPick ?? 1, ...recordedOf(read), ...fileDayParam(read.file) },
     fresh,
+    ...(booked ? { booked } : {}),
     opening,
     checkpoint,
     extraBalanceCheckpoints,
@@ -714,6 +727,8 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
     followUpsDue: true,
     ...(Object.keys(accountIdentifiers).length > 0 ? { accountIdentifiers } : {}),
   });
+  // an add-on's own rows follow the rows now in
+  await runAccountSteps(db, account.id);
   // printed month-end values re-anchor the deposits' accrual series
   const anchored = new Set<string>();
   for (const h of holdingCheckpoints) if (h.instrumentId && h.value) anchored.add(h.instrumentId);

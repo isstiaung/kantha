@@ -35,6 +35,7 @@ import { MANUAL_SOURCE } from "@/core/market/types";
 import { PLAN_SOURCES, guideById, holdingsGuideFor, planGroupLabel, sourceForAccount, statementGuideFor } from "./catalogue";
 import { firstActivityAfter, nextPeriodEnd, nextStatement, type ActivityEvidence } from "./due";
 import { isPending, sourceStage, type SourceStage, type SourceState } from "./stage";
+import { ACCOUNT_STEPS } from "@/core/importers/accountSteps";
 import type { AtStake, OpenItem, PlanSource, Settler, StakeMeasure, StatementCadence } from "./types";
 import { unitsBasis } from "./state";
 import { DERIVED_BATCH_SOURCES } from "@/core/importers/derived";
@@ -82,7 +83,7 @@ const noStatementExists = (guideId: string): boolean => guideById(guideId).noRea
 
 const INR = "INR";
 
-const label = (a: Pick<Account, "institution" | "name">) => `${a.institution} · ${a.name}`;
+export const label = (a: Pick<Account, "institution" | "name">) => `${a.institution} · ${a.name}`;
 
 /** "3 units", "1 unit", "12,34,567.125 units": a number of units as a text shows it (a grouped figure is never one, so it takes the form for many). */
 const unitsText = (n: Dec): string => t("reconcile.items.units", { count: quantity(n) });
@@ -113,7 +114,7 @@ export function depositoryCanHold(inst: Pick<Instrument, "isin" | "exchange" | "
   return inst.currency.toUpperCase() === INR;
 }
 
-interface Context {
+export interface Context {
   asOf: IsoDate;
   /** App-written rows a hole between statements already lists as what bridged it: not listed again as a difference inside a statement. */
   bridged: Set<string>;
@@ -134,7 +135,7 @@ interface Context {
   valued: ValuedPosition[];
 }
 
-function stake(ctx: Context, amount: Dec, currency: string, measure: StakeMeasure): AtStake {
+export function stake(ctx: Context, amount: Dec, currency: string, measure: StakeMeasure): AtStake {
   const a = amount.abs();
   const rate = currency === INR ? D(1) : ctx.fx.rate(currency, INR, ctx.asOf);
   return { amount: a, currency, inr: rate === null ? null : a.times(rate), measure };
@@ -405,7 +406,7 @@ const ownReaders = new WeakMap<readonly Transaction[], BalanceReader>();
 /** The account's cash on a date as a statement prints it: a broker's without the money in the fund rails. */
 function ledgerCashAt(ctx: Context, a: Account, own: readonly Transaction[], date: IsoDate): Dec {
   let reader = ownReaders.get(own);
-  if (!reader) ownReaders.set(own, (reader = balanceReader(own, a)));
+  if (!reader) ownReaders.set(own, (reader = balanceReader(own, a, (id) => ctx.instruments.get(id)?.symbol)));
   const cash = reader.at(a.currency, date);
   if (a.type !== "broker") return cash;
   const byId = new Map(own.map((t) => [t.id, t]));
@@ -415,7 +416,9 @@ function ledgerCashAt(ctx: Context, a: Account, own: readonly Transaction[], dat
 // -- Doubts -------------------------------------------------------------------------------------------------------------
 
 async function doubts(db: Db, ctx: Context): Promise<OpenItem[]> {
-  return [...(await doubtedHoldings(db, ctx)), ...(await rowsToFill(db, ctx)), ...bookedDifferences(ctx)];
+  const out = await doubtedHoldings(db, ctx);
+  for (const step of ACCOUNT_STEPS) out.push(...((await step.doubts?.(db, ctx)) ?? []));
+  return [...out, ...(await rowsToFill(db, ctx)), ...bookedDifferences(ctx)];
 }
 
 async function doubtedHoldings(db: Db, ctx: Context): Promise<OpenItem[]> {

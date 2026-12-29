@@ -190,7 +190,7 @@ describe("the sale value of shares and funds", () => {
 });
 
 describe("capital gains", () => {
-  const bucket = (term: "short" | "long", charge: ComparedGains["buckets"][number]["charge"], net: number, setOffCurrent = 0) => ({ term, charge, net: D(net), setOffCurrent: D(setOffCurrent) });
+  const bucket = (term: "short" | "long", charge: ComparedGains["buckets"][number]["charge"], net: number, setOffCurrent = 0) => ({ term, charge, net: D(net), setOffCurrent: D(setOffCurrent), taxable: D(charge === "exempt" ? 0 : Math.max(net - setOffCurrent, 0)) });
   const year: ComparedGains = { ...NO_GAINS, buckets: [bucket("short", "111A", 500, 100), bucket("long", "112A", 300), bucket("long", "112", -100), bucket("long", "exempt", 70)], setOff: [{ from: "current" }], unsureLines: 2 };
   const itr = (short: number, long: number, all: number) =>
     doc("itr", FY, [filed("gains.total", "PartB-TI.TotalShortTerm", short), filed("gains.total", "PartB-TI.TotalLongTerm", long), filed("gains.total", "PartB-TI.TotalCapGains", all), filed("other", "PartB-TI.SampleRow", 50, { detail: { head: "CapGain" } }), filed("gains.total", "ScheduleCG.TotalSTCG", 500), filed("gains.total", "ScheduleCG.TotalLTCG", 200)]);

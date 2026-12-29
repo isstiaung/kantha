@@ -71,7 +71,7 @@ const FAR = 2.5;
  * apart). Whole names, because the list also has "Sale of land or building", "Rent payment" and "Purchase of vehicle",
  * which are none of these. A category that is not here is kept as "other" under its printed name.
  */
-const CATEGORY_TOPICS: readonly [RegExp, TaxTopic, known?: boolean][] = [
+export const TIS_CATEGORY_TOPICS: readonly [RegExp, TaxTopic, known?: boolean][] = [
   [/^salary$/, "salary"],
   [/^rent received$/, "rent"],
   [/^dividend$/, "dividend"],
@@ -91,7 +91,7 @@ const CATEGORY_TOPICS: readonly [RegExp, TaxTopic, known?: boolean][] = [
 /** The topic a category's printed name stands for, or null when the table does not have it. */
 export function tisTopic(category: string): TaxTopic | null {
   const name = category.replace(/\s+/g, " ").trim().toLowerCase();
-  return CATEGORY_TOPICS.find(([re]) => re.test(name))?.[1] ?? null;
+  return TIS_CATEGORY_TOPICS.find(([re]) => re.test(name))?.[1] ?? null;
 }
 
 // -- A line's texts -----------------------------------------------------------------------------------------------------------

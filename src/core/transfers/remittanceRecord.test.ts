@@ -8,12 +8,13 @@ import type { Account } from "@/core/db/schema";
 import { testDb } from "@/core/db/testing";
 import { perform } from "@/core/decisions";
 import { planFolder, runFolderPlan, RunPasswords } from "@/core/importers/folder";
+import { COLUMN_HEADERS } from "@/core/importers/template/template";
 import { D, ZERO } from "@/core/model/decimal";
-import { REFERENCE_KEY } from "@/core/model/reference";
+import { REFERENCE } from "@/core/model/reference";
 import * as repo from "@/core/repo";
 import { listDeclined, listTransferLinks, rowIdentity, suggestMirrors, suggestTransfers, unplacedTransfers } from "./index";
 
-const HEADER = "date,account,type,asset,quantity,price,amount,currency,fee,fee_in,note,time,reference";
+const HEADER = `date,account,type,asset,quantity,price,amount,currency,fee,fee_in,note,time,${COLUMN_HEADERS.reference}`;
 const bytesOf = (s: string) => new TextEncoder().encode(s);
 
 let n = 0;
@@ -135,7 +136,7 @@ describe("the printed rate a row linked by the bank's reference takes", () => {
     const r1 = await bankRow(db, bank, "2024-08-13", "RFX 130824ABC01111 USD300.0@84", "25200");
     const r2 = await bankRow(db, bank, "2025-02-18", "RFX 180225ABC02222 USD700.0@86", "60200");
     const dep = (date: string, reference: string, amount: number, rate: string | null) =>
-      repo.createTransaction(db, { accountId: x.id, instrumentId: null, type: "DEPOSIT", tradeDate: date, quantity: null, price: null, amount: D(amount), fees: ZERO, taxes: ZERO, currency: "USD", ...(rate ? { fxRateToInr: D(rate) } : {}), narration: `USD deposit ${amount}`, raw: { [REFERENCE_KEY]: reference }, sourceRowHash: `rec-${reference}` });
+      repo.createTransaction(db, { accountId: x.id, instrumentId: null, type: "DEPOSIT", tradeDate: date, quantity: null, price: null, amount: D(amount), fees: ZERO, taxes: ZERO, currency: "USD", ...(rate ? { fxRateToInr: D(rate) } : {}), narration: `USD deposit ${amount}`, raw: { [REFERENCE.key]: reference }, sourceRowHash: `rec-${reference}` });
     const d1 = await dep("2024-08-13", "ABC01111", 300, null);
     const d2 = await dep("2025-02-18", "ABC02222", 700, "85.5");
     const rate = async (id: string) => (await repo.getTransaction(db, id))!.fxRateToInr?.toFixed() ?? null;

@@ -88,6 +88,8 @@ open src-tauri/target/release/bundle/macos/       # then drag Kantha into Applic
 On Windows, build with `npm run tauri build -- --bundles nsis`, which makes an installer in `src-tauri\target\release\bundle\nsis`. On Linux, use
 `npm run tauri build -- --no-bundle`, which makes `src-tauri/target/release/kantha`.
 
+An add-on goes into a folder of its own in `src/addons/` before you build. [How add-ons work](docs/DESIGN.md#add-ons)
+
 To look around first, `npm run dev` opens it in a browser at `localhost:1420` with made-up data. Nothing is saved there.
 
 ## How it is built

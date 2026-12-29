@@ -8,7 +8,7 @@ import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { parseMoneyInput } from "@/core/model/moneyInput";
 import { isIsoDate, today } from "@/core/model/dates";
 import { t } from "@/strings";
-import { KIND_DEFAULTS } from "./kinds";
+import { allIdentifiers, identifierOf, KIND_DEFAULTS } from "./kinds";
 
 /** An ESOP grant's fair value per share as typed on its form: saved with the grant, as its price for that day. */
 export interface GrantFairValue {
@@ -47,6 +47,7 @@ export function InstrumentForm({
   });
   const set = <K extends keyof InstrumentInput>(k: K, v: InstrumentInput[K]) => setF((p) => ({ ...p, [k]: v }));
   const ids = f.identifiers ?? {};
+  const code = identifierOf(f.kind);
   const setId = (k: string, v: string) => {
     const next = { ...ids };
     if (v) next[k] = v;
@@ -83,9 +84,9 @@ export function InstrumentForm({
             onChange={(e) => {
               const kind = e.target.value as InstrumentKind;
               setF((p) => {
-                // a fund's code only makes sense for a fund, and would otherwise be kept unseen
+                // The identifier that only makes sense for another kind would otherwise be persisted invisibly.
                 const identifiers = { ...(p.identifiers ?? {}) };
-                if (kind !== "mf") delete identifiers.amfi;
+                for (const other of allIdentifiers()) if (other.identifier !== identifierOf(kind).identifier) delete identifiers[other.identifier];
                 return { ...p, kind, identifiers, ...(initial ? {} : KIND_DEFAULTS[kind]) };
               });
             }}
@@ -166,8 +167,8 @@ export function InstrumentForm({
         <Field label={t("instruments.form.yahooSymbol")} hint={t("instruments.form.yahooSymbolHint")}>
           <Input value={ids.yahoo ?? ""} onChange={(e) => setId("yahoo", e.target.value)} />
         </Field>
-        <Field label={t("instruments.form.amfiCode")} hint={t("instruments.form.amfiCodeHint")}>
-          <Input value={ids.amfi ?? ""} onChange={(e) => setId("amfi", e.target.value)} />
+        <Field label={t(code.label)} hint={t(code.hint)}>
+          <Input value={ids[code.identifier] ?? ""} onChange={(e) => setId(code.identifier, e.target.value)} />
         </Field>
       </div>
       <Checkbox

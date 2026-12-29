@@ -2,6 +2,7 @@
 
 import type { InstrumentKind, OwnInstrumentKind } from "@/core/model/enums";
 import type { InstrumentInput } from "@/core/repo";
+import type { StringKey } from "@/strings";
 
 /** Sensible defaults when the user picks a kind. */
 export const KIND_DEFAULTS: Readonly<Record<OwnInstrumentKind, Partial<InstrumentInput>> & Partial<Record<InstrumentKind, Partial<InstrumentInput>>>> = {
@@ -18,3 +19,17 @@ export const KIND_DEFAULTS: Readonly<Record<OwnInstrumentKind, Partial<Instrumen
   cash: { assetClass: "cash", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
   index: { assetClass: "equity", geography: "india", currency: "INR", liquidity: "liquid", manualValued: false },
 };
+
+/** The code a kind's prices are looked up by, beside the Yahoo ticker: where it is kept, and the words for it. */
+export interface KindIdentifier {
+  identifier: string;
+  label: StringKey;
+  hint: StringKey;
+  /** The price source, on the Instruments page ({id}). */
+  source: StringKey;
+}
+const FUND_CODE: KindIdentifier = { identifier: "amfi", label: "instruments.form.amfiCode", hint: "instruments.form.amfiCodeHint", source: "instruments.source.amfi" };
+export const KIND_IDENTIFIERS: ReadonlyMap<InstrumentKind, KindIdentifier> = new Map([["mf", FUND_CODE]]);
+/** A kind with no code of its own is asked for a fund's: an ETF has one too. */
+export const identifierOf = (kind: InstrumentKind): KindIdentifier => KIND_IDENTIFIERS.get(kind) ?? FUND_CODE;
+export const allIdentifiers = (): KindIdentifier[] => [...KIND_IDENTIFIERS.values()];

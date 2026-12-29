@@ -64,7 +64,7 @@ describe.skipIf(!file)("holdings reconstruction on a db copy", () => {
       const own = all.filter((t) => t.accountId === a.id);
       const off = cps
         .map((c) => {
-          const cash = ledgerBalance(buildPositionBook(own, c.date), a, a.currency);
+          const cash = ledgerBalance(buildPositionBook(own, c.date), a, a.currency, (id) => instr.get(id)?.symbol);
           const float = a.type === "broker" ? fundRailFloat(own, c.date, (id) => byId.get(id)?.narration, (id) => instr.get(id)?.kind === "mf") : ZERO;
           return { c, v: cash.minus(float) };
         })

@@ -3,6 +3,7 @@
 
 import { fundHouseWords } from "@/core/holdings/fundHouse";
 import { sharingDemat } from "@/core/holdings/demat";
+import { ACCOUNT_STEPS } from "@/core/importers/accountSteps";
 import type { Db } from "@/core/db/drizzle";
 import { sourceIdsFor } from "@/core/market";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
@@ -144,7 +145,7 @@ function reconcileBalance(e: Engine, account: Account, cp: Checkpoint): Reconcil
   if (CASH_LEDGER_ACCOUNT_TYPES.has(account.type)) {
     basis = "cash";
     // cash, read as amount owed on a card
-    engine = ledgerBalance(bookAt(e, cp.date), account, cp.currency);
+    engine = ledgerBalance(bookAt(e, cp.date), account, cp.currency, (id) => e.ctx.instruments.get(id)?.symbol);
     if (liability) note = t("reconcile.lines.owed");
     // a broker's statement balance is its trading ledger: money in the fund rails on that day is not in it
     if (account.type === "broker" && engine !== null) {
@@ -201,6 +202,12 @@ function reconcileHolding(e: Engine, account: Account, cp: Checkpoint, instrumen
     let engine = [...holders].reduce((q, id) => q.plus(book.get(instrumentKey(id, cp.instrumentId!))?.quantity ?? ZERO), ZERO);
     let note: string | undefined;
     if (holders.size > 1 && !engine.eq(pos?.quantity ?? ZERO)) note = t("reconcile.lines.sharedDemat");
+    for (const step of ACCOUNT_STEPS) {
+      const more = instrument ? step.holding?.(book, account, instrument) : null;
+      if (!more) continue;
+      engine = engine.plus(more.units);
+      note = more.note;
+    }
     // a depository statement "as on" a date has not seen the trades that settle after it
     if (cp.source === "nsdl_cdsl_cas") {
       // a trade settles one settlement day later (two before 27 Jan 2023), skipping weekends, exchange holidays and days the

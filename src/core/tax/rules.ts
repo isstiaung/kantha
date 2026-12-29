@@ -64,7 +64,7 @@ export type RateSpec = { type: "flat"; percent: string } | { type: "slab" } | { 
 /** The provision that charges the gain: it decides the bucket for set-off, the yearly exemption and the surcharge cap. */
 export type Charge = "normal" | "111A" | "112" | "112A" | "exempt";
 
-interface ActSections {
+export interface ActSections {
   act1961: string | null;
   act2025: string | null;
 }

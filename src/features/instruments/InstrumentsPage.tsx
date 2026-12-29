@@ -16,6 +16,7 @@ import { useAutoPrices } from "@/features/market/hooks";
 import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
+import { allIdentifiers } from "./kinds";
 
 const PURITY_KEY: Record<string, StringKey> = { "24k": "instruments.source.carat24", "22k": "instruments.source.carat22", "18k": "instruments.source.carat18" };
 
@@ -24,7 +25,7 @@ function priceSourceText(i: Instrument): string {
   const gold = i.identifiers.gold;
   if (gold) return t("instruments.source.gold", { purity: PURITY_KEY[gold] ? t(PURITY_KEY[gold]) : gold });
   if (i.identifiers.yahoo) return t("instruments.source.yahoo", { symbol: i.identifiers.yahoo });
-  if (i.identifiers.amfi) return t("instruments.source.amfi", { code: i.identifiers.amfi });
+  for (const { identifier, source } of allIdentifiers()) if (i.identifiers[identifier]) return t(source, { code: i.identifiers[identifier] });
   return t("instruments.source.lookedUp");
 }
 

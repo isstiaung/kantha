@@ -14,8 +14,8 @@
 //                      before charges | on record: the TIS's "sale of securities and units of mutual fund".
 //   capital gains      app: by term, AFTER this year's losses are set against this year's gains and BEFORE losses brought
 //                      forward and the yearly tax-free limit, which is what Part B-TI of a return states (gains.ts: a
-//                      bucket's net gain less `setOffCurrent`) | filed: Part B-TI's short-term, long-term and total, any
-//                      other row it has under the head being a part of the total | computed: the head's total only.
+//                      bucket's net gain less `setOffCurrent`); the total adds the gains in no set-off, as the return's does |
+//                      filed: Part B-TI's short-term, long-term and total | computed: the head's total only.
 //   business           on record: the TIS's business receipts | filed: gross receipts under the presumptive sections, and
 //                      the head's income | computed: the head's income. The app works out no business income.
 //   the computation    salary, house property, other sources, gross total income, deductions, total income, the tax, rebate,
@@ -51,11 +51,11 @@
 
 import { indianFy } from "@/core/analytics/periods";
 import { addDays, daysBetween, type IsoDate } from "@/core/model/dates";
-import { D, ZERO, type Dec } from "@/core/model/decimal";
+import { D, Decimal, ZERO, type Dec } from "@/core/model/decimal";
 import type { TaxClass } from "@/core/tax/rules";
-import type { BucketTotal, SetOffStep, TaxLine } from "@/core/tax/gains";
-import type { IncomeYear, TaxPayment } from "@/core/tax/income";
 import { list } from "@/strings/format";
+import { EXEMPT_GAINS, type BucketTotal, type SetOffStep, type TaxLine } from "@/core/tax/gains";
+import type { IncomeYear, TaxPayment } from "@/core/tax/income";
 import {
   INTEREST_TOPICS,
   ITR_ONLY,
@@ -69,8 +69,8 @@ import {
   intimationEntry,
   itrChallans,
   itrEntry,
+  itrGainsApart,
   itrInterest,
-  itrOtherGains,
   itrPresumptiveReceipts,
   itrTdsByGroup,
   tisEntry,
@@ -239,7 +239,7 @@ export const COMPARE_REASONS = [
   "refund_with_interest",
   "computed_then_differs",
 ] as const;
-type CompareReason = (typeof COMPARE_REASONS)[number];
+export type CompareReason = (typeof COMPARE_REASONS)[number];
 
 /** A reason with the figure it speaks of, where it has one. */
 export interface CompareNote {
@@ -329,7 +329,7 @@ export type ComparedDoc = TaxDoc & { id?: string; importedAt?: string };
 export type ComparedIncome = Pick<IncomeYear, "interest" | "dividends" | "tds">;
 /** What the comparison reads of the app's year of capital gains (a `TaxYear`). */
 export interface ComparedGains {
-  buckets: readonly Pick<BucketTotal, "term" | "charge" | "net" | "setOffCurrent">[];
+  buckets: readonly Pick<BucketTotal, "term" | "charge" | "net" | "setOffCurrent" | "taxable">[];
   setOff: readonly Pick<SetOffStep, "from">[];
   exempt: Dec;
   unsureLines: number;
@@ -466,7 +466,7 @@ interface Ctx {
 type RowSeed = Pick<CompareRow, "id" | "group" | CompareColumn> & Partial<Pick<CompareRow, "parts" | "reporters" | "appPayers">> & { pairs: Pairs; reasons?: (row: RowView) => (CompareNote | null | false)[] };
 
 /** What a row's reasons are decided on. */
-interface RowView {
+export interface RowView {
   cells: Pick<CompareRow, CompareColumn>;
   /** Whether two columns both have a figure and differ by more than rounding. */
   differ: (a: CompareColumn, b: CompareColumn) => boolean;
@@ -690,28 +690,32 @@ function incomeRows(c: Ctx): (CompareRow | null)[] {
   return [interest, dividends, saleValue];
 }
 
+/** What is said of the capital gains rows, in this order. */
+export const GAINS_NOTES: readonly ((row: { v: RowView; year: ComparedGains | null; isTotal: boolean }) => CompareNote | null | false)[] = [
+  ({ v }) => v.has("app") && { code: "gains_what_app_counts" },
+  ({ v, year, isTotal }) => !isTotal && v.differ("filed", "app") && (year?.setOff ?? []).some((s) => s.from === "current") && { code: "gains_set_off_choice" },
+  ({ v }) => v.differ("filed", "app") && { code: "gains_charges_in_cost" },
+  ({ v, year }) => v.differ("filed", "app") && year !== null && year.unsureLines > 0 && { code: "gains_not_sure", count: year.unsureLines },
+  ({ v, year }) => v.differ("filed", "app") && year !== null && year.needs.length > 0 && { code: "gains_needs", count: year.needs.length },
+  ({ v, year }) => v.differ("filed", "app") && worth(year?.exempt) && { code: "gains_exempt_apart", amount: year!.exempt },
+  ({ v }) => onlyImported(v, "filed"),
+];
+
 function gainsRows(c: Ctx): (CompareRow | null)[] {
   const { year } = c;
+  const buckets = year?.buckets ?? [];
+  const ofTerm = (term: "short" | "long") => buckets.filter((b) => b.term === term && !EXEMPT_GAINS.has(b.charge));
   // a bucket's gain left after this year's losses: never negative, a loss of the year shows as nothing (it is carried on)
-  // what the law exempts is in no figure
-  const ofTerm = (term: "short" | "long") => (year?.buckets ?? []).filter((b) => b.term === term && b.charge !== "exempt");
-  const afterSetOff = (term: "short" | "long"): Dec => total(ofTerm(term).filter((b) => b.net.gt(0)).map((b) => b.net.minus(b.setOffCurrent)));
+  const left = (b: (typeof buckets)[number]): Dec => (EXEMPT_GAINS.has(b.charge) ? b.taxable : Decimal.max(b.net, ZERO).minus(b.setOffCurrent));
+  const afterSetOff = (term: "short" | "long"): Dec => total(ofTerm(term).map(left));
   const beforeSetOff = (term: "short" | "long"): Dec => total(ofTerm(term).map((b) => b.net));
-  const setOffThisYear = (year?.setOff ?? []).some((s) => s.from === "current");
+  // the head's total, and what of it the two terms' rows do not hold
+  const ofAll = total(buckets.map(left));
+  const besides = ofAll.minus(afterSetOff("short")).minus(afterSetOff("long"));
   const reasons =
     (isTotal: boolean) =>
-    (v: RowView): (CompareNote | null | false)[] => {
-      const apart = v.differ("filed", "app");
-      return [
-        v.has("app") && { code: "gains_what_app_counts" },
-        apart && setOffThisYear && !isTotal && { code: "gains_set_off_choice" },
-        apart && { code: "gains_charges_in_cost" },
-        apart && year !== null && year.unsureLines > 0 && { code: "gains_not_sure", count: year.unsureLines },
-        apart && year !== null && year.needs.length > 0 && { code: "gains_needs", count: year.needs.length },
-        apart && worth(year?.exempt) && { code: "gains_exempt_apart", amount: year!.exempt },
-        onlyImported(v, "filed"),
-      ];
-    };
+    (v: RowView): (CompareNote | null | false)[] =>
+      GAINS_NOTES.map((note) => note({ v, year, isTotal }));
   const term = (id: "gainsShort" | "gainsLong", which: "short" | "long"): CompareRow | null => {
     const filed = itrEntry(c.itr, ITR_ONLY[id]);
     const before = itrEntry(c.itr, which === "short" ? ITR_ONLY.gainsShortBeforeSetOff : ITR_ONLY.gainsLongBeforeSetOff);
@@ -728,13 +732,14 @@ function gainsRows(c: Ctx): (CompareRow | null)[] {
       reasons: reasons(false),
     });
   };
-  // a row of the return beside the two terms goes by the form's own name; every gain of the app is of one term or the other
-  const others = itrOtherGains(c.itr);
+  const apartFiled = itrGainsApart(c.itr);
+  // a row of the form with no name here goes by the form's own
+  const unnamed = apartFiled.filter((e) => e.topic === "other");
   const computed = computedCell(c, "gainsTotal");
   const all = rowOf({
     id: "gainsTotal",
     group: "gains",
-    app: year ? figure(afterSetOff("short").plus(afterSetOff("long")), "app") : missing("app_nothing"),
+    app: year ? figure(ofAll, "app") : missing("app_nothing"),
     onRecord: NOT_HERE(),
     filed: filedCell(c, "gainsTotal"),
     computed,
@@ -742,7 +747,10 @@ function gainsRows(c: Ctx): (CompareRow | null)[] {
       ["filed", "app"],
       ["computed", "filed"],
     ],
-    parts: others.length > 0 ? [{ id: "otherGains", label: list(others.map((e) => e.label)), ...(year ? { app: ZERO } : {}), filed: total(others.map((e) => e.amount)) }] : [],
+    parts:
+      !besides.isZero() || apartFiled.length > 0
+        ? [{ id: "otherGains", ...(unnamed.length > 0 ? { label: list(unnamed.map((e) => e.label)) } : {}), ...(year ? { app: besides } : {}), ...(apartFiled.length > 0 ? { filed: total(apartFiled.map((e) => e.amount)) } : {}) }]
+        : [],
     reasons: (v) => [...reasons(true)(v), thenDiffers(computed)],
   });
   return [term("gainsShort", "short"), term("gainsLong", "long"), all];
@@ -793,11 +801,12 @@ function tdsRows(c: Ctx): (CompareRow | null)[] {
   const claimed = itrTdsByGroup(c.itr);
   const noAis = (): MissingCell => missing("no_document", "ais");
   const computed = computedCell(c, "tds");
-  const appOf: Partial<Record<TdsGroup, Dec>> = income ? { interest: income.tds.byKind.interest, dividend: income.tds.byKind.dividend, other: income.tds.byKind.other } : {};
+  // a kind of TDS and a group of one name are the same thing
+  const appOf = (g: TdsGroup): Dec | undefined => (income ? (income.tds.byKind as Partial<Record<string, Dec>>)[g] : undefined);
   // what the app cannot see: tax taken off professional receipts, a salary or anything else no statement of an account prints
   const outside = (["business", "salary", "other"] as const).some((g) => some(onRecord?.byGroup[g]) || some(claimed?.byGroup[g]));
   const parts = TDS_GROUPS.filter((g) => g !== "interest" && g !== "dividend")
-    .map((g): ComparePart => ({ id: `tds.${g}`, ...(some(appOf[g]) ? { app: appOf[g] } : {}), ...(some(onRecord?.byGroup[g]) ? { onRecord: onRecord!.byGroup[g] } : {}), ...(some(claimed?.byGroup[g]) ? { filed: claimed!.byGroup[g] } : {}) }))
+    .map((g): ComparePart => ({ id: `tds.${g}`, ...(some(appOf(g)) ? { app: appOf(g) } : {}), ...(some(onRecord?.byGroup[g]) ? { onRecord: onRecord!.byGroup[g] } : {}), ...(some(claimed?.byGroup[g]) ? { filed: claimed!.byGroup[g] } : {}) }))
     .filter((p) => p.app !== undefined || p.onRecord !== undefined || p.filed !== undefined);
   const all = rowOf({
     id: "tds",

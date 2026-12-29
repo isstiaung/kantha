@@ -1,6 +1,6 @@
 // What an add-on is: something added to the app without changing a line of it, such as a reader for one more bank, or a kind
 // of holding with its prices and its guide. One lives in a folder of its own here, `src/addons/<name>/index.ts`, exports
-// ADD_ON, and is built in with the app (docs/DESIGN.md, "Add-ons"). `property` ships with the app and is one to read first.
+// ADD_ON, and is built in with the app, however many there are (docs/DESIGN.md, "Add-ons"). `property` ships with the app and is one to read first.
 
 import type { Catalog } from "@/strings";
 
