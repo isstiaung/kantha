@@ -27,7 +27,7 @@ import { DEFAULT_STALE_DAYS, staleDaysFor } from "@/core/engine/market";
 import { holdingClass, valuePositions, withoutValue } from "@/core/engine/valuation";
 import type { AnalyticsContext } from "@/core/analytics/context";
 import { addMonths, indianFy } from "@/core/analytics/periods";
-import { realisedPnl } from "@/core/analytics/realised";
+import { allDisposals, realisedPnl } from "@/core/analytics/realised";
 import { classify, type NotCapitalKind } from "./classify";
 import { capitalGains, settleYears, taxLines, type CapitalGainsOptions, type CapitalGainsReport, type TaxEstimate, type TaxLine, type TaxNeed, type TaxYear, type Term, type YearSettlement } from "./gains";
 import { ruleFor, type Charge, type RateSpec, type ReasonCode, type TaxClass } from "./rules";
@@ -144,8 +144,7 @@ export function openHoldings(ledger: TaxLedger, instrumentId: string): OpenHoldi
   const accounts = [...new Set(ledger.rowsOf(instrumentId).map((t) => t.accountId))];
   if (accounts.length === 0) return [];
   const probes = accounts.map((accountId): HypotheticalSale => ({ id: `hypothetical:probe:${accountId}:${instrumentId}`, accountId, instrumentId, day: ledger.day, units: null, amount: ZERO, currency: ledger.a.ctx.baseCurrency, rateToInr: null }));
-  const { sales, deposits } = realisedPnl(ledgerWith(ledger, probes, "instruments"));
-  const sold = new Map([...sales, ...deposits].map((s) => [s.txnId, s]));
+  const sold = new Map(allDisposals(realisedPnl(ledgerWith(ledger, probes, "instruments"))).map((s) => [s.txnId, s]));
   const out: OpenHolding[] = [];
   for (const p of probes) {
     const sale = sold.get(p.id);

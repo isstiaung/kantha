@@ -240,6 +240,7 @@ const FIELD_KEYS: Record<string, StringKey> = {
   gainInr: "settings.check.fields.gainInr",
   shortTermInr: "settings.check.fields.shortTermInr",
   longTermInr: "settings.check.fields.longTermInr",
+  npsInr: "settings.check.fields.npsInr",
   totalInr: "settings.check.fields.totalInr",
   unpriced: "settings.check.fields.unpriced",
   checkpointDate: "settings.check.fields.checkpointDate",

@@ -29,7 +29,7 @@ import type { IsoDate } from "@/core/model/dates";
 import { exchangeTradeDay } from "@/core/engine/positions";
 import type { AnalyticsContext } from "@/core/analytics/context";
 import { addMonths, indianFy } from "@/core/analytics/periods";
-import { realisedPnl, type ConsumedLot, type RealisedSale } from "@/core/analytics/realised";
+import { allDisposals, realisedPnl, type ConsumedLot, type RealisedSale } from "@/core/analytics/realised";
 import { classify, type FundTaxKind, type NotCapitalKind } from "./classify";
 import {
   ACT_2025_FROM,
@@ -267,7 +267,7 @@ export interface TaxYear extends YearSettlement {
   lineReasons: Partial<Record<ReasonCode, number>>;
   /**
    * Lines' plain gain + the amounts that are not capital gains = realisedPnl's total for the year; `difference` is zero. FD and
-   * RD interest is in `TaxYear.interest`, not in `notCapital` here: realisedPnl keeps it out of its total, as income.
+   * RD interest and NPS are in `TaxYear.notCapital`, not in `notCapital` here: realisedPnl keeps both out of its total.
    */
   reconciliation: { lines: Dec; notCapital: Dec; realised: Dec; difference: Dec };
 }
@@ -315,8 +315,7 @@ function taxOn(t: TermRule, gain: Dec): Dec {
 
 /** One line per consumed lot of every sale realisedPnl reports, by the rule in force on the sale date; FDs and RDs come out as interest. */
 export function taxLines(a: AnalyticsContext, options: CapitalGainsOptions = {}): TaxLinesReport {
-  const { sales, deposits } = realisedPnl(a);
-  return linesOf(a, [...sales, ...deposits], options);
+  return linesOf(a, allDisposals(realisedPnl(a)), options);
 }
 
 function linesOf(a: AnalyticsContext, sales: readonly RealisedSale[], options: CapitalGainsOptions): TaxLinesReport {
@@ -682,8 +681,8 @@ export function settleYears(lines: readonly TaxLine[], options: CapitalGainsOpti
 /** Capital gains per financial year by the class the law uses, with the estimate of tax and the reconciliation to realisedPnl. */
 export function capitalGains(a: AnalyticsContext, options: CapitalGainsOptions = {}): CapitalGainsReport {
   const realised = realisedPnl(a);
-  const { lines, notCapital, needs } = linesOf(a, [...realised.sales, ...realised.deposits], options);
-  const deposits = new Set(realised.deposits.map((s) => s.txnId));
+  const { lines, notCapital, needs } = linesOf(a, allDisposals(realised), options);
+  const inTotal = new Set(realised.sales.map((s) => s.txnId));
   const span = [...realised.byFy, ...realised.deposits].map((y) => y.fy).sort((x, y) => x - y);
   const settled = settleYears(lines, {
     ...options,
@@ -708,7 +707,7 @@ export function capitalGains(a: AnalyticsContext, options: CapitalGainsOptions =
       plain = plain.plus(l.gain);
       for (const r of l.reasons) lineReasons[r] = (lineReasons[r] ?? 0) + 1;
     }
-    const outside = other.filter((l) => !deposits.has(l.saleTxnId)).reduce((acc, l) => acc.plus(l.amount), ZERO);
+    const outside = other.filter((l) => inTotal.has(l.saleTxnId)).reduce((acc, l) => acc.plus(l.amount), ZERO);
     const total = fyRealised?.totalInr ?? ZERO;
     const reasons = new Set(year.reasons);
     // the return converts a foreign-currency gain by its own rule; these figures are at the app's exchange rates

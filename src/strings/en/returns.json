@@ -135,11 +135,13 @@
   "realised": {
     "title": "Realised gain by financial year",
     "note": "The oldest units are counted as sold first. This is for tracking, not a tax computation. Equity is long-term after 12 months, most other holdings after 36. Interest from FDs and RDs is not a gain: it is on the Tax page.",
+    "npsNote": "NPS is apart from the total: what units had gained when they were cancelled for charges, moved to another scheme or withdrawn.",
     "year": "Year",
     "sales": "Sales",
     "shortTerm": "Short-term",
     "longTerm": "Long-term",
     "unitFees": "Fees paid in units",
+    "nps": "NPS",
     "byAssetClass": "By asset class",
     "noRate": {
       "one": "{count} with no exchange rate",

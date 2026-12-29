@@ -259,11 +259,16 @@ export function ReturnsPage() {
 // -- pieces ---------------------------------------------------------------------
 
 function RealisedCard({ realised }: { realised: ReturnType<typeof realisedPnl> | null }) {
+  const anyNps = realised !== null && realised.nps.length > 0;
+  const anyUnitFees = realised !== null && realised.unitFees.length > 0;
   return (
     <Card className="mb-4 p-4">
       <div className="mb-2 flex items-baseline justify-between">
         <div className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.realised.title")}</div>
-        <div className="text-[11px] text-neutral-500">{t("returns.realised.note")}</div>
+        <div className="text-[11px] text-neutral-500">
+          {t("returns.realised.note")}
+          {anyNps && <> {t("returns.realised.npsNote")}</>}
+        </div>
       </div>
       {realised && realised.byFy.length > 0 ? (
         <Table>
@@ -274,7 +279,8 @@ function RealisedCard({ realised }: { realised: ReturnType<typeof realisedPnl> |
               <Th right>{t("returns.realised.shortTerm")}</Th>
               <Th right>{t("returns.realised.longTerm")}</Th>
               <Th right>{t("terms.total")}</Th>
-              <Th right>{t("returns.realised.unitFees")}</Th>
+              {anyUnitFees && <Th right>{t("returns.realised.unitFees")}</Th>}
+              {anyNps && <Th right>{t("returns.realised.nps")}</Th>}
               <Th>{t("returns.realised.byAssetClass")}</Th>
               <Th />
             </tr>
@@ -294,7 +300,8 @@ function RealisedCard({ realised }: { realised: ReturnType<typeof realisedPnl> |
                   <Money value={fy.totalInr} signed />
                 </Td>
                 {/* units paid as fees in kind: their cost, a loss kept apart from the sales */}
-                <Td right>{fy.unitFees.length > 0 ? <Money value={fy.unitFeesInr.neg()} signed /> : null}</Td>
+                {anyUnitFees && <Td right>{fy.unitFees.length > 0 ? <Money value={fy.unitFeesInr.neg()} signed /> : null}</Td>}
+                {anyNps && <Td right>{fy.nps.length > 0 ? <Money value={fy.npsInr} signed /> : null}</Td>}
                 <Td>
                   <div className="flex flex-wrap gap-1">
                     {Object.entries(fy.byAssetClass).map(([cls, b]) => (
@@ -304,7 +311,7 @@ function RealisedCard({ realised }: { realised: ReturnType<typeof realisedPnl> |
                     ))}
                   </div>
                 </Td>
-                <Td>{fy.unconverted + fy.unitFeesUnconverted > 0 && <Badge tone="amber">{t("returns.realised.noRate", { count: fy.unconverted + fy.unitFeesUnconverted })}</Badge>}</Td>
+                <Td>{fy.unconverted + fy.unitFeesUnconverted + fy.npsUnconverted > 0 && <Badge tone="amber">{t("returns.realised.noRate", { count: fy.unconverted + fy.unitFeesUnconverted + fy.npsUnconverted })}</Badge>}</Td>
               </tr>
             ))}
           </tbody>

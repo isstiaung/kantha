@@ -216,6 +216,18 @@ describe("buildSnapshot", () => {
     expect(Object.keys(s.sections.realised!).filter((k) => k.includes("FD-0001"))).toEqual([]);
   });
 
+  it("gives what NPS units that left had gained a field of its own, not a realised gain", async () => {
+    const w = await world();
+    const pension = await repo.createAccount(w.db, { institution: "Sample CRA", name: "Tier I", type: "nps", currency: "INR", country: "IN" });
+    const scheme = await repo.createInstrument(w.db, { kind: "nps_scheme", name: "Sample Scheme E", symbol: "NPS-SMP-E-T1", currency: "INR", assetClass: "equity", geography: "india", identifiers: {} });
+    const row = (type: NewTransaction["type"], tradeDate: string, quantity: string, amount: string) =>
+      repo.createTransaction(w.db, { accountId: pension.id, instrumentId: scheme.id, type, tradeDate, quantity: D(quantity), price: null, amount: D(amount), fees: D(0), taxes: D(0), currency: "INR", narration: null });
+    await row("BUY", "2024-05-01", "100", "1000");
+    await row("SELL", "2024-11-01", "40", "460");
+    const s = await buildSnapshot(w.db, AS_OF);
+    expect(s.sections.realised!["FY 2024-25 | Sample CRA · Tier I | nps_scheme:NPS-SMP-E-T1"]).toEqual({ sales: 1, proceedsInr: "460", costInr: "400", npsInr: "60" });
+  });
+
   it("keys accounts by institution and name, instruments by ISIN or kind and symbol, and rewrites ids in To settle", async () => {
     const w = await world();
     const s = await buildSnapshot(w.db, AS_OF);

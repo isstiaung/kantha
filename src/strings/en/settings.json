@@ -347,6 +347,7 @@
       "gainInr": "Realised gain (INR)",
       "shortTermInr": "Short-term gain (INR)",
       "longTermInr": "Long-term gain (INR)",
+      "npsInr": "NPS gain (INR)",
       "totalInr": "Total (INR)",
       "unpriced": "Holdings with no price",
       "checkpointDate": "Date of the statement balance",

@@ -398,11 +398,16 @@ function holdingsSection(c: Ctx): SnapshotSection {
   return s.section();
 }
 
-/** Realised gain per Indian FY, account and instrument (analytics' FIFO replay). What FDs and RDs paid is in the income section. */
+/**
+ * Realised gain per Indian FY, account and instrument (analytics' FIFO replay). What FDs and RDs paid is in the income section;
+ * what NPS units that left had gained is here in a field of its own, as Returns shows it, and is no realised gain.
+ */
 function realisedSection(c: Ctx): SnapshotSection {
   const s = new Sums();
-  for (const sale of realisedPnl(buildAnalytics(c.inputAsOf)).sales) {
-    s.add([fyKey(sale.fy), c.keys.account(sale.accountId), c.keys.instrument(sale.instrumentId)].join(SEP), {
+  const { sales, nps } = realisedPnl(buildAnalytics(c.inputAsOf));
+  const keyOf = (x: (typeof sales)[number]): string => [fyKey(x.fy), c.keys.account(x.accountId), c.keys.instrument(x.instrumentId)].join(SEP);
+  for (const sale of sales) {
+    s.add(keyOf(sale), {
       sales: 1,
       proceedsInr: sale.proceedsInr,
       costInr: sale.costInr,
@@ -411,6 +416,7 @@ function realisedSection(c: Ctx): SnapshotSection {
       longTermInr: sale.longTermInr,
     });
   }
+  for (const x of nps) s.add(keyOf(x), { sales: 1, proceedsInr: x.proceedsInr, costInr: x.costInr, npsInr: x.gainInr });
   return s.section();
 }
 

@@ -616,8 +616,8 @@
       }
     },
     "reconcile": {
-      "agree": "The gains on the lots above ({lines}) and these amounts other than FD and RD interest ({other}) add up to {realised}, the realised gain Returns shows for {year}.",
-      "differ": "The gains on the lots above ({lines}) and these amounts other than FD and RD interest ({other}) differ by {difference} from the realised gain Returns shows for {year} ({realised})."
+      "agree": "The gains on the lots above ({lines}) and these amounts, leaving out FD and RD interest and NPS ({other}), add up to {realised}, the realised gain Returns shows for {year}.",
+      "differ": "The gains on the lots above ({lines}) and these amounts, leaving out FD and RD interest and NPS ({other}), differ by {difference} from the realised gain Returns shows for {year} ({realised})."
     },
     "income": {
       "none": "No interest, dividends, TDS or tax payments in this year."
