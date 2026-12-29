@@ -29,13 +29,20 @@ function texts(dir, depth = 2) {
 /** Code a library carries inside its own files, where no licence file shows it. */
 const CARRIES = { unpdf: "contains pdf.js, Copyright Mozilla Foundation, Apache-2.0, https://github.com/mozilla/pdf.js" };
 
+/** Licence texts a library leaves out: from a sister library of the same source, or for what it links in, kept in scripts/licences. */
+const TEXT_IN = { "alloc-stdlib": "alloc-no-stdlib" };
+const LINKS_IN = { "webview2-com-sys": { what: "Microsoft's WebView2 loader", file: "scripts/licences/webview2-loader.txt" } };
+
+/** Where a library's source is, from what its package.json says. */
+const address = (r) => (typeof r === "string" ? (r.includes(":") ? r : `https://github.com/${r}`) : r?.url)?.replace(/^git\+/, "").replace(/^git:/, "https:").replace(/^ssh:\/\/git@/, "https://").replace(/^github:/, "https://github.com/").replace(/\.git$/, "");
+
 const libraries = [];
 const lock = JSON.parse(readFileSync("package-lock.json", "utf8")).packages;
 for (const [path, p] of Object.entries(lock)) {
   // Tailwind is a build tool, but its base styles are in the built page
   if (path === "" || (p.dev && path !== "node_modules/tailwindcss") || !existsSync(join(path, "package.json"))) continue;
   const own = JSON.parse(readFileSync(join(path, "package.json"), "utf8"));
-  libraries.push({ name: own.name, version: own.version, licence: own.license ?? p.license, dir: path });
+  libraries.push({ name: own.name, version: own.version, licence: own.license ?? p.license, dir: path, home: address(own.repository) });
 }
 if (!args.includes("--web-only")) {
   const filter = targets.flatMap((t) => ["--filter-platform", t]);
@@ -68,17 +75,19 @@ if (none.length > 0) throw new Error(`No licence found for ${none.map((l) => l.n
 
 // the same text is printed once, under every library that has it
 const byText = new Map();
-const line = (l) => `${l.name} ${l.version} (${l.licence ?? "see below"})${CARRIES[l.name] ? `, ${CARRIES[l.name]}` : ""}`;
+const line = (l) => `${l.name} ${l.version} (${l.licence ?? "see below"})${CARRIES[l.name] ? `, ${CARRIES[l.name]}` : ""}${l.home ? `, ${l.home}` : ""}`;
 for (const l of libraries) {
-  const files = texts(l.dir);
+  const files = texts(TEXT_IN[l.name] ? libraries.find((x) => x.name === TEXT_IN[l.name]).dir : l.dir);
+  const linked = LINKS_IN[l.name];
+  if (linked) byText.set(readFileSync(linked.file, "utf8").trim(), [`${linked.what}, in ${line(l)}`]);
   if (files.length === 0) {
     const key = `The library carries no licence text; it states: ${l.licence}.`;
-    byText.set(key, [...(byText.get(key) ?? []), line(l) + (l.home ? `, ${l.home}` : "")]);
+    byText.set(key, [...(byText.get(key) ?? []), line(l)]);
   }
   for (const f of files) {
     const text = readFileSync(f, "utf8").replace(/\r\n/g, "\n").trim();
     const inner = dirname(relative(l.dir, f));
-    if (text) byText.set(text, [...(byText.get(text) ?? []), line(l) + (inner === "." ? "" : `, ${inner}`)]);
+    if (text) byText.set(text, [...(byText.get(text) ?? []), line(l) + (inner === "." || inner.startsWith("..") ? "" : `, ${inner}`)]);
   }
 }
 const rule = "=".repeat(80);
