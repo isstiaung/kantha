@@ -71,7 +71,7 @@ export const instrumentCreate = defineAction({
       const isin = isinOf(p);
       const aliased = isin ? new Set((await db.select().from(instrumentAliases)).filter((a) => a.rawIdentifier.trim().toUpperCase() === isin).map((a) => a.instrumentId)) : new Set<string>();
       const alike = (await instrumentsInCreationOrder(db)).filter((i) => sameInstrument(i, p) || aliased.has(i.id));
-      const before = (await repo.listDecisions(db)).filter((d) => d.status === "applied" && sameInstrument(instrumentMadeBy(d), p)).length;
+      const before = instrumentsMade(await repo.listDecisions(db), p);
       const existing = alike[before];
       if (existing) {
         const after = await repo.updateInstrumentWith(db, existing.id, adoptedFields(p, existing), prices);
@@ -97,12 +97,31 @@ const isinOf = (i: Identity): string | null => i.isin?.trim().toUpperCase() || n
  * One security, in resolve.ts's order: both with an ISIN, the same ISIN; otherwise (one or neither has one) the same kind and the
  * same symbol, or name when there is no symbol, spelling aside.
  */
-const sameInstrument = (a: Identity | null, b: Identity): boolean => {
-  if (a === null) return false;
+const sameInstrument = (a: Identity, b: Identity): boolean => {
   const [x, y] = [isinOf(a), isinOf(b)];
   if (x && y) return x === y;
   return a.kind === b.kind && spelling(a.symbol?.trim() || a.name) === spelling(b.symbol?.trim() || b.name);
 };
+
+/**
+ * How many instruments alike the decisions, in their order, have made and left there: on their own or with the property in them,
+ * less those deleted since, each as it has been edited by now. A delete that was refused on this replay counts too: an import had
+ * put rows on the instrument first, and the user had it gone before they made the next.
+ */
+function instrumentsMade(decisions: readonly { kind: string; status: string; payload: unknown }[], like: Identity): number {
+  const there: Identity[] = [];
+  for (const d of decisions) {
+    if (d.status !== "applied" && !(d.status === "failed" && d.kind === "instrument.delete")) continue;
+    const made = instrumentMadeBy(d);
+    if (made) there.push(made);
+    if (d.kind !== "instrument.delete" && d.kind !== "instrument.update") continue;
+    const { instrument, patch } = d.payload as { instrument: InstrumentRef; patch?: Partial<repo.InstrumentInput> };
+    // one the import made is not among them
+    const at = there.findIndex((i) => sameInstrument(i, instrument));
+    if (at >= 0) there.splice(at, 1, ...(d.kind === "instrument.update" ? [{ ...there[at]!, ...patch }] : []));
+  }
+  return there.filter((i) => sameInstrument(i, like)).length;
+}
 
 /** The user's fields over the import's: what they set wins, what they left empty keeps the import's, identifiers merge; an ISIN the import holds stays. */
 function adoptedFields(p: repo.InstrumentInput, existing: Instrument): Partial<repo.InstrumentInput> {
