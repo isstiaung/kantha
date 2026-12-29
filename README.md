@@ -6,7 +6,7 @@ shares and foreign accounts alongside.
 
 Kantha is a kind of embroidery from Bengal in which layers of old cloth are stitched into something new. The app does that with old statements.
 
-- **Your data stays on your Mac.** No account, no server. The app goes online only to look up public prices and rates.
+- **Your data stays on your computer.** No account, no server. The app goes online only to look up public prices and rates.
 - **It starts from files, not from typing.** Import a folder of statements, and transfers, deposits, dividends and card bills are matched up.
 - **It says what it does not know.** Every figure is checked against the balances your statements print. What does not add up is listed, with the
   document that would settle it.
@@ -39,12 +39,17 @@ Get the file for your computer from [Releases](../../releases). The `.sha256` fi
 2. Open Kantha. macOS stops it the first time, because the app is not registered with Apple.
 3. Go to **System Settings → Privacy & Security**, scroll down to Security and click **Open Anyway**. You do this once for each version.
 
+**Windows** (64-bit Intel or AMD): `Kantha-windows-x64-setup.exe`
+
+1. Run it. Windows may say it protected your PC, because the installer is not signed by a registered publisher.
+2. Click **More info**, then **Run anyway**.
+
 **Linux** (64-bit Intel or AMD): `Kantha-linux-x64.tar.gz`
 
 1. Install WebKitGTK 4.1 if you don't have it: `sudo apt install libwebkit2gtk-4.1-0` on Ubuntu or Debian.
 2. Unpack the file and run `./kantha`.
 
-Kantha is made and used on a Mac. The Linux build is new, so please [say what breaks](../../issues/new/choose).
+Kantha is made and used on a Mac. The Windows and Linux builds are new, so please [say what breaks](../../issues/new/choose).
 
 ## Build it yourself
 

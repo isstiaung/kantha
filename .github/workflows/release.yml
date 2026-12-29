@@ -1,4 +1,4 @@
-# Push a tag such as v0.1.0 to build Kantha for Mac (Apple silicon and Intel in one) and Linux, and put both on a draft release.
+# Push a tag such as v0.1.0 to build Kantha for Mac (Apple silicon and Intel in one), Windows and Linux, and put them on a draft release.
 name: Release
 on:
   push:
@@ -64,3 +64,22 @@ jobs:
           tar -czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
           gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" "$name.tar.gz.sha256"
+  windows:
+    needs: draft
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run tauri build -- --bundles nsis
+      - name: Add it with its checksum
+        shell: bash
+        run: |
+          mv src-tauri/target/release/bundle/nsis/*-setup.exe Kantha-windows-x64-setup.exe
+          sha256sum Kantha-windows-x64-setup.exe > Kantha-windows-x64-setup.exe.sha256
+          gh release upload "$GITHUB_REF_NAME" Kantha-windows-x64-setup.exe Kantha-windows-x64-setup.exe.sha256
