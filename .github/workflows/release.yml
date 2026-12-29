@@ -150,4 +150,7 @@ jobs:
         run: |
           test "$(ls | wc -l)" -eq 6
           sha256sum --check --strict ./*.sha256
-          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --notes "What changed: https://github.com/$GH_REPO/commits/$GITHUB_REF_NAME" --title "Kantha ${GITHUB_REF_NAME#v}"
+          notes="The app is not registered with Apple or Microsoft, so your Mac or Windows PC may stop it the first time. [How to open it](https://github.com/$GH_REPO#download)
+
+          What changed: https://github.com/$GH_REPO/commits/$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --notes "$notes" --title "Kantha ${GITHUB_REF_NAME#v}"
