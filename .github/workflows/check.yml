@@ -70,6 +70,10 @@ jobs:
       - run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
       - run: cargo test --locked
         working-directory: src-tauri
+      # Windows keeps saved passwords in several short entries: tried in the runner's own Credential Manager, with made-up text
+      - if: runner.os == 'Windows'
+        run: cargo test --locked real_store -- --ignored
+        working-directory: src-tauri
   check:
     # the one name main's rule asks for: passes only when all of the above did
     if: always()
