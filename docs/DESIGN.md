@@ -81,7 +81,8 @@ Data made with an add-on that this copy does not have is left exactly as it is, 
 
 A value typed by hand and one worked out by the app are both dated; the newer wins. A price that has stopped updating is named as old.
 
-Prices come from free public sources: exchanges, AMFI, Yahoo Finance, the European Central Bank's rates and IBJA for gold. They are
+Prices come from free public sources: exchanges, AMFI and mfapi.in, Yahoo Finance, Frankfurter for
+the European Central Bank's rates, and IBJA for gold. They are
 kept in the database, so the app works offline.
 
 ## Returns
@@ -100,7 +101,8 @@ kept in the database, so the app works offline.
 - What a person says of a name as a payer (Cash flow) and as a payee (Spending) is kept side by side; neither replaces the other. "Your own account
   elsewhere", said on Spending, covers the money sent there, and the money that comes back unless the name is set as pay on Cash flow.
 - The lists of known companies and towns follow a written rule, such as companies that trade across India. A single local shop is the person's own to name.
-- **Tax** covers capital gains, investment income and estimates. The law sits in one dated table, checked against the Acts. Tax documents are compared with
+- **Tax** covers capital gains, investment income and estimates. The law sits in dated tables. The rules on capital gains were checked against the
+  Acts, the slab rates against the memoranda published with each Budget; what could not be confirmed is marked, and the page says so. Tax documents are compared with
   the ledger, and differences are explained, not corrected.
 
 ## Locking and safety

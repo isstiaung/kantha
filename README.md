@@ -16,6 +16,9 @@ Built with [Claude](https://claude.com/claude-code).
 - **It can always be rebuilt.** What you decide in the app can be saved as a setup file. Delete everything, import the same files with it, and you get the same figures.
 
 > Kantha helps you keep track. It is not financial or tax advice, and its tax figures are estimates. Check them before you file or act.
+>
+> Kantha is not connected to, or endorsed by, any bank, broker, fund house, company or government department named here. Their names belong to
+> them and are used only to say which files it reads.
 
 ## Try it
 
@@ -66,7 +69,8 @@ Kantha is made and used on a Mac. The Windows and Linux builds are new, so pleas
 ## Build it yourself
 
 You need [Node](https://nodejs.org) 22, [Rust](https://rustup.rs) and, on a Mac, the Xcode command-line tools (`xcode-select --install`). For Windows and
-Linux, install [what Tauri needs](https://tauri.app/start/prerequisites/).
+Linux, install [what Tauri needs](https://tauri.app/start/prerequisites/). Windows also needs Perl, such as
+[Strawberry Perl](https://strawberryperl.com), to build the encryption library.
 
 ```sh
 git clone https://github.com/isstiaung/kantha.git

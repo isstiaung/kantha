@@ -11,7 +11,9 @@ Only the latest version is supported.
 ## What the app does and does not protect
 
 - Your statements, transactions and balances stay on your computer. The app goes online for two things only:
-  - **Prices and rates**, from public sites such as Yahoo Finance, AMFI, the stock exchanges and the European Central Bank. A request names the share, fund
+  - **Prices and rates**, from public sites: Yahoo Finance, AMFI, the stock exchanges, mfapi.in (the history of a mutual fund's price),
+    Frankfurter (the European Central Bank's exchange rates) and IBJA (gold). The app looks them up when you ask, and by itself for what an import has
+    just brought in. A request names the share, fund
     or currency and the dates, so the site can see what you look up, along with your internet address; some of them are told the app's name too. It never says how much you hold or who you are.
   - **The number of the latest version**, from GitHub, only when you press Check now, or once a day if you turn that on in Settings. It is off to
     begin with, and says nothing about you or your data. GitHub sees your internet address, as any site you visit does.

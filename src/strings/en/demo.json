@@ -14,5 +14,5 @@
     "passwords": "Saved passwords for protected statements",
     "rebuild": "Rebuilding everything from your statements"
   },
-  "prices": "The prices and exchange rates here are made up, and the demo does not look up real ones. The app fetches them when you ask it to."
+  "prices": "The prices and exchange rates here are made up, and the demo does not look up real ones. The app looks them up when you ask it to, and for new holdings after an import."
 }
