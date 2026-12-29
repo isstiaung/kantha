@@ -1,5 +1,5 @@
 // HttpGet for the market layer. Inside Tauri the Rust client does the request (no CORS, hosts
-// allow-listed in src-tauri/capabilities/default.json); in the browser preview we fall back to
+// allow-listed in src-tauri/capabilities/default.json, and an add-on's in its sites.txt); in the browser preview we fall back to
 // window.fetch, which most price hosts reject with CORS, so the error says so.
 
 import type { HttpGet } from "@/core/market/http";

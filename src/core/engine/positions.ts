@@ -10,7 +10,7 @@ import type { Transaction } from "@/core/db/schema";
 import { Decimal, ONE, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { TransactionType } from "@/core/model/enums";
-import { REFERENCE_LENGTH, referenceOf } from "@/core/model/reference";
+import { REFERENCE, REFERENCE_LENGTH, referenceOf } from "@/core/model/reference";
 
 /**
  * What the book noticed in one transaction (an oversell, units with no instrument): what kind of thing (`code`) and the
@@ -332,7 +332,7 @@ export interface InKindDeparture<L> {
 
 function comparedReference(t: Transaction): string | undefined {
   const own = referenceOf(t);
-  return own === null ? undefined : own.toLowerCase();
+  return own === null ? undefined : REFERENCE.compared(own) || undefined;
 }
 
 const CARVED_KINDS: ReadonlySet<unknown> = new Set(["demerger", "side_pocket", "merger"]);

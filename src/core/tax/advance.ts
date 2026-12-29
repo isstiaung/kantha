@@ -83,6 +83,8 @@ export const ADVANCE_TAX_RULES: readonly AdvanceTaxRule[] = [
 
 /** The relief for income that cannot be foreseen covers capital gains always, and dividends from this financial year (FY 2020-21). */
 export const RELIEF_DIVIDENDS_FROM_FY = 2020;
+/** The TDS that follows its income by date, since the relief covers it, and from which financial year: a dividend's. */
+export const TDS_FOLLOWS_FROM_FY: ReadonlyMap<TdsKind, number> = new Map<TdsKind, number>([["dividend", RELIEF_DIVIDENDS_FROM_FY]]);
 /** Surcharge on tax on dividend income cannot exceed this, percent; read in the Finance Acts from FY 2024-25, not sure before. */
 export const DIVIDEND_SURCHARGE_CAP = "15";
 
@@ -249,7 +251,7 @@ export function advanceTax(a: AnalyticsContext, day: IsoDate, settings: TaxSetti
   const interestAmount = total(interestRows);
   const dividendsByRelief = fy >= RELIEF_DIVIDENDS_FROM_FY;
   const tdsRows = income.tds.filter((e) => e.fy === fy && e.date <= day && e.amount !== null);
-  const follows = (kind: TdsKind): boolean => kind === "dividend" && dividendsByRelief;
+  const follows = (kind: TdsKind): boolean => fy >= (TDS_FOLLOWS_FROM_FY.get(kind) ?? Infinity);
 
   /** The tax that counts by `cutoff` on what is known at `day`: before TDS, the TDS that goes with it, and after. */
   const taxAt = (cutoff: IsoDate): { settlement: YearSettlement | null; gains: Dec; interest: Dec | null; dividends: Dec | null; before: Dec; tds: Dec; after: Dec } => {

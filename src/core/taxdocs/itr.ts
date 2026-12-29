@@ -34,9 +34,8 @@
 //     tax deducted, the tax claimed; never a TAN) and each tax payment (its day and amount, advance tax up to 31 Mar of
 //     the year and self-assessment tax after; never a bank's code or a challan number);
 //   - a figure the forms name as a sum of others is a total at its place, never a line beside the lines it adds up;
-//   - the forms gain rows and schedules from year to year: a row of a head of income, or a whole schedule, that the mapping
-//     has no name for and that with the rows it knows adds up to the form's own totals is kept as "other", under the form's
-//     own names;
+//   - a row of a head of income, or a whole schedule, that the mapping has no name for and that with the
+//     rows it knows adds up to the form's own totals: as "other", under the form's own names;
 //   - of Schedule FA (assets abroad) only, per table, the value figures of each row and how many rows the table has.
 // Nothing that says who the person is is read: no name, PAN, Aadhaar, address, phone, e-mail, bank account,
 // acknowledgement number, donee, tenant or co-owner. The balance sheet, the profit and loss account, depreciation and the
@@ -92,7 +91,7 @@ class Seen {
 }
 
 /** One object of the file with its path from the form's root. Reading a field through it records that the field was read. */
-class Part {
+export class Part {
   constructor(
     private readonly node: Json,
     readonly path: string,
@@ -203,7 +202,7 @@ export interface ItrRead {
 
 type Level = "total" | "item";
 
-interface Ctx {
+export interface Ctx {
   fy: number;
   entries: TaxDocEntry[];
   problems: string[];
@@ -212,7 +211,7 @@ interface Ctx {
 
 const leafOf = (path: string): string => path.slice(path.lastIndexOf(".") + 1);
 
-function put(c: Ctx, topic: TaxTopic, code: string, label: string, amount: Dec, level: Level, more: Partial<Pick<TaxDocEntry, "party" | "date" | "tax" | "detail">> = {}): void {
+export function put(c: Ctx, topic: TaxTopic, code: string, label: string, amount: Dec, level: Level, more: Partial<Pick<TaxDocEntry, "party" | "date" | "tax" | "detail">> = {}): void {
   const detail = more.detail && Object.keys(more.detail).length > 0 ? more.detail : undefined;
   c.entries.push({
     topic,
@@ -229,7 +228,7 @@ function put(c: Ctx, topic: TaxTopic, code: string, label: string, amount: Dec, 
 }
 
 /** One field of a part: where it stands (several places when it moved), its topic, its code, its level. */
-interface Spec {
+export interface Spec {
   from: readonly string[];
   topic: TaxTopic;
   code: string;
@@ -239,12 +238,12 @@ interface Spec {
   detail?: Record<string, string>;
 }
 
-function spec(from: string | readonly string[], topic: TaxTopic, code: string, level: Level = "item", always = false, detail?: Record<string, string>): Spec {
+export function spec(from: string | readonly string[], topic: TaxTopic, code: string, level: Level = "item", always = false, detail?: Record<string, string>): Spec {
   return { from: typeof from === "string" ? [from] : from, topic, code, level, always, ...(detail ? { detail } : {}) };
 }
 
 /** Read the fields a table of specs names; a field that is not there is passed over. */
-function take(c: Ctx, part: Part | null, specs: readonly Spec[]): void {
+export function take(c: Ctx, part: Part | null, specs: readonly Spec[]): void {
   if (!part) return;
   for (const s of specs) {
     for (const rel of s.from) {
@@ -281,7 +280,7 @@ function check(c: Ctx, id: string, ok: boolean, problem: () => string): void {
 }
 
 const near = (a: Dec, b: Dec, within: number): boolean => a.minus(b).abs().lte(within);
-const orZero = (v: Dec | null): Dec => v ?? ZERO;
+export const orZero = (v: Dec | null): Dec => v ?? ZERO;
 
 /** Total income, the tax payable and the refund are rounded to the nearest ten rupees (sections 288A and 288B). */
 const ROUNDING = 5;
@@ -308,7 +307,7 @@ const SCHEDULE = {
   cgLong: () => t("imports.taxDocs.itr.schedule.cgLong"),
 } as const;
 
-function rowsAddUp(c: Ctx, id: string, schedule: () => string, rows: Dec, total: Dec | null): void {
+export function rowsAddUp(c: Ctx, id: string, schedule: () => string, rows: Dec, total: Dec | null): void {
   check(c, id, near(rows, orZero(total), ROWS), () => t("imports.taxDocs.itr.rowsDiffer", { schedule: schedule(), sum: money(rows), total: money(orZero(total)) }));
 }
 
@@ -406,7 +405,8 @@ function filedOn(form: Part): IsoDate | null {
 const TI = "PartB-TI";
 const TTI = "PartB-TTI";
 
-const PART_B_TI: readonly Spec[] = [
+/** The fields of Part B-TI, in the order they are kept. */
+export const PART_B_TI: readonly Spec[] = [
   spec("Salaries", "salary", `${TI}.Salaries`, "total", true),
   spec("IncomeFromHP", "houseProperty", `${TI}.IncomeFromHP`, "total", true),
   spec("ProfBusGain.ProfGainNoSpecBus", "business", `${TI}.ProfGainNoSpecBus`),
@@ -547,8 +547,8 @@ const HEADS: readonly Head[] = [
 ];
 
 /**
- * The rows of a head the mapping has no name for, such as one a later year's form adds: each as "other" under the form's own
- * name. With the parts it reads they must come to the head's total, or the file is held.
+ * The rows of a head the mapping has no name for: each as "other" under the form's own name. With
+ * the parts it reads they must come to the head's total, or the file is held.
  */
 function otherRows(c: Ctx, under: Part | null, code: string, head: Head): void {
   if (!under) return;
@@ -810,16 +810,23 @@ function cgTerm(c: Ctx, cg: Part, term: Term): void {
   if (total !== null) partsAddUp(c, short ? "parts: Schedule CG, short-term" : "parts: Schedule CG, long-term", short ? SCHEDULE.cgShort : SCHEDULE.cgLong, sum(gains).plus(deemed).plus(passedThrough).minus(notTaxed), total);
 }
 
+/** Schedule CG's own totals, in the order they are kept; and what the rows of its quarter-wise table are, by their names. */
+export const SCHEDULE_CG: readonly Spec[] = [
+  spec("SumOfCGIncm", "gains.total", "ScheduleCG.SumOfCGIncm", "total"),
+  spec("TotScheduleCGFor23", "gains.total", "ScheduleCG.TotScheduleCGFor23", "total", true),
+  spec("DeducClaimInfo.TotDeductClaim", "gains.total", "ScheduleCG.DeducClaimInfo.TotDeductClaim", "total"),
+];
+export const GAIN_PERIODS: readonly (readonly [RegExp, TaxTopic])[] = [
+  [/^LongTerm/, "gains.longTerm"],
+  [/^ShortTerm/, "gains.shortTerm"],
+];
+
 function scheduleCG(c: Ctx, form: Part): void {
   const cg = form.part("ScheduleCGFor23");
   if (!cg) return;
   cgTerm(c, cg, "ShortTerm");
   cgTerm(c, cg, "LongTerm");
-  take(c, cg, [
-    spec("SumOfCGIncm", "gains.total", "ScheduleCG.SumOfCGIncm", "total"),
-    spec("TotScheduleCGFor23", "gains.total", "ScheduleCG.TotScheduleCGFor23", "total", true),
-    spec("DeducClaimInfo.TotDeductClaim", "gains.total", "ScheduleCG.DeducClaimInfo.TotDeductClaim", "total"),
-  ]);
+  take(c, cg, SCHEDULE_CG);
   otherRows(c, cg, "ScheduleCG", { key: "CapGain", name: SCHEDULE.gains, parts: ["ShortTermCapGainFor23.TotalSTCG", "LongTermCapGain23.TotalLTCG"], sumOfParts: "SumOfCGIncm", total: "TotScheduleCGFor23" });
   cg.leaveOut("DeducClaimInfo"); // the dates and accounts of what was reinvested
   // the losses of the head set off against its gains: a row a kind of gain, a column a kind of loss
@@ -847,7 +854,7 @@ function scheduleCG(c: Ctx, form: Part): void {
   // the gains by the period they arose in, as advance tax counts them
   const accrual = cg.part("AccruOrRecOfCG");
   for (const key of accrual?.keys() ?? []) {
-    const topic: TaxTopic = /^LongTerm/.test(key) ? "gains.longTerm" : /^ShortTerm/.test(key) ? "gains.shortTerm" : "other";
+    const topic = GAIN_PERIODS.find(([re]) => re.test(key))?.[1] ?? "other";
     const rate = rateOf(key);
     byPeriod(c, accrual!.part(key), topic, `ScheduleCG.AccruOrRecOfCG.${key}`, key, rate ? { rate } : {});
   }
@@ -918,9 +925,9 @@ function scheduleOfSales(c: Ctx, form: Part, name: "Schedule112A" | "Schedule115
 }
 
 /**
- * A schedule the mapping has no name for, such as one a later year's form adds: kept as "other" under the form's own names
- * when it is one table of rows with totals beside it and a column of the rows adds up to them. The rows' other figures go
- * with each row; a text is not kept. One that does not add up so is left unread, and holds the file.
+ * A schedule the mapping has no name for: kept as "other" under the form's own names when it is one
+ * table of rows with totals beside it and a column of the rows adds up to them. The rows' other figures go with each row; a
+ * text is not kept. One that does not add up so is left unread, and holds the file.
  */
 function unnamedSchedules(c: Ctx, form: Part): void {
   for (const key of form.keys()) {
@@ -1282,18 +1289,23 @@ function allCarried(c: Ctx, paid: ReturnType<typeof taxesPaid>, tds: (Dec | null
 /** Parts of a return that are known and of which nothing is kept: who the person is, the accounts, and workings. */
 const LEFT_OUT = /^(CreationInfo|Form_ITR\w*|PersonalInfo|FilingStatus|Verification|PartA_GEN\d*|PartA_139_8A|PARTA_BS|PARTA_OI|ManufacturingAccount|TradingAccount|ScheduleDPM|ScheduleDOA|ScheduleDEP|ScheduleDCG|ScheduleESR|ITR3ScheduleUD|ScheduleICDS|ScheduleAMT|ScheduleAMTC|ScheduleDI|ScheduleIF|ScheduleTPSA|Schedule80\w+|NatOfBus|TotalHeavyVehcl)$/;
 
+/** The schedules of income ITR-2 and ITR-3 hold, in the order they are read. */
+export const INCOME_SCHEDULES: readonly { id: string; read: (c: Ctx, form: Part) => void }[] = [
+  { id: "S", read: scheduleS },
+  { id: "HP", read: scheduleHP },
+  { id: "BP", read: business },
+  { id: "CG", read: scheduleCG },
+  { id: "112A", read: (c, form) => scheduleOfSales(c, form, "Schedule112A", "112A", SCHEDULE.s112A) },
+  { id: "115AD", read: (c, form) => scheduleOfSales(c, form, "Schedule115AD", "115AD", SCHEDULE.s115AD) },
+  { id: "OS", read: scheduleOS },
+];
+
 /** ITR-2 and ITR-3. */
 function scheduleLayout(c: Ctx, form: Part): void {
   partBTI(c, form);
   const paid = partBTTI(c, form);
   partBATI(c, form);
-  scheduleS(c, form);
-  scheduleHP(c, form);
-  business(c, form);
-  scheduleCG(c, form);
-  scheduleOfSales(c, form, "Schedule112A", "112A", SCHEDULE.s112A);
-  scheduleOfSales(c, form, "Schedule115AD", "115AD", SCHEDULE.s115AD);
-  scheduleOS(c, form);
+  for (const s of INCOME_SCHEDULES) s.read(c, form);
   setOffSchedule(c, form, "ScheduleCYLA");
   setOffSchedule(c, form, "ScheduleBFLA");
   scheduleCFL(c, form);

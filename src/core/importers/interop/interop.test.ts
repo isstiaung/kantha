@@ -18,7 +18,7 @@ import {
 } from "../folder";
 import { READER_GUIDES } from "../readerGuides";
 import { ghostfolioActivities } from "./ghostfolio";
-import { momentOf } from "./shared";
+import { momentOf, orderOfFile } from "./shared";
 
 const DIR = join(process.cwd(), "fixtures", "interop");
 const FILES = [
@@ -107,6 +107,13 @@ describe("dates: UTC files dated by their day in India; the day order the tool's
     expect(momentOf("13/04/2021", "auto", 0)).toEqual({
       tradeDate: "2021-04-13",
     });
+    expect(
+      orderOfFile(["03/04/2021 10:00:00", "03/15/2021 10:00:00"], "auto"),
+    ).toBe("mdy");
+    expect(orderOfFile(["03/04/2021", "15/03/2021"], "auto")).toBe("dmy");
+    expect(
+      orderOfFile(["03/04/2021", "15/03/2021", "03/15/2021"], "auto"),
+    ).toBe("auto");
     expect(momentOf("02/30/2021", "mdy", 0)).toBeNull();
   });
 });

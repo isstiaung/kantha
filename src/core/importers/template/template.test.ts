@@ -7,7 +7,7 @@ import type { Db } from "@/core/db/drizzle";
 import { testDb } from "@/core/db/testing";
 import { buildPositionBook, instrumentKey } from "@/core/engine/positions";
 import { D, ZERO } from "@/core/model/decimal";
-import { REFERENCE_KEY } from "@/core/model/reference";
+import { REFERENCE } from "@/core/model/reference";
 import * as repo from "@/core/repo";
 import { openItems } from "@/core/settle/items";
 import { suggestTransfers } from "@/core/transfers";
@@ -16,7 +16,7 @@ import { detectAll } from "../bespoke/registry";
 import { brief } from "../readerFixtures";
 import { isUnreadNote, planFolder, runFolderPlan, RunPasswords } from "../folder";
 import { afterStatements, commitStatement, readStatement, type Reader } from "../statementImport";
-import { TEMPLATE_COLUMNS, manualTemplate, templateCsv } from "./template";
+import { COLUMN_HEADERS, TEMPLATE_COLUMNS, manualTemplate, templateCsv } from "./template";
 
 const FIXTURE = join(process.cwd(), "fixtures", "template", "my_trades_like.csv");
 const bytesOf = (text: string) => new TextEncoder().encode(text);
@@ -144,8 +144,9 @@ describe("the CSV template reader", () => {
 });
 
 describe("time and reference", () => {
+  const REF = COLUMN_HEADERS.reference;
   const CSV = [
-    "date,account,type,asset,quantity,price,amount,currency,fee,fee_in,note,time,reference",
+    `date,account,type,asset,quantity,price,amount,currency,fee,fee_in,note,time,${REF}`,
     "2024-01-02,ExampleX,buy,SAMPLE,10,100,,INR,,,second,18:00,T2",
     "2024-01-02,ExampleX,buy,OTHER,100,80,,INR,,,first,09:30,T1",
     "2024-01-02,ExampleX,buy,OTHER,100,80,,INR,,,the same again,09:30,T1",
@@ -157,17 +158,17 @@ describe("time and reference", () => {
   ].join("\n");
   it("time orders the day (untimed first) and is kept as the instant in India; a repeated reference is read once; a bad time is said", async () => {
     const r = await manualTemplate.parse({ filename: "t.csv", bytes: bytesOf(CSV) }, { accountCurrency: "INR", account: demat, part: "ExampleX" });
-    expect(r.rows.map((x) => [x.tradeDate, x.tradeAt ?? null, x.type, x.instrumentRef?.symbol, x.raw[REFERENCE_KEY] ?? null])).toEqual([
+    expect(r.rows.map((x) => [x.tradeDate, x.tradeAt ?? null, x.type, x.instrumentRef?.symbol, x.raw[REFERENCE.key] ?? null])).toEqual([
       ["2024-01-02", null, "BUY", "THIRD", null],
       ["2024-01-02", "2024-01-02T04:00:00Z", "BUY", "OTHER", "T1"],
       ["2024-01-02", "2024-01-02T12:30:00Z", "BUY", "SAMPLE", "T2"],
       ["2024-01-03", "2024-01-03T04:30:00Z", "WITHDRAWAL", "SAMPLE", "MOVE1234567"],
     ]);
-    expect(r.warnings).toContain(`row 4 (2024-01-02 buy 100 OTHER) repeats row 3 (the same reference T1, type, asset and quantity): read once`);
+    expect(r.warnings).toContain(`row 4 (2024-01-02 buy 100 OTHER) repeats row 3 (the same ${REF} T1, type, asset and quantity): read once`);
     expect(r.toFill).toEqual(['row 8 (2024-01-04 buy 10 SAMPLE): the time "25:00" is not HH:MM: write the time as HH:MM, or leave it empty']);
     expect(r.warnings.filter(isUnreadNote)).toEqual([]);
     // the downloaded template has both columns
-    expect(templateCsv().split("\n")[0]).toBe(TEMPLATE_COLUMNS.join(","));
+    expect(templateCsv().split("\n")[0]).toBe(TEMPLATE_COLUMNS.map((c) => COLUMN_HEADERS[c]).join(","));
   });
 
   it("units moved out of one account and into another under one reference carry their lots; a second file listing a reference already in adds nothing", async () => {
@@ -182,7 +183,7 @@ describe("time and reference", () => {
     // another file, the same purchase with another note: the transaction is already in
     const others = async () => (await repo.allTransactions(db)).filter((t) => t.accountId === w.id && t.type === "BUY" && t.instrumentId === inst.get("OTHER")!.id).length;
     expect(await others()).toBe(1);
-    const more = ["date,account,type,asset,quantity,price,amount,currency,note,time,reference", "2024-01-02,ExampleX,buy,OTHER,100,80,,INR,from the order e-mail,09:30,t1", ""].join("\n");
+    const more = [`date,account,type,asset,quantity,price,amount,currency,note,time,${REF}`, "2024-01-02,ExampleX,buy,OTHER,100,80,,INR,from the order e-mail,09:30,t1", ""].join("\n");
     const out = await importInto(db, w.id, "more.csv", bytesOf(more), templateReader, "ExampleX");
     expect(out.nothingNew).toBe(true);
     expect(await others()).toBe(1);
@@ -195,7 +196,7 @@ describe("time and reference", () => {
     const bank = await repo.createAccount(db, { institution: "HDFC", name: "Savings", type: "bank", currency: "INR", country: "IN" });
     const w = await repo.createAccount(db, { institution: "ExampleX", name: "Demat", type: "broker", currency: "INR", country: "IN" });
     await repo.createTransaction(db, { accountId: bank.id, instrumentId: null, type: "WITHDRAWAL", tradeDate: "2024-01-02", quantity: null, price: null, amount: D(5000), fees: ZERO, taxes: ZERO, currency: "INR", narration: "IMPS/ABCD0001XYZ9/someone", notes: null, importBatchId: null, raw: {} });
-    const csv = ["date,account,type,asset,quantity,price,amount,currency,reference", "2024-01-03,ExampleX,deposit,INR,,,5000,INR,ABCD0001XYZ9", ""].join("\n");
+    const csv = [`date,account,type,asset,quantity,price,amount,currency,${REF}`, "2024-01-03,ExampleX,deposit,INR,,,5000,INR,ABCD0001XYZ9", ""].join("\n");
     await importInto(db, w.id, "my-trades.csv", bytesOf(csv), templateReader, "ExampleX");
     const s = (await suggestTransfers(db)).find((x) => x.from.accountId === bank.id && x.to.accountId === w.id);
     expect(s?.hints).toContain("both carry the reference …XYZ9");

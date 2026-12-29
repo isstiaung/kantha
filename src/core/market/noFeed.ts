@@ -14,8 +14,10 @@ import { yahooSymbolFor } from "./sources/yahoo";
 const amfiCode = (i: Instrument): string | null => i.identifiers.amfi?.trim() || null;
 const fundIsin = (i: Instrument): string | null => (i.kind === "mf" ? i.isin?.trim() || null : null);
 
-/** What decides where an instrument's prices come from; a gold purity is not part of it. */
-export const feedKey = (i: Instrument): string => JSON.stringify([i.manualValued, sourceIdsFor(i), yahooSymbolFor(i), amfiCode(i), fundIsin(i)]);
+/** What decides where an instrument's prices come from (a gold purity is not part of it); an add-on's sources may add to it. */
+export const FEED_KEY_PARTS: readonly ((i: Instrument) => unknown)[] = [(i) => i.manualValued, sourceIdsFor, yahooSymbolFor, amfiCode, fundIsin];
+
+export const feedKey = (i: Instrument): string => JSON.stringify(FEED_KEY_PARTS.map((part) => part(i)));
 
 /** Whether any account holds units of the instrument after every transaction of it. */
 export async function heldNow(db: Db, instrumentId: string): Promise<boolean> {

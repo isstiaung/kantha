@@ -308,7 +308,7 @@ function mappingUnread(mapped: ReturnType<typeof applyMapping>, type: AccountTyp
  * units held in demat that are another account's), and a reader that fell back to another way of reading the file (a
  * holdings statement without its headings read line by line), which says each line it then leaves out on its own.
  */
-const READ_ALL_THE_SAME: readonly RegExp[] = [/status "[^"]*"; skipped/i, /held in demat form left out/i, /layout was not recognised: holdings were read line by line/i];
+export const READ_ALL_THE_SAME: readonly RegExp[] = [/status "[^"]*"; skipped/i, /held in demat form left out/i, /layout was not recognised: holdings were read line by line/i];
 
 /**
  * Whether a reader's note says a line of the file was not read: skipped, dropped or left alone, not read, not
@@ -623,7 +623,7 @@ export function placeHint(hintIn: AccountHint | null, ctx: PlaceContext): Target
 }
 
 /** A word for an account's name, when the owner's record names only its institution and no account or guide names one. */
-const TEMPLATE_ACCOUNT_NAME: Readonly<Partial<Record<AccountType, string>>> = { broker: "Broker", bank: "Savings" };
+export const TEMPLATE_ACCOUNT_NAME: Readonly<Partial<Record<AccountType, string>>> = { broker: "Broker", bank: "Savings" };
 
 /**
  * Where an account the owner's CSV template names goes: the account of that institution and name (either case); else,

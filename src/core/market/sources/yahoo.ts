@@ -24,7 +24,7 @@ const listedShare = (symbol: string, i: Listed): string | null => {
   return exchange === "NSE" ? `${symbol}.NS` : exchange === "BSE" ? `${symbol}.BO` : null;
 };
 /** How Yahoo writes a holding's symbol, by its kind: `.NS`/`.BO` for Indian listings, bare for US and indices (^NSEI, ^GSPC); it prices no other kind. */
-const YAHOO_SYMBOLS: ReadonlyMap<InstrumentKind, (symbol: string, i: Listed) => string | null> = new Map<InstrumentKind, (symbol: string, i: Listed) => string | null>([
+export const YAHOO_SYMBOLS: ReadonlyMap<InstrumentKind, (symbol: string, i: Listed) => string | null> = new Map<InstrumentKind, (symbol: string, i: Listed) => string | null>([
   ["index", (symbol) => symbol],
   ["equity", listedShare],
   ["etf", listedShare],

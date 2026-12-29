@@ -39,7 +39,7 @@ npm run typecheck
 - Text people see lives in `src/strings/en/`, but for a reader's notes on a file, which are in the reader. See [src/strings/README.md](src/strings/README.md).
 - To change the database, edit `src/core/db/schema.ts`, then run `npm run db:generate -- --name what-changed`. Never edit `drizzle/` by hand.
 - A new reader for a statement needs a fixture and a test of everything it reads. [docs/DESIGN.md](docs/DESIGN.md) explains how readers work.
-- Something only you need can go in an add-on, built into your own copy of the app: see Add-ons in [docs/DESIGN.md](docs/DESIGN.md). Property is
+- Something only you need can go in an add-on, built into your own copy of the app: see [docs/ADD-ONS.md](docs/ADD-ONS.md). Property is
   one that ships with the app, and shows how.
 
 ## Making a release

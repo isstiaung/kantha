@@ -37,6 +37,13 @@
   "addOn": {
     "title": "This data needs an add-on",
     "missing": "This data was made with an add-on that this copy of the app does not have (it holds: {kinds}).",
+    "broken": "An add-on could not be used",
+    "brokenHint": "Your data was not opened, and nothing was changed. Correct the add-on, or take its folder out of src/addons, and build the app again.",
+    "failed": "src/addons/{folder}: {reason}",
+    "noAddOn": "its index.ts exports no ADD_ON",
+    "notShipped": "leave out `shipped`: it is only for the add-ons that come with the app",
+    "readerTwice": "there is already a reader with the id \"{id}\"",
+    "wrongVersion": "it is written for version {theirs} of the add-on interface, and this app has version {ours} (src/addons/types.ts)",
     "hint": "Nothing was changed. Open it with a copy of the app that has the add-on, and everything is there as it was."
   },
   "pageError": {

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { today } from "@/core/model/dates";
+import { addOnProblems } from "@/addons/install";
 import { createDb, type Db } from "@/core/db/drizzle";
 import type { Executor } from "@/core/db/executor";
 import { runMigrations } from "@/core/db/migrate";
@@ -20,7 +21,10 @@ interface DbContextValue {
 
 const DbContext = createContext<DbContextValue | null>(null);
 
-type State = { status: "loading" } | { status: "ready"; value: DbContextValue } | { status: "error"; error: string } | { status: "addOnMissing"; error: string };
+type State = { status: "loading" } | { status: "ready"; value: DbContextValue } | { status: "error"; error: string } | { status: "addOnMissing"; error: string } | { status: "addOnBroken"; error: string };
+
+/** An add-on of this copy could not be put in: its message says which, and why. */
+class AddOnBroken extends Error {}
 
 /**
  * Data that was just opened, or just restored from a backup made by an older version: its language, then the one-off
@@ -41,6 +45,7 @@ export async function bringForward(db: Db): Promise<void> {
 let openOnce: Promise<DbContextValue> | null = null;
 function openDatabase(): Promise<DbContextValue> {
   openOnce ??= (async () => {
+    if (addOnProblems.length > 0) throw new AddOnBroken(addOnProblems.join("\n"));
     const exec = isTauri() ? tauriExecutor : await (await import("@/platform/browser/browserExecutor")).createBrowserExecutor();
     // first of all: data made with an add-on this copy does not have is not changed in any way, its tables included
     const unknown = await unknownKinds(exec);
@@ -72,7 +77,7 @@ export function DbProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setState({ status: "ready", value });
       },
       (e: unknown) => {
-        if (!cancelled) setState({ status: e instanceof AddOnMissing ? "addOnMissing" : "error", error: e instanceof Error ? e.message : String(e) });
+        if (!cancelled) setState({ status: e instanceof AddOnMissing ? "addOnMissing" : e instanceof AddOnBroken ? "addOnBroken" : "error", error: e instanceof Error ? e.message : String(e) });
       },
     );
     return () => {
@@ -83,12 +88,13 @@ export function DbProvider({ children }: { children: ReactNode }) {
   if (state.status === "loading") {
     return <div className="flex h-full items-center justify-center text-sm text-neutral-500">{t("app.data.opening")}</div>;
   }
-  if (state.status === "addOnMissing") {
+  if (state.status === "addOnMissing" || state.status === "addOnBroken") {
+    const missing = state.status === "addOnMissing";
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-        <div className="text-lg font-semibold">{t("app.addOn.title")}</div>
-        <p className="max-w-xl text-sm">{state.error}</p>
-        <p className="max-w-xl text-xs text-neutral-500">{t("app.addOn.hint")}</p>
+        <div className="text-lg font-semibold">{t(missing ? "app.addOn.title" : "app.addOn.broken")}</div>
+        <p className="max-w-xl whitespace-pre-wrap text-sm">{state.error}</p>
+        <p className="max-w-xl text-xs text-neutral-500">{t(missing ? "app.addOn.hint" : "app.addOn.brokenHint")}</p>
       </div>
     );
   }

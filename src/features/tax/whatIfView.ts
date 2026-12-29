@@ -252,7 +252,7 @@ export function chargeSection(charge: Charge, fy: number): string | null {
   return `${fy}-04-01` >= ACT_2025_FROM ? s.act2025 : s.act1961;
 }
 
-const TAXED_AS_KEY: Record<Exclude<Charge, "normal" | "exempt">, StringKey> = {
+export const TAXED_AS_KEY: Readonly<Record<Exclude<Charge, "normal" | "exempt">, StringKey>> = {
   "111A": "tax.whatIf.taxedAs.s111A",
   "112": "tax.whatIf.taxedAs.s112",
   "112A": "tax.whatIf.taxedAs.s112A",
@@ -303,6 +303,10 @@ export function whatIfNoteText(note: WhatIfNote, sale: Pick<WhatIfSale, "unitsHe
   return t(key, { units: unitsText(sale.unitsHeld), count: sale.rowsAfterDay, day: sale.day });
 }
 
+/** What is said under a what-if, in order, each when it holds for the sale. */
+export const SALE_NOTES: readonly { id: string; text: (sale: WhatIfSale) => string | null }[] = WHAT_IF_NOTES.map((id) => ({ id, text: (sale: WhatIfSale) => (sale.notes.includes(id) ? whatIfNoteText(id, sale) : null) }));
+export const saleNotes = (sale: WhatIfSale): string[] => SALE_NOTES.map((n) => n.text(sale)).filter((x) => x !== null);
+
 /** Why a what-if has no answer, in words. */
 export function whatIfFailText(f: Pick<WhatIfFailure, "code" | "instead">, day: IsoDate): string {
   if (f.code === "not_capital") {
@@ -343,8 +347,16 @@ const LOSS_LESS: typeof LOSS_MORE = {
  * Why the sale adds what it adds, a sentence a part: the gain it books, what the yearly limit covers, the losses it uses,
  * the 31 Jan 2018 step-up, and what it does to the losses carried forward. The rates are the table's.
  */
-export function whyTexts(sale: WhatIfSale, b: WhatIfBreakdown): string[] {
-  const g = sale.gains;
+export const WHY_PARTS: readonly { id: string; texts: (sale: WhatIfSale, b: WhatIfBreakdown) => string[] }[] = [
+  { id: "gain", texts: ({ gains }) => gainTexts(gains) },
+  { id: "yearly_limit", texts: limitTexts },
+  { id: "losses_used", texts: (_, b) => b.lossesUsed.map((u) => t((u.amount.gt(0) ? LOSS_MORE : LOSS_LESS)[`${u.from}|${u.lossTerm}`], { amount: money(u.amount.abs()), year: financialYear(u.lossFy) })) },
+  { id: "step_up", texts: stepUpTexts },
+  { id: "carried", texts: (_, b) => carriedTexts(b) },
+];
+export const whyTexts = (sale: WhatIfSale, b: WhatIfBreakdown): string[] => WHY_PARTS.flatMap((part) => part.texts(sale, b));
+
+function gainTexts(g: WhatIfSale["gains"]): string[] {
   const out: string[] = [];
   out.push(g.forTax.gt(0) ? t("tax.whatIf.why.gain", { amount: money(g.forTax) }) : g.forTax.lt(0) ? t("tax.whatIf.why.loss", { amount: money(g.forTax.neg()) }) : t("tax.whatIf.why.noGain"));
   if (!g.shortTerm.isZero() && !g.longTerm.isZero()) {
@@ -355,20 +367,24 @@ export function whyTexts(sale: WhatIfSale, b: WhatIfBreakdown): string[] {
   }
   if (g.exempt.gt(0)) out.push(t("tax.whatIf.why.exempt", { amount: money(g.exempt) }));
   if (g.exempt.lt(0)) out.push(t("tax.whatIf.why.exemptLoss", { amount: money(g.exempt.neg()) }));
+  return out;
+}
 
-  const { limit, usedWith } = sale.exemption;
-  if (limit !== null) {
-    const values = { amount: money(b.exemptionCovered.abs()), used: money(usedWith), limit: money(limit) };
-    if (b.exemptionCovered.gt(0)) out.push(t("tax.whatIf.why.exemptionMore", { ...values }));
-    else if (b.exemptionCovered.lt(0)) out.push(t("tax.whatIf.why.exemptionLess", { ...values }));
-    else if (b.exemptionUsedUp) out.push(t("tax.whatIf.why.exemptionUsedUp", { ...values }));
-  }
-  for (const u of b.lossesUsed) {
-    const key = (u.amount.gt(0) ? LOSS_MORE : LOSS_LESS)[`${u.from}|${u.lossTerm}`];
-    out.push(t(key, { amount: money(u.amount.abs()), year: financialYear(u.lossFy) }));
-  }
-  const raised = sale.lots.filter((l) => l.costBasis === "fmv_2018");
-  if (sale.stepUp && raised.length > 0 && sale.stepUp.costRaisedBy.gt(0)) out.push(t("tax.whatIf.why.stepUp", { count: raised.length, amount: money(sale.stepUp.costRaisedBy) }));
+function limitTexts({ exemption: { limit, usedWith } }: WhatIfSale, b: WhatIfBreakdown): string[] {
+  if (limit === null) return [];
+  const values = { amount: money(b.exemptionCovered.abs()), used: money(usedWith), limit: money(limit) };
+  if (b.exemptionCovered.gt(0)) return [t("tax.whatIf.why.exemptionMore", { ...values })];
+  if (b.exemptionCovered.lt(0)) return [t("tax.whatIf.why.exemptionLess", { ...values })];
+  return b.exemptionUsedUp ? [t("tax.whatIf.why.exemptionUsedUp", { ...values })] : [];
+}
+
+function stepUpTexts({ lots, stepUp }: WhatIfSale): string[] {
+  const raised = lots.filter((l) => l.costBasis === "fmv_2018");
+  return stepUp && raised.length > 0 && stepUp.costRaisedBy.gt(0) ? [t("tax.whatIf.why.stepUp", { count: raised.length, amount: money(stepUp.costRaisedBy) })] : [];
+}
+
+function carriedTexts(b: WhatIfBreakdown): string[] {
+  const out: string[] = [];
   if (b.carried.shortTerm.gt(0)) out.push(t("tax.whatIf.why.carriedShortMore", { amount: money(b.carried.shortTerm) }));
   if (b.carried.shortTerm.lt(0)) out.push(t("tax.whatIf.why.carriedShortLess", { amount: money(b.carried.shortTerm.neg()) }));
   if (b.carried.longTerm.gt(0)) out.push(t("tax.whatIf.why.carriedLongMore", { amount: money(b.carried.longTerm) }));

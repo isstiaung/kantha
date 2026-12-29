@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* git ignores the add-ons there, and Tailwind leaves out what git ignores */
+@source "./addons/*/**/*.{ts,tsx}";
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;

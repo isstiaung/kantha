@@ -34,10 +34,10 @@ describe("FX history when an earlier statement arrives", () => {
     };
     const us = await repo.createAccount(db, { name: "US broker", institution: "Sample US", type: "broker", currency: "USD", country: "US" });
     await repo.createTransaction(db, { accountId: us.id, type: "DEPOSIT", tradeDate: "2024-01-10", amount: D(100), fees: D(0), taxes: D(0), currency: "USD" });
-    await refreshMarketData(db, noHttp, { ...quiet, asOf: "2024-01-20", fxSource: fx, sources: [] });
+    await refreshMarketData(db, noHttp, { ...quiet, asOf: "2024-01-20", fxSources: [fx], sources: [] });
     // an older statement of the same account is imported next (a start-over re-import in another order)
     await repo.createTransaction(db, { accountId: us.id, type: "DEPOSIT", tradeDate: "2021-03-01", amount: D(50), fees: D(0), taxes: D(0), currency: "USD" });
-    await refreshMarketData(db, noHttp, { ...quiet, asOf: "2024-01-21", fxSource: fx, sources: [] });
+    await refreshMarketData(db, noHttp, { ...quiet, asOf: "2024-01-21", fxSources: [fx], sources: [] });
     const rates = await repo.allFxRates(db);
     const earliestUsd = rates.filter((r) => r.base === "USD" && r.quote === "INR").map((r) => r.date).sort()[0];
     expect(earliestUsd).toBe("2021-02-22");

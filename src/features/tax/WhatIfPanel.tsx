@@ -26,7 +26,7 @@ import {
   waitTexts,
   whatIfBreakdown,
   whatIfFailText,
-  whatIfNoteText,
+  saleNotes,
   whyTexts,
   type SellableHolding,
 } from "./whatIfView";
@@ -356,8 +356,8 @@ function Sale({ sale, name, go }: { sale: WhatIfSale; name: string; go: TaxPanel
       <Card className="mb-4 p-4">
         <div className={`mb-2 ${LABEL}`}>{t("tax.whatIf.keep.title")}</div>
         <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
-          {sale.notes.map((note) => (
-            <li key={note}>{whatIfNoteText(note, sale)}</li>
+          {saleNotes(sale).map((said) => (
+            <li key={said}>{said}</li>
           ))}
           {[...fmvNeeds, ...otherNeeds].map((kind) => (
             <li key={kind}>{reasonText(kind)}</li>

@@ -4,8 +4,10 @@
 
 import "./shipped";
 import type { AddOn } from "./types";
-import { installAddOn } from "./install";
+import { addOnProblems, installFolder } from "./install";
 
-const found: Record<string, { ADD_ON?: AddOn }> = import.meta.glob<{ ADD_ON?: AddOn }>("./*/index.ts", { eager: true });
+const found: Record<string, { ADD_ON?: AddOn }> = import.meta.glob<{ ADD_ON?: AddOn }>(["./*/index.ts", "./*/index.tsx"], { eager: true });
 
-for (const { ADD_ON } of Object.values(found)) if (ADD_ON && !ADD_ON.shipped) installAddOn(ADD_ON);
+for (const [path, { ADD_ON }] of Object.entries(found)) installFolder(path.split("/")[1]!, ADD_ON);
+// the app says so on its first page (DbProvider); a test has no page
+if (import.meta.env.MODE === "test" && addOnProblems.length > 0) throw new Error(addOnProblems.join("\n"));

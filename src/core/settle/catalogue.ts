@@ -802,7 +802,7 @@ const CARD_LATER = String.raw`.*(?<![a-z])(?:credit[\W_]*)?(?:cards?|cc)`;
 // credit), so it cannot say the money went to the user's own account at that bank.
 
 /** A plan source as written here: its title by its key in the catalog. */
-type PlanSourceSpec = Omit<PlanSource, "title"> & { title: StringKey };
+export type PlanSourceSpec = Omit<PlanSource, "title"> & { title: StringKey };
 
 const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
   // Banks
@@ -1164,7 +1164,7 @@ const PLAN_SOURCE_SPECS: readonly PlanSourceSpec[] = [
   },
 ];
 
-const planSourceOf = ({ title, ...rest }: PlanSourceSpec): PlanSource => lazily({ ...rest } as PlanSource, "title", () => t(title));
+export const planSourceOf = ({ title, ...rest }: PlanSourceSpec): PlanSource => lazily({ ...rest } as PlanSource, "title", () => t(title));
 
 export const PLAN_SOURCES: readonly PlanSource[] = PLAN_SOURCE_SPECS.map(planSourceOf);
 
@@ -1227,7 +1227,7 @@ export function sourceForAccount(account: AccountLike): PlanSource | null {
 }
 
 /** The statement that itemises the money of each source's own account type. */
-const STATEMENT_BY_SOURCE: Readonly<Record<string, string>> = {
+export const STATEMENT_BY_SOURCE: Readonly<Record<string, string>> = {
   "axis-bank": "bank-statement-axis",
   "boi-savings": "bank-statement-boi",
   "canara-bank": "bank-statement-canara",
@@ -1246,7 +1246,7 @@ const STATEMENT_BY_SOURCE: Readonly<Record<string, string>> = {
   "digital-gold": "digital-gold-statement",
 };
 /** And of an account of no source here, by its type. */
-const STATEMENT_BY_TYPE: Readonly<Partial<Record<AccountType, string>>> = {
+export const STATEMENT_BY_TYPE: Readonly<Partial<Record<AccountType, string>>> = {
   mf_folio_set: "cams-cas",
   ppf: "ppf-statement",
   epf: "epf-passbook",
@@ -1255,7 +1255,7 @@ const STATEMENT_BY_TYPE: Readonly<Partial<Record<AccountType, string>>> = {
 };
 
 /** The document that shows what an account of a source holds, where the institution's own statement lists it. */
-const HOLDINGS_BY_SOURCE: Readonly<Record<string, string>> = {
+export const HOLDINGS_BY_SOURCE: Readonly<Record<string, string>> = {
   "indmoney-us": "indmoney-us-statement",
   equitylist: "equitylist-grants",
   "digital-gold": "digital-gold-statement",

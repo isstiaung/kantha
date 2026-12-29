@@ -55,15 +55,11 @@ An import cut short by the app closing is finished or undone when it opens next.
 
 ## Add-ons
 
-A folder in `src/addons/` with an `index.ts` that exports `ADD_ON` is built into the app and can add to what it knows: a reader for one more bank,
-say, or a kind of holding with its prices and its guide. `src/addons/types.ts` says how: an add-on fills lists the app reads, before anything reads them.
+A folder in `src/addons/` with an `index.ts` that exports `ADD_ON` is built into the app and adds to what it knows: a reader for one more bank, say, or a
+kind of holding with its prices and its guide. No file of the app changes: an add-on fills lists the app reads, before anything reads them. **Property**
+ships with the app; Git ignores every other folder there, so each can be a repository of its own.
 
-**Property** (`src/addons/property/`) is one that ships with the app, so every copy has it, the online demo too. Read it first. It brings a kind of
-account, holding and asset class; the forms that add a property and change its value and share, with the decision they save; the words for an estimate
-that is missing or old; the tax on a sale; and its texts. Any asset a person values by hand can be added the same way.
-
-Git ignores every other folder there, so an add-on of your own can be kept in a repository of its own; `src/addons/addons.test.ts` shows a small one.
-Data made with an add-on that this copy does not have is left exactly as it is, and the app says so.
+An add-on runs with everything the app can do, so use only one you have read and trust. How to use or write one: [ADD-ONS.md](ADD-ONS.md).
 
 ## What things are worth
 

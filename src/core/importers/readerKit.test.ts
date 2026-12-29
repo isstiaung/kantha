@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { D } from "@/core/model/decimal";
-import { derivedPrice, findHeader, magnitude, parseTimestamp, signed } from "./readerKit";
+import { derivedPrice, findHeader, headerCoverage, magnitude, parseTimestamp, signed } from "./readerKit";
 
 describe("parseTimestamp", () => {
   it("keeps the source's calendar day and converts the instant to UTC", () => {
@@ -47,6 +47,7 @@ describe("headers", () => {
     expect(findHeader(h, ["Charge Currency", "Fee Currency"])).toBe(1);
     expect(findHeader(h, ["Total"])).toBe(3);
     expect(findHeader(h, ["Nope"])).toBe(-1);
+    expect(headerCoverage(h, [["Date"], ["Fee"], ["Broker"]])).toBeCloseTo(2 / 3);
   });
   it("trims derived prices to 15 significant digits", () => {
     expect(derivedPrice(D("1000"), D("7")).toFixed()).toBe("142.857142857143");

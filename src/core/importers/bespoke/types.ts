@@ -105,7 +105,10 @@ export interface AccountHint {
 
 export interface ParseResult {
   rows: CanonicalRow[];
-  /** Human-readable notes: skipped lines, unrecognised narrations, non-zero opening balances. Never fatal. */
+  /**
+   * Human-readable notes: skipped lines, unrecognised narrations, non-zero opening balances. They stop nothing here, but one that says
+   * a line was not read makes the folder import leave the file for the person to import by hand (`isUnreadNote`, folder.ts).
+   */
   warnings: string[];
   checkpoints: ParsedCheckpoint[];
   /** Every distinct instrument referenced by `rows`, `checkpoints` or `reportedIncome`, for the one-time mapping step. */
@@ -193,7 +196,7 @@ export interface BespokeParser {
   accountTypes: AccountType[];
   /**
    * Whether the source lists the account's own cash movements (a bank statement, a broker funds
-   * ledger, an exchange history). False for a tradebook, a tax summary, a holdings or grants report:
+   * ledger). False for a tradebook, a tax summary, a holdings or grants report:
    * their rows and balances say nothing about what money came in or went out, so they do not count
    * as statement coverage when the other side of a transfer is created. Default true.
    */

@@ -371,6 +371,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
   const balanceCheckpoints = (await repo.allCheckpoints(db)).filter((c) => c.accountId === accountId && c.kind === "balance" && c.value !== null).sort((a, b) => a.date.localeCompare(b.date));
   // securities bought outside the exchange whose money the broker's funds statement shows leaving: the day and the cost
   const orders = brokerOrders(await repo.listImportBatches(db), accountId);
+  const symbolOf = (id: string) => instById.get(id)?.symbol;
   // the bank legs the account's mirrors stand for: the fund rails' money is not in the trading ledger
   const railLegNarration = new Map<string, string | null>();
   for (const t of ledger) {
@@ -818,7 +819,7 @@ async function rebuild(db: Db, accountId: string, asOf: IsoDate): Promise<Recons
     let previousGap = ZERO;
     for (const c of balanceCheckpoints) {
       if (c.date >= p.eve) break;
-      const gap = ledgerBalance(buildPositionBook(soFar(), c.date), account, account.currency).minus(fundRailFloat(soFar(), c.date, (id) => railLegNarration.get(id), (id) => instById.get(id)?.kind === "mf", (id) => ["mf", "etf"].includes(instById.get(id)?.kind ?? ""))).minus(c.value!);
+      const gap = ledgerBalance(buildPositionBook(soFar(), c.date), account, account.currency, symbolOf).minus(fundRailFloat(soFar(), c.date, (id) => railLegNarration.get(id), (id) => instById.get(id)?.kind === "mf", (id) => ["mf", "etf"].includes(instById.get(id)?.kind ?? ""))).minus(c.value!);
       const grewBy = gap.minus(previousGap);
       previousGap = gap;
       if (floor && c.date < floor) continue;

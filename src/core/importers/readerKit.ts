@@ -13,7 +13,7 @@ import type { ParseInput } from "./bespoke/types";
 // ---------------------------------------------------------------------------
 // Timestamps
 
-interface ParsedTimestamp {
+export interface ParsedTimestamp {
   /** UTC instant. */
   tradeAt: IsoTimestamp;
   /** Calendar date as the source wrote it (its local market day). */
@@ -152,6 +152,13 @@ export function findHeaderRe(headers: readonly string[], re: RegExp): number {
   return headers.findIndex((h) => re.test(h));
 }
 
+/** Fraction of `required` alias groups found in `headers` (each group is a list of aliases for one column). */
+export function headerCoverage(headers: readonly string[], required: readonly (readonly string[])[]): number {
+  if (required.length === 0) return 0;
+  const hits = required.filter((aliases) => findHeader(headers, aliases) >= 0).length;
+  return hits / required.length;
+}
+
 /** header → cell for every column of a row. */
 export function rawOf(grid: Grid, cells: readonly string[]): Record<string, string> {
   const raw: Record<string, string> = {};
@@ -177,6 +184,17 @@ export async function gridFor(input: ParseInput, opts: { sheet?: string | number
     return loaded.grid;
   }
   return parseFile(input.bytes, input.filename, opts.sheet !== undefined ? { sheet: opts.sheet } : {});
+}
+
+/** Sheet names of an XLSX input (from the given grid or by reading the workbook); [] for CSV. */
+export function sheetNamesOf(input: ParseInput): string[] {
+  if (input.grid?.sheetNames) return input.grid.sheetNames;
+  if (isPdf(input.bytes, input.filename)) return [];
+  try {
+    return parseFile(input.bytes, input.filename).sheetNames ?? [];
+  } catch {
+    return [];
+  }
 }
 
 /** Detection must never throw: a parser that cannot read the file simply is not its parser. */
@@ -207,7 +225,7 @@ export interface RowBase {
 }
 
 /** `raw` plus any parser-specific facts worth keeping (a reference, the units a charge was taken in). */
-function withExtras(raw: Record<string, string>, extra: Record<string, string | undefined> = {}): Record<string, string> {
+export function withExtras(raw: Record<string, string>, extra: Record<string, string | undefined> = {}): Record<string, string> {
   const out = { ...raw };
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") out[k] = v;
   return out;
@@ -289,7 +307,7 @@ export function cashRow(type: TransactionType, b: RowBase, amount: Dec, fees: De
 export function tradeRow(
   side: "BUY" | "SELL",
   b: RowBase,
-  base: string,
+  symbol: string,
   quantity: Dec,
   price: Dec | null,
   amount: Dec,
@@ -306,7 +324,7 @@ export function tradeRow(
     ...(p ? { price: p } : {}),
     fees,
     taxes,
-    instrumentRef: { symbol: base.toUpperCase() },
+    instrumentRef: { symbol: symbol.toUpperCase() },
     raw: withExtras(b.raw, extra),
   };
 }

@@ -267,8 +267,13 @@ const FOREIGN_CLASSES: ReadonlySet<string> = new Set(["foreign_share", "foreign_
 /** Nothing in particular: only the account decides (classify.ts looks at the account first). */
 const ANY_HOLDING: TaxInstrument = { kind: "cash", assetClass: "cash", subClass: null, geography: "india", exchange: null, isin: null, identifiers: {}, name: "", symbol: null };
 
-/** A TAX row that is tax deducted at source: its text says so. */
-const isTdsRow = (t: Transaction): boolean => t.type === "TAX" && TDS_TEXT.test(t.narration ?? "");
+/** Rows that are tax deducted at source and nothing else: what it was cut on, and the amount in INR, given the row's rate (null: none). */
+type TdsReader = (t: Transaction, account: AccountType | null, rate: Dec | null) => Pick<TdsEntry, "kind" | "amount"> | null;
+/** The first that knows a row reads it. */
+export const TDS_ROWS: readonly TdsReader[] = [
+  // the line says so; a bank cuts it on the interest it pays
+  (t, account, rate) => (t.type === "TAX" && TDS_TEXT.test(t.narration ?? "") ? { kind: account === "bank" ? "interest" : "other", amount: rate && t.amount.times(rate) } : null),
+];
 
 /** A registrar's rounding booked as `taxes` (income/index.ts, the "rounded" fit): under a rupee, and a whole number of rupees arrived. */
 function isRoundingKept(t: Transaction): boolean {
@@ -294,6 +299,13 @@ export function investmentIncome(a: AnalyticsContext, report: Pick<TaxLinesRepor
   const txnById = new Map<string, Transaction>(a.txns.map((t) => [t.id, t]));
   const typeOf = (accountId: string): AccountType | null => a.ctx.accounts.get(accountId)?.type ?? null;
   const rateOf = (t: Transaction): Dec | null => (t.currency === base ? ONE : t.fxRateToInr !== null && !t.fxRateToInr.isZero() ? t.fxRateToInr : a.ctx.fx.rate(t.currency, base, t.tradeDate));
+  const tdsOf = (t: Transaction): ReturnType<TdsReader> => {
+    for (const read of TDS_ROWS) {
+      const cut = read(t, typeOf(t.accountId), rateOf(t));
+      if (cut) return cut;
+    }
+    return null;
+  };
   const inRetirement = (accountId: string): boolean => {
     const c = classify(ANY_HOLDING, typeOf(accountId));
     return !c.capital && c.instead === "retirement";
@@ -351,11 +363,9 @@ export function investmentIncome(a: AnalyticsContext, report: Pick<TaxLinesRepor
       const rate = rateOf(t);
       if (rate === null) unconverted.add(t.id);
       else if (!t.amount.isZero()) rewards.push({ fy, amount: t.amount.times(rate) });
-    } else if (isTdsRow(t)) {
-      const rate = rateOf(t);
-      // a bank cuts it on the interest it pays
-      const kind = typeOf(t.accountId) === "bank" ? "interest" : "other";
-      tds.push({ txnId: t.id, date: t.tradeDate, fy, kind, accountId: t.accountId, instrumentId: t.instrumentId, amount: rate && t.amount.times(rate) });
+    } else {
+      const cut = tdsOf(t);
+      if (cut) tds.push({ txnId: t.id, date: t.tradeDate, fy, accountId: t.accountId, instrumentId: t.instrumentId, ...cut });
     }
   }
 
@@ -376,7 +386,7 @@ export function investmentIncome(a: AnalyticsContext, report: Pick<TaxLinesRepor
   for (const e of flow.entries) {
     if (e.kind !== "tax") continue;
     const t = txnById.get(e.txnId);
-    if (!t || isTdsRow(t)) continue;
+    if (!t || tdsOf(t)) continue;
     taxPaid.push({ txnId: e.txnId, date: e.date, fy: indianFy(e.date), accountId: t.accountId, amount: e.inr.abs(), what: GST_TEXT.test(partyText(t, typeOf(t.accountId))) ? "gst" : "income_tax", refund: e.inr.lt(0) });
   }
 

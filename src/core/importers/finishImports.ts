@@ -18,6 +18,7 @@ import { afterImport } from "./afterImport";
 import { deleteImport, undoCommit } from "./commit";
 import { DELETING_ACCOUNT_KEY, finishAccountDelete } from "./deleteAccount";
 import { afterImportDeleted } from "./deleteByHand";
+import { runAccountSteps } from "./accountSteps";
 import { workedOutFromTheStart } from "./opening";
 import { afterStatements } from "./statementImport";
 import { forgetRemoved, markFollowed, markRebuilt, markRemoved, markUndone, unfinishedImports, type RemovedImport } from "./unfinished";
@@ -103,6 +104,7 @@ async function followUp(db: Db, due: readonly string[]): Promise<void> {
     const account = await repo.getAccount(db, accountId);
     if (!account) continue;
     // the end of a file's own commit (statementImport.ts `commitStatement`), which may not have run either
+    await runAccountSteps(db, account.id);
     const { rows } = await repo.listTransactions(db, { accountId }, { limit: 1_000_000, offset: 0 });
     const held = new Set([...rows, ...(await repo.allCheckpoints(db)).filter((c) => c.accountId === accountId)].map((r) => r.instrumentId));
     for (const i of await repo.listInstruments(db)) if (held.has(i.id) && isFixedIncomeKind(i.kind)) await rebuildAccrualPrices(db, i);

@@ -21,6 +21,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Only the app's own add-on and permissions
+        run: sh scripts/only-own-add-ons.sh
       - run: npm ci
       - run: npm run build
       - name: The app carries none of the demo's made-up data

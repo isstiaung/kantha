@@ -21,7 +21,7 @@ import {
   type TaxYear,
   type Term,
 } from "@/core/tax";
-import { t } from "@/strings";
+import { t, type StringKey } from "@/strings";
 import { exactPercent, financialYear, money } from "@/strings/format";
 
 /** Under one rupee: what rounding leaves over. Never listed as a loss, a set-off or a gain of its own. */
@@ -52,16 +52,16 @@ export const notCapitalText = (kind: NotCapitalKind): string => t(`tax.year.notC
 
 const rateText = (rate: RateSpec): string => (rate.type === "flat" ? exactPercent(D(rate.percent)) : "");
 
+export const BUCKET_KEY: Readonly<Partial<Record<Charge, StringKey>>> = { "111A": "tax.year.bucket.short111A", "112A": "tax.year.bucket.long112A", "112": "tax.year.bucket.long112" };
+
 /** A bucket in words: "Long-term, listed shares and equity funds (section 112A), 12.5%". */
 export function bucketText(b: Pick<BucketTotal, "term" | "charge" | "rate">, fy: number): string {
   const section = sectionOf(b.charge, fy) ?? "";
   const rate = rateText(b.rate);
   if (b.rate.type === "exempt") return t("tax.year.bucket.exempt");
   if (b.rate.type === "slab") return t(b.term === "long" ? "tax.year.bucket.longSlab" : "tax.year.bucket.shortSlab");
-  if (b.charge === "111A") return t("tax.year.bucket.short111A", { section, rate });
-  if (b.charge === "112A") return t("tax.year.bucket.long112A", { section, rate });
-  if (b.charge === "112") return t("tax.year.bucket.long112", { section, rate });
-  return t("tax.year.bucket.other", { term: termText(b.term), rate });
+  const key = BUCKET_KEY[b.charge];
+  return key ? t(key, { section, rate }) : t("tax.year.bucket.other", { term: termText(b.term), rate });
 }
 
 /** A bucket's key (`term|charge|rate`) in words, for a set-off step or a part of the exemption. */
@@ -79,6 +79,15 @@ export function lineRuleText(l: Pick<TaxLine, "rate" | "section">): string {
   const rate = rateText(l.rate);
   return l.section ? t("tax.year.rule.flatSection", { rate, section }) : t("tax.year.rule.flat", { rate });
 }
+
+/** What a line's sale brought in as the law counts it, so that sale value − cost for tax = gain for tax on every line. */
+export const lineSaleValue = (l: Pick<TaxLine, "gainForTax" | "costForTax" | "cost">): Dec => l.gainForTax.plus(l.costForTax ?? l.cost);
+
+/** The notes under the table of gains, in order: what is in none of its totals. */
+export const GAIN_NOTES: readonly { id: string; text: (year: Pick<TaxYear, "exempt" | "unitFees" | "buckets">) => string | null }[] = [
+  { id: "tax_free", text: (year) => (isDust(year.exempt) ? null : t("tax.year.gains.taxFree", { amount: money(year.exempt) })) },
+  { id: "unit_fees", text: (year) => (year.unitFees.count === 0 ? null : t("tax.year.gains.unitFees", { count: year.unitFees.count, amount: money(year.unitFees.costInr) })) },
+];
 
 /** The buckets worth a row: those with a gain or a loss of a rupee or more. */
 export function shownBuckets(year: Pick<TaxYear, "buckets">): BucketTotal[] {
@@ -189,7 +198,7 @@ export function gainsByHolding(lines: readonly TaxLine[]): HoldingGains[] {
     }
     h.lines.push(l);
     if (l.term === "short") h.short = h.short.plus(l.gainForTax);
-    else h.long = h.long.plus(l.gainForTax);
+    else if (l.term === "long") h.long = h.long.plus(l.gainForTax);
     if (l.charge === "exempt") h.taxFree = h.taxFree.plus(l.gainForTax);
     h.gainForTax = h.gainForTax.plus(l.gainForTax);
     h.gain = h.gain.plus(l.gain);
@@ -220,19 +229,24 @@ export interface UnsureItem {
   lines: number;
 }
 
-/** Every reason on the year, its lines and its income, once each: those on the most lines first, then those about the year. */
-export function unsureItems(year: Pick<TaxYear, "reasons" | "lineReasons"> | null, income: Pick<IncomeYear, "reasons"> | null): UnsureItem[] {
+type GainsYear = Pick<TaxYear, "reasons" | "lineReasons" | "unitFees">;
+type YearIncome = Pick<IncomeYear, "reasons">;
+
+/** Where the reasons come from, in the order they are listed: the lines (the most lines first), the year, its income. */
+export const UNSURE_FROM: readonly { id: string; items: (year: GainsYear | null, income: YearIncome | null) => UnsureItem[] }[] = [
+  { id: "lines", items: (year) => Object.entries(year?.lineReasons ?? {}).map(([code, n]) => ({ code, lines: n ?? 0 })).filter((x) => x.lines > 0).sort((x, y) => y.lines - x.lines) },
+  { id: "year", items: (year) => (year?.reasons ?? []).map((code) => ({ code, lines: 0 })) },
+  { id: "income", items: (_, income) => (income?.reasons ?? []).map((code) => ({ code, lines: 0 })) },
+];
+
+/** Every reason on the year, its lines and its income, once each. */
+export function unsureItems(year: GainsYear | null, income: YearIncome | null): UnsureItem[] {
   const items = new Map<string, UnsureItem>();
-  const add = (code: string, lines: number): void => {
+  for (const { code, lines } of UNSURE_FROM.flatMap((from) => from.items(year, income))) {
     const had = items.get(code);
     if (had) had.lines = Math.max(had.lines, lines);
     else items.set(code, { code, lines });
-  };
-  if (year) {
-    for (const [code, n] of Object.entries(year.lineReasons).sort(([, x], [, y]) => (y ?? 0) - (x ?? 0))) if (n) add(code, n);
-    for (const code of year.reasons) add(code, 0);
   }
-  for (const code of income?.reasons ?? []) add(code, 0);
   return [...items.values()];
 }
 

@@ -384,6 +384,7 @@
     "passwordsNotWaitedFor": "The keyring had not answered when you chose to go on without it. If it asks for a password, answer it, then try again."
   },
   "problem": {
+    "besideUnknown": "Not imported: an add-on books a row in {holding} beside one of this file's, and did not list it among the holdings to look up. Nothing was added.",
     "cannotOpen": "Could not read the file: {reason}",
     "noPassword": "Needs a password: none was given",
     "noReader": "No reader recognises this statement: import it by hand, with your own column layout",

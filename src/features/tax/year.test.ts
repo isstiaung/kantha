@@ -13,6 +13,7 @@ import {
   gainsByHolding,
   isDust,
   lineRuleText,
+  lineSaleValue,
   lossRows,
   needItems,
   notCapitalGroups,
@@ -87,7 +88,7 @@ describe("a bucket, a rule and a section in words", () => {
   });
 
   it("gives every lot a sale value that, less the cost for tax, is its gain for tax", () => {
-    for (const l of report().lines) expect(rupees(l.proceeds.minus(l.costForTax ?? l.cost))).toBe(rupees(l.gainForTax));
+    for (const l of report().lines) expect(rupees(lineSaleValue(l).minus(l.costForTax ?? l.cost))).toBe(rupees(l.gainForTax));
   });
 });
 
@@ -174,7 +175,7 @@ describe("not sure, and needed", () => {
       { code: "tax_payment_year_not_known", lines: 0 },
       { code: "fx_conversion_rule", lines: 0 },
     ]);
-    expect(unsureItems({ reasons: ["fx_conversion_rule"], lineReasons: {} }, { reasons: ["fx_conversion_rule"] })).toEqual([{ code: "fx_conversion_rule", lines: 0 }]);
+    expect(unsureItems({ reasons: ["fx_conversion_rule"], lineReasons: {}, unitFees: { count: 0, costInr: ZERO, unconverted: 0 } }, { reasons: ["fx_conversion_rule"] })).toEqual([{ code: "fx_conversion_rule", lines: 0 }]);
     expect(unsureItems(null, null)).toEqual([]);
   });
 

@@ -21,6 +21,7 @@ Only the latest version is supported.
   `Documents/statements` when you press its button. It may write in Desktop, Documents and Downloads, and saves there only what you
   ask it to. The sites it may reach and the folders it may use are listed in
   [`src-tauri/capabilities/default.json`](src-tauri/capabilities/default.json).
+- This page is about the app as published. An [add-on](docs/ADD-ONS.md) you build in yourself has all the app's rights and can bring sites of its own.
 - The app does not download or install new versions. It opens the download page in your browser.
 - App lock is off until you set a password. With it on, the database and the kept copies of your statements are encrypted. With it off,
   they are protected only by your computer's own disk encryption (FileVault on a Mac, BitLocker on Windows).

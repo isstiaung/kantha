@@ -10,7 +10,7 @@ import { realisedPnl } from "@/core/analytics/realised";
 import { extractFlows } from "@/core/analytics/flows";
 import { cohortReport } from "@/core/analytics/cohort";
 import { ZERO } from "@/core/model/decimal";
-import { REFERENCE_KEY } from "@/core/model/reference";
+import { REFERENCE } from "@/core/model/reference";
 
 const ledger = (o: Partial<EngineInput>): EngineInput => ({ accounts: [], instruments: [], transactions: [], prices: [], fxRates: [], valuations: [], ...o });
 const first = mkAccount({ id: "ik-first", type: "broker" });
@@ -80,7 +80,7 @@ describe("in-kind moves between own accounts keep their lots", () => {
 
 describe("shares sent one day and booked the next, one reference on both rows", () => {
   // a demat transfer: one statement prints its reference in capitals
-  const printed = (reference: string | null) => (reference === null ? null : { [REFERENCE_KEY]: reference });
+  const printed = (reference: string | null) => (reference === null ? null : { [REFERENCE.key]: reference });
   const sent = (reference: string | null, date = "2024-01-01") =>
     mkTxn({ accountId: first.id, instrumentId: HELD.id, type: "WITHDRAWAL", tradeDate: date, quantity: 2, amount: 260, raw: printed(reference) });
   const came = (reference: string | null, date = "2024-01-02") =>

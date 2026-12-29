@@ -1,5 +1,6 @@
 // The document guides and the import plan's sources. All narrations below are synthetic.
 import { describe, expect, it } from "vitest";
+import { fromAddOn } from "@/addons/install";
 import { ACCOUNT_TYPES, type AccountType } from "@/core/model/enums";
 import { DOCUMENT_GUIDES, PLAN_GROUP_KEY, PLAN_SOURCES, guideById, holdingsGuideFor, sourceForAccount, statementGuideFor } from "./catalogue";
 
@@ -73,10 +74,11 @@ describe("plan sources", () => {
     for (const id of ["axis-bank", "hdfc-bank", "hdfc-securities", "zerodha"]) expect(at(id), id).toBeLessThan(at("depository-cas"));
     for (const id of ["stable-bonds", "wint-wealth"]) expect(at(id), id).toBeGreaterThan(at("depository-cas"));
     // each kind stands together, its own by name
-    const kinds = PLAN_SOURCES.map((s) => (s.group === "fixed_income" ? s.accountType : s.group));
+    const own = PLAN_SOURCES.filter((s) => !fromAddOn(s));
+    const kinds = own.map((s) => (s.group === "fixed_income" ? s.accountType : s.group));
     expect(kinds.filter((k, i) => k !== kinds[i - 1])).toEqual([...new Set(kinds)]);
     for (const kind of new Set(kinds)) {
-      const names = PLAN_SOURCES.filter((_, i) => kinds[i] === kind).map((s) => s.institution);
+      const names = own.filter((_, i) => kinds[i] === kind).map((s) => s.institution);
       expect([...names].sort((a, b) => a.localeCompare(b)), kind).toEqual(names);
     }
   });

@@ -57,12 +57,16 @@ export const TEMPLATE_SOURCE = TEMPLATE_SOURCE_ID;
 export const TEMPLATE_COLUMNS = ["date", "account", "type", "asset", "quantity", "price", "amount", "currency", "fee", "fee_in", "note", "time", "reference"] as const;
 const REQUIRED = ["date", "account", "type", "asset", "quantity", "price", "amount", "currency"] as const;
 type Column = (typeof TEMPLATE_COLUMNS)[number];
+/** What a row's currency and fee can be in besides the codes of money: an add-on's. */
+export const TEMPLATE_CURRENCIES: ReadonlySet<string> = new Set();
+/** The header each column has in the downloaded template; a file may use the column's own name too. */
+export const COLUMN_HEADERS: Readonly<Record<Column, string>> = Object.fromEntries(TEMPLATE_COLUMNS.map((c) => [c, c])) as Record<Column, string>;
 
 /** The blank template the Import page saves: the header and example rows, commented out (a date starting "#" is skipped). */
 export function templateCsv(): string {
   return [
-    TEMPLATE_COLUMNS.join(","),
-    "# Example rows: copy the shape, then delete these lines. Dates YYYY-MM-DD; account as Institution · Name; time (HH:MM, India) and reference may be left empty.",
+    TEMPLATE_COLUMNS.map((c) => COLUMN_HEADERS[c]).join(","),
+    `# Example rows: copy the shape, then delete these lines. Dates YYYY-MM-DD; account as Institution · Name; time (HH:MM, India) and ${COLUMN_HEADERS.reference} may be left empty.`,
     t("imports.template.exampleRows"),
     "",
   ].join("\n");
@@ -77,7 +81,7 @@ function headerOf(cells: readonly string[][]): { at: number; col: Partial<Record
     if (!REQUIRED.every((c) => names.includes(c))) continue;
     const col: Partial<Record<Column, number>> = {};
     for (const c of TEMPLATE_COLUMNS) {
-      const j = names.indexOf(c);
+      const j = names.findIndex((name) => name === COLUMN_HEADERS[c] || name === c);
       if (j >= 0) col[c] = j;
     }
     return { at: i, col };
@@ -140,9 +144,9 @@ function numOf(s: string): Dec | null | "bad" {
   return v === null ? "bad" : v.abs();
 }
 
-type Kind = "buy" | "sell" | "deposit" | "withdraw" | "fee" | "income" | "interest" | "dividend" | "reward" | "transfer_in" | "transfer_out";
+export type Kind = "buy" | "sell" | "deposit" | "withdraw" | "fee" | "income" | "interest" | "dividend" | "reward" | "transfer_in" | "transfer_out";
 /** The words the type column can have, and what each means. */
-const TYPE_WORDS: Readonly<Record<string, Kind>> = {
+export const TEMPLATE_WORDS: Readonly<Record<string, Kind>> = {
   buy: "buy",
   sell: "sell",
   deposit: "deposit",
@@ -158,7 +162,7 @@ const TYPE_WORDS: Readonly<Record<string, Kind>> = {
 };
 
 /** One line of the file, as read. */
-interface TemplateLine {
+export interface TemplateLine {
   /** Line number in the file (the header is line 1 in a template as downloaded). */
   line: number;
   account: TemplateAccount | null;
@@ -169,8 +173,9 @@ interface TemplateLine {
 /** Money, not a holding: no asset, or a money code (INR, USD). */
 const isMoney = (asset: string) => asset === "" || MONEY_CODES.has(asset);
 
-/** What a new account of these lines is made as (nothing is asked). The folder prefers the type of a known institution. */
-const NEW_ACCOUNT_TYPE: AccountType = "broker";
+/** What a new account of these lines is made as (nothing is asked): the first answer stands, and an add-on can answer before the app does. The folder prefers the type of a known institution. */
+export const ACCOUNT_GUESSES: readonly ((lines: readonly TemplateLine[]) => AccountType | null)[] = [() => "broker"];
+const guessType = (lines: readonly TemplateLine[]): AccountType => ACCOUNT_GUESSES.map((guess) => guess(lines)).find((type) => type !== null) ?? "broker";
 
 interface Ctx {
   rows: CanonicalRow[];
@@ -190,7 +195,8 @@ function readLine(l: TemplateLine, c: Ctx): string | null {
   const at = `row ${l.line} (${what(l)})`;
   const date = dateOf(cells.date);
   if (!date) return `${at}: the date "${cells.date.trim()}" is not YYYY-MM-DD or DD/MM/YYYY: write the date`;
-  const kind = TYPE_WORDS[norm(cells.type)];
+  const word = norm(cells.type);
+  const kind = Object.hasOwn(TEMPLATE_WORDS, word) ? TEMPLATE_WORDS[word] : undefined;
   if (!kind) return `${at}: the type "${cells.type.trim()}" is not one of ${t("imports.template.types")}: write one of them`;
   const time = cells.time.trim() === "" ? null : timeCell(cells.time);
   if (cells.time.trim() !== "" && !time) return `${at}: the time "${cells.time.trim()}" is not HH:MM: write the time as HH:MM, or leave it empty`;
@@ -205,7 +211,7 @@ function readLine(l: TemplateLine, c: Ctx): string | null {
   const amountCell = nums.amount as Dec | null;
   const fee = (nums.fee as Dec | null) ?? ZERO;
   const feeIn = (cells.fee_in.trim() || currency).toUpperCase();
-  const known = (code: string): boolean => code === c.accountCurrency || MONEY_CODES.has(code);
+  const known = (code: string): boolean => code === c.accountCurrency || MONEY_CODES.has(code) || TEMPLATE_CURRENCIES.has(code);
   if (!known(currency)) return `${at}: the currency "${currency}" is not one the app knows: write a currency such as INR or USD`;
   if (!fee.isZero() && !known(feeIn) && feeIn !== asset) return `${at}: the fee is in "${feeIn}", which is not a currency the app knows: write a currency such as INR or USD`;
   const note = cells.note.replace(/\s+/g, " ").trim();
@@ -374,7 +380,7 @@ export const manualTemplate: BespokeParser = {
         const key = [l.account?.label.toLowerCase() ?? "", reference.toLowerCase(), norm(l.cells.type), l.cells.asset.trim().toUpperCase(), numKey(l.cells.quantity), numKey(l.cells.amount)].join("|");
         const first = firstOf.get(key);
         if (first !== undefined) {
-          warnings.push(`row ${l.line} (${what(l)}) repeats row ${first} (the same reference ${reference}, type, asset and quantity): read once`);
+          warnings.push(`row ${l.line} (${what(l)}) repeats row ${first} (the same ${COLUMN_HEADERS.reference} ${reference}, type, asset and quantity): read once`);
           continue;
         }
         firstOf.set(key, l.line);
@@ -397,7 +403,8 @@ export const manualTemplate: BespokeParser = {
     const accountHints: AccountHint[] = opts.account
       ? []
       : file.labels.map((l) => {
-          return { institution: l.institution, ...(l.name ? { name: l.name } : {}), accountType: NEW_ACCOUNT_TYPE, part: l.label };
+          const lines = file.lines.filter((x) => x.account && sameText(x.account.label, l.label));
+          return { institution: l.institution, ...(l.name ? { name: l.name } : {}), accountType: guessType(lines), part: l.label };
         });
     return { rows, warnings, checkpoints: [], instrumentsSeen, ...(accountHints.length > 0 ? { accountHints } : {}), ...(toFill.length > 0 ? { toFill } : {}) };
   },

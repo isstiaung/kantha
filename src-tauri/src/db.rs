@@ -21,7 +21,7 @@ use std::{
 };
 
 use rusqlite::{
-    Connection, params_from_iter,
+    Connection, limits::Limit, params_from_iter,
     types::{Value as SqlValue, ValueRef},
 };
 use serde::{Deserialize, Serialize};
@@ -169,8 +169,11 @@ impl Db {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
-        conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])
-            .map_err(|e| format!("backup to {} failed: {e}", dest.display()))?;
+        // the one statement that writes another file: allowed for this alone (`open_connection`), while the lock is held
+        conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 1).map_err(sql_err)?;
+        let copied = conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()]);
+        conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0).map_err(sql_err)?;
+        copied.map_err(|e| format!("backup to {} failed: {e}", dest.display()))?;
         Ok(())
     }
 
@@ -359,7 +362,8 @@ pub async fn db_batch(db: State<'_, Db>, statements: Vec<BatchStatement>) -> Res
 }
 
 /// Backup and restore only ever move files through `<app data>/backups` (the JS side zips
-/// from there and stages restores there). Confining the commands to that directory means a
+/// from there and stages restores there). Confining the commands to that directory, and refusing a
+/// second database on the live connection (`open_connection`), means a
 /// compromised webview cannot vacuum the database to an arbitrary path or copy an arbitrary
 /// SQLite file over the live one.
 pub(crate) fn confined_to_backups(app: &tauri::AppHandle, requested: &str) -> Result<PathBuf, String> {
@@ -470,6 +474,8 @@ fn open_connection(path: &Path, key: Option<&DbKey>) -> Result<Connection, Strin
     }
     conn.pragma_update(None, "foreign_keys", "ON")
         .map_err(sql_err)?;
+    // no statement of a page may open or write another file (`ATTACH`, `VACUUM INTO`)
+    conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0).map_err(sql_err)?;
     Ok(conn)
 }
 
@@ -759,6 +765,21 @@ mod tests {
                 vec![json!("update b"), json!(r#"{"a":"1"}"#), json!(r#"{"a":null}"#)],
             ]
         );
+    }
+
+    #[test]
+    fn a_statement_of_a_page_writes_no_other_file() {
+        let (dir, db) = fresh("no-other-file");
+        let other = dir.path("other.sqlite");
+        for sql in ["VACUUM INTO ?1", "ATTACH DATABASE ?1 AS other"] {
+            let refused = db.execute(sql, &[json!(other.to_string_lossy())]);
+            assert!(refused.unwrap_err().contains("too many attached databases"), "{sql}");
+        }
+        assert!(!other.exists());
+        // the app's own copy is still made, and nothing more after it
+        db.backup(&other).unwrap();
+        assert!(other.exists());
+        assert!(db.execute("VACUUM INTO ?1", &[json!(dir.path("third.sqlite").to_string_lossy())]).is_err());
     }
 
     #[test]

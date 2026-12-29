@@ -297,7 +297,7 @@ export interface WhatIfBucket {
 export interface WhatIfGains {
   /** proceeds − cost, as realisedPnl would report the sale. */
   plain: Dec;
-  /** The gain as the law computes it; the parts below add up to it. */
+  /** The gain as the law computes it; the buckets add up to it. */
   forTax: Dec;
   shortTerm: Dec;
   longTerm: Dec;
@@ -473,7 +473,7 @@ function gainsOf(lines: readonly TaxLine[]): WhatIfGains {
     g.forTax = g.forTax.plus(l.gainForTax);
     if (l.charge === "exempt") g.exempt = g.exempt.plus(l.gainForTax);
     else if (l.term === "short") g.shortTerm = g.shortTerm.plus(l.gainForTax);
-    else g.longTerm = g.longTerm.plus(l.gainForTax);
+    else if (l.term === "long") g.longTerm = g.longTerm.plus(l.gainForTax);
     const b = buckets.get(l.bucket) ?? { key: l.bucket, term: l.term, charge: l.charge, rate: l.rate, section: l.section, lots: 0, units: ZERO, proceeds: ZERO, cost: ZERO, gain: ZERO };
     b.lots++;
     b.units = b.units.plus(l.units);

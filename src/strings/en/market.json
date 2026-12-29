@@ -190,6 +190,11 @@
       "one": "{name}: {count} price from {source}",
       "other": "{name}: {count} prices from {source}"
     },
+    "earlierFailed": "{name}: the days before {date} could not be fetched from {source} ({reason})",
+    "earlierFilled": {
+      "one": "{name}: {count} day before {date} priced from {source}, where the first price source has none",
+      "other": "{name}: {count} days before {date} priced from {source}, where the first price source has none"
+    },
     "rates": "Exchange rate {pair}: refreshing {from} to {to}"
   },
   "gold": {

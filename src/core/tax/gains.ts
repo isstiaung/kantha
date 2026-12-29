@@ -300,6 +300,37 @@ export interface CapitalGainsReport extends TaxLinesReport {
 
 // -- lines ------------------------------------------------------------------------------------------------------------------
 
+/** Gains the law exempts, by the charge of their entry in rules.ts: out of set-off, and a loss of their kind with them. */
+export interface ExemptGains {
+  /** A line of theirs, given the purchase it came from: whether a gain is exempt can turn on how the holding was bought. */
+  line: (l: TaxLine, boughtBy: Transaction | undefined) => TaxLine;
+  /** The totals of one bucket of theirs in a year. */
+  year: (lines: readonly TaxLine[]) => Pick<BucketTotal, "gains" | "losses" | "taxable">;
+}
+
+export const EXEMPT_GAINS: ReadonlyMap<Charge, ExemptGains> = new Map<Charge, ExemptGains>([
+  [
+    "exempt",
+    {
+      // no source says that a loss is left out where a gain would be exempt
+      line: (l) => (l.gainForTax.lt(0) ? notSure(l, "outside_rules_sheet") : l),
+      year: (lines) => ({ ...gainsAndLosses(lines.map((l) => l.gainForTax)), taxable: ZERO }),
+    },
+  ],
+]);
+
+export const notSure = (l: TaxLine, reason: ReasonCode): TaxLine => ({ ...l, sure: false, reasons: [...new Set([...l.reasons, reason])] });
+
+export function gainsAndLosses(amounts: readonly Dec[]): { gains: Dec; losses: Dec } {
+  let gains = ZERO;
+  let losses = ZERO;
+  for (const a of amounts) {
+    if (a.gt(0)) gains = gains.plus(a);
+    else losses = losses.minus(a);
+  }
+  return { gains, losses };
+}
+
 const HUNDRED = D(100);
 
 export function bucketKey(term: Term, t: Pick<TermRule, "charge" | "rate">): string {
@@ -435,12 +466,7 @@ function linesOf(a: AnalyticsContext, sales: readonly RealisedSale[], options: C
         }
       }
 
-      const gain = proceeds.minus(cost);
-      const gainForTax = proceeds.minus(costForTax ?? cost);
-      // a loss where a gain would be exempt is kept out of set-off like the gain; no source says so
-      if (termRule.charge === "exempt" && gainForTax.lt(0)) reasons.add("outside_rules_sheet");
-
-      lines.push({
+      const line: TaxLine = {
         saleTxnId: s.txnId,
         acquiredTxnId: lot?.acquiredTxnId ?? null,
         accountId: s.accountId,
@@ -460,8 +486,8 @@ function linesOf(a: AnalyticsContext, sales: readonly RealisedSale[], options: C
         costBasis,
         grandfathered,
         fmv2018,
-        gain,
-        gainForTax,
+        gain: proceeds.minus(cost),
+        gainForTax: proceeds.minus(costForTax ?? cost),
         term,
         rate: termRule.rate,
         charge: termRule.charge,
@@ -471,7 +497,8 @@ function linesOf(a: AnalyticsContext, sales: readonly RealisedSale[], options: C
         sure: reasons.size === 0,
         reasons: [...reasons],
         foreignCurrency,
-      });
+      };
+      lines.push(EXEMPT_GAINS.get(line.charge)?.line(line, boughtBy) ?? line);
     });
   }
   return { lines, notCapital, needs };
@@ -505,22 +532,21 @@ function settleYear(fy: number, lines: readonly TaxLine[], opening: readonly Car
     }
     return b;
   };
-  const add = (b: Bucket, amount: Dec): void => {
-    if (amount.gt(0)) b.gains = b.gains.plus(amount);
-    else b.losses = b.losses.minus(amount);
-  };
-
-  let exempt = ZERO;
-  for (const l of lines) {
-    if (l.charge === "exempt") exempt = exempt.plus(l.gainForTax);
-    else add(bucketOf(l), l.gainForTax);
-  }
-
   let shortLoss = ZERO;
   let longLoss = ZERO;
-  for (const b of buckets.values()) {
+  const byBucket = new Map<Bucket, TaxLine[]>();
+  for (const l of lines) {
+    const b = bucketOf(l);
+    const own = byBucket.get(b);
+    if (own) own.push(l);
+    else byBucket.set(b, [l]);
+  }
+  for (const [b, own] of byBucket) {
+    const exempt = EXEMPT_GAINS.get(b.charge)?.year(own);
+    ({ gains: b.gains, losses: b.losses } = exempt ?? gainsAndLosses(own.map((l) => l.gainForTax)));
     b.net = b.gains.minus(b.losses);
-    b.left = Decimal.max(b.net, ZERO);
+    b.left = exempt?.taxable ?? Decimal.max(b.net, ZERO);
+    if (exempt) continue;
     if (b.net.lt(0)) {
       if (b.term === "long") longLoss = longLoss.minus(b.net);
       else shortLoss = shortLoss.minus(b.net);
@@ -536,7 +562,7 @@ function settleYear(fy: number, lines: readonly TaxLine[], opening: readonly Car
   // lets go against a taxed gain is not spent on one that was free anyway; it still must be set off there before it is carried.
   const yearly = exemptionFor(fy);
   const slicesFor = (lossTerm: "short" | "long"): { b: Bucket; amount: Dec; rank: Dec }[] => {
-    const open = [...buckets.values()].filter((b) => b.left.gt(0) && (lossTerm === "short" || b.term === "long"));
+    const open = [...buckets.values()].filter((b) => !EXEMPT_GAINS.has(b.charge) && b.left.gt(0) && (lossTerm === "short" || b.term === "long"));
     let room = yearly ? D(yearly.limit) : ZERO;
     const out: { b: Bucket; amount: Dec; rank: Dec }[] = [];
     for (const b of [...open].sort((x, y) => rank(y).cmp(rank(x)) || x.key.localeCompare(y.key))) {
@@ -642,11 +668,11 @@ function settleYear(fy: number, lines: readonly TaxLine[], opening: readonly Car
 
   return {
     fy,
-    buckets: [...buckets.values()].sort((x, y) => x.key.localeCompare(y.key)).map(({ left: _left, pool: _pool, ...b }) => b),
+    buckets: [...buckets.values()].filter((b) => b.rate.type !== "exempt").sort((x, y) => x.key.localeCompare(y.key)).map(({ left: _left, pool: _pool, ...b }) => b),
     setOff,
     exemption,
     losses: { asFiled, carriedIn, used, lapsed, added, carriedOut },
-    exempt,
+    exempt: [...buckets.values()].filter((b) => b.rate.type === "exempt").reduce((acc, b) => acc.plus(b.net), ZERO),
     estimate: { tax, slabTaxable, slabRate, surcharge, cessPercent: cessPercent === null ? null : D(cessPercent), cess, total: tax.plus(surcharge).plus(cess), complete },
     reasons: [...reasons],
   };

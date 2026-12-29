@@ -71,7 +71,7 @@ export interface ResolveOptions {
 }
 
 /** Aliases are shared within a source family: a symbol learned from the tradebook serves the ledger's dividend lines. */
-const ALIAS_FAMILIES: readonly (readonly [RegExp, string])[] = [
+export const ALIAS_FAMILIES: readonly (readonly [RegExp, string])[] = [
   [/^zerodha/, "zerodha"],
   [/_cas$/, "cas"],
   [/^indmoney/, "indmoney"],

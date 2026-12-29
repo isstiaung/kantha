@@ -122,7 +122,7 @@ const PARTICIPANT_ALIASES: readonly [RegExp, RegExp][] = [
 /** Words that name no institution. */
 const COMPANY_WORDS: ReadonlySet<string> = new Set(["BANK", "LIMITED", "SECURITIES", "BROKING", "ACCOUNT", "DEMAT", "SAVINGS", "BONDS", "CARD", "CARDS", "CREDIT"]);
 /** Words of an account's own name that say what kind of account it is, or what is in it: "Old Broker" is not "Sample Securities · Broker". */
-const KIND_WORDS: ReadonlySet<string> = new Set([
+export const KIND_WORDS: ReadonlySet<string> = new Set([
   "ACCOUNTS", "BOND", "BROKER", "BROKERAGE", "CASH", "CURRENT", "DEPOSIT", "DEPOSITS", "EQUITY", "ESOP", "ESOPS", "FIXED", "FOLIO", "FOLIOS",
   "FOREX", "FUND", "FUNDS", "GOLD", "INVESTMENT", "INVESTMENTS", "JOINT", "LOCKER", "MUTUAL", "PHYSICAL", "PLAN", "RECURRING", "SALARY", "SHARES", "STOCKS",
   "TIER", "TRADING",

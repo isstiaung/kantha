@@ -190,7 +190,7 @@ describe("the sale value of shares and funds", () => {
 });
 
 describe("capital gains", () => {
-  const bucket = (term: "short" | "long", charge: ComparedGains["buckets"][number]["charge"], net: number, setOffCurrent = 0) => ({ term, charge, net: D(net), setOffCurrent: D(setOffCurrent) });
+  const bucket = (term: "short" | "long", charge: ComparedGains["buckets"][number]["charge"], net: number, setOffCurrent = 0) => ({ term, charge, net: D(net), setOffCurrent: D(setOffCurrent), taxable: D(charge === "exempt" ? 0 : Math.max(net - setOffCurrent, 0)) });
   const year: ComparedGains = { ...NO_GAINS, buckets: [bucket("short", "111A", 500, 100), bucket("long", "112A", 300), bucket("long", "112", -100), bucket("long", "exempt", 70)], setOff: [{ from: "current" }], unsureLines: 2 };
   const itr = (short: number, long: number, all: number) =>
     doc("itr", FY, [filed("gains.total", "PartB-TI.TotalShortTerm", short), filed("gains.total", "PartB-TI.TotalLongTerm", long), filed("gains.total", "PartB-TI.TotalCapGains", all), filed("other", "PartB-TI.SampleRow", 50, { detail: { head: "CapGain" } }), filed("gains.total", "ScheduleCG.TotalSTCG", 500), filed("gains.total", "ScheduleCG.TotalLTCG", 200)]);
@@ -207,6 +207,15 @@ describe("capital gains", () => {
     expect(diffs(row(y, "gainsTotal"))).toEqual(["filed - app = 50", "computed - filed = 0 (rounding)"]);
     expect(parts(row(y, "gainsTotal"))).toEqual(["otherGains: app 0, filed 50"]);
     expect(reasons(row(y, "gainsShort"))).toEqual(["gains_what_app_counts"]);
+  });
+
+  it("has no part of other gains when there are none, however the two terms' figures round", () => {
+    for (const a of [100, 212.35, 1499.95, 7])
+      for (const b of [80, 11.8, 333.33, 1]) {
+        const both = [bucket("short", "111A", 0), bucket("long", "112A", 0)].map((x, i) => ({ ...x, net: i ? D(a).times(1e6).div(7) : D(b).div(3) }));
+        const y = compareYear(FY, { income: null, year: { ...year, buckets: both }, docs: [doc("itr", FY, [filed("gains.total", "PartB-TI.TotalCapGains", 500)])] });
+        expect(parts(row(y, "gainsTotal")), `${a}, ${b}`).toEqual([]);
+      }
   });
 
   it("says what may explain a difference from the return", () => {

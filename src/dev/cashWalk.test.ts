@@ -24,7 +24,7 @@ describe.skipIf(!file)("cash walk", () => {
     let prev = D(0);
     for (const pair of (process.env.CHECK ?? "").split(",")) {
       const [day, stmt] = pair.split("=") as [string, string];
-      const cash = ledgerBalance(buildPositionBook(mine, day), account, account.currency);
+      const cash = ledgerBalance(buildPositionBook(mine, day), account, account.currency, (id) => inst.get(id)?.symbol);
       const rail = fundRailFloat(mine, day, legNarration, (id) => inst.get(id)?.kind === "mf", (id) => ["mf", "etf"].includes(inst.get(id)?.kind ?? ""));
       const diff = cash.minus(rail).minus(D(stmt));
       console.log(`${day} statement ${stmt} app ${cash.toFixed(2)} diff ${diff.toFixed(2)} (change ${diff.minus(prev).toFixed(2)}) rail ${rail.toFixed(2)}`);

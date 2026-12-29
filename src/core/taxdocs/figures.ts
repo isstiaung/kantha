@@ -16,6 +16,7 @@
 
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
+import { PART_B_TI } from "./itr";
 import { fyOfLabel, type TaxDoc, type TaxDocEntry, type TaxTopic } from "./types";
 
 type Doc = Pick<TaxDoc, "kind" | "entries">;
@@ -114,13 +115,15 @@ export const ITR_ONLY = {
 } as const;
 
 /**
- * The rows Part B-TI adds to the total of capital gains beside the short-term and the long-term ones: those the reader has no
- * name for, each with the form's own (itr.ts).
+ * Gains Part B-TI adds to the head's total beside the short-term and the long-term ones: its other rows under the head, those
+ * the reader has no name for (`detail.head`) among them.
  */
-export function itrOtherGains(doc: Doc | null): TaxDocEntry[] {
+export function itrGainsApart(doc: Doc | null): TaxDocEntry[] {
   if (!doc || doc.kind !== "itr") return [];
-  return doc.entries.filter((e) => e.level === "total" && e.code.startsWith("PartB-TI.") && e.detail?.head === "CapGain");
+  const underHead = new Set(PART_B_TI.filter((s) => s.from[0]?.startsWith("CapGain.")).map((s) => s.code));
+  return doc.entries.filter((e) => e.level === "total" && e.code.startsWith("PartB-TI.") && (underHead.has(e.code) || e.detail?.head === "CapGain") && !GAINS_BY_TERM.includes(e.topic));
 }
+const GAINS_BY_TERM: readonly TaxTopic[] = ["gains.shortTerm", "gains.longTerm", "gains.total"];
 
 // -- interest, by its kind -------------------------------------------------------------------------------------------------------
 
@@ -234,13 +237,23 @@ export function aisReporters(doc: Doc | null, topics: readonly TaxTopic[]): Repo
 
 export const TDS_GROUPS = ["interest", "dividend", "business", "salary", "other"] as const;
 export type TdsGroup = (typeof TDS_GROUPS)[number];
+/** By the topic of an AIS line (the interest topics are interest), and by the section a return's row names. What is in neither is "other". */
+export const TDS_GROUP_OF_TOPIC: ReadonlyMap<TaxTopic, TdsGroup> = new Map<TaxTopic, TdsGroup>([
+  ["dividend", "dividend"],
+  ["business", "business"],
+  ["salary", "salary"],
+]);
+export const TDS_GROUP_OF_SECTION: ReadonlyMap<string, TdsGroup> = new Map<string, TdsGroup>([
+  ["194A", "interest"],
+  ["193", "interest"],
+  ["194", "dividend"],
+  ["194K", "dividend"],
+  ["192", "salary"],
+  ["192A", "salary"],
+]);
 
 /** What an AIS line's tax was deducted on, by the line's topic. */
-export function tdsGroupOf(topic: TaxTopic): TdsGroup {
-  if (isInterestTopic(topic)) return "interest";
-  if (topic === "dividend" || topic === "business" || topic === "salary") return topic;
-  return "other";
-}
+export const tdsGroupOf = (topic: TaxTopic): TdsGroup => TDS_GROUP_OF_TOPIC.get(topic) ?? ((INTEREST_TOPICS as readonly TaxTopic[]).includes(topic) ? "interest" : "other");
 
 /** A line of Part B1 whose tax was collected (TCS), not deducted: its information code says so. */
 const isCollected = (e: TaxDocEntry): boolean => /^TCS\b/i.test(e.code);
@@ -282,9 +295,8 @@ export function aisTax(doc: Doc | null): AisTax | null {
 export function tdsGroupOfSection(section: string | undefined, head: string | undefined): TdsGroup {
   // the utility writes a section without its first digit ("94A" for 194A) and a sub-clause after a hyphen ("94J-B")
   const s = (section ?? "").toUpperCase().replace(/^1?(?=9\d)/, "1").replace(/-.*$/, "");
-  if (s === "194A" || s === "193") return "interest";
-  if (s === "194" || s === "194K") return "dividend";
-  if (s === "192" || s === "192A") return "salary";
+  const named = TDS_GROUP_OF_SECTION.get(s);
+  if (named !== undefined) return named;
   if (/^194[CHJMOQR]/.test(s)) return "business";
   if (s === "") {
     // a row that names no section: the head of income its income is offered under

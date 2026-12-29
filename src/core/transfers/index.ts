@@ -620,7 +620,7 @@ async function findMirrorsAndUnplaced(db: Db, opts: SuggestOptions): Promise<{ m
  * rows and balances dated after it and statements that start after it are left out, and no span reaches past it.
  */
 export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[], asOf?: IsoDate): Promise<Map<string, CoveredSpan[]>> {
-  const [allBatches, allCheckpoints, accounts] = await Promise.all([repo.listImportBatches(db), repo.allCheckpoints(db), repo.listAccounts(db)]);
+  const [allBatches, allCheckpoints, accounts, instruments] = await Promise.all([repo.listImportBatches(db), repo.allCheckpoints(db), repo.listAccounts(db), repo.listInstruments(db)]);
   const given = txns ?? (await repo.allTransactions(db));
   const all = asOf === undefined ? given : given.filter((t) => t.tradeDate <= asOf);
   const checkpoints = asOf === undefined ? allCheckpoints : allCheckpoints.filter((c) => c.date <= asOf);
@@ -633,6 +633,8 @@ export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[
     else own.set(t.accountId, [t]);
   }
   const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const symbolById = new Map(instruments.map((i) => [i.id, i.symbol]));
+  const symbolOf = (id: string) => symbolById.get(id);
   // each account's rows walked once, however many of its days are asked about (`balanceReader`)
   const readers = new Map<string, BalanceReader>();
   const printed = new Map<string, Dec>();
@@ -645,7 +647,7 @@ export async function loadStatementCoverage(db: Db, txns?: readonly Transaction[
     const account = accountById.get(accountId);
     const value = printed.get(key);
     let reader = readers.get(accountId);
-    if (account && value !== undefined && !reader) readers.set(accountId, (reader = balanceReader(own.get(accountId) ?? [], account)));
+    if (account && value !== undefined && !reader) readers.set(accountId, (reader = balanceReader(own.get(accountId) ?? [], account, symbolOf)));
     const ok = !!account && value !== undefined && reader!.at(account.currency, date).minus(value).abs().lt("0.01");
     memo.set(key, ok);
     return ok;

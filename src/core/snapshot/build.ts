@@ -325,6 +325,7 @@ function handRowsSection(c: Ctx): SnapshotSection {
 function balancesSection(c: Ctx): SnapshotSection {
   const ctx = buildValuationContext(c.input);
   ctx.memo = new ValuationMemo();
+  const symbolOf = (id: string) => c.instruments.get(id)?.symbol;
   const narration = new Map(c.input.transactions.map((t) => [t.id, t.narration]));
   const isFund = (id: string) => c.instruments.get(id)?.kind === "mf";
   const inFundOffer = (id: string) => ["mf", "etf"].includes(c.instruments.get(id)?.kind ?? "");
@@ -340,7 +341,7 @@ function balancesSection(c: Ctx): SnapshotSection {
     if (!account) continue;
     let ledger: Dec | null;
     if (CASH_LEDGER_ACCOUNT_TYPES.has(account.type)) {
-      ledger = ledgerBalance(book, account, cp.currency);
+      ledger = ledgerBalance(book, account, cp.currency, symbolOf);
       if (account.type === "broker") {
         // every row of the account, as Reconcile passes them: a redemption paid out after the date is still in the rails on it
         const k = `${account.id}|${cp.currency}`;

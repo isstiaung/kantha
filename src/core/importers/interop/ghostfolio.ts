@@ -15,6 +15,7 @@
 // no openings, plugs or closing checks.
 
 import { ZERO, type Dec } from "@/core/model/decimal";
+import type { AccountType, InstrumentKind } from "@/core/model/enums";
 import type { CanonicalRow } from "@/core/importers/types";
 import { sheetCells } from "@/core/importers/generic/parseFile";
 import { isPdf } from "@/core/importers/loadGrid";
@@ -296,8 +297,19 @@ function withLabels(r: Read): Read {
 const readFile = (input: ParseInput): Read | null =>
   readJson(input) ?? readCsv(input);
 
-/** Whether a row's symbol is a ticker: Yahoo's and the user's own are read however they are written, any other source's as capitals. */
-const isTicker = (a: Activity): boolean => ["", "YAHOO", "MANUAL"].includes(a.dataSource.trim().toUpperCase()) || !/[a-z]/.test(a.symbol);
+/** What the symbols of one of Ghostfolio's price sources are. An add-on that knows another source can add it to the list below. */
+export interface DataSource {
+  kind: InstrumentKind;
+  /** What a new account that trades nothing else is made as. */
+  accountType: AccountType;
+  /** The ticker of a symbol as the source writes it, when it is another. */
+  symbolOf?: (symbol: string) => string;
+}
+const LISTED: DataSource = { kind: "equity", accountType: "broker" };
+/** By the source's name in capitals: those whose symbols are read however they are written (none named, Yahoo's, the user's own). */
+export const DATA_SOURCES: ReadonlyMap<string, DataSource> = new Map(["", "YAHOO", "MANUAL"].map((name) => [name, LISTED]));
+/** Any other source is read by its tickers alone. */
+const sourceOf = (a: Activity) => DATA_SOURCES.get(a.dataSource.trim().toUpperCase()) ?? (/[a-z]/.test(a.symbol) ? undefined : LISTED);
 
 /** Book one activity; a message of why it books nothing. */
 function readActivity(
@@ -319,9 +331,10 @@ function readActivity(
   if (qty === null || price === null || fee === null)
     return `${at}: not booked: its quantity, price or fee is no number`;
   const currency = (a.currency || accountCurrency).toUpperCase();
-  if (!isTicker(a))
+  const from = sourceOf(a);
+  if (a.symbol && !from)
     return `${at}: not booked: "${a.symbol}" is not the ticker of a share or fund: write its rows in the app's own CSV template`;
-  const symbol = a.symbol.toUpperCase();
+  const symbol = (from?.symbolOf?.(a.symbol) ?? a.symbol).toUpperCase();
   const note = a.comment.replace(/\s+/g, " ");
   const b = (narration: string): RowBase => ({
     tradeDate: moment.tradeDate,
@@ -332,8 +345,9 @@ function readActivity(
     raw: { ...a.raw, line: String(a.line) },
   });
   const see = () => {
-    // a listed share is in the money its rows are in
-    if (!seen.has(symbol)) seen.set(symbol, { symbol, kind: "equity", currency });
+    if (!seen.has(symbol))
+      // a listed share is in the money its rows are in
+      seen.set(symbol, from && from.kind !== "equity" ? { symbol, kind: from.kind } : { symbol, kind: "equity", currency });
   };
   const amount = qty.times(price);
   const feeRow = (on: string) => {
@@ -491,10 +505,16 @@ export const ghostfolioActivities: BespokeParser = {
     const accountHints: AccountHint[] = opts.account
       ? []
       : file.labels.map((l) => {
+          // a new account trading only what sources of one type list is of that type, else a broker
+          const types = new Set(
+            file.activities
+              .filter((a) => a.account && same(a.account.label, l.label) && /^(buy|sell)$/i.test(a.type))
+              .map((a) => sourceOf(a)?.accountType),
+          );
           return {
             institution: l.institution,
             ...(l.name ? { name: l.name } : {}),
-            accountType: "broker",
+            accountType: (types.size === 1 ? [...types][0] : undefined) ?? "broker",
             part: l.label,
           };
         });
