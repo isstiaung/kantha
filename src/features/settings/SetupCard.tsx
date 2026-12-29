@@ -86,6 +86,7 @@ export function SetupCard() {
       // instruments the decisions created or re-dated get their prices in the background
       autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
     } catch (e) {
+      void qc.invalidateQueries();
       setError(e);
     } finally {
       setBusy(null);
@@ -116,6 +117,7 @@ export function SetupCard() {
       setMsg(`${t("settings.decisions.skipped", { file: asWritten(file.filename) })} ${outcomeLine(r)}`);
       autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
     } catch (e) {
+      void qc.invalidateQueries();
       setError(e);
     } finally {
       setBusy(null);
@@ -133,6 +135,7 @@ export function SetupCard() {
       setMsg(said);
       autoPrices.fetchNew(instrumentsToCheckAfterImport(db));
     } catch (e) {
+      void qc.invalidateQueries();
       setError(e);
     } finally {
       setBusy(null);

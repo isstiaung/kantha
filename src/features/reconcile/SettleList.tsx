@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
+import { readAgain } from "@/app/queries";
 import { guideById, settleList, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Acceptance, type OpenItem, type OpenItemKind, type Settler } from "@/core/settle";
 import { perform } from "@/core/decisions";
 import { NoLongerNeeded } from "@/core/decisions/refs";
@@ -175,16 +176,16 @@ export function SettleList({ asOf }: { asOf: string }) {
     onSuccess: (text) => {
       setApplying(null);
       setMessage(text);
-      void qc.invalidateQueries();
     },
+    onSettled: readAgain(qc),
   });
 
   const payout = useMutation({
     mutationFn: ({ item, yes }: { item: OpenItem; yes: boolean }) => perform(db, yes ? "payout.accept" : "payout.reject", payoutSuggestionOf(item)!),
     onSuccess: (text) => {
       setMessage(text);
-      void qc.invalidateQueries();
     },
+    onSettled: readAgain(qc),
   });
 
   const data = list.data;

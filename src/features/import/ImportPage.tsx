@@ -764,6 +764,7 @@ export function ImportPage() {
       setFileDetections({});
       setPartitioned(null);
     } catch (e) {
+      void qc.invalidateQueries();
       setError(e);
     } finally {
       unlock();

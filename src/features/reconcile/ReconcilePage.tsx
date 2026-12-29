@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
-import { useInstruments } from "@/app/queries";
+import { readAgain, useInstruments } from "@/app/queries";
 import type { Dec } from "@/core/model/decimal";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { PaidOutDialog, type MaturedHolding } from "@/features/fixedincome/PaidOutDialog";
@@ -73,22 +73,22 @@ export function ReconcilePage() {
       // each adjustment is a text of its own; the list of them is joined
       const list = r.map((x) => t("reconcile.adjust.item", { amount: money(x.amount, x.currency), date: x.date })).join(", ");
       setAdjusted({ accountId, text: r.length === 0 ? t("reconcile.adjust.nothing") : t("reconcile.adjust.done", { count: r.length, list }) });
-      void qc.invalidateQueries();
     },
+    onSettled: readAgain(qc),
   });
   const [rebuilt, setRebuilt] = useState<{ accountId: string; text: string } | null>(null);
   const rebuild = useMutation({
     mutationFn: (accountId: string) => perform(db, "reconcile.reconstruct", { accountId }),
     onSuccess: (r, accountId) => {
       setRebuilt({ accountId, text: t("reconcile.rebuild.done", { count: r.created, splits: r.fromSplits, sales: r.fromLots, income: r.fromIncome }) });
-      void qc.invalidateQueries();
     },
+    onSettled: readAgain(qc),
   });
   const paidOut = useSavingDialog<MaturedHolding>();
   // the money went to none of the accounts it names ("None of these"): not asked again
   const notTransfer = useMutation({
     mutationFn: (p: { legId: string; accountIds: string[] }) => perform(db, "transfer.decline", p),
-    onSuccess: () => void qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
   const recon = useQuery({ queryKey: ["reconcile", asOf], queryFn: () => reconcileAccounts(db, asOf) });
   const health = useQuery({ queryKey: ["dataHealth", asOf], queryFn: () => dataHealth(db, asOf) });

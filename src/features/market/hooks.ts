@@ -3,6 +3,7 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { afterPricesFetched, perform } from "@/core/decisions";
 import { useDb } from "@/app/DbProvider";
+import { readAgain } from "@/app/queries";
 import type { Instrument } from "@/core/db/schema";
 import {
   getMarketSettings,
@@ -193,7 +194,7 @@ export function useRemoveManualPrice() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: { instrumentId: string; date: string }) => perform(db, "price.manual.remove", input),
-    onSuccess: () => qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
 }
 
@@ -202,6 +203,6 @@ export function useAddManualPrice() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: ManualPriceInput) => perform(db, "price.manual.add", input),
-    onSuccess: () => qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
 }

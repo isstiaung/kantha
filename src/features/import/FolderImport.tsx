@@ -214,6 +214,7 @@ export function FolderImport({ paths, onClose, onOpenFile, knownPasswords }: { p
       const summary = [...parts, ...r.after.filter((l) => !r.problems.includes(l))].join(" ");
       send({ type: "ran", id, summary, problems: [...r.problems, ...(r.stopped ? [r.stopped] : [])], imported: t("imports.folder.importedJustNow"), nothingNew: t("imports.skip.everyRowImported") });
     } catch (e) {
+      void qc.invalidateQueries();
       send({ type: "runFailed", id, error: e });
     }
   }

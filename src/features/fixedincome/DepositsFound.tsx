@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
-import { useAccounts } from "@/app/queries";
+import { readAgain, useAccounts } from "@/app/queries";
 import { D } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
@@ -80,22 +80,22 @@ export function DepositsFound() {
   });
   const linkLate = useMutation({
     mutationFn: (c: DepositCandidate) => perform(db, "deposit.instalments", c),
-    onSuccess: () => void qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
   const closeWith = useMutation({
     mutationFn: (a: { o: OrphanClosure; instrumentId: string }) => perform(db, "deposit.closure", a),
-    onSuccess: () => void qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
   const adopt = useMutation({
     mutationFn: (r: AdoptRequest) => perform(db, "deposit.add", r),
-    onSuccess: () => void qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
   // every deposit still to add, each as its dialog would book it left as it opened (the same defaults and submit)
   const addAll = useMutation({
     mutationFn: () => perform(db, "deposits.addAll", {}),
     onMutate: () => setAddedAll(null),
     onSuccess: (r) => setAddedAll(r),
-    onSettled: () => void qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
 
   const accountName = (id: string) => {

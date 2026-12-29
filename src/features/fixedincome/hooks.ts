@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
+import { readAgain } from "@/app/queries";
 import type { Account, Instrument } from "@/core/db/schema";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { today } from "@/core/model/dates";
@@ -99,7 +100,7 @@ export function useCreateFixedIncome() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: NewFixedIncomeHolding) => perform(db, "fixedIncome.create", input),
-    onSuccess: () => qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
 }
 
@@ -108,6 +109,6 @@ export function useUpdateFixedIncome() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (a: { instrumentId: string; name: string; isin: string | null; terms: FixedIncomeTerms; notes: string | null }) => perform(db, "fixedIncome.update", a),
-    onSuccess: () => qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
 }

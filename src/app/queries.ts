@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useDb } from "./DbProvider";
 import * as repo from "@/core/repo";
 import type { Db } from "@/core/db/drizzle";
@@ -61,12 +61,21 @@ export function useEngineInput() {
   });
 }
 
-/** A mutation that invalidates everything derived from the ledger on success. */
+/**
+ * For a mutation's `onSettled`: everything derived from the ledger is read again, whichever way the save went. A page opened during
+ * a save that fails has read figures since taken back. A failure is told at once, not after the reading.
+ */
+export const readAgain = (qc: QueryClient) => (_saved: unknown, failed: Error | null): Promise<void> | undefined => {
+  const read = qc.invalidateQueries();
+  return failed ? undefined : read;
+};
+
+/** A mutation that reads again everything derived from the ledger once it settles. */
 export function useDbMutation<TArgs, TResult>(fn: (db: Db, args: TArgs) => Promise<TResult>) {
   const { db } = useDb();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: TArgs) => fn(db, args),
-    onSuccess: () => qc.invalidateQueries(),
+    onSettled: readAgain(qc),
   });
 }
