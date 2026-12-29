@@ -17,7 +17,8 @@ and long numbers but keeps amounts, so use it to work from, never to share.
 
 ## Setting up
 
-You need Node 22, Rust (through [rustup](https://rustup.rs)) and the Xcode command-line tools on a Mac.
+You need Node 22, Rust (through [rustup](https://rustup.rs)) and, on a Mac, the Xcode command-line tools. For Windows and Linux see
+[what Tauri needs](https://tauri.app/start/prerequisites/).
 
 ```sh
 npm install

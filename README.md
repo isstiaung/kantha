@@ -1,6 +1,6 @@
 # Kantha
 
-A Mac app that turns the statements your banks, brokers and funds already give you into one exact picture of your money: what you are
+A desktop app that turns the statements your banks, brokers and funds already give you into one exact picture of your money: what you are
 worth over time, what each investment has really returned, and where your money goes. Built for people in India, in rupees, with US
 shares and foreign accounts alongside.
 
@@ -63,17 +63,19 @@ Kantha is made and used on a Mac. The Windows and Linux builds are new, so pleas
 
 ## Build it yourself
 
-You need a Mac with [Node](https://nodejs.org) 22, [Rust](https://rustup.rs) and the Xcode command-line tools (`xcode-select --install`).
+You need [Node](https://nodejs.org) 22, [Rust](https://rustup.rs) and, on a Mac, the Xcode command-line tools (`xcode-select --install`). For Windows and
+Linux, install [what Tauri needs](https://tauri.app/start/prerequisites/).
 
 ```sh
 git clone https://github.com/isstiaung/kantha.git
 cd kantha
 npm install
-npm run tauri build -- --bundles app
-open src-tauri/target/release/bundle/macos/
+npm run tauri build -- --bundles app              # Mac
+open src-tauri/target/release/bundle/macos/       # then drag Kantha into Applications
 ```
 
-Drag Kantha into Applications.
+On Windows, build with `npm run tauri build -- --bundles nsis`, which makes an installer in `src-tauri\target\release\bundle\nsis`. On Linux, use
+`npm run tauri build -- --no-bundle`, which makes `src-tauri/target/release/kantha`.
 
 To look around first, `npm run dev` opens it in a browser at `localhost:1420` with made-up data. Nothing is saved there.
 
@@ -94,7 +96,8 @@ fixtures/       invented statements in the layouts the importers read
 [docs/DESIGN.md](docs/DESIGN.md) explains the rules it follows, and [docs/STATE-MACHINES.md](docs/STATE-MACHINES.md) what can be in progress and how it
 recovers when interrupted. To help, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Your data is kept in `~/Library/Application Support/me.isstiaung.kantha/`.
+Your data is kept in a folder of its own: `~/Library/Application Support/me.isstiaung.kantha/` on a Mac, `%APPDATA%\me.isstiaung.kantha\` on Windows and
+`~/.local/share/me.isstiaung.kantha/` on Linux.
 
 ## Licence
 
