@@ -385,13 +385,15 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
       case "MATURITY": {
         // a return of capital realises nothing: its CORP_ACTION row took the cost it returns off the lots
         if (t.instrumentId === null || returnsCapital(t)) break;
+        // a deposit's closing row the app wrote says no units (it takes what there is): with nothing before it, what was put in is missing
+        const nothingBefore = t.quantity === null && !t.amount.isZero() && !book.has(`${t.accountId}|${t.instrumentId}`);
         const pos = posOf(t, t.instrumentId);
         let qty: Dec;
         if (t.quantity !== null) qty = t.quantity.abs();
         else if (pos.quantity.gt(0)) qty = pos.quantity;
         else qty = ZERO;
         const { consumed, oversold } = removeFifo(pos, qty, exchangeTradeDay(t));
-        sales.push(buildSale(ctx, t, t.instrumentId, qty, consumed, oversold));
+        sales.push(buildSale(ctx, t, t.instrumentId, qty, consumed, oversold || nothingBefore));
         break;
       }
       default:

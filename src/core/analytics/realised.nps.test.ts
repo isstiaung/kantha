@@ -84,6 +84,15 @@ describe("more left than the app has as put in", () => {
     expect(report([buy(bank.id, FD.id, "2023-05-01", 100_000, 1), matured]).warnings).toEqual([]);
   });
 
+  it("so does the app's own closing row, which has no units, once and only with nothing before it", () => {
+    const closing = mkTxn({ accountId: bank.id, instrumentId: FD.id, type: "MATURITY", tradeDate: "2024-05-01", quantity: null, amount: 103_250.5 });
+    const later = mkTxn({ accountId: bank.id, instrumentId: FD.id, type: "MATURITY", tradeDate: "2024-05-03", quantity: null, amount: 12 });
+    const missing = report([closing, later]);
+    expect(missing.warnings).toEqual([expect.stringMatching(/^1 May 2024: Sample Bank FD paid back more than the app shows was put in/)]);
+    const whole = report([buy(bank.id, FD.id, "2024-03-01", 1, 100_000), closing, later]);
+    expect([whole.warnings, whole.deposits.map((d) => d.gainNative.toFixed())]).toEqual([[], ["3250.5", "12"]]);
+  });
+
   it("NPS units never bought say so too", () => {
     expect(report([sell(nps.id, E.id, "2023-08-01", 400, 15)]).warnings).toEqual([expect.stringContaining("more Sample Pension Scheme E was sold than was held")]);
   });
