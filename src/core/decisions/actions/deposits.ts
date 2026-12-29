@@ -108,7 +108,8 @@ export const depositAdd = defineAction({
     const c = await candidateOf(db, p.deposit);
     const partner = p.partner === null ? undefined : await candidateOf(db, { account: p.deposit.account, reference: p.partner });
     const { ratePct, ...rest } = p.opts;
-    return adoptDeposit(db, c, { ...rest, ...(ratePct !== undefined ? { ratePct: D(ratePct) } : {}), asOf: ctx.today }, partner);
+    // a step that fails takes the holding with it, and the bank's rows are as they were: the deposit is there to add again
+    return repo.allOrNothing(db, () => adoptDeposit(db, c, { ...rest, ...(ratePct !== undefined ? { ratePct: D(ratePct) } : {}), asOf: ctx.today }, partner));
   },
   describe: (p) => (p.partner ? t("core.decisions.depositAddWithPartner", { ...depositValues(p.deposit), partner: p.partner.slice(-6) }) : t("core.decisions.depositAdd", { ...depositValues(p.deposit) })),
 });
@@ -204,25 +205,28 @@ export const fixedIncomeCreate = defineAction({
     // a deposit with its number the app had added by itself from the bank's rows (an import before it, or a rebuild's): the
     // app's copy gives way and the rows are this deposit's, as when it came first
     const undone = await undoAppAddedForHandDeposit(db, accountId, terms, p.booking, p.instrumentKind ?? null);
-    const booked = await createFixedIncomeHolding(db, {
-      // the decision's own day: an RD books the instalments due by then, the same on a replay
-      asOf: ctx.today,
-      accountId,
-      name: p.name,
-      terms,
-      isin: p.isin,
-      booking: p.booking,
-      notes: p.notes,
-      ...(p.units !== null ? { units: D(p.units) } : {}),
-      ...(p.tradeDate !== null ? { tradeDate: p.tradeDate } : {}),
-      ...(p.currency !== null ? { currency: p.currency } : {}),
-      ...(p.instrumentKind ? { instrumentKind: p.instrumentKind } : {}),
+    // a step that fails takes the holding with it: adding it again does not make a second
+    return repo.allOrNothing(db, async () => {
+      const booked = await createFixedIncomeHolding(db, {
+        // the decision's own day: an RD books the instalments due by then, the same on a replay
+        asOf: ctx.today,
+        accountId,
+        name: p.name,
+        terms,
+        isin: p.isin,
+        booking: p.booking,
+        notes: p.notes,
+        ...(p.units !== null ? { units: D(p.units) } : {}),
+        ...(p.tradeDate !== null ? { tradeDate: p.tradeDate } : {}),
+        ...(p.currency !== null ? { currency: p.currency } : {}),
+        ...(p.instrumentKind ? { instrumentKind: p.instrumentKind } : {}),
+      });
+      // as Add all books them after an import: read as of the imported data's own last day (afterImport.ts)
+      if (undone.length > 0) await bookOnHandDeposit(db, booked.instrument.id, undone, (await repo.importedDataDay(db)) ?? ctx.today);
+      // a deposit that pays out: the interest it has paid is already in the bank's statements
+      await attributeInterestPaidToBank(db);
+      return booked;
     });
-    // as Add all books them after an import: read as of the imported data's own last day (afterImport.ts)
-    if (undone.length > 0) await bookOnHandDeposit(db, booked.instrument.id, undone, (await repo.importedDataDay(db)) ?? ctx.today);
-    // a deposit that pays out: the interest it has paid is already in the bank's statements
-    await attributeInterestPaidToBank(db);
-    return booked;
   },
   describe: (p) => t("core.decisions.fixedIncomeCreate", { name: p.name, account: describeAccount(p.account) }),
 });

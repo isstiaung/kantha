@@ -59,7 +59,8 @@
       "identifiers": "identifying codes",
       "priceSource": "price source",
       "manualValued": "whether its value is entered by hand",
-      "notes": "notes"
+      "notes": "notes",
+      "fairValue": "fair value"
     },
     "transaction": {
       "account": "account",
@@ -156,6 +157,7 @@
       "closureCredit": "Could not find a credit for that closure. Nothing was changed."
     },
     "rebuiltTransaction": "This transaction is rebuilt from the broker's statements and the price source, so it cannot be changed by hand. Correct the statement it is built from, or add a transaction of your own.",
+    "fairValue": "Could not save the fair value. {reason} Nothing was changed.",
     "statementDate": "The statement's date must be filled in.",
     "statementBalance": "The balance must be the number the statement prints.",
     "setOnlyByImport": "Could not save the transaction: {field} is set only by an import. Nothing was changed.",
@@ -251,14 +253,19 @@
     "accountCreate": "Add account {account}",
     "accountUpdate": "Edit account {account}: {fields}",
     "accountUpdateNothing": "Edit account {account}",
+    "propertyCreate": "Add property {name}",
     "accountDelete": "Delete account {account} and everything in it",
     "statementBalance": "Statement balance of {account} on {date}: {balance}",
     "statementBalanceStart": "Statement balance of {account} on {date}: {balance} (the account starts here)",
     "instrumentCreate": "Add instrument {instrument}",
+    "instrumentCreateFairValue": "Add instrument {instrument} with a fair value of {price} on {date}",
+    "instrumentUpdateFairValue": "Edit instrument {instrument}: {fields} ({price} on {date})",
     "instrumentUpdate": "Edit instrument {instrument}: {fields}",
     "instrumentUpdateNothing": "Edit instrument {instrument}",
     "instrumentDelete": "Delete instrument {instrument}",
     "transactionCreate": "Add a transaction: {transaction}",
+    "transactionCreateWithValue": "Add a transaction: {transaction}, with a value of {price} on {date}",
+    "transactionUpdateWithValue": "Edit transaction {transaction}: {fields}, with a value of {price} on {date}",
     "transactionUpdate": "Edit transaction {transaction}: {fields}",
     "transactionUpdateNothing": "Edit transaction {transaction}",
     "transactionDelete": "Delete transaction {transaction}",

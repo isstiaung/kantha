@@ -25,7 +25,8 @@ thrown away and made again.
 - **Transfer links** pair the two sides of money moved between a person's own accounts, so it is neither income nor spending.
 - **Checkpoints** are balances and holdings a statement printed. The ledger is compared with them, never bent to them silently.
 - **Decisions** are what a person did in the app: created an account, confirmed a pair, answered a question. Each is written to a journal before it
-  applies, and can be saved to a setup file and replayed over the same statements.
+  applies, and can be saved to a setup file and replayed over the same statements. One Save is one decision: a form that makes two things (an option
+  grant and its fair value, a property and its account, share and value) saves both or neither, so saving again after an error never makes a second.
 
 ## Importing
 

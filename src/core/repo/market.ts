@@ -54,14 +54,19 @@ export async function pricesFor(db: Db, instrumentId: string): Promise<Price[]> 
 export async function upsertPrices(db: Db, rows: Price[]): Promise<void> {
   const CHUNK = 200;
   for (let i = 0; i < rows.length; i += CHUNK) {
-    await db
-      .insert(prices)
-      .values(rows.slice(i, i + CHUNK))
-      .onConflictDoUpdate({
-        target: [prices.instrumentId, prices.date],
-        set: { price: sql`excluded.price`, currency: sql`excluded.currency`, source: sql`excluded.source` },
-      });
+    await pricesUpsert(db, rows.slice(i, i + CHUNK));
   }
+}
+
+/** The statement alone, to run or to put in a `db.batch`. */
+export function pricesUpsert(db: Db, rows: Price[]) {
+  return db
+    .insert(prices)
+    .values(rows)
+    .onConflictDoUpdate({
+      target: [prices.instrumentId, prices.date],
+      set: { price: sql`excluded.price`, currency: sql`excluded.currency`, source: sql`excluded.source` },
+    });
 }
 
 /** Every price of one source for an instrument (an accrual series about to be rebuilt). */

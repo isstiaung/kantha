@@ -17,7 +17,8 @@ export interface ManualPriceInput {
   currency: string;
 }
 
-export async function addManualPrice(db: Db, input: ManualPriceInput): Promise<Price> {
+/** A price typed by hand, checked and as it is stored: refused here, nothing has been written yet. */
+export function readManualPrice(input: Omit<ManualPriceInput, "instrumentId">): Omit<Price, "instrumentId"> {
   if (!isIsoDate(input.date)) throw new Error(t("market.error.date", { date: input.date }));
   if (input.date > today()) throw new Error(t("market.error.dateInFuture", { date: input.date }));
   const currency = input.currency.trim().toUpperCase();
@@ -29,9 +30,14 @@ export async function addManualPrice(db: Db, input: ManualPriceInput): Promise<P
     throw new Error(t("market.error.price", { price: String(input.price) }));
   }
   if (!price.isFinite() || price.lte(0)) throw new Error(t("market.error.priceNotPositive"));
+  return { date: input.date, price, currency, source: MANUAL_SOURCE };
+}
+
+export async function addManualPrice(db: Db, input: ManualPriceInput): Promise<Price> {
+  const read = readManualPrice(input);
   const instrument = await repo.getInstrument(db, input.instrumentId);
   if (!instrument) throw new Error(t("market.error.instrumentGone"));
-  const row: Price = { instrumentId: input.instrumentId, date: input.date, price, currency, source: MANUAL_SOURCE };
+  const row: Price = { ...read, instrumentId: input.instrumentId };
   await repo.upsertPrices(db, [row]);
   return row;
 }

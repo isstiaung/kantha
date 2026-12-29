@@ -3,8 +3,8 @@
 // is created by the action itself.
 
 import type { Db } from "@/core/db/drizzle";
-import type { FundEventRow } from "@/core/db/schema";
-import { createSidePocketInstrument, paidToCredit, removeFundEvent, saveFundEvent, saveFundEvents, type FundEventDraft, type PaidTo } from "@/core/fundevents";
+import type { FundEventRow, Instrument } from "@/core/db/schema";
+import { checkEvent, createSidePocketInstrument, paidToCredit, removeFundEvent, saveFundEvent, saveFundEvents, type FundEventDraft, type PaidTo } from "@/core/fundevents";
 import type { IsoDate } from "@/core/model/dates";
 import type { FundEventKind } from "@/core/model/enums";
 import * as repo from "@/core/repo";
@@ -83,17 +83,17 @@ async function toPayload(db: Db, { draft, newSide }: FundEventInput): Promise<Ev
   };
 }
 
-async function toDraft(db: Db, p: EventPayload): Promise<FundEventDraft> {
+/** The event as the core saves it, and the side pocket's instrument when this made it. */
+async function toDraft(db: Db, p: EventPayload): Promise<{ draft: FundEventDraft; made: Instrument | null }> {
   const instrument = need(await resolveInstrument(db, p.instrument));
   const { paidTo, side, to, ...rest } = p.params as Record<string, unknown>;
   const params: Record<string, unknown> = { ...rest };
   if (paidTo !== undefined) params.paidTo = await paidToOf(db, paidTo as PaidToRef | null);
-  if (side !== undefined) {
-    const s = side as { create: { name: string; isin: string | null } | null } | InstrumentRef | null;
-    params.sideInstrumentId = !s ? "" : "create" in s ? (s.create ? (await createSidePocketInstrument(db, instrument, s.create)).id : "") : need(await resolveInstrument(db, s)).id;
-  }
   if (to !== undefined) params.toInstrumentId = to ? need(await resolveInstrument(db, to as InstrumentRef)).id : "";
-  return {
+  const s = side as { create: { name: string; isin: string | null } | null } | InstrumentRef | null | undefined;
+  const create = s && "create" in s ? s.create : null;
+  if (s !== undefined) params.sideInstrumentId = create ? "new" : !s || "create" in s ? "" : need(await resolveInstrument(db, s)).id;
+  const draft = {
     ...(p.event ? { id: need(await resolveFundEvent(db, p.event)).id } : {}),
     instrumentId: instrument.id,
     accountId: need(await resolveAccount(db, p.account)).id,
@@ -102,6 +102,13 @@ async function toDraft(db: Db, p: EventPayload): Promise<FundEventDraft> {
     note: p.note,
     params,
   } as unknown as FundEventDraft;
+  if (!create) return { draft, made: null };
+  // the side pocket's instrument is made last, for an event with nothing wrong in it: a refused one leaves none behind
+  const problems = checkEvent(draft);
+  if (problems.length > 0) throw new Error(problems.join(" "));
+  const before = new Set((await repo.listInstruments(db)).map((i) => i.id));
+  const pocket = await createSidePocketInstrument(db, instrument, create);
+  return { draft: { ...draft, params: { ...params, sideInstrumentId: pocket.id } } as unknown as FundEventDraft, made: before.has(pocket.id) ? null : pocket };
 }
 
 const draftValues = (p: EventPayload) => ({ event: fundEventWords(p.kind), instrument: describeInstrument(p.instrument), date: p.date });
@@ -111,7 +118,16 @@ export const fundEventSave = defineAction({
   accounts: accountsNamedIn,
   ledger: true,
   prepare: (db, input: FundEventInput): Promise<EventPayload> => toPayload(db, input),
-  apply: async (db, p: EventPayload): Promise<FundEventRow> => saveFundEvent(db, await toDraft(db, p)),
+  async apply(db, p: EventPayload): Promise<FundEventRow> {
+    const { draft, made } = await toDraft(db, p);
+    try {
+      return await saveFundEvent(db, draft);
+    } catch (e) {
+      // the instrument made for an event that was not saved goes with it, or saving again would make a second
+      if (made) await repo.deleteInstrument(db, made.id).catch(() => undefined);
+      throw e;
+    }
+  },
   describe: (p) => (p.event ? t("core.decisions.fundEventEdit", { ...draftValues(p) }) : t("core.decisions.fundEventAdd", { ...draftValues(p) })),
 });
 
@@ -122,7 +138,7 @@ export const fundEventsSaveAll = defineAction({
   prepare: async (db, drafts: FundEventDraft[]): Promise<{ events: EventPayload[] }> => ({ events: await Promise.all(drafts.map((draft) => toPayload(db, { draft }))) }),
   async apply(db, p: { events: EventPayload[] }) {
     const drafts: FundEventDraft[] = [];
-    for (const e of p.events) drafts.push(await toDraft(db, e));
+    for (const e of p.events) drafts.push((await toDraft(db, e)).draft);
     return saveFundEvents(db, drafts);
   },
   describe: (p) => (p.events[0] ? t("core.decisions.fundEventsSaveAll", { count: p.events.length, instrument: describeInstrument(p.events[0].instrument) }) : t("core.decisions.fundEventsSaveNone")),

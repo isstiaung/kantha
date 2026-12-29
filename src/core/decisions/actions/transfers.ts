@@ -108,7 +108,10 @@ export const transferMirror = defineAction({
   ledger: true,
   prepare: async (db, input: { legId: string; toAccountId: string }): Promise<{ leg: LedgerRowRef; to: AccountRef }> => ({ leg: await ledgerRowRefOf(db, input.legId), to: await accountRefOf(db, input.toAccountId) }),
   async apply(db, p: { leg: LedgerRowRef; to: AccountRef }) {
-    return createOtherSide(db, need(await resolveLedgerRow(db, p.leg)), need(await resolveAccount(db, p.to)));
+    const leg = need(await resolveLedgerRow(db, p.leg));
+    const to = need(await resolveAccount(db, p.to));
+    // the row is made, then its link: one without the other would be money counted twice
+    return repo.allOrNothing(db, () => createOtherSide(db, leg, to));
   },
   describe: (p) => t("core.decisions.transferOtherSide", { transaction: describeRow(p.leg), account: describeAccount(p.to) }),
 });

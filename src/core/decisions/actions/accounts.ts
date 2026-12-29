@@ -44,7 +44,7 @@ export const accountCreate = defineAction({
     if (ctx.replay) {
       const key = sameAccount(p);
       const alike = (await accountsInCreationOrder(db)).filter((a) => sameAccount(a) === key);
-      const before = (await repo.listDecisions(db)).filter((d) => d.kind === "account.create" && d.status === "applied" && sameAccount(d.payload as unknown as repo.AccountInput) === key).length;
+      const before = (await repo.listDecisions(db)).filter((d) => d.status === "applied" && accountMadeBy(d, key)).length;
       const existing = alike[before];
       // an import may have made it first under its guide's spelling ("Wint Wealth" for "WintWealth"): it takes the user's
       if (existing) return existing.institution === p.institution && existing.name === p.name ? existing : repo.updateAccount(db, existing.id, { institution: p.institution, name: p.name });
@@ -56,7 +56,12 @@ export const accountCreate = defineAction({
 
 // spacing, case and punctuation aside: "Wint Wealth" and "WintWealth" are one institution
 const spelling = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
-const sameAccount = (a: Pick<repo.AccountInput, "institution" | "name" | "type" | "currency">): string => JSON.stringify([spelling(a.institution), spelling(a.name), a.type, a.currency]);
+export const sameAccount = (a: Pick<repo.AccountInput, "institution" | "name" | "type" | "currency">): string => JSON.stringify([spelling(a.institution), spelling(a.name), a.type, a.currency]);
+/** Whether a decision made an account alike (`key` of `sameAccount`): on its own, or with the property in it. */
+export function accountMadeBy(d: { kind: string; payload: unknown }, key: string): boolean {
+  if (d.kind === "account.create") return sameAccount(d.payload as repo.AccountInput) === key;
+  return d.kind === "property.create" && sameAccount((d.payload as { account: repo.AccountInput }).account) === key;
+}
 
 type AccountUpdate = { account: AccountRef; patch: Partial<repo.AccountInput> };
 

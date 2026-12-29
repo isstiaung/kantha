@@ -61,7 +61,7 @@
     "fairValueHint": "In {currency}. Vested options count at this less the strike price.",
     "fairValueHintNoCurrency": "In the grant's currency. Vested options count at this less the strike price.",
     "fairValueDate": "Fair value date",
-    "fairValueInvalid": "Fair value per share must be 0 or more, with a date.",
+    "fairValueInvalid": "Fair value per share must be more than zero, on a date that is not in the future.",
     "yahooSymbol": "Yahoo symbol",
     "yahooSymbolHint": "For example INFY.NS, AAPL",
     "amfiCode": "AMFI scheme code",

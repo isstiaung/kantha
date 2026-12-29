@@ -52,13 +52,10 @@ export function InstrumentsPage() {
     );
 
   // each is a decision, kept in the journal for a replay
-  // an option grant's fair value per share typed on its form is its manual price for that day, journalled as one
-  const fairValueOf = async (db: Parameters<typeof perform>[0], instrument: Instrument, fair: GrantFairValue | undefined) => {
-    if (fair) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: fair.date, price: fair.price, currency: instrument.currency });
-    return instrument;
-  };
-  const create = useDbMutation(async (db, a: { input: repo.InstrumentInput; fair?: GrantFairValue }) => fairValueOf(db, await perform(db, "instrument.create", a.input), a.fair));
-  const update = useDbMutation(async (db, a: { id: string; patch: Partial<repo.InstrumentInput>; fair?: GrantFairValue }) => fairValueOf(db, await perform(db, "instrument.update", { id: a.id, patch: a.patch }), a.fair));
+  // an option grant and the fair value per share typed on its form are one decision: both are saved, or neither
+  const priceOf = (i: { currency: string }, fair: GrantFairValue | undefined) => (fair ? { fairValue: { ...fair, currency: i.currency } } : {});
+  const create = useDbMutation((db, a: { input: repo.InstrumentInput; fair?: GrantFairValue }) => perform(db, "instrument.create", { ...a.input, ...priceOf(a.input, a.fair) }));
+  const update = useDbMutation((db, a: { id: string; patch: repo.InstrumentInput; fair?: GrantFairValue }) => perform(db, "instrument.update", { id: a.id, patch: a.patch, ...priceOf(a.patch, a.fair) }));
   const remove = useDbMutation((db, id: string) => perform(db, "instrument.delete", { id }));
   // a saved instrument with a feed gets its prices in the background
   const autoPrices = useAutoPrices();

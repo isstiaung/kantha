@@ -7,6 +7,7 @@ import { cashflowCredit, cashflowPayer, goalCreate, goalDelete, goalLinkAdd, goa
 import { importAgain, importAssign, importDelete } from "./imports";
 import { importPick, importReader } from "./folderChoices";
 import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instruments";
+import { propertyCreate } from "./property";
 import { payoutAccept, payoutReject } from "./payouts";
 import { decisionSkipFile } from "./setup";
 import { reconcileAdjust, reconcileReconstruct, settleAccept, settleApply, settleReopen } from "./settle";
@@ -20,6 +21,7 @@ export const ACTIONS = {
   "account.update": accountUpdate,
   "account.delete": accountDelete,
   "account.statementBalance": accountStatementBalance,
+  "property.create": propertyCreate,
   "instrument.create": instrumentCreate,
   "instrument.update": instrumentUpdate,
   "instrument.delete": instrumentDelete,

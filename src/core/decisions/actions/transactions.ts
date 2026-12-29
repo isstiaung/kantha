@@ -10,6 +10,7 @@ import { attributeInterestPaidToBank, revalueAfterDeletion } from "@/core/fixedi
 import { isFixedIncomeKind, termsOf } from "@/core/fixedincome/terms";
 import { rebuildAccrualPrices } from "@/core/fixedincome/book";
 import { forgetPaidOut, settlePaidOut } from "@/core/fixedincome/paidOut";
+import { readManualPrice } from "@/core/market/manual";
 import { balanceCashlessAccounts } from "@/core/holdings/cashless";
 import { reconstructAfterLedgerChange } from "@/core/holdings/reconstruct";
 import { linkOvernightFoliosWithBroker } from "@/core/holdings/settlement";
@@ -20,7 +21,7 @@ import { afterLegChanged, declineMirror, replaceMirrorsWithRows, unlinkTransfer 
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { FlowClass, TransactionType } from "@/core/model/enums";
-import { fieldList } from "@/core/model/labels";
+import { fieldList, priceText } from "@/core/model/labels";
 import * as repo from "@/core/repo";
 import { dec } from "@/core/snapshot/build";
 import { t, type StringKey } from "@/strings";
@@ -62,6 +63,20 @@ export type RowFields = {
 
 /** What a hand-entered row may carry: everything but the import's own fields. */
 export type HandRowInput = Omit<repo.TransactionInput, "importBatchId" | "sourceRowHash" | "groupId">;
+
+/**
+ * What the row's holding was worth on a day, typed on the same form (a property's new value beside its new share): its price by
+ * hand for that day, saved in one step with the row.
+ */
+type WithEstimate<P> = { estimate?: { date: IsoDate; price: P; currency: string } };
+
+/** Checked before anything is written. */
+function checkEstimate(e: WithEstimate<Dec>["estimate"]): WithEstimate<string> {
+  if (!e) return {};
+  const { date, price, currency } = readManualPrice(e);
+  return { estimate: { date, price: dec(price), currency } };
+}
+const estimateText = (e: { date: IsoDate; price: string; currency: string }) => ({ price: priceText(D(e.price), e.currency), date: e.date });
 
 const DECIMALS = ["quantity", "price", "amount", "fees", "taxes", "fxRateToInr"] as const;
 const PLAIN = ["type", "tradeDate", "tradeAt", "currency", "narration", "notes", "flowClass"] as const;
@@ -169,23 +184,29 @@ export const txnCreate = defineAction({
   kind: "txn.create",
   accounts: accountsNamedIn,
   ledger: true,
-  async prepare(db, input: HandRowInput): Promise<RowFields> {
+  async prepare(db, input: HandRowInput & WithEstimate<Dec>): Promise<RowFields & WithEstimate<string>> {
     const f = await toFields(db, { ...input, instrumentId: input.instrumentId ?? null });
     if (!f.account) throw new Error(t("core.errors.transactionNeedsAccount"));
-    return f as RowFields;
+    return { ...(f as RowFields), ...checkEstimate(input.estimate) };
   },
-  async apply(db, p: RowFields) {
-    const input = (await toInput(db, p)) as repo.TransactionInput;
-    const t = await repo.createTransaction(db, { ...input, importBatchId: null });
-    // a row entered by hand where the app created the other side of a transfer (Create all runs after every import) is
-    // that side: it takes the created row's place and link, as a statement's row does, and money is not counted twice
-    if (t.flowClass === null) await replaceMirrorsWithRows(db, t.accountId, [t]);
-    await followLedger(db, undefined, t);
-    // the money of a deposit marked paid out, leaving its account: it takes the place of the app's own row
-    await settlePaidOut(db);
-    return (await repo.getTransaction(db, t.id)) ?? t;
+  async apply(db, p: RowFields & WithEstimate<string>, ctx) {
+    const input = { ...((await toInput(db, p)) as repo.TransactionInput), importBatchId: null };
+    const { instrumentId } = input;
+    const enter = async () => {
+      const t = p.estimate && instrumentId ? await repo.createTransactionWith(db, { ...input, instrumentId }, [readManualPrice(p.estimate)]) : await repo.createTransaction(db, input);
+      // a row entered by hand where the app created the other side of a transfer (Create all runs after every import) is
+      // that side: it takes the created row's place and link, as a statement's row does, and money is not counted twice
+      if (t.flowClass === null) await replaceMirrorsWithRows(db, t.accountId, [t]);
+      await followLedger(db, undefined, t);
+      // the money of a deposit marked paid out, leaving its account: it takes the place of the app's own row
+      await settlePaidOut(db);
+      return (await repo.getTransaction(db, t.id)) ?? t;
+    };
+    // on a click, a step after the row that fails takes the row with it: saving it again does not enter it twice. (A replay
+    // does not try this decision a second time, and is spared reading the whole ledger for each.)
+    return ctx.replay ? enter() : repo.allOrNothing(db, enter);
   },
-  describe: (p) => t("core.decisions.transactionCreate", { transaction: describeRow(p) }),
+  describe: (p) => (p.estimate ? t("core.decisions.transactionCreateWithValue", { transaction: describeRow(p), ...estimateText(p.estimate) }) : t("core.decisions.transactionCreate", { transaction: describeRow(p) })),
 });
 
 /**
@@ -205,7 +226,7 @@ async function writtenFor(db: Db, row: Transaction | undefined): Promise<{ writt
   const source = typeof on === "string" ? await repo.getTransaction(db, on) : undefined;
   return source && source.accountId !== row!.accountId ? { writtenFor: await accountRefOf(db, source.accountId) } : {};
 }
-type RowUpdate = { row: LedgerRowRef; patch: Partial<RowFields> } & OtherSide;
+type RowUpdate = { row: LedgerRowRef; patch: Partial<RowFields> } & OtherSide & WithEstimate<string>;
 
 /** What stands on the cash of accounts whose created side changed: a broker's rebuilt holdings. */
 async function rebuildBrokersOf(db: Db, accountIds: readonly string[]): Promise<void> {
@@ -217,18 +238,19 @@ export const txnUpdate = defineAction({
   accounts: accountsNamedIn,
   ledger: true,
   /** The row as it was before the edit, and only what the edit changed. */
-  async prepare(db, input: { id: string; patch: Partial<HandRowInput> }): Promise<RowUpdate> {
+  async prepare(db, input: { id: string; patch: Partial<HandRowInput> } & WithEstimate<Dec>): Promise<RowUpdate> {
     const current = await repo.getTransaction(db, input.id);
     if (!current) throw new Error(t("core.errors.notFound.transaction"));
     const before = await toFields(db, { ...current, importBatchId: null, sourceRowHash: null, groupId: null });
     const after = await toFields(db, input.patch);
     const patch: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(after)) if (stableJson(v ?? null) !== stableJson((before as Record<string, unknown>)[k] ?? null)) patch[k] = v;
-    return { row: await ledgerRowRefOf(db, input.id), patch: patch as Partial<RowFields>, otherSide: "follows", ...(await writtenFor(db, current)) };
+    return { row: await ledgerRowRefOf(db, input.id), patch: patch as Partial<RowFields>, otherSide: "follows", ...(await writtenFor(db, current)), ...checkEstimate(input.estimate) };
   },
   async apply(db, p: RowUpdate) {
     const before = need(await resolveLedgerRow(db, p.row));
-    let t = await repo.updateTransaction(db, before.id, await toInput(db, p.patch));
+    const patch = await toInput(db, p.patch);
+    let t = p.estimate && before.instrumentId ? await repo.updateTransactionWith(db, { id: before.id, instrumentId: before.instrumentId }, patch, [readManualPrice(p.estimate)]) : await repo.updateTransaction(db, before.id, patch);
     // a bank credit the terms' rule read as a deposit's interest less tax, typed by hand as something that is not income
     // with its figures as the rule left them: the tax was the rule's working, not the bank's, and the row keeps the cash the bank
     // printed (the amount less that tax, no tax), so the account still reaches its statement's balance
@@ -246,6 +268,7 @@ export const txnUpdate = defineAction({
   describe: (p) => {
     const transaction = describeRow(p.row);
     const changed = Object.keys(p.patch);
+    if (p.estimate && changed.length) return t("core.decisions.transactionUpdateWithValue", { transaction, fields: fieldList(changed, TRANSACTION_FIELD), ...estimateText(p.estimate) });
     return changed.length ? t("core.decisions.transactionUpdate", { transaction, fields: fieldList(changed, TRANSACTION_FIELD) }) : t("core.decisions.transactionUpdateNothing", { transaction });
   },
 });

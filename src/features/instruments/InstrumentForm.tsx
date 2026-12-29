@@ -10,7 +10,7 @@ import { isIsoDate, today } from "@/core/model/dates";
 import { t } from "@/strings";
 import { KIND_DEFAULTS } from "./kinds";
 
-/** An ESOP grant's fair value per share as typed on its form: saved as the grant's price for that day. */
+/** An ESOP grant's fair value per share as typed on its form: saved with the grant, as its price for that day. */
 export interface GrantFairValue {
   date: string;
   price: string;
@@ -57,7 +57,7 @@ export function InstrumentForm({
   // an option grant's fair value per share: what its vested options are worth over the strike
   const [fair, setFair] = useState<{ price: string; date: string }>({ price: "", date: today() });
   const fairPrice = fair.price.trim() ? parseMoneyInput(fair.price) : null;
-  const fairError = f.kind === "option_grant" && fair.price.trim() !== "" && (fairPrice === null || fairPrice.lt(0) || !isIsoDate(fair.date)) ? t("instruments.form.fairValueInvalid") : null;
+  const fairError = f.kind === "option_grant" && fair.price.trim() !== "" && (fairPrice === null || !fairPrice.gt(0) || !isIsoDate(fair.date) || fair.date > today()) ? t("instruments.form.fairValueInvalid") : null;
 
   return (
     <form

@@ -236,30 +236,50 @@ export async function saveFundEvent(db: Db, draft: FundEventDraft): Promise<Fund
   const problems = checkEvent(draft);
   if (problems.length > 0) throw new Error(problems.join(" "));
   const input = { instrumentId: draft.instrumentId, accountId: draft.accountId, kind: draft.kind, date: draft.date, params: draft.params as unknown as Record<string, unknown>, note: draft.note?.trim() ? draft.note.trim() : null };
-  let saved: FundEventRow;
   let before: string | null = null;
   if (draft.id) {
     const prior = await repo.getFundEvent(db, draft.id);
     if (!prior) throw new Error(t("instruments.eventError.eventGone"));
     before = prior.instrumentId;
-    saved = await repo.updateFundEvent(db, draft.id, input);
-  } else saved = await repo.createFundEvent(db, input);
-  await applyFundEvents(db, saved.instrumentId);
-  if (before && before !== saved.instrumentId) await applyFundEvents(db, before);
-  return saved;
+  }
+  const [saved] = await storeAndApply(db, [{ id: draft.id, input }], before);
+  return saved!;
+}
+
+/**
+ * Stores the events and writes their rows. When that fails, the events that are new are taken out again with what they wrote,
+ * so that saving once more does not record them twice; an edit is simply made again.
+ */
+async function storeAndApply(db: Db, events: readonly { id?: string; input: Parameters<typeof repo.createFundEvent>[1] }[], before: string | null = null): Promise<FundEventRow[]> {
+  const saved: FundEventRow[] = [];
+  const fresh: FundEventRow[] = [];
+  try {
+    for (const { id, input } of events) {
+      const row = id ? await repo.updateFundEvent(db, id, input) : await repo.createFundEvent(db, input);
+      saved.push(row);
+      if (!id) fresh.push(row);
+    }
+    for (const id of new Set([...saved.map((s) => s.instrumentId), ...(before ? [before] : [])])) await applyFundEvents(db, id);
+    return saved;
+  } catch (e) {
+    try {
+      for (const row of fresh) await repo.deleteFundEvent(db, row.id);
+      for (const id of new Set(fresh.map((row) => row.instrumentId))) await applyFundEvents(db, id);
+    } catch {
+      // the first failure is the one to tell; the rows are put right on the next open (`applyFundEvents`)
+    }
+    throw e;
+  }
 }
 
 /** Save several events at once (a wind-up's tranches), then write their rows. */
 export async function saveFundEvents(db: Db, drafts: readonly FundEventDraft[]): Promise<FundEventRow[]> {
   const problems = drafts.flatMap((d, k) => checkEvent(d).map((problem) => t("instruments.eventCheck.payment", { number: k + 1, problem })));
   if (problems.length > 0) throw new Error(problems.join(" "));
-  const saved: FundEventRow[] = [];
-  for (const d of drafts) {
-    const input = { instrumentId: d.instrumentId, accountId: d.accountId, kind: d.kind, date: d.date, params: d.params as unknown as Record<string, unknown>, note: d.note?.trim() ? d.note.trim() : null };
-    saved.push(d.id ? await repo.updateFundEvent(db, d.id, input) : await repo.createFundEvent(db, input));
-  }
-  for (const id of new Set(saved.map((s) => s.instrumentId))) await applyFundEvents(db, id);
-  return saved;
+  return storeAndApply(
+    db,
+    drafts.map((d) => ({ id: d.id, input: { instrumentId: d.instrumentId, accountId: d.accountId, kind: d.kind, date: d.date, params: d.params as unknown as Record<string, unknown>, note: d.note?.trim() ? d.note.trim() : null } })),
+  );
 }
 
 /** Remove an event, and with it its rows and their transfer links. */

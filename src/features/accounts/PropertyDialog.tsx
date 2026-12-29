@@ -1,7 +1,7 @@
 // A property owned in whole or in part: an account of its own, a holding whose units are the user's share of it, and the
 // whole property's value as dated estimates entered now and then. Net worth counts share × the latest estimate. How it came to
 // the user and the original purchase are optional: they matter for capital gains and returns, never for net worth.
-// Every step is a decision, so it replays after Start over.
+// Every save is one decision, so it replays after Start over.
 import { useState } from "react";
 import type { Account, Transaction } from "@/core/db/schema";
 import type { Db } from "@/core/db/drizzle";
@@ -71,30 +71,28 @@ export async function addProperty(db: Db, f: NewProperty): Promise<void> {
   if (value !== null && f.valueDate && f.valueDate > today()) throw new Error(t("accounts.property.errors.valueDateFuture"));
   // the share is held from this date: a date to come would leave it out of net worth until then
   if (f.cameOn && f.cameOn > today()) throw new Error(t("accounts.property.errors.cameOnFuture"));
-  const account = await perform(db, "account.create", { institution: PROPERTY_INSTITUTION, name, type: "property", currency: "INR", country: "IN" });
-  const instrument = await perform(db, "instrument.create", { kind: "real_estate", name, symbol: null, isin: null, exchange: null, currency: "INR", assetClass: "real_estate", subClass: null, geography: "india", liquidity: "illiquid", identifiers: {}, priceSource: "manual", manualValued: false, notes: null });
   // the share received: in kind, at the share of the original price when it is known (the previous owner's cost, as tax treats
   // an inheritance), held from the original purchase for the holding period
   const cost = originalPrice !== null ? originalPrice.times(share).toDecimalPlaces(2) : ZERO;
-  await perform(db, "txn.create", {
-    accountId: account.id,
-    instrumentId: instrument.id,
-    type: "DEPOSIT",
-    tradeDate: f.cameOn || today(),
-    quantity: share,
-    price: null,
-    amount: cost,
-    fees: ZERO,
-    taxes: ZERO,
-    currency: "INR",
-    // written to the database: stays as it is, in English
-    narration: `${f.how === "inherited" ? "Inherited" : "Bought"}: ${share.times(100).toDecimalPlaces(4).toFixed()}% of ${name}`,
-    notes: null,
-    raw: { property: f.how, ...(f.originalDate ? { acquiredDate: f.originalDate } : {}) },
+  const estimates = [
+    ...(value !== null && f.valueDate ? [{ date: f.valueDate, price: value, currency: "INR" }] : []),
+    // without it, the years before the first estimate are counted at that estimate
+    ...(valueThen !== null && f.cameOn && f.cameOn !== f.valueDate ? [{ date: f.cameOn, price: valueThen, currency: "INR" }] : []),
+  ];
+  // one decision for all of it: a save that fails leaves no part of a property for the next one to double
+  await perform(db, "property.create", {
+    account: { institution: PROPERTY_INSTITUTION, name, type: "property", currency: "INR", country: "IN" },
+    instrument: { kind: "real_estate", name, symbol: null, isin: null, exchange: null, currency: "INR", assetClass: "real_estate", subClass: null, geography: "india", liquidity: "illiquid", identifiers: {}, priceSource: "manual", manualValued: false, notes: null },
+    share: {
+      tradeDate: f.cameOn || today(),
+      quantity: share,
+      amount: cost,
+      // written to the database: stays as it is, in English
+      narration: `${f.how === "inherited" ? "Inherited" : "Bought"}: ${share.times(100).toDecimalPlaces(4).toFixed()}% of ${name}`,
+      raw: { property: f.how, ...(f.originalDate ? { acquiredDate: f.originalDate } : {}) },
+    },
+    estimates,
   });
-  if (value !== null && f.valueDate) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: f.valueDate, price: value.toFixed(), currency: "INR" });
-  // without it, the years before the first estimate are counted at that estimate
-  if (valueThen !== null && f.cameOn && f.cameOn !== f.valueDate) await perform(db, "price.manual.add", { instrumentId: instrument.id, date: f.cameOn, price: valueThen.toFixed(), currency: "INR" });
 }
 
 /** The holding row a property's share was entered with. */
@@ -120,6 +118,8 @@ export interface ShareChange {
   /** What was paid for a larger share or received for a smaller one; empty for a gift or an inheritance. */
   amount: string;
 }
+
+type Estimate = { date: string; price: Dec; currency: string };
 
 /** A share change checked and worked out, not yet written: a correction of the first row, or a dated arrival or departure. */
 export type SharePlan =
@@ -149,12 +149,14 @@ export async function planShareChange(db: Db, accountId: string, c: ShareChange)
   return { how: "changed", instrumentId: held.instrumentId, diff, date: c.date, amount, pct: share.times(100).toDecimalPlaces(4).toFixed() };
 }
 
-async function applyShareChange(db: Db, accountId: string, p: SharePlan): Promise<void> {
+/** `estimate`: a new value typed on the same form, saved in one step with the share or not at all. */
+async function applyShareChange(db: Db, accountId: string, p: SharePlan, estimate?: Estimate): Promise<void> {
   if (p.how === "correct") {
-    await perform(db, "txn.update", { id: p.id, patch: { quantity: p.quantity, amount: p.amount } });
+    await perform(db, "txn.update", { id: p.id, patch: { quantity: p.quantity, amount: p.amount }, estimate });
     return;
   }
   await perform(db, "txn.create", {
+    estimate,
     accountId,
     instrumentId: p.instrumentId,
     type: p.diff.gt(0) ? "DEPOSIT" : "WITHDRAWAL",
@@ -250,8 +252,9 @@ export async function updateProperty(db: Db, accountId: string, instrumentId: st
   if (v !== null && input.valueDate > today()) throw new Error(t("accounts.property.errors.valueDateFuture"));
   const moves = input.change.sharePct.trim() !== "" && input.change.sharePct.trim() !== was;
   const plan = moves ? await planShareChange(db, accountId, input.change) : null;
-  if (v !== null) await perform(db, "price.manual.add", { instrumentId, date: input.valueDate, price: v.toFixed(), currency: "INR" });
-  if (plan) await applyShareChange(db, accountId, plan);
+  const estimate = v !== null ? { date: input.valueDate, price: v, currency: "INR" } : undefined;
+  if (plan) await applyShareChange(db, accountId, plan, estimate);
+  else if (estimate) await perform(db, "price.manual.add", { instrumentId, ...estimate });
 }
 
 /** A new estimate of a property's value, or a new share: each a decision. */

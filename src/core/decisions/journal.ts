@@ -88,7 +88,9 @@ export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Ac
       await repo.deleteDecision(db, row.id);
       throw e;
     }
-    await repo.markDecision(db, row.id, { status: "applied", message: null, appliedAt: nowIso() });
+    // the change is made: said to have failed because its mark could not be written, it would be made a second time. Left
+    // `applying`, it is found and settled as one the app was closed in the middle of
+    await repo.markDecision(db, row.id, { status: "applied", message: null, appliedAt: nowIso() }).catch(() => undefined);
     return result;
   });
   return def.ledger ? withLedgerLock(db, run) : run();
@@ -229,7 +231,7 @@ async function fileNames(db: Db): Promise<Map<string, string>> {
  * never a second one an import names its own way, and never money filed into the wrong one of two.
  */
 // (a delete too: the account decisions stay in their own order among themselves, so a create never jumps the delete before it)
-const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "account.update", "account.delete", "account.statementBalance"]);
+const ACCOUNT_KINDS: ReadonlySet<string> = new Set(["account.create", "property.create", "account.update", "account.delete", "account.statementBalance"]);
 
 /**
  * Decisions about nothing on the ledger, by what they are about: a goal, a target or a tax setting needs no statement, so one

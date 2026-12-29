@@ -222,7 +222,7 @@ export async function createFixedIncomeHolding(db: Db, input: NewFixedIncomeHold
   // an RD is an FD-kind instrument whose terms say "rd"
   const kind: InstrumentKind = input.instrumentKind ?? (t.kind === "rd" ? "fd" : t.kind);
   const quantity = t.kind === "fd" ? ONE : (input.units ?? ONE);
-  const instrument = await repo.createInstrument(db, {
+  const holding: repo.InstrumentInput = {
     kind,
     name: input.name,
     symbol: fixedIncomeSymbol(t, input.isin),
@@ -238,18 +238,16 @@ export async function createFixedIncomeHolding(db: Db, input: NewFixedIncomeHold
     // valued from its accrual series; a valuation typed by hand wins while it is newer than the series' latest day
     manualValued: true,
     notes: input.notes ?? null,
-  });
+  };
   const tradeDate = input.tradeDate ?? t.startDate;
   // an RD added by hand: one row of rupee units per instalment paid by the day it was added, never the whole schedule at once
   const rows =
     t.kind === "rd"
       ? rdInstalmentsToBook(t, input.asOf ?? todayIso()).map((x) => ({ tradeDate: x.date, quantity: x.amount, price: ONE, amount: x.amount, narration: `RD ${input.name}: instalment ${x.n} of ${t.months ?? "?"}` }))
       : [{ tradeDate, quantity, price: t.principal.div(quantity), amount: t.principal, narration: `${t.kind === "fd" ? "FD" : "Bond"} ${input.name}${t.issuer ? ` (${t.issuer})` : ""}` }];
-  let transaction: Transaction | null = null;
-  for (const r of rows) {
-    const written = await repo.createTransaction(db, {
+  const { instrument, rows: written } = await repo.createInstrumentWith(db, holding, {
+    rows: rows.map((r) => ({
       accountId: input.accountId,
-      instrumentId: instrument.id,
       type: input.booking === "buy" ? "BUY" : "OPENING_BALANCE",
       tradeDate: r.tradeDate,
       quantity: r.quantity,
@@ -260,11 +258,10 @@ export async function createFixedIncomeHolding(db: Db, input: NewFixedIncomeHold
       currency,
       narration: r.narration,
       notes: null,
-    });
-    transaction ??= written;
-  }
+    })),
+  });
   const priceRows = await rebuildAccrualPrices(db, instrument);
-  return { instrument, transaction: transaction!, priceRows };
+  return { instrument, transaction: written[0]!, priceRows };
 }
 
 /** Replace terms (and optionally name/ISIN) and rewrite the accrual series. */
