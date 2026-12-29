@@ -1,7 +1,8 @@
 // A party that is no spending: the owner's own account or investment that is not in the app. Synthetic names only.
 import { describe, expect, it } from "vitest";
-import type { Transaction } from "@/core/db/schema";
-import { cashFlow, cashFlowTotals, gainsOf, type PayerMarks } from "@/core/cashflow";
+import { eq } from "drizzle-orm";
+import { decisions, type Transaction } from "@/core/db/schema";
+import { asPaid, cashFlow, cashFlowTotals, gainsOf, paidToOwnBy, payerMarkOf, type PayerMarks } from "@/core/cashflow";
 import { payerMarks } from "@/core/cashflow/marks";
 import { loadSetup, parseSetup, perform, serialiseSetup } from "@/core/decisions";
 import { describeDecision } from "@/core/decisions/journal";
@@ -9,6 +10,7 @@ import { testDb } from "@/core/db/testing";
 import { mkAccount } from "@/core/engine/testutil";
 import { withLedgerLock } from "@/core/ledgerLock";
 import { D } from "@/core/model/decimal";
+import * as repo from "@/core/repo";
 import { byParty, spending, spendTotal, type Spending } from "./index";
 
 let seq = 0;
@@ -28,11 +30,17 @@ function run(transactions: Transaction[], payers: PayerMarks = {}) {
   const totals = cashFlowTotals(cf.entries, ...ALL);
   // whatever is marked, the items are Cash flow's Spending and nothing else
   expect(spendTotal(s.items, ...ALL).toFixed(2)).toBe(totals.spending.toFixed(2));
+  // with no payer marked as pay, "own" reads the same whichever page it was said on
+  if (Object.values(payers).length > 0 && Object.entries(payers).every(([k, m]) => m === "own" && !k.startsWith(">"))) {
+    expect(cashFlow({ accounts, transactions, links: [], marks: onSpending(payers), rate: () => null }).entries).toEqual(cf.entries);
+  }
   const lines = (of: Spending) => Object.fromEntries(byParty(of, ...ALL).map((p) => [p.party.name, `${p.inr.toFixed()} in ${p.count}`]));
   return { cf, s, totals, spent: lines(s), aside: lines({ ...s, items: s.aside }) };
 }
-/** What the page keeps when the owner says a party is no spending: "own" under every form of the name it shows. */
+/** "own" under every form of a party's name the page shows, as Cash flow keeps it. */
 const said = (s: Spending, name: string): PayerMarks => Object.fromEntries([...s.parties.values()].find((p) => p.name === name)!.keys.map((k) => [k, "own" as const]));
+/** The same marks as Spending keeps them. */
+const onSpending = (marks: PayerMarks): PayerMarks => Object.fromEntries(Object.entries(marks).map(([k, m]) => [asPaid(k), m]));
 /** A row some shop was paid, to stand beside the marked party's. */
 const cafe = () => txn("card", "CARD_SPEND", "2025-05-01", "900", "GREEN CAFE LUCKNOW");
 const pay = () => ["2025-04-30", "2025-05-31", "2025-06-30"].map((d) => txn("bank", "DEPOSIT", d, "100000", "NEFT CR-ABCD0000001-NORTHPEAK PRIVATE LIMITED-A PERSON-N000000000001"));
@@ -186,12 +194,12 @@ describe("a party that is no spending: the owner's own account not in the app", 
 describe("spending.own", () => {
   const rows = () => [cafe(), txn("bank", "WITHDRAWAL", "2025-05-03", "50000", "AB12CD34EF56GH/BLUE_VAULT"), txn("bank", "DEPOSIT", "2025-07-03", "20000", "REFUND-BLUE VAULT")];
 
-  it("keeps Cash flow's mark of an own account under every form of the name, in the journal too, and Undo takes it back", async () => {
+  it("is kept beside Cash flow's marks under every form of the name, in the journal too, and Undo takes it back", async () => {
     const { db } = await testDb();
     const transactions = rows();
     const party = run(transactions).s.parties.get("BLUEVAULT")!;
     await perform(db, "spending.own", { payee: party.name, keys: party.keys, own: true });
-    expect(await payerMarks(db)).toEqual({ BLUEVAULT: "own" });
+    expect(await payerMarks(db)).toEqual({ ">BLUEVAULT": "own" });
     expect((await db.query.decisions.findMany()).map((d) => [d.kind, d.status])).toEqual([["spending.own", "applied"]]);
     const marked = run(transactions, await payerMarks(db));
     expect([marked.spent, marked.aside]).toEqual([{ "GREEN CAFE": "900 in 1" }, { "BLUE VAULT": "30000 in 2" }]);
@@ -201,13 +209,98 @@ describe("spending.own", () => {
     expect([undone.spent, undone.aside]).toEqual([{ "GREEN CAFE": "900 in 1", "BLUE VAULT": "30000 in 2" }, {}]);
   });
 
-  it("is one mark with Cash flow's: the later word on a name decides, whichever page it was said on", async () => {
+  // An employer that pays, and that also keeps a deposit of the owner's.
+  const NORTH = ["2025-08-01", "2025-09-01"].map((d) => txn("bank", "WITHDRAWAL", d, "20000", "NEFT DR-ABCD0000001-NORTHPEAK PRIVATE LIMITED-NETBANK-N000000000004"));
+  const both = () => [cafe(), ...pay(), ...NORTH];
+  const payer = (mark: "income" | "incomeBack" | "other" | "own" | null) => ({ payer: "NORTHPEAK PRIVATE LIMITED", keys: ["NORTHPEAK"], mark });
+  const payee = (own: boolean) => ({ payee: "NORTHPEAK PRIVATE LIMITED", keys: ["NORTHPEAK"], own });
+  const figures = (r: ReturnType<typeof run>) => [r.totals.pay.toFixed(), r.totals.spending.toFixed(), r.totals.notCounted.toFixed()];
+  const replay = async (db: Awaited<ReturnType<typeof testDb>>["db"]) => {
+    const setup = parseSetup(await serialiseSetup(db));
+    const two = await testDb();
+    await withLedgerLock(two.db, () => loadSetup(two.db, setup));
+    return payerMarks(two.db);
+  };
+
+  it("said of a payer marked as pay, both hold, whichever was said first: its credits stay pay and what is sent there is no spending", async () => {
+    for (const order of [["pay", "own"], ["own", "pay"]]) {
+      const { db } = await testDb();
+      for (const step of order) await (step === "pay" ? perform(db, "cashflow.payer", payer("income")) : perform(db, "spending.own", payee(true)));
+      const marks = await payerMarks(db);
+      const r = run(both(), marks);
+      expect(figures(r)).toEqual(["300000", "900", "-40000"]);
+      expect(r.cf.payers.find((p) => p.key === "NORTHPEAK")).toMatchObject({ counts: "income", why: "marked", ownOnSpending: true });
+      expect(r.aside).toEqual({ "NORTHPEAK PRIVATE LIMITED": "40000 in 2" });
+      expect(payerMarkOf(r.s.parties.get("NORTHPEAK")!.keys, marks)).toBe("income");
+      expect(await replay(db)).toEqual(marks);
+      // each Undo takes back its own word alone
+      await perform(db, "spending.own", { payee: "NORTHPEAK PRIVATE LIMITED", keys: r.s.parties.get("NORTHPEAK")!.ownBy, own: false });
+      expect(await payerMarks(db)).toEqual({ NORTHPEAK: "income" });
+      expect(figures(run(both(), await payerMarks(db)))).toEqual(["300000", "40900", "0"]);
+      await perform(db, "spending.own", payee(true));
+      await perform(db, "cashflow.payer", payer(null));
+      const left = run(both(), await payerMarks(db));
+      expect(figures(left)).toEqual(["0", "900", "260000"]);
+      expect(left.cf.payers.find((p) => p.key === "NORTHPEAK")).toMatchObject({ counts: "own", why: "own on Spending" });
+      expect(await replay(db)).toEqual(await payerMarks(db));
+    }
+  });
+
+  it("beside pay and reimbursements, a reimbursement still comes off spending", async () => {
     const { db } = await testDb();
-    await perform(db, "cashflow.payer", { payer: "K RAO", keys: ["KRAO"], mark: "other" });
-    await perform(db, "spending.own", { payee: "K RAO", keys: ["KRAO"], own: true });
-    expect(await payerMarks(db)).toEqual({ KRAO: "own" });
-    await perform(db, "cashflow.payer", { payer: "K RAO", keys: ["KRAO"], mark: "income" });
-    expect(await payerMarks(db)).toEqual({ KRAO: "income" });
+    await perform(db, "cashflow.payer", payer("incomeBack"));
+    await perform(db, "spending.own", payee(true));
+    const r = run([...both(), txn("bank", "DEPOSIT", "2025-07-15", "1234", "NEFT CR-ABCD0000001-NORTHPEAK PRIVATE LIMITED-A PERSON-N000000000009")], await payerMarks(db));
+    expect(figures(r)).toEqual(["300000", "-334", "-40000"]);
+  });
+
+  it("beside not pay, which an own account is too, what comes back is the owner's own money and no negative spending", async () => {
+    for (const order of [["not pay", "own"], ["own", "not pay"]]) {
+      const { db } = await testDb();
+      for (const step of order) await (step === "own" ? perform(db, "spending.own", payee(true)) : perform(db, "cashflow.payer", payer("other")));
+      expect(figures(run(both(), await payerMarks(db)))).toEqual(["0", "900", "260000"]);
+      await perform(db, "spending.own", payee(false));
+      expect(await payerMarks(db)).toEqual({ NORTHPEAK: "other" });
+    }
+  });
+
+  it("holds for a name a debit prints cut short, whatever the payer is marked as", () => {
+    const cut = txn("bank", "WITHDRAWAL", "2025-08-01", "20000", "IMPS-000000000005-NORTHPE-ABCD-XXXXXXX0001-TOP UP");
+    expect(paidToOwnBy(cut.narration, { NORTHPEAK: "income", ">NORTHPEAK": "own" })).toEqual(["NORTHPEAK"]);
+    expect(paidToOwnBy(cut.narration, { NORTHPE: "income", ">NORTHPEAK": "own" })).toEqual(["NORTHPEAK"]);
+    expect(paidToOwnBy(cut.narration, { NORTHPE: "income", NORTHPEAK: "own" })).toEqual([]);
+    expect(paidToOwnBy(cut.narration, { ">NORTHPEAK": "own", NORTHPEDAL: "income" })).toEqual([]);
+  });
+
+  it("a setup saved when Spending's word took the place of the payer's mark replays as it was made, and pay said after it now leaves it standing", async () => {
+    // what the journal kept then: no word that the two stand side by side
+    const old = async (kind: string, payload: Record<string, unknown>) => {
+      const { db } = one;
+      const rows = await repo.listDecisions(db);
+      await perform(db, "spending.own", payee(true));
+      const fresh = (await repo.listDecisions(db)).find((d) => !rows.some((r) => r.id === d.id))!;
+      await db.update(decisions).set({ kind, payload: payload as never }).where(eq(decisions.id, fresh.id));
+    };
+    const one = await testDb();
+    await old("cashflow.payer", payer("income"));
+    await old("spending.own", payee(true));
+    expect(await replay(one.db)).toEqual({ NORTHPEAK: "own" });
+    const two = await testDb();
+    const setup = parseSetup(await serialiseSetup(one.db));
+    await withLedgerLock(two.db, () => loadSetup(two.db, setup));
+    await perform(two.db, "cashflow.payer", payer("income"));
+    expect(await payerMarks(two.db)).toEqual({ NORTHPEAK: "income", ">NORTHPEAK": "own" });
+    expect(await replay(two.db)).toEqual(await payerMarks(two.db));
+    // the other way about: pay said last, then, took Spending's word away, and does so again
+    await old("cashflow.payer", payer("income"));
+    expect(await replay(one.db)).toEqual({ NORTHPEAK: "income" });
+  });
+
+  it("an own account said on Cash flow is Cash flow's to change", async () => {
+    const { db } = await testDb();
+    await perform(db, "cashflow.payer", payer("own"));
+    await perform(db, "cashflow.payer", payer("income"));
+    expect(await payerMarks(db)).toEqual({ NORTHPEAK: "income" });
   });
 
   it("says what was decided in words", () => {
@@ -224,6 +317,6 @@ describe("spending.own", () => {
     const setup = await serialiseSetup(db);
     const after = await testDb();
     await withLedgerLock(after.db, () => loadSetup(after.db, parseSetup(setup)));
-    expect(await payerMarks(after.db)).toEqual({ BLUEVAULT: "own", "=Swiggy": "own" });
+    expect(await payerMarks(after.db)).toEqual({ ">BLUEVAULT": "own", ">=Swiggy": "own" });
   });
 });

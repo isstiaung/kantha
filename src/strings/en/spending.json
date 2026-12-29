@@ -39,11 +39,12 @@
     "filedByYou": "Filed by you",
     "filedUnderLabel": "What {payee} is filed under",
     "notSpending": "Not spending: your own account or investment elsewhere",
-    "notSpendingHint": "If a payee here is your own account or investment that the app does not have (an FD or wallet in a payment app, an account abroad, a chit fund, money kept with family), choose \"{option}\" for it. What you sent there and what came back are then neither spending nor money back, here and on Cash flow."
+    "notSpendingHint": "If a payee here is your own account or investment that the app does not have (an FD or wallet in a payment app, an account abroad, a chit fund, money kept with family), choose \"{option}\" for it. What you sent there and what came back are then neither spending nor money back, here and on Cash flow. If you have set the same name as {pay} on Cash flow, the money it pays you stays pay."
   },
   "own": {
     "title": "Not spending: your own accounts and investments elsewhere",
     "intro": "You said these are your own money, kept where the app has no statement. Their transactions are left out of spending, here and on Cash flow, where they are part of \"{notCounted}\". The total is what you sent there less what came back in these days. Undo counts a payee as the app reads it again.",
+    "stillPay": "Money from them still counts as {countsAs}, as you chose on Cash flow.",
     "undoLabel": "Undo: count {payee} as the app reads it again"
   },
   "biggest": {

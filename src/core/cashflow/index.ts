@@ -38,10 +38,11 @@
 //
 // An own account that is not in the app: money the owner keeps where no statement comes from (a payment app's deposit,
 // an account abroad, a chit, money parked with family) is neither spent when it goes nor earned when it comes back. The owner
-// says so of a name, once, from either page: of a payer on Cash flow's "Who pays you", or of anyone paid on Spending. Both
-// keep the one mark ("own", marks.ts) under the name as statements print it, and it is read three ways, each a not counted
-// entry that names the marked forms it was read by (`ownBy`):
-//   1. a bank credit whose payer is marked (payers.ts: readPayers), whatever the app would have read it as
+// says so of a name, once, from either page: of a payer on Cash flow's "Who pays you", or of anyone paid on Spending. It
+// is kept (marks.ts) under the name as statements print it, and is read three ways, each a not counted entry that names the
+// marked forms it was read by (`ownBy`):
+//   1. a bank credit whose payer is marked (payers.ts: readPayers), whatever the app would have read it as; said on Spending of
+//      a payer the owner marked as pay, that payer's credits stay pay
 //   2. a debit paid to a marked name as the bank's transfer layouts print it (payers.ts: paidToOwnBy)
 //   3. every row Spending shows under a party that is marked, money out and money back alike. Spending names the other side
 //      of more rows than a payer's layouts do (a card's merchant, a company known under several names, a bank that prints

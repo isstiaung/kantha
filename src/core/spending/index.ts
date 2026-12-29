@@ -19,7 +19,7 @@
 // The owner files a party under another category once (marks.ts); every row of that party follows, on a replay too.
 //
 // The owner may also say a party is no spending at all: their own account or investment that is not in the app. That
-// is Cash flow's mark of an own account (cashflow/payers.ts), kept once for both pages. Cash flow asks this reading which rows
+// is kept with Cash flow's marks (cashflow/payers.ts) and holds on both pages. Cash flow asks this reading which rows
 // are a marked party's (`payers`), counts them as not counted, and its entries for them name the mark (`ownBy`). Such rows
 // are read like any other, so a party is one party whether marked or not, and are returned apart as `aside`, never among
 // the items: the items still add up to Cash flow's Spending.

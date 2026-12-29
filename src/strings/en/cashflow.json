@@ -67,6 +67,7 @@
     "countsAs": "Counts as",
     "why": {
       "chosen": "you chose this",
+      "ownOnSpending": "you said so on Spending",
       "saysPay": "the narration says it is pay",
       "everyMonth": "pays every month"
     },

@@ -86,6 +86,8 @@ kept in the database, so the app works offline.
 
 - **Cash flow** is money in from outside less money out, with own transfers, investments and card payments left out. **Spending** breaks the same
   entries down by payee and category; the two always add up to each other.
+- What a person says of a name as a payer (Cash flow) and as a payee (Spending) is kept side by side; neither replaces the other. "Your own account
+  elsewhere", said on Spending, covers the money sent there, and the money that comes back unless the name is set as pay on Cash flow.
 - The lists of known companies and towns follow a written rule, such as companies that trade across India. A single local shop is the person's own to name.
 - **Tax** covers capital gains, investment income and estimates. The law sits in one dated table, checked against the Acts. Tax documents are compared with
   the ledger, and differences are explained, not corrected.

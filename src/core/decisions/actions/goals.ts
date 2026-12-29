@@ -1,10 +1,10 @@
 // Goals, goal links, allocation targets, manual prices, app settings and saved column mappings: plain choices, kept exactly.
 
 import type { Db } from "@/core/db/drizzle";
-import { setCreditMark, setPayerMark } from "@/core/cashflow/marks";
+import { payerMarks, setCreditMark, setPaidOwn, setPayerMark } from "@/core/cashflow/marks";
 import type { CreditMark, PayerMark } from "@/core/cashflow/payers";
 import { CATEGORY_LABEL, type SpendCategory } from "@/core/spending/categories";
-import { setMerchantMark, setOwnParty } from "@/core/spending/marks";
+import { setMerchantMark } from "@/core/spending/marks";
 import type { Goal, Instrument } from "@/core/db/schema";
 import { rebuildAccrualPrices } from "@/core/fixedincome/book";
 import { isFixedIncomeKind } from "@/core/fixedincome/terms";
@@ -209,7 +209,9 @@ export const settingsSave = defineAction({
   describe: (p) => t("core.decisions.settingsSave", { fields: fieldList(Object.keys(p.patch), SETTING_FIELD) }),
 });
 
-type PayerMarked = { payer: string; keys: string[]; mark: PayerMark | null };
+type PayerSaid = { payer: string; keys: string[]; mark: PayerMark | null };
+/** `saidOnSpending`: the forms whose mark is Spending's word from a decision that kept the two as one. */
+type PayerMarked = PayerSaid & { saidOnSpending?: string[] };
 
 const PAYER_KEY: Record<PayerMark, StringKey> = {
   income: "core.decisions.payerPay",
@@ -218,12 +220,32 @@ const PAYER_KEY: Record<PayerMark, StringKey> = {
   other: "core.decisions.payerNotPay",
 };
 
-/** Cash flow: what a payer's credits count as, kept under the payer's name as the bank prints it. */
+/** Of these names, those marked an own account by a Spending decision made when that took the place of the payer's mark. */
+async function ownSaidOnSpending(db: Db, keys: readonly string[]): Promise<string[]> {
+  const marks = await payerMarks(db);
+  const own = keys.filter((k) => marks[k] === "own");
+  if (own.length === 0) return [];
+  const last = new Map<string, boolean>();
+  for (const d of (await repo.listDecisions(db)).filter((x) => x.status === "applied").sort((a, b) => a.seq - b.seq)) {
+    if (d.kind !== "cashflow.payer" && (d.kind !== "spending.own" || (d.payload as OwnParty).beside)) continue;
+    for (const k of (d.payload as { keys: string[] }).keys) last.set(k, d.kind === "spending.own");
+  }
+  return own.filter((k) => last.get(k));
+}
+
+/**
+ * Cash flow: what a payer's credits count as, kept under the payer's name as the bank prints it. What Spending says of
+ * the same name stays.
+ */
 export const cashflowPayer = defineAction({
   kind: "cashflow.payer",
   accounts: noAccounts,
   retry: true,
-  apply: (db, p: PayerMarked) => setPayerMark(db, p.keys, p.mark),
+  async prepare(db, p: PayerSaid): Promise<PayerMarked> {
+    const saidOnSpending = p.mark === null || p.mark === "own" ? [] : await ownSaidOnSpending(db, p.keys);
+    return { payer: p.payer, keys: p.keys, mark: p.mark, ...(saidOnSpending.length > 0 ? { saidOnSpending } : {}) };
+  },
+  apply: (db, p: PayerMarked) => setPayerMark(db, p.keys, p.mark, p.saidOnSpending),
   describe: (p) => t(p.mark === null ? "core.decisions.payerAsAppReads" : (PAYER_KEY[p.mark] ?? "core.decisions.payerNotPay"), { payer: p.payer }),
 });
 
@@ -256,18 +278,20 @@ export const spendingMerchant = defineAction({
   describe: (p) => (p.category === null ? t("core.decisions.payeeAsAppReads", { payee: p.merchant }) : t("core.decisions.payeeFiled", { payee: p.merchant, category: CATEGORY_LABEL[p.category] ?? p.category })),
 });
 
-type OwnParty = { payee: string; keys: string[]; own: boolean };
+type OwnSaid = { payee: string; keys: string[]; own: boolean };
+/** `beside`: kept beside the name's mark as a payer. A decision without it was made when it took that mark's place, and replays so. */
+type OwnParty = OwnSaid & { beside?: true };
 
 /**
  * Spending: a party that is no spending, the owner's own account or investment that is not in the app, kept under the
- * party's name as statements print it. It is Cash flow's mark of an own account, so a later `cashflow.payer` on the same name
- * decides over it and this over an earlier one.
+ * party's name as statements print it, beside what the same name counts as as a payer (`cashflow.payer`): neither replaces the other.
  */
 export const spendingOwn = defineAction({
   kind: "spending.own",
   accounts: noAccounts,
   retry: true,
-  apply: (db, p: OwnParty) => setOwnParty(db, p.keys, p.own),
+  prepare: async (_db, p: OwnSaid): Promise<OwnParty> => ({ payee: p.payee, keys: p.keys, own: p.own, beside: true }),
+  apply: (db, p: OwnParty) => (p.beside ? setPaidOwn(db, p.keys, p.own) : setPayerMark(db, p.keys, p.own ? "own" : null)),
   describe: (p) => t(p.own ? "core.decisions.payeeOwn" : "core.decisions.payeeNotOwn", { payee: p.payee }),
 });
 

@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { cashFlow, cashFlowPeriods, yearBefore, type CashFlowStep } from "@/core/cashflow";
+import { cashFlow, cashFlowPeriods, payerMarkOf, yearBefore, type CashFlowStep, type PayerMark } from "@/core/cashflow";
 import { creditMarks, payerMarks } from "@/core/cashflow/marks";
 import { allTransferLinks } from "@/core/credits";
 import { perform } from "@/core/decisions";
@@ -31,6 +31,8 @@ type Filed = { merchant: string; keys: string[]; category: SpendCategory | null 
 type Own = { payee: string; keys: string[]; own: boolean };
 /** The choice in a payee's category list that says so; no category has this name. */
 const NOT_SPENDING = "notSpending";
+/** What money from a payee may still count as, as said on Cash flow, though what is sent there is no spending. */
+const PAY_KEY: Partial<Record<PayerMark, StringKey>> = { income: "terms.pay", incomeBack: "cashflow.payers.counts.payAndBack" };
 type Open = (ids: string[], label: string) => void;
 
 /** Every calendar month from one day's to another's, oldest first. */
@@ -139,6 +141,10 @@ export function SpendingPage() {
 
   const open: Open = (ids, label) => navigate("/transactions", { state: { ids: [...new Set(ids)], label } satisfies TransactionsRowsState });
   const nameOf = (key: string) => spent.parties.get(key)?.name ?? key;
+  const stillPay = (party: SpendParty): StringKey | null => {
+    const mark = payerMarkOf(party.keys, payers.data ?? {});
+    return mark ? (PAY_KEY[mark] ?? null) : null;
+  };
   const top = view.biggest[0] ?? null;
   const shownParties = allParties ? view.parties : view.parties.slice(0, PARTIES_SHOWN);
   const shownInCategory = allInCategory ? view.inCategory : view.inCategory.slice(0, IN_CATEGORY_SHOWN);
@@ -307,7 +313,7 @@ export function SpendingPage() {
       <section className="mt-8">
         <h2 className="text-sm font-semibold">{t("spending.who.title")}</h2>
         <p className="mb-1 text-xs text-neutral-500">{t("spending.who.intro")}</p>
-        <p className="mb-2 text-xs text-neutral-500">{t("spending.who.notSpendingHint", { option: t("spending.who.notSpending") })}</p>
+        <p className="mb-2 text-xs text-neutral-500">{t("spending.who.notSpendingHint", { option: t("spending.who.notSpending"), pay: t("terms.pay") })}</p>
         <Table>
           <thead>
             <tr>
@@ -392,6 +398,7 @@ export function SpendingPage() {
                 <tr key={party.key} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                   <Td>
                     <span className="font-medium">{party.name}</span>
+                    {stillPay(party) && <div className="text-xs text-neutral-500">{t("spending.own.stillPay", { countsAs: t(stillPay(party)!) })}</div>}
                   </Td>
                   <Td right>{line?.count ?? 0}</Td>
                   <Td>{line ? fmtDate(line.first) : "—"}</Td>

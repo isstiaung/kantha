@@ -35,6 +35,7 @@ const MUTATING_CORE = [
   "addManualPrice", "removeManualPrice", "addValuation",
   // Cash flow: what a payer counts as
   "setPayerMark",
+  "setPaidOwn",
   // Spending: the category a party is filed under
   "setMerchantMark",
   // Tax: the owner's rates, how a fund is taxed, losses as filed, a 31 Jan 2018 value of the owner's own

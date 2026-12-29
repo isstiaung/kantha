@@ -315,7 +315,7 @@ function Breakdown({ row, open }: { row: Row; open: (ids: string[], label: strin
   );
 }
 
-const WHY_KEY: Record<NonNullable<Payer["why"]>, StringKey> = { marked: "cashflow.payers.why.chosen", "says pay": "cashflow.payers.why.saysPay", "every month": "cashflow.payers.why.everyMonth" };
+const WHY_KEY: Record<NonNullable<Payer["why"]>, StringKey> = { marked: "cashflow.payers.why.chosen", "own on Spending": "cashflow.payers.why.ownOnSpending", "says pay": "cashflow.payers.why.saysPay", "every month": "cashflow.payers.why.everyMonth" };
 
 interface PayersProps {
   payers: Payer[];
@@ -385,7 +385,8 @@ function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: P
                   >
                     <option value="income">{t("terms.pay")}</option>
                     <option value="incomeBack">{t("cashflow.payers.counts.payAndBack")}</option>
-                    <option value="other">{t("cashflow.payers.counts.notPay")}</option>
+                    {/* an own account is not pay already: what Spending says of it is undone there */}
+                    {!p.ownOnSpending && <option value="other">{t("cashflow.payers.counts.notPay")}</option>}
                     <option value="own">{t("cashflow.payers.counts.own")}</option>
                   </Select>
                   {p.why === "marked" && (

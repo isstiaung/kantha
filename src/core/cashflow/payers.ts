@@ -19,9 +19,11 @@
 // money paid back; or of one
 // credit, which decides over everything else.
 //
-// An own account not in the app: the mark "own" is said of a payer here, or of anyone paid on Spending, and is one
-// mark for both. This file reads it for a payer's credits and for a debit to a name the transfer layouts above print; the
-// rows of a party only Spending can name are found by Spending's reading (index.ts).
+// An own account not in the app: the mark "own" is said of a payer here, or of anyone paid on Spending. This file reads both
+// for a payer's credits and for a debit to a name the transfer layouts above print; the rows of a party only Spending can name
+// are found by Spending's reading (index.ts). What Spending says is kept beside the payer's mark, not in its place
+// (`asPaid`), as one name may be paid and pay: an employer that also keeps a deposit of the owner's. Spending's word decides
+// for the money sent there, and for the money that comes back unless the owner said on Cash flow that the payer is pay.
 
 import type { Transaction } from "@/core/db/schema";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -32,6 +34,11 @@ import { ZERO, type Dec } from "@/core/model/decimal";
  */
 export type PayerMark = "income" | "incomeBack" | "other" | "own";
 export type PayerMarks = Readonly<Record<string, PayerMark>>;
+/** What Spending's word on a name is kept under: apart from the name's mark as a payer. No name begins with it. */
+const PAID = ">";
+export const asPaid = (key: string): string => PAID + key;
+const paidOwn = (key: string, marks: PayerMarks): boolean => marks[asPaid(key)] === "own";
+const saysOwn = (key: string, marks: PayerMarks): boolean => marks[key] === "own" || paidOwn(key, marks);
 export const countsAsIncome = (m: PayerMark): boolean => m === "income" || m === "incomeBack";
 
 /** The owner's word on one credit: pay, or money paid back. It decides over what its payer counts as. */
@@ -147,7 +154,9 @@ export interface Payer {
   /** The name as most often printed. */
   name: string;
   counts: PayerMark;
-  why: "marked" | "says pay" | "every month" | null;
+  why: "marked" | "own on Spending" | "says pay" | "every month" | null;
+  /** The owner said on Spending that it is an own account: its money is that, unless the payer is marked as pay. */
+  ownOnSpending: boolean;
   txns: Transaction[];
   /** What they paid in all, in INR. */
   inr: Dec;
@@ -210,21 +219,33 @@ export function groupKeys(keys: readonly string[]): Map<string, string> {
 export function paidToOwnBy(narration: string | null, marks: PayerMarks): string[] {
   const { key } = payerOf(narration);
   if (key === null) return [];
-  if (marks[key] !== undefined) return marks[key] === "own" ? [key] : [];
-  const longer = key.length >= MIN_CUT ? Object.keys(marks).filter((k) => k.startsWith(key)) : [];
-  return longer.every((k) => marks[k] === "own") ? longer.sort() : [];
+  if (saysOwn(key, marks)) return [key];
+  const names = new Set(Object.keys(marks).map((k) => (k.startsWith(PAID) ? k.slice(PAID.length) : k)));
+  const longer = key.length >= MIN_CUT ? [...names].filter((k) => k !== key && k.startsWith(key)) : [];
+  // a mark on the very name it was paid under says what it is as a payer; only Spending's word on a longer form goes over it
+  if (marks[key] !== undefined && !longer.some((k) => paidOwn(k, marks))) return [];
+  return longer.every((k) => saysOwn(k, marks)) ? longer.sort() : [];
 }
 
 /** Whether the owner marked the one a debit was paid to as an own account: by its name, or a cut form of it. */
 export const paidToOwn = (narration: string | null, marks: PayerMarks): boolean => paidToOwnBy(narration, marks).length > 0;
 
+const byLength = (keys: readonly string[]): string[] => [...keys].sort((a, b) => b.length - a.length || a.localeCompare(b));
+
+/** What the owner's mark on Cash flow says of a payer met in these forms: the longest marked form decides. */
+export function payerMarkOf(keys: readonly string[], marks: PayerMarks): PayerMark | null {
+  const k = byLength(keys).find((x) => marks[x] !== undefined);
+  return k === undefined ? null : marks[k]!;
+}
+
 /**
  * Of the forms one name was met in (a payer's, or a party's on Spending), the marked ones that make it an own account of the
- * owner's that is not in the app; none when it is not one. The longest marked form decides, so the answer does not
- * hang on the order marks were made in. These are what Undo takes back.
+ * owner's that is not in the app; none when it is not one. Said on Spending of any form, it is one; else the longest marked
+ * form decides, so the answer does not hang on the order marks were made in. These are what Undo takes back.
  */
 export function ownForms(keys: readonly string[], marks: PayerMarks): string[] {
-  const marked = [...keys].sort((a, b) => b.length - a.length || a.localeCompare(b)).filter((k) => marks[k] !== undefined);
+  if (keys.some((k) => paidOwn(k, marks))) return keys.filter((k) => saysOwn(k, marks)).sort();
+  const marked = byLength(keys).filter((k) => marks[k] !== undefined);
   return marked.length > 0 && marks[marked[0]!] === "own" ? marked.filter((k) => marks[k] === "own").sort() : [];
 }
 
@@ -254,14 +275,16 @@ export function readPayers(credits: readonly { t: Transaction; inr: Dec }[], ins
     const names = new Map<string, number>();
     for (const r of rows) names.set(r.name, (names.get(r.name) ?? 0) + 1);
     const name = [...names].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length || a[0].localeCompare(b[0]))[0]![0];
-    // the longest marked form decides, so the answer does not hang on the order marks were made in
-    const marked = [...keys].sort((a, b) => b.length - a.length || a.localeCompare(b)).find((k) => marks[k] !== undefined);
+    const ownOnSpending = keys.some((k) => paidOwn(k, marks));
+    const said = payerMarkOf(keys, marks);
+    // "not pay" is true of an own account too, so it does not stand against Spending's word; pay does
+    const marked = ownOnSpending && said === "other" ? null : said;
     const says = rows.some((r) => r.p.pay);
     // a text that is nobody's name says nothing about who paid: only its own words, or the owner's mark, make it pay
     const back = !named || rows.some((r) => r.p.self || OWN_MONEY_BACK.test(r.name) || own.some((o) => namesPlace(r.name, o)));
     const regular = !back && longestRun(rows.filter((r) => !r.p.upi).map((r) => monthNo(r.t.tradeDate))) >= RUN_MONTHS;
-    const why = marked !== undefined ? "marked" : says ? "says pay" : regular ? "every month" : null;
-    const payer: Payer = { key, keys, name, counts: marked !== undefined ? marks[marked]! : says || regular ? "income" : "other", why, txns: rows.map((r) => r.t), inr: rows.reduce((s, r) => s.plus(r.inr), ZERO), pay: [], back: [], backInr: ZERO };
+    const why = marked !== null ? "marked" : ownOnSpending ? "own on Spending" : says ? "says pay" : regular ? "every month" : null;
+    const payer: Payer = { key, keys, name, counts: marked ?? (ownOnSpending ? "own" : says || regular ? "income" : "other"), why, ownOnSpending, txns: rows.map((r) => r.t), inr: rows.reduce((s, r) => s.plus(r.inr), ZERO), pay: [], back: [], backInr: ZERO };
     payers.push(payer);
     // the months each amount was paid in: the regular amount of a payer that also pays back is the one that comes again
     const monthsOf = new Map<string, Set<number>>();
