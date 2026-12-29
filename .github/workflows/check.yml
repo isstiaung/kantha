@@ -67,6 +67,9 @@ jobs:
           key: rust-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev
+      # the encryption library is built with Perl, and the one Git for Windows brings to this shell lacks parts it needs
+      - if: runner.os == 'Windows'
+        run: echo 'OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe' >> "$GITHUB_ENV"
       # the Rust side only needs the pages' folder to be there
       - run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
       - run: cargo test --locked
