@@ -70,3 +70,21 @@ describe("NPS units that leave are a figure of their own, not realised gains", (
     expect(openHoldings(ledgerOn(a, "2024-01-01"), C.id).map((h) => h.units.toFixed())).toEqual(["270"]);
   });
 });
+
+describe("more left than the app has as put in", () => {
+  const report = (t: ReturnType<typeof mkTxn>[]) => realisedPnl(buildAnalytics({ accounts: [nps, bank, broker], instruments: [E, C, FD, SHARE], prices: [], fxRates: [], valuations: [], transactions: t }));
+  const matured = mkTxn({ accountId: bank.id, instrumentId: FD.id, type: "MATURITY", tradeDate: "2024-05-01", quantity: 100_000, amount: 107_000 });
+
+  it("an FD or RD with no opening transaction, or a part of one, says that the rest counts as interest", () => {
+    for (const t of [[matured], [buy(bank.id, FD.id, "2023-05-01", 40_000, 1), matured]]) {
+      const r = report(t);
+      expect(r.warnings).toEqual([expect.stringMatching(/^1 May 2024: Sample Bank FD paid back more than the app shows was put in, so all of the rest is counted as interest\./)]);
+      expect(r.sales).toEqual([]);
+    }
+    expect(report([buy(bank.id, FD.id, "2023-05-01", 100_000, 1), matured]).warnings).toEqual([]);
+  });
+
+  it("NPS units never bought say so too", () => {
+    expect(report([sell(nps.id, E.id, "2023-08-01", 400, 15)]).warnings).toEqual([expect.stringContaining("more Sample Pension Scheme E was sold than was held")]);
+  });
+});

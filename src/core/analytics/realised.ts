@@ -465,6 +465,8 @@ export function realisedPnl(a: AnalyticsContext, opts: RealisedOptions = {}): Re
     totalInr = totalInr.plus(s.gainInr);
   }
   for (const s of [...filtered, ...nps]) if (s.oversold) warnings.push(soldMoreThanHeld(a.ctx, s));
+  // an FD or RD whose opening is not in the app: what was put in is counted as interest with the rest
+  for (const s of deposits) if (s.oversold) warnings.push(t("returns.realised.paidMoreThanPutIn", { date: s.date, instrument: noteInstrument(a.ctx, s.instrumentId) }));
 
   return { sales: filtered, deposits, nps, npsInr, byFy: [...byFyMap.values()].sort((x, y) => x.fy - y.fy), totalInr, unitFees: feesKept, unitFeesInr, warnings };
 }

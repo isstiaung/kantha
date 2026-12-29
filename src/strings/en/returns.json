@@ -148,6 +148,7 @@
       "other": "{count} with no exchange rate"
     },
     "empty": "No sales yet",
+    "paidMoreThanPutIn": "{date}: {instrument} paid back more than the app shows was put in, so all of the rest is counted as interest. Add the FD or RD's opening transaction if it is missing.",
     "soldMoreThanHeld": "{date}: more {instrument} was sold than was held, so the units not covered are counted as costing nothing."
   },
   "bought": {
