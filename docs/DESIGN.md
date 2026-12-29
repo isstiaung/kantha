@@ -5,11 +5,12 @@ the comments beside its code.
 
 ## The promises
 
-1. **Exact.** Money is decimal, end to end. A figure that cannot be exact says so and why.
+1. **Exact.** Money and units are kept and added up as decimal numbers. Projections, yields and rates of return are estimates. A figure that cannot be exact says so and why.
 2. **Replayable.** Files plus the decisions made in the app give the same ledger every time, whatever order the files come in.
 3. **General.** A rule holds for anyone with that kind of statement. Nothing is special-cased for one person's data.
-4. **Local.** Nothing leaves the computer. The only requests are for public prices and rates, and for the number of the latest version when the
-   person asks for it.
+4. **Local.** Statements, transactions and balances never leave the computer. The only requests are for public prices and rates, which name the
+   shares, funds and currencies asked about but not how much is held, and for the number of the latest version when the person asks for it or has
+   turned on a daily check.
 5. **Asks rather than guesses.** When evidence allows two readings, the app shows both and lets the person choose.
 
 It does not trade, pay bills, sync, or serve several people at once.
@@ -56,7 +57,7 @@ An import cut short by the app closing is finished or undone when it opens next.
 
 A folder in `src/addons/` with an `index.ts` that exports `ADD_ON` is built into the app and can add to what it knows: a reader for one more bank,
 say, or a kind of holding with its prices and its guide. `src/addons/types.ts` says how, and `src/addons/addons.test.ts` shows a small one. Git
-ignores these folders, since each add-on has a repository of its own. Data made with an add-on that this copy does not have is left exactly as it
+ignores these folders, so an add-on can be kept in a repository of its own. Data made with an add-on that this copy does not have is left exactly as it
 is, and the app says so.
 
 ## What things are worth

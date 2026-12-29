@@ -7,11 +7,11 @@ shares and foreign accounts alongside.
 Kantha is a kind of embroidery from Bengal in which layers of old cloth are stitched into something new. The app does that with old statements.
 
 - **Your data stays on your computer.** No account, no server. The app goes online only to look up public prices and rates and, if you ask it to, whether there is a
-  new version.
+  new version. [What those requests say](SECURITY.md)
 - **It starts from files, not from typing.** Import a folder of statements, and transfers, deposits, dividends and card bills are matched up.
-- **It says what it does not know.** Every figure is checked against the balances your statements print. What does not add up is listed, with the
+- **It says what it does not know.** Balances and holdings are checked against those your statements print. What does not add up is listed, with the
   document that would settle it.
-- **It can always be rebuilt.** Delete everything, import the same files, and you get the same figures.
+- **It can always be rebuilt.** What you decide in the app can be saved as a setup file. Delete everything, import the same files with it, and you get the same figures.
 
 > Kantha helps you keep track. It is not financial or tax advice, and its tax figures are estimates. Check them before you file or act.
 
@@ -26,14 +26,14 @@ Importing statements, price updates, backups and App lock are only in the app it
 |---|---|
 | Banks | HDFC Bank, Axis Bank, Canara Bank, Federal Bank (Jupiter), DBS Singapore, and any bank's CSV, Excel or PDF table by matching up its columns |
 | Credit cards | American Express, Axis, HDFC, ICICI, SBI |
-| Shares and funds | Zerodha, CDSL and NSDL consolidated statements, CAMS and KFintech |
+| Shares and funds | Zerodha, CDSL consolidated statements (NSDL's are not tested yet), CAMS and KFintech |
 | Bonds and deposits | Stable Bonds, Wint Wealth, HDFC deposit summary, Axis deposit statements |
 | Retirement | EPF, PPF (Canara Bank), NPS |
 | US shares and stock options | INDmoney, EquityList |
 | Tax documents | AIS, TIS, intimations, filed returns (JSON or XML) |
 | Anything else | A CSV template you fill in yourself, and Ghostfolio exports |
 
-Statement layouts change. If yours is not read correctly, [open an issue](../../issues/new/choose) and describe the layout, but **never attach a real statement**.
+Some spreadsheet and CSV layouts have not been tried on a real file yet; the Sources page in the app says which. Statement layouts change. If yours is not read correctly, [open an issue](../../issues/new/choose) and describe the layout, but **never attach a real statement**.
 
 ## Download
 
@@ -88,7 +88,7 @@ of the tests are.
 src/core/       ledger, importers, returns, tax, matching: no Tauri, no browser
 src/features/   one folder per page
 src/platform/   the bridge to the desktop app
-src/strings/    every text the app shows
+src/strings/    the app's texts, but for the readers' own notes
 src-tauri/      the Rust side: database, encryption, files
 fixtures/       invented statements in the layouts the importers read
 ```
