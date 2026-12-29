@@ -941,10 +941,23 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(limited.ask(question(), Duration::from_millis(30)), None);
         }
+        // a busy computer may take its time to start the one thread
+        let until = Instant::now() + Duration::from_secs(20);
+        while asked.load(Ordering::SeqCst) == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(asked.load(Ordering::SeqCst), 1);
-        // answered at last while somebody waits: that is the answer
-        answer.send(()).unwrap();
-        assert_eq!(limited.ask(question(), Duration::from_secs(20)), Some(1));
+        // answered at last while somebody waits (the turn is taken for as long as they do): that is the answer
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while limited.0.try_lock().is_ok() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                answer.send(()).unwrap();
+            });
+            assert_eq!(limited.ask(question(), Duration::from_secs(20)), Some(1));
+        });
         assert_eq!(limited.ask(question(), Duration::from_secs(20)), Some(2));
     }
 
