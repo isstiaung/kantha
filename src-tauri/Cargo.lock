@@ -2176,6 +2176,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "kantha"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "base64 0.22.1",
+ "block2",
+ "chacha20poly1305",
+ "getrandom 0.3.4",
+ "hkdf",
+ "keyring",
+ "objc2",
+ "objc2-foundation",
+ "objc2-local-authentication",
+ "percent-encoding",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-http",
+ "tauri-plugin-opener",
+ "zeroize",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2883,34 +2911,6 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
-
-[[package]]
-name = "kantha"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "base64 0.22.1",
- "block2",
- "chacha20poly1305",
- "getrandom 0.3.4",
- "hkdf",
- "keyring",
- "objc2",
- "objc2-foundation",
- "objc2-local-authentication",
- "percent-encoding",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-http",
- "tauri-plugin-opener",
- "zeroize",
-]
 
 [[package]]
 name = "phf"
