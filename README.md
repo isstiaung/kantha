@@ -8,6 +8,10 @@ Kantha is a kind of embroidery from Bengal in which layers of old cloth are stit
 
 Built with [Claude](https://claude.com/claude-code).
 
+A look at it in 48 seconds, on made-up data:
+
+https://github.com/user-attachments/assets/1c011512-b5f9-4084-8036-cb925062cb99
+
 - **Your data stays on your computer.** No account, no server. The app goes online only to look up public prices and rates and, if you ask it to, whether there is a
   new version. [What those requests say](SECURITY.md)
 - **It starts from files, not from typing.** Import a folder of statements, and transfers, deposits, dividends and card bills are matched up.
