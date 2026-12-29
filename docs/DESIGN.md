@@ -40,8 +40,8 @@ thrown away and made again.
 file → which reader? → rows → known accounts and instruments → already here? → preview → save → match up → check
 ```
 
-- **A reader** takes a file and returns rows. It touches no database and knows no one's name. It recognises a document by what the document prints, not by
-  its file name.
+- **A reader** takes a file and returns rows. It touches no database and knows no one's name. It recognises a document by what the document prints. A
+  file name can add to that where the print alone leaves a doubt.
 - **Plain tables** go through the generic importer with a saved column layout. A reader of its own is only for documents with structure, such as a
   consolidated depository statement.
 - **PDF tables** are rebuilt from where the words sit on the page: the header line gives the columns, and each later line falls into them.

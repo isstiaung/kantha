@@ -1,7 +1,7 @@
 // The documents that settle open items, and the import plan's sources. Pure data and lookups: no DB, no DOM.
 //
 // Guide text is shown to the user step by step under an open item: short sentences, "→" between navigation steps, the
-// period to ask for, and passwords only to say the app asks at import and never stores them. There is
+// period to ask for, and passwords only to say that the app asks at import. There is
 // deliberately no broker holdings export anywhere:
 // holdings are rebuilt from the Tax P&L and checked against the depository CAS.
 //

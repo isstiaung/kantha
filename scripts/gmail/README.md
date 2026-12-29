@@ -1,7 +1,7 @@
 # Pulling statements out of Gmail
 
 Banks e-mail a password-protected PDF every month; portals cap their own exports (Axis: 3 years).
-The app opens protected PDFs itself and asks for the password once per import batch, so the
+The app opens protected PDFs itself, with a password you saved or one it asks for once per import, so the
 only job is getting every attachment onto disk in one go. Two ways, same Gmail query syntax:
 
 | | `gmail-attachments.gs` | `gmail_attachments.py` |
