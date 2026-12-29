@@ -6,6 +6,8 @@ shares and foreign accounts alongside.
 
 Kantha is a kind of embroidery from Bengal in which layers of old cloth are stitched into something new. The app does that with old statements.
 
+Built with [Claude](https://claude.com/claude-code).
+
 - **Your data stays on your computer.** No account, no server. The app goes online only to look up public prices and rates and, if you ask it to, whether there is a
   new version. [What those requests say](SECURITY.md)
 - **It starts from files, not from typing.** Import a folder of statements, and transfers, deposits, dividends and card bills are matched up.
