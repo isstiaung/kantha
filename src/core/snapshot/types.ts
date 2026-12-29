@@ -9,7 +9,13 @@ import type { IsoDate, IsoTimestamp } from "@/core/model/dates";
 import { t, type StringKey } from "@/strings";
 
 export const SNAPSHOT_KIND = "kantha.results-snapshot";
-export const SNAPSHOT_VERSION = 1;
+/**
+ * What the figures of a file mean. A file of an earlier version is compared with results worked out as that version did
+ * (`buildSnapshot`), so that a rule changed since does not show as a difference in the data.
+ * 1: what FDs and RDs paid over what was put in, and what NPS units that left had gained, are in the realised gain.
+ * 2: FDs' and RDs' is interest, in the income; NPS units' is a figure of its own.
+ */
+export const SNAPSHOT_VERSION = 2;
 
 /** A figure: an exact Decimal string, a count, a flag, a date or a word; null when there is none. */
 export type SnapshotValue = string | number | boolean | null;

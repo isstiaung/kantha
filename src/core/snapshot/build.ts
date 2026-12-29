@@ -12,7 +12,7 @@
 
 import type { Db } from "@/core/db/drizzle";
 import type { Account, Checkpoint, FundEventRow, Instrument, Transaction } from "@/core/db/schema";
-import { buildAnalytics, indianFy, realisedPnl } from "@/core/analytics";
+import { allDisposals, buildAnalytics, indianFy, realisedPnl } from "@/core/analytics";
 import { earliestDate, netWorthAt } from "@/core/engine/networth";
 import { PositionBook, sortTransactions } from "@/core/engine/positions";
 import { ValuationMemo, buildValuationContext, valuePositions, type EngineInput, type ValuationContext, type ValuedPosition } from "@/core/engine/valuation";
@@ -229,6 +229,7 @@ const fy = (iso: IsoDate) => fyKey(indianFy(iso));
 interface Ctx {
   db: Db;
   asOf: IsoDate;
+  version: number;
   input: EngineInput;
   /** Rows dated on or before asOf. */
   txns: Transaction[];
@@ -245,8 +246,8 @@ interface Ctx {
 /** The date a snapshot is saved as of: the last day every feed has closed (00:30 UTC the day after, `market/closes`). */
 export { lastCompleteDay };
 
-/** The results snapshot as of `asOf`. Reads only. */
-export async function buildSnapshot(db: Db, asOf: IsoDate): Promise<ResultsSnapshot> {
+/** The results snapshot as of `asOf`, as `version` works its figures out. Reads only. */
+export async function buildSnapshot(db: Db, asOf: IsoDate, version: number = SNAPSHOT_VERSION): Promise<ResultsSnapshot> {
   if (!isIsoDate(asOf)) throw new Error(t("settings.check.errors.notADate", { date: asOf }));
   const [input, checkpoints, fundEvents] = await Promise.all([loadEngineInput(db), repo.allCheckpoints(db), repo.listFundEvents(db)]);
   const txns = input.transactions.filter((t) => t.tradeDate <= asOf);
@@ -254,6 +255,7 @@ export async function buildSnapshot(db: Db, asOf: IsoDate): Promise<ResultsSnaps
   const ctx: Ctx = {
     db,
     asOf,
+    version,
     input,
     txns,
     inputAsOf,
@@ -281,7 +283,7 @@ export async function buildSnapshot(db: Db, asOf: IsoDate): Promise<ResultsSnaps
     fundEvents: await fundEventsSection(ctx),
     settings: await settingsSection(ctx),
   };
-  return { kind: SNAPSHOT_KIND, version: SNAPSHOT_VERSION, asOf, createdAt: nowIso(), sections };
+  return { kind: SNAPSHOT_KIND, version, asOf, createdAt: nowIso(), sections };
 }
 
 function accountsSection(c: Ctx): SnapshotSection {
@@ -404,7 +406,8 @@ function holdingsSection(c: Ctx): SnapshotSection {
  */
 function realisedSection(c: Ctx): SnapshotSection {
   const s = new Sums();
-  const { sales, nps } = realisedPnl(buildAnalytics(c.inputAsOf));
+  const realised = realisedPnl(buildAnalytics(c.inputAsOf));
+  const { sales, nps } = c.version === 1 ? { sales: allDisposals(realised), nps: [] } : realised;
   const keyOf = (x: (typeof sales)[number]): string => [fyKey(x.fy), c.keys.account(x.accountId), c.keys.instrument(x.instrumentId)].join(SEP);
   for (const sale of sales) {
     s.add(keyOf(sale), {
@@ -431,6 +434,7 @@ function incomeSection(c: Ctx): SnapshotSection {
     const what = t.instrumentId ? c.keys.instrument(t.instrumentId) : "unattributed";
     s.add([fy(t.tradeDate), c.keys.account(t.accountId), t.type, what, t.currency].join(SEP), { rows: 1, amount: t.amount, taxes: t.taxes });
   }
+  if (c.version === 1) return s.section();
   const taxes = new Map(c.txns.map((t) => [t.id, t.taxes]));
   for (const d of realisedPnl(buildAnalytics(c.inputAsOf)).deposits) {
     const tax = taxes.get(d.txnId) ?? ZERO;

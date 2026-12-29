@@ -228,6 +228,30 @@ describe("buildSnapshot", () => {
     expect(s.sections.realised!["FY 2024-25 | Sample CRA · Tier I | nps_scheme:NPS-SMP-E-T1"]).toEqual({ sales: 1, proceedsInr: "460", costInr: "400", npsInr: "60" });
   });
 
+  it("compares a file of version 1 with results worked out as that version did: a rule changed since is no difference", async () => {
+    const w = await world();
+    const pension = await repo.createAccount(w.db, { institution: "Sample CRA", name: "Tier I", type: "nps", currency: "INR", country: "IN" });
+    const scheme = await repo.createInstrument(w.db, { kind: "nps_scheme", name: "Sample Scheme E", symbol: "NPS-SMP-E-T1", currency: "INR", assetClass: "equity", geography: "india", identifiers: {} });
+    const fd = await repo.createInstrument(w.db, { kind: "fd", name: "Sample FD", symbol: "FD-0001", currency: "INR", assetClass: "debt", geography: "india", identifiers: {} });
+    const row = (accountId: string, instrumentId: string, type: NewTransaction["type"], tradeDate: string, quantity: string, amount: string, taxes = "0") =>
+      repo.createTransaction(w.db, { accountId, instrumentId, type, tradeDate, quantity: D(quantity), price: null, amount: D(amount), fees: D(0), taxes: D(taxes), currency: "INR", narration: null });
+    await row(pension.id, scheme.id, "BUY", "2024-05-01", "100", "1000");
+    await row(pension.id, scheme.id, "SELL", "2024-11-01", "40", "460");
+    await row(w.account.get("canara")!.id, fd.id, "BUY", "2024-05-01", "1", "9000");
+    await row(w.account.get("canara")!.id, fd.id, "MATURITY", "2024-11-01", "1", "9300", "30");
+    const now = await buildSnapshot(w.db, AS_OF);
+    const v1 = await buildSnapshot(w.db, AS_OF, 1);
+    expect([now.version, v1.version]).toEqual([2, 1]);
+    // the lines as version 1 wrote them
+    expect(v1.sections.realised!["FY 2024-25 | Sample CRA · Tier I | nps_scheme:NPS-SMP-E-T1"]).toEqual({ sales: 1, proceedsInr: "460", costInr: "400", gainInr: "60", shortTermInr: "60", longTermInr: "0" });
+    expect(v1.sections.realised!["FY 2024-25 | Canara Bank · Savings | fd:FD-0001"]).toEqual({ sales: 1, proceedsInr: "9270", costInr: "9000", gainInr: "270", shortTermInr: "270", longTermInr: "0" });
+    expect(Object.keys(v1.sections.income!).filter((k) => k.includes("FD-0001"))).toEqual([]);
+    // the file read back is compared under its own version; under today's it would show differences nothing in the data made
+    const saved = parseSnapshot(serializeSnapshot(v1));
+    expect(diffSnapshots(saved, await buildSnapshot(w.db, saved.asOf, saved.version))).toEqual([]);
+    expect(diffSnapshots(saved, now).length).toBeGreaterThan(0);
+  });
+
   it("keys accounts by institution and name, instruments by ISIN or kind and symbol, and rewrites ids in To settle", async () => {
     const w = await world();
     const s = await buildSnapshot(w.db, AS_OF);

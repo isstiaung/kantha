@@ -104,7 +104,8 @@ export function RebuildCheck() {
       }
       const saved = parseSnapshot(new TextDecoder().decode(await readBytes(path)));
       setMsg(t("settings.check.workingAsOf", { date: saved.asOf }));
-      const now = await buildSnapshot(db, saved.asOf);
+      // as the version of the app that wrote the file worked them out
+      const now = await buildSnapshot(db, saved.asOf, saved.version);
       setComparison({ file: path, saved, differences: diffSnapshots(saved, now), notCompared: sectionsNotCompared(saved, now) });
       setMsg(null);
     } catch (e) {
