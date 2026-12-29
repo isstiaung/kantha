@@ -1,0 +1,5 @@
+{
+  "bundle": {
+    "resources": { "../THIRD-PARTY.txt": "THIRD-PARTY.txt" }
+  }
+}

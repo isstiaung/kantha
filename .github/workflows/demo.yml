@@ -1,16 +1,16 @@
-# The online demo at https://isstiaung.github.io/kantha/: the app on made-up data, built from main and put on GitHub Pages.
+# The online demo at https://isstiaung.github.io/kantha/: the app on made-up data, put on GitHub Pages when someone
+# presses Run workflow (Actions > Demo).
 # The repo must be public, with Settings > Pages > Source set to "GitHub Actions".
 name: Demo
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: demo
 jobs:
   build:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -22,6 +22,7 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run build:demo
+      - run: node scripts/third-party-licences.mjs dist-demo/THIRD-PARTY.txt --web-only
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: dist-demo

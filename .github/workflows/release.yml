@@ -31,13 +31,15 @@ jobs:
           node-version: 22
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: npm ci --ignore-scripts # the app needs none; they only build a database tool the tests use
-      - run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
+      - run: node scripts/third-party-licences.mjs THIRD-PARTY.txt --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg --config src-tauri/release.conf.json
       - name: Check it, and add it with its checksum
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           out=src-tauri/target/universal-apple-darwin/release/bundle
           codesign --verify --deep --strict "$out/macos/Kantha.app"
+          test -s "$out/macos/Kantha.app/Contents/Resources/THIRD-PARTY.txt"
           lipo "$out"/macos/Kantha.app/Contents/MacOS/* -verify_arch arm64 x86_64
           mv "$out"/dmg/*.dmg Kantha-mac.dmg
           shasum -a 256 Kantha-mac.dmg > Kantha-mac.dmg.sha256
@@ -56,6 +58,7 @@ jobs:
           node-version: 22
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev
       - run: npm ci --ignore-scripts # the app needs none; they only build a database tool the tests use
+      - run: node scripts/third-party-licences.mjs THIRD-PARTY.txt --target x86_64-unknown-linux-gnu
       - run: npm run tauri build -- --no-bundle
       - name: Pack it, with its checksum
         env:
@@ -63,7 +66,7 @@ jobs:
         run: |
           name=Kantha-linux-x64
           mkdir "$name"
-          cp src-tauri/target/release/kantha LICENSE "$name"/
+          cp src-tauri/target/release/kantha LICENSE THIRD-PARTY.txt "$name"/
           cp src-tauri/icons/128x128.png "$name"/kantha.png
           tar -czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
@@ -80,7 +83,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts # the app needs none; they only build a database tool the tests use
-      - run: npm run tauri build -- --bundles nsis
+      - run: node scripts/third-party-licences.mjs THIRD-PARTY.txt --target x86_64-pc-windows-msvc
+      - run: npm run tauri build -- --bundles nsis --config src-tauri/release.conf.json
       - name: Add it with its checksum
         env:
           GH_TOKEN: ${{ github.token }}

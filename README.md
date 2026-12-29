@@ -98,4 +98,4 @@ Your data is kept in `~/Library/Application Support/me.isstiaung.kantha/`.
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). Each download also holds `THIRD-PARTY.txt`, the licences of the libraries inside it.
