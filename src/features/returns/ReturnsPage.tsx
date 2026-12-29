@@ -346,7 +346,8 @@ function CompareWith() {
     <div className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap items-center justify-end gap-1 text-[11px] text-neutral-500">
         <span>{t("returns.compare.label")}</span>
-        {benchmarkIds().map((id) => {
+        {/* the demo has prices for the Nifty alone, so it offers nothing else */}
+        {(DEMO ? benchmarkIds().filter((id) => resolved[id]) : benchmarkIds()).map((id) => {
           const on = resolved[id];
           const fixed = on !== undefined && on.kind !== "index";
           return (

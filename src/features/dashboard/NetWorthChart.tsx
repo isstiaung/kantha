@@ -61,7 +61,7 @@ export function NetWorthChart({ points }: { points: NetWorthPoint[] }) {
       animation: false,
       textStyle: { color: ink.secondary, fontFamily: "inherit" },
       grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
-      legend: { top: 0, left: 0, icon: "roundRect", itemWidth: 10, itemHeight: 10, textStyle: { color: ink.secondary } },
+      legend: { type: "scroll", top: 0, left: 0, icon: "roundRect", itemWidth: 10, itemHeight: 10, textStyle: { color: ink.secondary } },
       tooltip: {
         trigger: "axis",
         // the pointer's own labels: the day and the rupees as the app writes them, never the chart's raw figures

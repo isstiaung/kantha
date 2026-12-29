@@ -44,8 +44,8 @@
     "twrAnnualised": "Portfolio TWR (annualised)",
     "twrCumulative": "Portfolio TWR (cumulative)",
     "twrStretches": {
-      "one": "Time-weighted, over {count} stretch between days money was put in or taken out",
-      "other": "Time-weighted, over {count} stretches between days money was put in or taken out"
+      "one": "Time-weighted, measured over {count} stretch",
+      "other": "Time-weighted, measured over {count} stretches and joined"
     },
     "twrSkipped": {
       "one": "{count} could not be measured",

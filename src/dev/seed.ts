@@ -98,7 +98,7 @@ export async function seedDemo(db: Db, end: IsoDate = "2026-10-25"): Promise<voi
   months.forEach((m, i) => {
     usd = usd * (1 + 0.0015 + (rand() - 0.5) * 0.01);
     const px = { infy: pInfy(), nifty: pNifty(), flexi: pFlexi(), gold: pGold(), aapl: pAapl() };
-    seriesTo(m, usd, 1_480_000 + i * 31_000, [[infy, px.infy, "INR"], [nifty, px.nifty, "INR"], [flexi, px.flexi, "INR"], [gold, px.gold, "INR"], [aapl, px.aapl, "USD"], [niftyIndex, px.nifty * 90, "INR"]]);
+    seriesTo(m, usd, 1_480_000 + i * 11_000, [[infy, px.infy, "INR"], [nifty, px.nifty, "INR"], [flexi, px.flexi, "INR"], [gold, px.gold, "INR"], [aapl, px.aapl, "USD"], [niftyIndex, px.nifty * 90, "INR"]]);
 
     // salary in, spending out, card cycle
     t({ accountId: bank.id, type: "DEPOSIT", tradeDate: monthStart(m, 1), amount: D(285_000), currency: "INR", narration: `NEFT CR-DEMO0000001-ACME TECHNOLOGIES PVT LTD-DEMO USER-DEMON${m.replace(/-/g, "")}` });

@@ -30,7 +30,8 @@ describe("the sample data", () => {
     expect(netWorthAt({ ...input, staleDays: 7 }, `${Number(end.slice(0, 4)) - 1}${end.slice(4)}`).valued.filter((v) => v.stale)).toEqual([]);
 
     // a price at least every 5 days from before the first transaction to the end, so no day in between counts as old
-    const aapl = (await repo.listInstruments(db)).find((i) => i.symbol === "AAPL")!;
+    const all = await repo.listInstruments(db);
+    const aapl = all.find((i) => i.symbol === "AAPL")!;
     const days = input.prices.filter((p) => p.instrumentId === aapl.id).map((p) => p.date).sort();
     expect(days.at(-1)).toBe(end);
     expect(days.every((d, i) => i === 0 || daysBetween(days[i - 1]!, d) <= 5)).toBe(true);
