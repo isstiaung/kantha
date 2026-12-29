@@ -6,7 +6,6 @@ import { useAppSettings, useDbMutation, useImportBatches } from "@/app/queries";
 import * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { createBackup, restoreBackup } from "@/platform/backup";
-import { isTauri } from "@/platform/env";
 import { vaultStatus } from "@/platform/vault";
 import { clearDir, importsDir } from "@/platform";
 import { bringForward, useDb } from "@/app/DbProvider";
