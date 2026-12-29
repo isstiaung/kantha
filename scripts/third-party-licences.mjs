@@ -55,6 +55,14 @@ if (!args.includes("--web-only")) {
   }
 }
 
+// Rust's own library is in every Rust program; its licences come with the compiler, as one page
+let rust = "";
+if (!args.includes("--web-only")) {
+  const run = (...a) => execFileSync("rustc", a, { encoding: "utf8" }).trim();
+  const page = join(run("--print", "sysroot"), "share/doc/rust/COPYRIGHT-library.html");
+  rust = `The Rust standard library, ${run("--version")}\n\n${readFileSync(page, "utf8").replace(/<(style|script|head)[\s\S]*?<\/\1>|<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim()}\n`;
+}
+
 const none = libraries.filter((l) => !l.licence && texts(l.dir).length === 0);
 if (none.length > 0) throw new Error(`No licence found for ${none.map((l) => l.name).join(", ")}`);
 
@@ -75,5 +83,5 @@ for (const l of libraries) {
 }
 const rule = "=".repeat(80);
 const parts = [...byText].map(([text, names]) => `${rule}\n${[...new Set(names)].sort().join("\n")}\n${rule}\n\n${text}\n`);
-writeFileSync(out, `Kantha is under the MIT licence. It contains the libraries below, each under its own licence.\n\n${parts.join("\n")}`);
+writeFileSync(out, `Kantha is under the MIT licence. It contains the libraries below, each under its own licence.\n\n${parts.join("\n")}${rust && `\n${rule}\n${rust}`}`);
 console.log(`${libraries.length} libraries, ${byText.size} different texts`);
