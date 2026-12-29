@@ -15,9 +15,12 @@ export interface AccountStep {
   id: string;
   /** Before a read file is written into the account. */
   before?: (db: Db, account: Account, read: ReadStatement) => Promise<FileStep | null>;
-  /** After the account's rows or imports changed, by an import, its removal or by hand. */
+  /**
+   * After the account's rows or imports changed, by an import, its removal or by hand. A row written here carries `raw.addOnStep`,
+   * the step's id: a copy of the app without the add-on then knows that it lacks one (model/known.ts).
+   */
   after?: (db: Db, accountId: string) => Promise<void>;
-  /** Whether the step wrote this row: it is then no statement's and nobody's entry. */
+  /** Whether the step wrote this row, for one with no `raw.addOnStep`: it is then no statement's and nobody's entry. */
   wrote?: (t: Transaction) => boolean;
   /** The owner changed one of the step's rows by hand. */
   edited?: (db: Db, t: Transaction) => Promise<void>;
@@ -29,20 +32,34 @@ export interface AccountStep {
   doubts?: (db: Db, ctx: OpenItemsContext) => Promise<OpenItem[]>;
 }
 
-/** What a step adds to one file's import. */
+/** What a step adds to one file's import. With several, each goes on from what the one before it made. */
 export interface FileStep {
-  /** The holdings to look up, in place of the file's own list. */
-  seen?: InstrumentSeen[];
+  /** The holdings to look up, from those looked up so far: the file's own, to begin with. One that `booked` adds a row in must be among them. */
+  seen?: (soFar: readonly InstrumentSeen[]) => InstrumentSeen[];
   /** Kept with the import's record. */
   params?: Record<string, unknown>;
-  /** A row as it is booked, and after it what is booked with it: rows with no identity of their own, gone when it goes. */
+  /** A row as it is booked, and after it what is booked with it: rows with no identity of their own (`raw.bookedWith` names its row), gone when it goes. */
   booked?: (row: CanonicalRow, hash: string) => CanonicalRow[];
 }
 
 export const ACCOUNT_STEPS: readonly AccountStep[] = [];
 
+/** How the steps together book a row: each books the row as the one before left it, and what any of them books with it is kept. */
+export function bookedBy(steps: readonly FileStep[]): FileStep["booked"] {
+  const all = steps.flatMap((step) => (step.booked ? [step.booked] : []));
+  if (all.length === 0) return undefined;
+  return (row, hash) =>
+    all.reduce<CanonicalRow[]>(
+      ([own, ...beside], book) => {
+        const [now, ...more] = book(own!, hash);
+        return [now!, ...beside, ...more];
+      },
+      [row],
+    );
+}
+
 export async function runAccountSteps(db: Db, accountId: string): Promise<void> {
   for (const step of ACCOUNT_STEPS) await step.after?.(db, accountId);
 }
 
-export const stepOf = (t: Transaction): AccountStep | undefined => ACCOUNT_STEPS.find((step) => step.wrote?.(t));
+export const stepOf = (t: Transaction): AccountStep | undefined => ACCOUNT_STEPS.find((step) => (t.raw as Record<string, unknown> | null)?.addOnStep === step.id || step.wrote?.(t));

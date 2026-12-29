@@ -237,9 +237,8 @@ export function aisReporters(doc: Doc | null, topics: readonly TaxTopic[]): Repo
 
 export const TDS_GROUPS = ["interest", "dividend", "business", "salary", "other"] as const;
 export type TdsGroup = (typeof TDS_GROUPS)[number];
-/** By the topic of an AIS line, and by the section a return's row names. What is in neither is "other". */
+/** By the topic of an AIS line (the interest topics are interest), and by the section a return's row names. What is in neither is "other". */
 export const TDS_GROUP_OF_TOPIC: ReadonlyMap<TaxTopic, TdsGroup> = new Map<TaxTopic, TdsGroup>([
-  ...INTEREST_TOPICS.map((topic) => [topic, "interest"] as const),
   ["dividend", "dividend"],
   ["business", "business"],
   ["salary", "salary"],
@@ -254,7 +253,7 @@ export const TDS_GROUP_OF_SECTION: ReadonlyMap<string, TdsGroup> = new Map<strin
 ]);
 
 /** What an AIS line's tax was deducted on, by the line's topic. */
-export const tdsGroupOf = (topic: TaxTopic): TdsGroup => TDS_GROUP_OF_TOPIC.get(topic) ?? "other";
+export const tdsGroupOf = (topic: TaxTopic): TdsGroup => TDS_GROUP_OF_TOPIC.get(topic) ?? ((INTEREST_TOPICS as readonly TaxTopic[]).includes(topic) ? "interest" : "other");
 
 /** A line of Part B1 whose tax was collected (TCS), not deducted: its information code says so. */
 const isCollected = (e: TaxDocEntry): boolean => /^TCS\b/i.test(e.code);

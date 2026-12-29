@@ -25,7 +25,7 @@ export interface KindIdentifier {
   identifier: string;
   label: StringKey;
   hint: StringKey;
-  /** The price source, on the Instruments page ({id}). */
+  /** The price source, on the Instruments page ({code}). */
   source: StringKey;
 }
 const FUND_CODE: KindIdentifier = { identifier: "amfi", label: "instruments.form.amfiCode", hint: "instruments.form.amfiCodeHint", source: "instruments.source.amfi" };
@@ -33,3 +33,6 @@ export const KIND_IDENTIFIERS: ReadonlyMap<InstrumentKind, KindIdentifier> = new
 /** A kind with no code of its own is asked for a fund's: an ETF has one too. */
 export const identifierOf = (kind: InstrumentKind): KindIdentifier => KIND_IDENTIFIERS.get(kind) ?? FUND_CODE;
 export const allIdentifiers = (): KindIdentifier[] => [...KIND_IDENTIFIERS.values()];
+/** The codes of the other kinds: a holding that becomes this kind keeps none of them. */
+export const codesNotOf = (kind: InstrumentKind): string[] =>
+  allIdentifiers().map((k) => k.identifier).filter((code) => code !== KIND_IDENTIFIERS.get(kind)?.identifier);

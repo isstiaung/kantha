@@ -21,7 +21,7 @@ export const PRICE_SOURCES: readonly ((deps: SourceDeps) => PriceSource)[] = [(d
 
 export const createDefaultSources = (deps: SourceDeps): PriceSource[] => PRICE_SOURCES.map((source) => source(deps));
 
-/** Where exchange rates come from: the first that supports a pair is asked for it. An add-on's may work a rate out from what is stored. */
+/** Where exchange rates come from: the first that supports a pair is asked for it. */
 export const FX_SOURCES: readonly ((db: Db) => FxSource | Promise<FxSource>)[] = [() => frankfurterSource];
 
 export const createFxSources = (db: Db): Promise<FxSource[]> => Promise.all(FX_SOURCES.map((source) => source(db)));

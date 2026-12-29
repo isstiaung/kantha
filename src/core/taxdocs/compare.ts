@@ -709,9 +709,9 @@ function gainsRows(c: Ctx): (CompareRow | null)[] {
   const left = (b: (typeof buckets)[number]): Dec => (EXEMPT_GAINS.has(b.charge) ? b.taxable : Decimal.max(b.net, ZERO).minus(b.setOffCurrent));
   const afterSetOff = (term: "short" | "long"): Dec => total(ofTerm(term).map(left));
   const beforeSetOff = (term: "short" | "long"): Dec => total(ofTerm(term).map((b) => b.net));
-  // the head's total, and what of it the two terms' rows do not hold
+  // the head's total, and what of it the two terms' rows do not hold (added up: what is left of the total after the others is not exactly nothing)
   const ofAll = total(buckets.map(left));
-  const besides = ofAll.minus(afterSetOff("short")).minus(afterSetOff("long"));
+  const besides = total(buckets.filter((b) => EXEMPT_GAINS.has(b.charge)).map(left));
   const reasons =
     (isTotal: boolean) =>
     (v: RowView): (CompareNote | null | false)[] =>

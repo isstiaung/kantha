@@ -307,7 +307,7 @@ export function cashRow(type: TransactionType, b: RowBase, amount: Dec, fees: De
 export function tradeRow(
   side: "BUY" | "SELL",
   b: RowBase,
-  base: string,
+  symbol: string,
   quantity: Dec,
   price: Dec | null,
   amount: Dec,
@@ -324,7 +324,7 @@ export function tradeRow(
     ...(p ? { price: p } : {}),
     fees,
     taxes,
-    instrumentRef: { symbol: base.toUpperCase() },
+    instrumentRef: { symbol: symbol.toUpperCase() },
     raw: withExtras(b.raw, extra),
   };
 }

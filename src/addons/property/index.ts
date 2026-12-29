@@ -111,7 +111,7 @@ export const ADD_ON: AddOn = {
       ],
     ]);
 
-    // its place on Sources
+    // its word and its group on Sources, should an account of the kind ever be fed by a file
     fill.record(TYPE_WORD, { property: "property" });
     fill.list(SOURCE_GROUPS, [sourceGroup("property", "reconcile.sources.groups.property")]);
     fill.record(GROUP_OF_ACCOUNT_TYPE, { property: "property" });

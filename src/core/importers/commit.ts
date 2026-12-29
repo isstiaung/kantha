@@ -286,7 +286,7 @@ export interface DeleteImportResult {
 
 /** The rows the app wrote, or read differently, because of rows that are going: see `deleteRowsStandingOn`. */
 export const rowsStandingOn = (all: readonly Transaction[], goneIds: ReadonlySet<string>): Transaction[] =>
-  all.filter((t) => ["standsOn", "mirrorOf", "paidOutBy"].some((k) => goneIds.has(String((t.raw as Record<string, unknown> | null)?.[k]))));
+  all.filter((t) => ["standsOn", "mirrorOf", "bookedWith", "paidOutBy"].some((k) => goneIds.has(String((t.raw as Record<string, unknown> | null)?.[k]))));
 
 /** The other accounts those are in. */
 export const othersStandingOn = (all: readonly Transaction[], going: readonly Transaction[], accountId: string | null): string[] =>
@@ -294,7 +294,7 @@ export const othersStandingOn = (all: readonly Transaction[], going: readonly Tr
 
 /**
  * The rows the app wrote that stand on rows that are going (raw.standsOn: a payout booked from its bank credit; raw.mirrorOf: the
- * other side created for one) go with them, links too. Those of `batchId` are left to the import that takes them.
+ * other side created for one; raw.bookedWith: what an add-on booked with one) go with them, links too. Those of `batchId` are left to the import that takes them.
  * Returns them as they were.
  */
 export async function deleteRowsStandingOn(db: Db, goneIds: ReadonlySet<string>, batchId?: string): Promise<Transaction[]> {
@@ -308,7 +308,7 @@ export async function deleteRowsStandingOn(db: Db, goneIds: ReadonlySet<string>,
       gone.push(t);
       continue;
     }
-    const on = typeof raw?.standsOn === "string" ? raw.standsOn : raw?.mirrorOf;
+    const on = [raw?.standsOn, raw?.bookedWith, raw?.mirrorOf].find((x) => typeof x === "string");
     if (typeof on !== "string" || !goneIds.has(on) || (batchId !== undefined && t.importBatchId === batchId)) continue;
     await repo.deleteTransferLinksForTransactions(db, [t.id]);
     await repo.deleteTransaction(db, t.id);

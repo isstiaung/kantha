@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
+import { fromAddOn } from "@/addons/install";
 import type { AccountType, TransactionType } from "@/core/model/enums";
 import { applyMapping } from "../generic/mapping";
 import { parseFile } from "../generic/parseFile";
@@ -8,6 +9,8 @@ import { loadGrid } from "../loadGrid";
 import type { Grid } from "../types";
 import { BANK_TYPE_RULES, BUILTIN_PRESETS, findBuiltinPreset, matchBuiltinPreset, normaliseHeader, toColumnMapping } from "./builtin";
 
+/** The app's own layouts: an add-on's have their fixtures with it. */
+const OWN = BUILTIN_PRESETS.filter((p) => !fromAddOn(p));
 const fixturesDir = join(process.cwd(), "fixtures");
 const bytes = (rel: string) => new Uint8Array(readFileSync(join(fixturesDir, rel)));
 const gridOf = (rel: string) => parseFile(bytes(rel), rel.split("/").pop()!);
@@ -204,7 +207,7 @@ describe("builtin presets", () => {
       for (const r of m.typeRules ?? []) expect(() => new RegExp(r.pattern, r.flags ?? "i")).not.toThrow();
       if (m.skipRowPattern) expect(() => new RegExp(m.skipRowPattern!, "i")).not.toThrow();
     }
-    expect(BUILTIN_PRESETS.filter((p) => p.confidence === "known").map((p) => p.id)).toEqual(["hdfc_savings_pdf", "hdfc_savings", "axis_savings", "axis_savings_pdf", "canara_savings", "jupiter_federal"]);
+    expect(OWN.filter((p) => p.confidence === "known").map((p) => p.id)).toEqual(["hdfc_savings_pdf", "hdfc_savings", "axis_savings", "axis_savings_pdf", "canara_savings", "jupiter_federal"]);
   });
 
   it("every fixture matches exactly its own preset and every preset has a fixture", () => {
@@ -216,7 +219,7 @@ describe("builtin presets", () => {
       expect(p?.accountType).toBe(c.accountType);
       covered.add(c.preset);
     }
-    expect([...covered].sort()).toEqual(BUILTIN_PRESETS.map((p) => p.id).sort());
+    expect([...covered].sort()).toEqual(OWN.map((p) => p.id).sort());
   });
 
   for (const [file, c] of Object.entries(CASES)) {

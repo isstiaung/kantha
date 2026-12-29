@@ -1,6 +1,6 @@
 // What an add-on is: something added to the app without changing a line of it, such as a reader for one more bank, or a kind
 // of holding with its prices and its guide. One lives in a folder of its own here, `src/addons/<name>/index.ts`, exports
-// ADD_ON, and is built in with the app, however many there are (docs/DESIGN.md, "Add-ons"). `property` ships with the app and is one to read first.
+// ADD_ON, and is built in with the app, however many there are (docs/ADD-ONS.md). `property` ships with the app and is one to read first.
 
 import type { Catalog } from "@/strings";
 
@@ -13,10 +13,10 @@ export const ADD_ON_INTERFACE = 1;
 /** Puts what an add-on brings into the lists the app reads, each in place, so whoever holds the list sees it too. */
 export interface Fill {
   /** Items for a list, before the first item `before` says yes to; at the end when none is, or when it is left out. */
-  list<T>(list: readonly T[], items: readonly T[], before?: (item: T) => boolean): void;
-  set<T>(set: ReadonlySet<T>, items: readonly T[]): void;
+  list<T>(list: readonly T[], items: readonly NoInfer<T>[], before?: (item: NoInfer<T>) => boolean): void;
+  set<T>(set: ReadonlySet<T>, items: readonly NoInfer<T>[]): void;
   /** Entries for a map; one already there is replaced. */
-  map<K, V>(map: ReadonlyMap<K, V>, entries: readonly (readonly [K, V])[]): void;
+  map<K, V>(map: ReadonlyMap<K, V>, entries: readonly NoInfer<readonly [K, V]>[]): void;
   /** Entries for a record, before its entry `before`; one already there is replaced where it stands. */
   record<K extends string, V>(record: Readonly<Partial<Record<K, V>>>, entries: Readonly<Partial<Record<NoInfer<K>, NoInfer<V>>>>, before?: NoInfer<K>): void;
   /** Texts laid over the English catalog: new ones, and other wording for one that is there. */

@@ -5,6 +5,7 @@ import type { Dec } from "@/core/model/decimal";
 import type { IsoDate } from "@/core/model/dates";
 import type { CanonicalRow } from "./types";
 import type { HashedRow } from "./hash";
+import { t } from "@/strings";
 
 export type InstrumentRef = NonNullable<CanonicalRow["instrumentRef"]>;
 
@@ -44,7 +45,13 @@ export function toNewTransactions(rows: readonly HashedRow[], ctx: ToTransaction
     const own = asStored(row, hash, ctx);
     // a statement column of that name keeps its cell: the place is then not recorded
     if (place && !(PRINTED_BALANCE in row.raw)) own.raw = { ...row.raw, [PRINTED_BALANCE]: place };
-    return [own, ...booked.slice(1).map((r) => ({ ...asStored(r, null, ctx), tradeAt: own.tradeAt ?? null })).filter((r) => r.instrumentId !== null)];
+    const beside = booked.slice(1).map((r) => {
+      const stored = { ...asStored(r, null, ctx), tradeAt: own.tradeAt ?? null };
+      // never left out quietly: the import fails, and what it wrote is taken back
+      if (r.instrumentRef && stored.instrumentId === null) throw new Error(t("imports.problem.besideUnknown", { holding: r.instrumentRef.symbol ?? r.instrumentRef.name ?? r.instrumentRef.isin ?? "?" }));
+      return { ...stored, raw: { ...r.raw, bookedWith: own.id } };
+    });
+    return [own, ...beside];
   });
 }
 

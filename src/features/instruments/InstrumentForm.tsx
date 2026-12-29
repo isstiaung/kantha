@@ -8,7 +8,7 @@ import { CurrencySelect } from "@/features/common/CurrencySelect";
 import { parseMoneyInput } from "@/core/model/moneyInput";
 import { isIsoDate, today } from "@/core/model/dates";
 import { t } from "@/strings";
-import { allIdentifiers, identifierOf, KIND_DEFAULTS } from "./kinds";
+import { codesNotOf, identifierOf, KIND_DEFAULTS } from "./kinds";
 
 /** An ESOP grant's fair value per share as typed on its form: saved with the grant, as its price for that day. */
 export interface GrantFairValue {
@@ -86,7 +86,7 @@ export function InstrumentForm({
               setF((p) => {
                 // The identifier that only makes sense for another kind would otherwise be persisted invisibly.
                 const identifiers = { ...(p.identifiers ?? {}) };
-                for (const other of allIdentifiers()) if (other.identifier !== identifierOf(kind).identifier) delete identifiers[other.identifier];
+                for (const code of codesNotOf(kind)) delete identifiers[code];
                 return { ...p, kind, identifiers, ...(initial ? {} : KIND_DEFAULTS[kind]) };
               });
             }}

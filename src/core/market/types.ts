@@ -68,7 +68,7 @@ export interface PriceSource {
   /**
    * When a source before it in the order served closes that begin after the range asked (a listing that starts later than
    * the history the ledger needs), this one is asked for the days before that first close; it never replaces a day the leading
-   * source served or stored. For a source with a shorter history than another's; an add-on may bring one.
+   * source served or stored. For a source whose history starts earlier than the leading one's; an add-on may bring one.
    */
   fillsEarlierDays?: boolean;
   supports(instr: Instrument): boolean;

@@ -39,6 +39,7 @@ __pycache__/
 src/core/settle/catalogue.private.ts
 
 # Add-ons (src/addons/types.ts) are built in with your own copy of the app; never committed. Property ships with the app
-/src/addons/*/
+/src/addons/*
+!/src/addons/*.ts
 !/src/addons/property/
 /src-tauri/capabilities/addon-*.json

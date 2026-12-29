@@ -537,7 +537,9 @@ function settleYear(fy: number, lines: readonly TaxLine[], opening: readonly Car
   const byBucket = new Map<Bucket, TaxLine[]>();
   for (const l of lines) {
     const b = bucketOf(l);
-    byBucket.set(b, [...(byBucket.get(b) ?? []), l]);
+    const own = byBucket.get(b);
+    if (own) own.push(l);
+    else byBucket.set(b, [l]);
   }
   for (const [b, own] of byBucket) {
     const exempt = EXEMPT_GAINS.get(b.charge)?.year(own);

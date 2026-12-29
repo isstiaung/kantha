@@ -38,7 +38,7 @@ import { markCovered, markFollowed } from "./unfinished";
 import { applyMapping, type ColumnMapping } from "./generic/mapping";
 import { hashRows, legacyHashRows, partitionByHash } from "./hash";
 import { adjustToStatementCheckpoints, hasStatementStarts, recordHeldStart, rederiveOpeningPlugs, startRecorded } from "./opening";
-import { ACCOUNT_STEPS, runAccountSteps, type FileStep } from "./accountSteps";
+import { ACCOUNT_STEPS, bookedBy, runAccountSteps, type FileStep } from "./accountSteps";
 import { toColumnMapping, type BuiltinPreset } from "./presets";
 import { instrumentIdLookup, resolveInstruments } from "./resolve";
 import { checkpointFromRows, openingBalanceFromRows, PRINTED_BALANCE, printedPlaceOf, type InstrumentRef } from "./toTransactions";
@@ -574,9 +574,9 @@ export async function commitStatement(db: Db, account: Account, read: ReadStatem
   // every referenced instrument, once (creating the unknown ones); a deposit already held takes the printed terms
   let instrumentIdFor: ((ref: InstrumentRef) => string | null) | undefined;
   const steps = await fileSteps(db, account, read);
-  const booked = steps.find((step) => step.booked)?.booked;
+  const booked = bookedBy(steps);
   if (parsed && read.reader.kind === "parser") {
-    const refs = steps.reduce((seen, step) => step.seen ?? seen, parsed.instrumentsSeen);
+    const refs = steps.reduce((seen, step) => step.seen?.(seen) ?? seen, parsed.instrumentsSeen);
     const hints = new Map<string, { segment?: string; exchange?: string }>();
     // the last day the file shows each instrument on: its ISIN is the one the latest evidence prints
     const lastSeen = new Map<string, IsoDate>();

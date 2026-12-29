@@ -209,6 +209,15 @@ describe("capital gains", () => {
     expect(reasons(row(y, "gainsShort"))).toEqual(["gains_what_app_counts"]);
   });
 
+  it("has no part of other gains when there are none, however the two terms' figures round", () => {
+    for (const a of [100, 212.35, 1499.95, 7])
+      for (const b of [80, 11.8, 333.33, 1]) {
+        const both = [bucket("short", "111A", 0), bucket("long", "112A", 0)].map((x, i) => ({ ...x, net: i ? D(a).times(1e6).div(7) : D(b).div(3) }));
+        const y = compareYear(FY, { income: null, year: { ...year, buckets: both }, docs: [doc("itr", FY, [filed("gains.total", "PartB-TI.TotalCapGains", 500)])] });
+        expect(parts(row(y, "gainsTotal")), `${a}, ${b}`).toEqual([]);
+      }
+  });
+
   it("says what may explain a difference from the return", () => {
     const y = compareYear(FY, { income: null, year, docs: [itr(450, 280, 780)] });
     expect(diffs(row(y, "gainsShort"))).toEqual(["filed - app = 50"]);

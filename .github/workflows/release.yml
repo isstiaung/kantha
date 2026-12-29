@@ -22,7 +22,10 @@ jobs:
       - name: The tag is the version the app says it is
         run: test "$GITHUB_REF_NAME" = "v$(jq -r .version src-tauri/tauri.conf.json)"
       - name: The tag is on main
-        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+        # one of main's own commits, not one from inside a merged pull request
+        run: git rev-list --first-parent origin/main | grep -x "$(git rev-parse "$GITHUB_SHA^{commit}")"
+      - name: Only the app's own add-on and permissions
+        run: sh scripts/only-own-add-ons.sh
       - name: Its checks passed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,6 +43,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: npm ci --ignore-scripts # the app needs none; they only build a database tool the tests use
       - run: node scripts/third-party-licences.mjs THIRD-PARTY.txt --target aarch64-apple-darwin --target x86_64-apple-darwin
@@ -71,6 +75,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       # a download that hangs is given up and tried again
       - run: for try in 1 2 3; do sudo timeout 240 sh -c 'apt-get update && apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev' && exit 0; done; exit 1
       - run: npm ci --ignore-scripts # the app needs none; they only build a database tool the tests use
@@ -104,6 +109,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       - run: npm ci --ignore-scripts # the app needs none; they only build a database tool the tests use
       - run: node scripts/third-party-licences.mjs THIRD-PARTY.txt --target x86_64-pc-windows-msvc
       - run: npm run tauri build -- --bundles nsis --config src-tauri/release.conf.json
@@ -144,4 +150,4 @@ jobs:
         run: |
           test "$(ls | wc -l)" -eq 6
           sha256sum --check --strict ./*.sha256
-          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --generate-notes --title "Kantha ${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --notes "What changed: https://github.com/$GH_REPO/commits/$GITHUB_REF_NAME" --title "Kantha ${GITHUB_REF_NAME#v}"

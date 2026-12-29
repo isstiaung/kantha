@@ -57,8 +57,8 @@ export const TEMPLATE_SOURCE = TEMPLATE_SOURCE_ID;
 export const TEMPLATE_COLUMNS = ["date", "account", "type", "asset", "quantity", "price", "amount", "currency", "fee", "fee_in", "note", "time", "reference"] as const;
 const REQUIRED = ["date", "account", "type", "asset", "quantity", "price", "amount", "currency"] as const;
 type Column = (typeof TEMPLATE_COLUMNS)[number];
-/** Every code a row's currency and fee can be in. */
-export const TEMPLATE_CURRENCIES: ReadonlySet<string> = new Set(MONEY_CODES);
+/** What a row's currency and fee can be in besides the codes of money: an add-on's. */
+export const TEMPLATE_CURRENCIES: ReadonlySet<string> = new Set();
 /** The header each column has in the downloaded template; a file may use the column's own name too. */
 export const COLUMN_HEADERS: Readonly<Record<Column, string>> = Object.fromEntries(TEMPLATE_COLUMNS.map((c) => [c, c])) as Record<Column, string>;
 
@@ -195,7 +195,8 @@ function readLine(l: TemplateLine, c: Ctx): string | null {
   const at = `row ${l.line} (${what(l)})`;
   const date = dateOf(cells.date);
   if (!date) return `${at}: the date "${cells.date.trim()}" is not YYYY-MM-DD or DD/MM/YYYY: write the date`;
-  const kind = TEMPLATE_WORDS[norm(cells.type)];
+  const word = norm(cells.type);
+  const kind = Object.hasOwn(TEMPLATE_WORDS, word) ? TEMPLATE_WORDS[word] : undefined;
   if (!kind) return `${at}: the type "${cells.type.trim()}" is not one of ${t("imports.template.types")}: write one of them`;
   const time = cells.time.trim() === "" ? null : timeCell(cells.time);
   if (cells.time.trim() !== "" && !time) return `${at}: the time "${cells.time.trim()}" is not HH:MM: write the time as HH:MM, or leave it empty`;
@@ -210,7 +211,7 @@ function readLine(l: TemplateLine, c: Ctx): string | null {
   const amountCell = nums.amount as Dec | null;
   const fee = (nums.fee as Dec | null) ?? ZERO;
   const feeIn = (cells.fee_in.trim() || currency).toUpperCase();
-  const known = (code: string): boolean => code === c.accountCurrency || TEMPLATE_CURRENCIES.has(code);
+  const known = (code: string): boolean => code === c.accountCurrency || MONEY_CODES.has(code) || TEMPLATE_CURRENCIES.has(code);
   if (!known(currency)) return `${at}: the currency "${currency}" is not one the app knows: write a currency such as INR or USD`;
   if (!fee.isZero() && !known(feeIn) && feeIn !== asset) return `${at}: the fee is in "${feeIn}", which is not a currency the app knows: write a currency such as INR or USD`;
   const note = cells.note.replace(/\s+/g, " ").trim();
