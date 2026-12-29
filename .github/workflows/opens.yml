@@ -1,0 +1,61 @@
+# Installs the app from the files of a release build, as a person would, and opens it on each system. The release runs this before it
+# publishes. It can also be started by hand with the number of a Release run.
+name: Opens
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the Release run whose files to try
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  opens:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macos-26-intel, files: mac }
+          - { system: windows-latest, files: windows }
+          - { system: ubuntu-22.04, files: linux }
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.files }}
+          path: files
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - if: matrix.files == 'mac'
+        run: |
+          (cd files && shasum -a 256 --check --strict Kantha-mac.dmg.sha256)
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" files/Kantha-mac.dmg
+          cp -R "$RUNNER_TEMP/dmg/Kantha.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          test -s /Applications/Kantha.app/Contents/Resources/THIRD-PARTY.txt
+          node scripts/opens.mjs /Applications/Kantha.app/Contents/MacOS/kantha "$HOME/Library/Application Support/me.isstiaung.kantha"
+      - if: matrix.files == 'windows'
+        run: |
+          (cd files && sha256sum --check --strict Kantha-windows-x64-setup.exe.sha256)
+          MSYS_NO_PATHCONV=1 ./files/Kantha-windows-x64-setup.exe /S
+          test -s "$LOCALAPPDATA/Kantha/THIRD-PARTY.txt"
+          node scripts/opens.mjs "$LOCALAPPDATA/Kantha/kantha.exe" "$APPDATA/me.isstiaung.kantha"
+      # only what the README tells people to install, and a screen, which this machine does not have
+      - if: matrix.files == 'linux'
+        run: |
+          for try in 1 2 3; do sudo timeout 240 sh -c 'apt-get update && apt-get install -y libwebkit2gtk-4.1-0 xvfb' && break; done
+          (cd files && sha256sum --check --strict Kantha-linux-x64.tar.gz.sha256 && tar -xzf Kantha-linux-x64.tar.gz)
+          test -s files/Kantha-linux-x64/THIRD-PARTY.txt
+          xvfb-run --auto-servernum node scripts/opens.mjs files/Kantha-linux-x64/kantha "$HOME/.local/share/me.isstiaung.kantha"

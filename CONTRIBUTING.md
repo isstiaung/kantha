@@ -45,7 +45,7 @@ npm run typecheck
 ## Making a release
 
 Set the new version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, and run `cargo check` in `src-tauri`, which puts it in
-`Cargo.lock` too. Merge it, then push a tag of the same name (`git tag v0.2.0 && git push origin v0.2.0`). GitHub builds the app and puts it on a draft release, to be looked at and published by hand.
+`Cargo.lock` too. Merge it, then push a tag of the same name (`git tag v0.2.0 && git push origin v0.2.0`). GitHub builds the app, installs and opens it on a Mac, on Windows and on Linux, and publishes it if all three work.
 
 ## Licence
 
