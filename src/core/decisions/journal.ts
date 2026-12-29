@@ -2,6 +2,7 @@
 // once every statement file it requires is imported again, and stops at the first whose files are not all back.
 
 import type { Db } from "@/core/db/drizzle";
+import { wholeOrNothing } from "@/core/db/whole";
 import type { DecisionRow } from "@/core/db/schema";
 import { withLedgerLock, dataReplaced } from "@/core/ledgerLock";
 import { writeUnderWay } from "@/core/quiet";
@@ -83,7 +84,8 @@ export function perform<K extends ActionKind>(db: Db, kind: K, input: InputOf<Ac
     const row = await repo.appendDecision(db, { kind, payload, requires: Object.keys(files).sort(), recordedAt, status: "applying" });
     let result: ResultOf<Actions[K]>;
     try {
-      result = (await def.apply(db, payload, contextAt(recordedAt, false))) as ResultOf<Actions[K]>;
+      // whole or not at all: a step that fails takes back the ones before it, so choosing it again finds everything as it was
+      result = (await wholeOrNothing(db, (d) => def.apply(d, payload, contextAt(recordedAt, false)))) as ResultOf<Actions[K]>;
     } catch (e) {
       await repo.deleteDecision(db, row.id);
       throw e;

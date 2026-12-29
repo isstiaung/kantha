@@ -3,7 +3,7 @@
 // is created by the action itself.
 
 import type { Db } from "@/core/db/drizzle";
-import type { FundEventRow, Instrument } from "@/core/db/schema";
+import type { FundEventRow } from "@/core/db/schema";
 import { checkEvent, createSidePocketInstrument, paidToCredit, removeFundEvent, saveFundEvent, saveFundEvents, type FundEventDraft, type PaidTo } from "@/core/fundevents";
 import type { IsoDate } from "@/core/model/dates";
 import type { FundEventKind } from "@/core/model/enums";
@@ -83,8 +83,8 @@ async function toPayload(db: Db, { draft, newSide }: FundEventInput): Promise<Ev
   };
 }
 
-/** The event as the core saves it, and the side pocket's instrument when this made it. */
-async function toDraft(db: Db, p: EventPayload): Promise<{ draft: FundEventDraft; made: Instrument | null }> {
+/** The event as the core saves it, its side pocket's instrument made when it is new. */
+async function toDraft(db: Db, p: EventPayload): Promise<FundEventDraft> {
   const instrument = need(await resolveInstrument(db, p.instrument));
   const { paidTo, side, to, ...rest } = p.params as Record<string, unknown>;
   const params: Record<string, unknown> = { ...rest };
@@ -102,13 +102,12 @@ async function toDraft(db: Db, p: EventPayload): Promise<{ draft: FundEventDraft
     note: p.note,
     params,
   } as unknown as FundEventDraft;
-  if (!create) return { draft, made: null };
+  if (!create) return draft;
   // the side pocket's instrument is made last, for an event with nothing wrong in it: a refused one leaves none behind
   const problems = checkEvent(draft);
   if (problems.length > 0) throw new Error(problems.join(" "));
-  const before = new Set((await repo.listInstruments(db)).map((i) => i.id));
   const pocket = await createSidePocketInstrument(db, instrument, create);
-  return { draft: { ...draft, params: { ...params, sideInstrumentId: pocket.id } } as unknown as FundEventDraft, made: before.has(pocket.id) ? null : pocket };
+  return { ...draft, params: { ...params, sideInstrumentId: pocket.id } } as unknown as FundEventDraft;
 }
 
 const draftValues = (p: EventPayload) => ({ event: fundEventWords(p.kind), instrument: describeInstrument(p.instrument), date: p.date });
@@ -118,16 +117,7 @@ export const fundEventSave = defineAction({
   accounts: accountsNamedIn,
   ledger: true,
   prepare: (db, input: FundEventInput): Promise<EventPayload> => toPayload(db, input),
-  async apply(db, p: EventPayload): Promise<FundEventRow> {
-    const { draft, made } = await toDraft(db, p);
-    try {
-      return await saveFundEvent(db, draft);
-    } catch (e) {
-      // the instrument made for an event that was not saved goes with it, or saving again would make a second
-      if (made) await repo.deleteInstrument(db, made.id).catch(() => undefined);
-      throw e;
-    }
-  },
+  apply: async (db, p: EventPayload): Promise<FundEventRow> => saveFundEvent(db, await toDraft(db, p)),
   describe: (p) => (p.event ? t("core.decisions.fundEventEdit", { ...draftValues(p) }) : t("core.decisions.fundEventAdd", { ...draftValues(p) })),
 });
 
@@ -138,7 +128,7 @@ export const fundEventsSaveAll = defineAction({
   prepare: async (db, drafts: FundEventDraft[]): Promise<{ events: EventPayload[] }> => ({ events: await Promise.all(drafts.map((draft) => toPayload(db, { draft }))) }),
   async apply(db, p: { events: EventPayload[] }) {
     const drafts: FundEventDraft[] = [];
-    for (const e of p.events) drafts.push((await toDraft(db, e)).draft);
+    for (const e of p.events) drafts.push(await toDraft(db, e));
     return saveFundEvents(db, drafts);
   },
   describe: (p) => (p.events[0] ? t("core.decisions.fundEventsSaveAll", { count: p.events.length, instrument: describeInstrument(p.events[0].instrument) }) : t("core.decisions.fundEventsSaveNone")),

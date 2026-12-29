@@ -6,14 +6,25 @@ import type { Executor } from "@/core/db/executor";
 import { transferLinks } from "@/core/db/schema";
 import { testDb } from "@/core/db/testing";
 import { loadSetup, parseSetup, perform, serialiseSetup, setupStatus } from "@/core/decisions";
+import { addMonths } from "@/core/fixedincome/accrual";
+import { listAppAddedDeposits } from "@/core/fixedincome/appAdded";
+import { createFixedIncomeHolding } from "@/core/fixedincome/book";
 import { scanDepositsDetailed } from "@/core/fixedincome/scan";
+import type { FixedIncomeTerms } from "@/core/fixedincome/terms";
+import { saveFundEvent } from "@/core/fundevents";
+import { commitImport } from "@/core/importers/commit";
+import type { HashedRow } from "@/core/importers/hash";
+import { afterStatements } from "@/core/importers/statementImport";
+import type { CanonicalRow } from "@/core/importers/types";
 import { withLedgerLock } from "@/core/ledgerLock";
 import { D } from "@/core/model/decimal";
 import { addDays, today } from "@/core/model/dates";
 import * as repo from "@/core/repo";
+import { mirrorTransfer } from "@/core/transfers";
 import { addProperty, changePropertyShare, updateProperty, type NewProperty } from "@/features/accounts/PropertyDialog";
 import { describeDecision, finishCutShortDecisions } from "./journal";
 
+const FD_TERMS: FixedIncomeTerms = { kind: "fd", principal: D(100000), rate: D(7), startDate: "2025-01-01", maturityDate: "2025-04-01", payout: "cumulative", compounding: "quarterly", unit: "deposit" };
 const GRANT = { kind: "option_grant", name: "Bluepeak options", currency: "USD", assetClass: "projected", geography: "us" } as const;
 const FAIR = { date: "2026-01-05", price: "12.50", currency: "USD" };
 const kinds = async (db: Db) => (await repo.listDecisions(db)).map((d) => d.kind);
@@ -247,6 +258,65 @@ async function bankWithDeposit(db: Db) {
   await repo.createTransaction(db, bankRow(bank.id, "WITHDRAWAL", "2024-10-01", "40000", "NEFT TO OTHERBANK"));
 }
 
+/** Every table as it is stored, ids and times included, the journal apart. */
+async function stored(exec: Executor): Promise<Record<string, string[]>> {
+  const names = (await exec.query("select name from sqlite_master where type = 'table' and name not like 'sqlite%' order by name")).map((r) => String(r[0])).filter((n) => n !== "decisions");
+  const out: Record<string, string[]> = {};
+  for (const n of names) out[n] = (await exec.query(`select * from "${n}"`)).map((r) => JSON.stringify(r)).sort();
+  return out;
+}
+
+type Line = [date: string, type: CanonicalRow["type"], amount: string, narration: string];
+async function statement(db: Db, accountId: string, file: string, opening: string, lines: Line[]): Promise<void> {
+  let balance = D(opening);
+  const fresh: HashedRow[] = lines.map(([date, type, amount, narration], i) => {
+    balance = type === "WITHDRAWAL" ? balance.minus(amount) : balance.plus(amount);
+    return { row: { tradeDate: date, type, amount: D(amount), fees: D(0), taxes: D(0), currency: "INR", narration, balance, rowIndex: i, raw: {} }, hash: `${file}-${i}` };
+  });
+  await commitImport(db, { source: "generic", accountId, currency: "INR", filename: `${file}.csv`, sha256: Buffer.from(file).toString("hex").padEnd(64, "0"), storedPath: null, params: {}, fresh, checkpoint: { date: lines.at(-1)![0], balance } });
+}
+
+const RD = "000999888666";
+const RD_START = addMonths(addDays(today(), -5), -2);
+/** A bank whose statements pay two instalments of an RD, which the app has added by itself. */
+async function bankWithAppsRd(db: Db) {
+  const b = await repo.createAccount(db, BANK);
+  await statement(db, b.id, "old", "0", [[addDays(RD_START, -10), "DEPOSIT", "100000", "SALARY SAMPLE EMPLOYER"]]);
+  await afterStatements(db, b, { committed: true });
+  await statement(db, b.id, "new", "100000", [0, 1].map((k): Line => [addDays(addMonths(RD_START, k), 1), "WITHDRAWAL", "5000", `${RD}-RD INSTALLMENT`]));
+  await afterStatements(db, b, { committed: true });
+  expect(await listAppAddedDeposits(db)).toHaveLength(1);
+}
+
+/** A row with the other side the app made for it. */
+async function transferWithOtherSide(db: Db) {
+  const b = await repo.createAccount(db, BANK);
+  const c = await repo.createAccount(db, { ...BANK, institution: "Otherbank" });
+  const row = await repo.createTransaction(db, bankRow(b.id, "WITHDRAWAL", "2026-01-05", "500", "NEFT TO OTHERBANK"));
+  await mirrorTransfer(db, row.id, c.id, { madeBy: "you" });
+}
+const sent = async (db: Db) => (await repo.allTransactions(db)).find((x) => x.type === "WITHDRAWAL")!.id;
+
+const SHARE = { kind: "equity", name: "Sample Limited", symbol: "SAMPLE", exchange: "NSE", currency: "INR", assetClass: "equity", geography: "india", priceSource: "yahoo" } as const;
+async function pricedShare(db: Db) {
+  const i = await repo.createInstrument(db, SHARE);
+  await repo.upsertPrices(db, ["2026-01-05", "2026-01-06"].map((date, k) => ({ instrumentId: i.id, date, price: D(100 + k), currency: "INR", source: k ? "manual" : "yahoo" })));
+  await repo.setSetting(db, "market", { backfilled: { [i.id]: "2020-01-01|yahoo" } });
+}
+async function fdByHand(db: Db) {
+  const b = await repo.createAccount(db, BANK);
+  return createFixedIncomeHolding(db, { accountId: b.id, name: "Sample FD", booking: "buy", terms: FD_TERMS });
+}
+const pocketDraft = async (db: Db) => {
+  const f = (await repo.listInstruments(db)).find((i) => i.name === "Sample credit fund")!;
+  return { instrumentId: f.id, accountId: (await repo.listAccounts(db))[0]!.id, kind: "side_pocket" as const, date: "2025-06-01", note: null, params: { sideInstrumentId: "new", units: null, navSide: "1", navTotal: "10" } };
+};
+async function fundUnits(db: Db) {
+  const a = await repo.createAccount(db, { institution: "Testbroker", name: "Folio", type: "mf_folio_set", currency: "INR", country: "IN" });
+  const f = await repo.createInstrument(db, { kind: "mf", name: "Sample credit fund", currency: "INR", assetClass: "debt", geography: "india" });
+  await repo.createTransaction(db, { ...bankRow(a.id, "DEPOSIT", "2025-01-01", "1000", "units"), instrumentId: f.id, type: "BUY", quantity: D(100), price: D(10) });
+}
+
 const bankId = async (db: Db) => (await repo.listAccounts(db)).find((a) => a.institution === "Testbank")!.id;
 const SAVES: Record<string, { before: (db: Db) => Promise<unknown>; save: (db: Db) => Promise<unknown> }> = {
   "an option grant": { before: async () => undefined, save: (db) => perform(db, "instrument.create", { ...GRANT, fairValue: FAIR }) },
@@ -258,7 +328,7 @@ const SAVES: Record<string, { before: (db: Db) => Promise<unknown>; save: (db: D
         accountId: await bankId(db),
         name: "Sample FD",
         booking: "buy",
-        terms: { kind: "fd", principal: D(100000), rate: D(7), startDate: "2025-01-01", maturityDate: "2025-04-01", payout: "cumulative", compounding: "quarterly", unit: "deposit" },
+        terms: FD_TERMS,
       }),
   },
   "an FD found in a statement": {
@@ -266,17 +336,47 @@ const SAVES: Record<string, { before: (db: Db) => Promise<unknown>; save: (db: D
     save: async (db) => perform(db, "deposit.add", { candidate: scanDepositsDetailed(await repo.allTransactions(db), await repo.listInstruments(db)).candidates.find((c) => !c.adopted)!, opts: {} }),
   },
   "a side pocket": {
+    before: fundUnits,
+    save: async (db) => perform(db, "fundEvent.save", { draft: await pocketDraft(db), newSide: { name: "Side pocket", isin: null } }),
+  },
+  "an event edited to a new side pocket": {
     before: async (db) => {
-      const a = await repo.createAccount(db, { institution: "Testbroker", name: "Folio", type: "mf_folio_set", currency: "INR", country: "IN" });
-      const f = await repo.createInstrument(db, { kind: "mf", name: "Sample credit fund", currency: "INR", assetClass: "debt", geography: "india" });
-      await repo.createTransaction(db, { ...bankRow(a.id, "DEPOSIT", "2025-01-01", "1000", "units"), instrumentId: f.id, type: "BUY", quantity: D(100), price: D(10) });
+      await fundUnits(db);
+      const side = await repo.createInstrument(db, { kind: "mf", name: "Pocket one", currency: "INR", assetClass: "debt", geography: "india" });
+      const draft = await pocketDraft(db);
+      await saveFundEvent(db, { ...draft, params: { ...draft.params, sideInstrumentId: side.id } });
     },
+    save: async (db) => perform(db, "fundEvent.save", { draft: { ...(await pocketDraft(db)), id: (await repo.listFundEvents(db))[0]!.id }, newSide: { name: "Pocket two", isin: null } }),
+  },
+  "an RD by hand in place of the one the app had added": {
+    before: bankWithAppsRd,
     save: async (db) =>
-      perform(db, "fundEvent.save", {
-        draft: { instrumentId: (await repo.listInstruments(db))[0]!.id, accountId: (await repo.listAccounts(db))[0]!.id, kind: "side_pocket", date: "2025-06-01", note: null, params: { sideInstrumentId: "new", units: null, navSide: "1", navTotal: "10" } },
-        newSide: { name: "Side pocket", isin: null },
+      perform(db, "fixedIncome.create", {
+        accountId: await bankId(db),
+        name: "Sample RD",
+        booking: "opening_balance",
+        units: D(1),
+        terms: { kind: "rd", principal: D(60000), rate: D("6.8"), startDate: RD_START, maturityDate: addMonths(RD_START, 12), compounding: "quarterly", payout: "cumulative", instalment: D(5000), months: 12, unit: "rupee", reference: RD },
       }),
   },
+  "a found RD added with the user's rate over the app's": {
+    before: bankWithAppsRd,
+    save: async (db) => perform(db, "deposit.add", { candidate: scanDepositsDetailed(await repo.allTransactions(db), await repo.listInstruments(db)).candidates[0]!, opts: { ratePct: D("7.25"), name: "RD by me" } }),
+  },
+  "a found RD ignored": { before: bankWithAppsRd, save: (db) => perform(db, "deposit.ignore", { reference: RD }) },
+  "an FD's terms edited": {
+    before: fdByHand,
+    save: async (db) => perform(db, "fixedIncome.update", { instrumentId: (await repo.listInstruments(db))[0]!.id, name: "Sample FD, 8%", isin: null, notes: null, terms: { ...FD_TERMS, rate: D(8) } }),
+  },
+  "a row edited with its other side": { before: transferWithOtherSide, save: async (db) => perform(db, "txn.update", { id: await sent(db), patch: { amount: D(800) } }) },
+  "a row deleted with its other side": { before: transferWithOtherSide, save: async (db) => perform(db, "txn.delete", { id: await sent(db) }) },
+  "a transfer unlinked": { before: transferWithOtherSide, save: async (db) => perform(db, "transfer.unlink", { linkId: (await db.select().from(transferLinks))[0]!.id }) },
+  "an account closed": { before: transferWithOtherSide, save: async (db) => perform(db, "account.update", { id: await bankId(db), patch: { status: "closed", closedAt: "2026-02-01" } }) },
+  "an account deleted": { before: bankWithAppsRd, save: async (db) => perform(db, "account.delete", { id: await bankId(db) }) },
+  "an import deleted": { before: bankWithAppsRd, save: async (db) => perform(db, "import.delete", { batchId: (await repo.listImportBatches(db)).find((b) => b.filename === "new.csv")!.id }) },
+  "an instrument priced by another feed": { before: pricedShare, save: async (db) => perform(db, "instrument.update", { id: (await repo.listInstruments(db))[0]!.id, patch: { symbol: "SAMPLE2", name: "Sample Two" } }) },
+  "an instrument deleted": { before: pricedShare, save: async (db) => perform(db, "instrument.delete", { id: (await repo.listInstruments(db))[0]!.id }) },
+  "a price by hand taken back": { before: pricedShare, save: async (db) => perform(db, "price.manual.remove", { instrumentId: (await repo.listInstruments(db))[0]!.id, date: "2026-01-06" }) },
   "a transaction by hand": { before: bankWithDeposit, save: async (db) => perform(db, "txn.create", bankRow(await bankId(db), "WITHDRAWAL", "2024-11-01", "300", "cash by hand")) },
   "the other side of a transfer": {
     before: bankWithDeposit,
@@ -286,7 +386,7 @@ const SAVES: Record<string, { before: (db: Db) => Promise<unknown>; save: (db: D
 };
 
 describe("a save in several steps", () => {
-  it.each(Object.entries(SAVES))("%s: whichever write fails, nothing of it is left, and saving again makes it once", async (_what, { before, save }) => {
+  it.each(Object.entries(SAVES))("%s: whichever write fails, everything is as it was, and saving again does it once", async (_what, { before, save }) => {
     const clean = await testDb();
     await before(clean.db);
     const untouched = await ledgerOf(clean.db);
@@ -297,15 +397,74 @@ describe("a save in several steps", () => {
     for (; ; n++) {
       const { exec, db } = await testDb();
       await before(db);
+      const was = await stored(exec);
       const failing = failingOnce(exec, n);
       const refused = await save(failing.db).then(() => false, () => true);
       if (!failing.failed()) break;
       if (refused) {
-        expect([n, await ledgerOf(db), await kinds(db)]).toEqual([n, untouched, []]);
+        const now = await stored(exec);
+        // the journal's own note of which file is which is no part of the change
+        const settings = (x: typeof was) => x.settings!.filter((r) => !r.startsWith('["decisions.'));
+        expect({ n, ...now, settings: settings(now) }).toEqual({ n, ...was, settings: settings(was) });
+        expect([n, await kinds(db)]).toEqual([n, []]);
         await save(db);
       }
       expect([n, await ledgerOf(db)]).toEqual([n, wanted]);
     }
     expect(n).toBeGreaterThan(3);
+  }, 60_000);
+
+  it("an edit saved again after it failed is in the journal as the edit it is, so a replay gives the new amount", async () => {
+    const amounts = async (db: Db) => (await repo.allTransactions(db)).map((x) => `${x.type} ${x.amount.toFixed()}`).sort();
+    for (let n = 1; ; n++) {
+      const { exec, db } = await testDb();
+      const b = await perform(db, "account.create", BANK);
+      const c = await perform(db, "account.create", { ...BANK, institution: "Otherbank" });
+      const row = await perform(db, "txn.create", bankRow(b.id, "WITHDRAWAL", "2026-01-05", "500", "NEFT TO OTHERBANK"));
+      await perform(db, "transfer.mirror", { legId: row.id, toAccountId: c.id });
+      const failing = failingOnce(exec, n);
+      const save = (d: Db) => perform(d, "txn.update", { id: row.id, patch: { amount: D(800) } });
+      const refused = await save(failing.db).then(() => false, () => true);
+      if (!failing.failed()) break;
+      if (refused) await save(db);
+      expect([n, await amounts(db), await amounts(await replayed(db))]).toEqual([n, ["DEPOSIT 800", "WITHDRAWAL 800"], ["DEPOSIT 800", "WITHDRAWAL 800"]]);
+    }
+  }, 60_000);
+});
+
+describe("an account made, gone, and made again under one name", () => {
+  const cutShort = async (db: Db) => {
+    await repo.markDecision(db, (await repo.listDecisions(db)).at(-1)!.id, { status: "applying", message: null, appliedAt: null });
+    await finishCutShortDecisions(db);
+  };
+  const add: Record<string, (db: Db) => Promise<unknown>> = { "a property": (db) => addProperty(db, HOUSE), "a bank account": (db) => perform(db, "account.create", BANK) };
+  const gone: Record<string, (db: Db, id: string) => Promise<unknown>> = {
+    deleted: (db, id) => perform(db, "account.delete", { id }),
+    renamed: (db, id) => perform(db, "account.update", { id, patch: { name: "The first one" } }),
+    "renamed and deleted": async (db, id) => {
+      await perform(db, "account.update", { id, patch: { name: "The first one" } });
+      await perform(db, "account.delete", { id });
+    },
+  };
+  it.each(Object.keys(add).flatMap((a) => Object.keys(gone).map((g) => [a, g] as const)))("%s, the first %s: closed before the second is marked applied, the app makes no third", async (what, went) => {
+    const { db } = await testDb();
+    await add[what]!(db);
+    await gone[went]!(db, (await repo.listAccounts(db))[0]!.id);
+    await add[what]!(db);
+    const there = await counts(db);
+    await cutShort(db);
+    expect(await counts(db)).toEqual(there);
+    expect(await counts(await replayed(db))).toEqual(there);
+  });
+
+  it("two of one name, one deleted: the third is still made on a replay", async () => {
+    const { db } = await testDb();
+    await perform(db, "account.create", BANK);
+    const second = await perform(db, "account.create", BANK);
+    await perform(db, "account.delete", { id: second.id });
+    await perform(db, "account.create", BANK);
+    await cutShort(db);
+    expect(await counts(db)).toEqual([2, 0, 0, 0]);
+    expect(await counts(await replayed(db))).toEqual([2, 0, 0, 0]);
   });
 });

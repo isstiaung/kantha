@@ -12,7 +12,7 @@ import { dec } from "@/core/snapshot/build";
 import { t } from "@/strings";
 import { accountsInCreationOrder } from "../refs";
 import { defineAction, noAccounts, type Json } from "../registry";
-import { accountMadeBy, sameAccount } from "./accounts";
+import { accountsMade, sameAccount } from "./accounts";
 
 /** What the whole property was worth on a day, as entered. */
 type Estimate = { date: IsoDate; price: string; currency: string };
@@ -47,8 +47,7 @@ export const propertyCreate = defineAction({
       // the nth replayed creation of a property takes the nth alike, as an account's does
       const key = sameAccount(p.account);
       const alike = (await accountsInCreationOrder(db)).filter((a) => sameAccount(a) === key);
-      const before = (await repo.listDecisions(db)).filter((d) => d.status === "applied" && accountMadeBy(d, key)).length;
-      const existing = alike[before];
+      const existing = alike[accountsMade(await repo.listDecisions(db), key)];
       if (existing && (await repo.listTransactions(db, { accountId: existing.id }, { limit: 1, offset: 0 })).total > 0) return;
     }
     const { quantity, amount, ...share } = p.share;

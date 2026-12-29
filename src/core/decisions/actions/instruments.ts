@@ -124,7 +124,7 @@ export const instrumentUpdate = defineAction({
   async apply(db, p: InstrumentUpdate) {
     const before = need(await resolveInstrument(db, p.instrument));
     // its feed changes: the old feed's prices go (those entered by hand stay) and its fetch memos with them, so the next fetch
-    // takes the whole history from the new feed. First, so that an edit that fails here is still an edit when it is saved again.
+    // takes the whole history from the new feed.
     // On a click the page also re-fetches it at once; on a replay the fetch after the import does (no feed price is "needs prices")
     if (refetchAfterEdit(before, { ...before, ...p.patch } as Instrument)) await forgetFeedPrices(db, before.id);
     return repo.updateInstrumentWith(db, before.id, p.patch, pricesOf(p));
@@ -139,6 +139,8 @@ export const instrumentUpdate = defineAction({
 
 export const instrumentDelete = defineAction({
   kind: "instrument.delete",
+  // the bank credits typed as its interest are ledger rows
+  ledger: true,
   prepare: async (db, input: { id: string }): Promise<{ instrument: InstrumentRef }> => ({ instrument: await instrumentRefOf(db, input.id) }),
   apply: async (db, p: { instrument: InstrumentRef }) => {
     const id = need(await resolveInstrument(db, p.instrument)).id;

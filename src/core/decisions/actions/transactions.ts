@@ -189,22 +189,17 @@ export const txnCreate = defineAction({
     if (!f.account) throw new Error(t("core.errors.transactionNeedsAccount"));
     return { ...(f as RowFields), ...checkEstimate(input.estimate) };
   },
-  async apply(db, p: RowFields & WithEstimate<string>, ctx) {
+  async apply(db, p: RowFields & WithEstimate<string>) {
     const input = { ...((await toInput(db, p)) as repo.TransactionInput), importBatchId: null };
     const { instrumentId } = input;
-    const enter = async () => {
-      const t = p.estimate && instrumentId ? await repo.createTransactionWith(db, { ...input, instrumentId }, [readManualPrice(p.estimate)]) : await repo.createTransaction(db, input);
-      // a row entered by hand where the app created the other side of a transfer (Create all runs after every import) is
-      // that side: it takes the created row's place and link, as a statement's row does, and money is not counted twice
-      if (t.flowClass === null) await replaceMirrorsWithRows(db, t.accountId, [t]);
-      await followLedger(db, undefined, t);
-      // the money of a deposit marked paid out, leaving its account: it takes the place of the app's own row
-      await settlePaidOut(db);
-      return (await repo.getTransaction(db, t.id)) ?? t;
-    };
-    // on a click, a step after the row that fails takes the row with it: saving it again does not enter it twice. (A replay
-    // does not try this decision a second time, and is spared reading the whole ledger for each.)
-    return ctx.replay ? enter() : repo.allOrNothing(db, enter);
+    const t = p.estimate && instrumentId ? await repo.createTransactionWith(db, { ...input, instrumentId }, [readManualPrice(p.estimate)]) : await repo.createTransaction(db, input);
+    // a row entered by hand where the app created the other side of a transfer (Create all runs after every import) is
+    // that side: it takes the created row's place and link, as a statement's row does, and money is not counted twice
+    if (t.flowClass === null) await replaceMirrorsWithRows(db, t.accountId, [t]);
+    await followLedger(db, undefined, t);
+    // the money of a deposit marked paid out, leaving its account: it takes the place of the app's own row
+    await settlePaidOut(db);
+    return (await repo.getTransaction(db, t.id)) ?? t;
   },
   describe: (p) => (p.estimate ? t("core.decisions.transactionCreateWithValue", { transaction: describeRow(p), ...estimateText(p.estimate) }) : t("core.decisions.transactionCreate", { transaction: describeRow(p) })),
 });

@@ -13,8 +13,17 @@ async function written<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
+const executors = new WeakMap<object, Executor>();
+
+/** What a database made by `createDb` runs its SQL with. */
+export function executorOf(db: Db): Executor {
+  const exec = executors.get(db);
+  if (!exec) throw new Error("a database not made by createDb");
+  return exec;
+}
+
 export function createDb(exec: Executor) {
-  return drizzle(
+  const db = drizzle(
     async (sql, params, method) => {
       if (method === "run") {
         await written(() => exec.execute(sql, params));
@@ -32,6 +41,8 @@ export function createDb(exec: Executor) {
     },
     { schema },
   );
+  executors.set(db, exec);
+  return db;
 }
 
 export type Db = ReturnType<typeof createDb>;

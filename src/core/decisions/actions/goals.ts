@@ -162,6 +162,8 @@ type ManualPriceGone = { instrument: InstrumentRef; date: IsoDate };
 /** A manual price taken back: the day is left for the feed to fill again at the next refresh. A feed's price is never removed. */
 export const priceManualRemove = defineAction({
   kind: "price.manual.remove",
+  // a deposit's or bond's terms roll on when its values are worked out again, as an import's own steps do
+  ledger: true,
   prepare: async (db, input: { instrumentId: string; date: IsoDate }): Promise<ManualPriceGone> => ({ instrument: await instrumentRefOf(db, input.instrumentId), date: input.date }),
   apply: async (db, p: ManualPriceGone) => {
     const instrument = need(await resolveInstrument(db, p.instrument));
