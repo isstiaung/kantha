@@ -74,6 +74,12 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo test --locked real_store -- --ignored
         working-directory: src-tauri
+      # Linux keeps them in the desktop's keyring: tried in a GNOME Keyring started for this step, with made-up text
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y gnome-keyring dbus
+          dbus-run-session -- bash -c 'printf made-up | gnome-keyring-daemon --unlock --components=secrets && cargo test --locked real_store -- --ignored'
+        working-directory: src-tauri
   check:
     # the one name main's rule asks for: passes only when all of the above did
     if: always()
