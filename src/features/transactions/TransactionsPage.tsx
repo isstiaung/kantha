@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { Fragment, useEffect, useMemo } from "react";
 import { useLocation } from "react-router";
 import type { Transaction } from "@/core/db/schema";
 import { perform } from "@/core/decisions";
@@ -17,6 +17,7 @@ import { t } from "@/strings";
 import { quantity, withDays } from "@/strings/format";
 import { D } from "@/core/model/decimal";
 import { useViewState } from "@/app/viewState";
+import { ClaimMark, ClaimMarksProvider } from "@/features/spending/ClaimMarks";
 
 const PAGE = 100;
 // Types shown with the money-in colour. The "+" or "−" itself follows the row's cash effect (core cashDirection, enums.ts conventions):
@@ -38,6 +39,8 @@ export interface TransactionsRowsState {
   accountId?: string;
   from?: string;
   to?: string;
+  /** Opened from Spending: each row that is spending can be said to be reimbursed (`ClaimMark`). */
+  claims?: boolean;
 }
 
 /** A narration as the statement printed it; one the app wrote has its days shown as days (`withDays`). */
@@ -48,6 +51,9 @@ export function TransactionsPage() {
   const accounts = useAccounts();
   const instruments = useInstruments();
   const opened = useLocation().state as TransactionsRowsState | null;
+  // opened from Spending: its rows can be marked as to be reimbursed, which needs Spending read
+  const marking = opened?.claims === true;
+  const Marking = marking ? ClaimMarksProvider : Fragment;
   const [rowsLabel, setRowsLabel] = useViewState<string | null>("rowsLabel", Array.isArray(opened?.ids) ? opened!.label : null);
   const [filter, setFilter] = useViewState<repo.TransactionFilter>("filter", () => (Array.isArray(opened?.ids) ? { ids: opened!.ids, accountId: opened!.accountId, from: opened!.from, to: opened!.to } : {}));
   const [offset, setOffset] = useViewState("offset", 0);
@@ -86,7 +92,7 @@ export function TransactionsPage() {
   }, [txns.data, txns.isPlaceholderData, total, offset]);
 
   return (
-    <>
+    <Marking>
       {confirmDialog}
       <PageHeader
         title={t("terms.transactions")}
@@ -194,6 +200,7 @@ export function TransactionsPage() {
                     <Td className="w-full max-w-0">
                       {i && <div className="truncate font-medium" title={i.name}>{i.name}</div>}
                       {txn.narration && <div className="truncate text-xs text-neutral-500" title={shownNarration(txn)}>{shownNarration(txn)}</div>}
+                      {marking && <ClaimMark txn={txn} />}
                     </Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(txn.quantity)}</Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtPrice(txn.price, txn.currency)}</Td>
@@ -283,6 +290,6 @@ export function TransactionsPage() {
           />
         )}
       </Dialog>
-    </>
+    </Marking>
   );
 }

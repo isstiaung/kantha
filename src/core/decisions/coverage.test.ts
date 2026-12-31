@@ -38,6 +38,8 @@ const MUTATING_CORE = [
   "setPaidOwn",
   // Spending: the category a party is filed under
   "setMerchantMark",
+  // Spending: what is to be reimbursed
+  "setClaimMark",
   // Tax: the owner's rates, how a fund is taxed, losses as filed, a 31 Jan 2018 value of the owner's own
   "applyTaxSetting", "setSlabRate", "setSurchargeRate", "setOneInstalment", "setFundTaxKind", "setOpeningLosses", "setOwnerFmv2018",
   // goals, goal links, allocation targets

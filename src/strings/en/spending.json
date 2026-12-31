@@ -16,7 +16,9 @@
     "perMonthNote": "the total spread evenly over these days",
     "topMonth": "The month you spent most",
     "biggest": "The biggest single spend",
-    "biggestNote": "{payee}, {date}"
+    "biggestNote": "{payee}, {date}",
+    "own": "Your own spending, {period}",
+    "ownSoFar": "Your own spending, {period} so far"
   },
   "when": {
     "title": "When",
@@ -57,7 +59,8 @@
     "payeeCategoryPeriod": "{payee} · {category} · {period}",
     "payeePeriod": "{payee} · {period}",
     "payeeNotSpendingPeriod": "{payee} · not spending · {period}",
-    "payeeDate": "{payee} · {date}"
+    "payeeDate": "{payee} · {date}",
+    "payeeClaimPeriod": "{payee} · to be reimbursed · {period}"
   },
   "categories": {
     "groceries": "Groceries",
@@ -99,5 +102,32 @@
     },
     "cashback": "{institution} cashback and rewards",
     "cardPayments": "Payments into {card} with no bank debit here"
+  },
+  "whose": {
+    "label": "Whose spending is shown",
+    "own": "Your own",
+    "all": "Everything",
+    "ownNote": "Your own spending in these days is {own}. Left out: {claim} to be reimbursed, and {back} reimbursed.",
+    "allNote": "Everything, as Cash flow counts it: {own} your own, plus {claim} to be reimbursed, less {back} reimbursed.",
+    "owed": "{amount} is still owed to you, counting every day up to today.",
+    "overPaid": "{amount} more was reimbursed than you have marked, counting every day up to today: some of the spending it paid for is not marked yet.",
+    "settled": "Everything marked has been reimbursed."
+  },
+  "claim": {
+    "title": "To be reimbursed",
+    "intro": "Spending you did for an employer or a client, who pays it back. To mark everything paid to a payee, click \"{mark}\" beside it under Who. To mark one transaction, click an amount to open its transactions and mark it there. What is marked is left out of \"{whose}\" from the day it was spent, whenever it is reimbursed.",
+    "mark": "To be reimbursed",
+    "markLabel": "Everything paid to {payee} is to be reimbursed",
+    "badge": "To be reimbursed",
+    "everyPayment": "every payment",
+    "somePayments": "the transactions you marked",
+    "undoLabel": "{payee} is no longer to be reimbursed",
+    "rowMark": "To be reimbursed",
+    "rowMarkLabel": "{amount} on {date} is to be reimbursed",
+    "rowNot": "Not this one",
+    "rowNotLabel": "{amount} on {date} is your own, not to be reimbursed",
+    "rowOwn": "Your own",
+    "rowUndoLabel": "Take back what was said of {amount} on {date}",
+    "chart": "To be reimbursed"
   }
 }

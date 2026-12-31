@@ -100,6 +100,11 @@ kept in the database, so the app works offline.
 - **Tax** covers capital gains, investment income and estimates. The law sits in dated tables. The rules on capital gains were checked against the
   Acts, the slab rates against the memoranda published with each Budget; what could not be confirmed is marked, and the page says so. Tax documents are compared with
   the ledger, and differences are explained, not corrected.
+- **Spending to be reimbursed** (bought for an employer or a client, who pays it back) is said by the owner, of a payee or of one transaction;
+  nothing in a statement's line says it. Such a row stays in every total, so Spending still agrees with Cash flow. "Your own" on Spending
+  leaves it out from the day it was spent, with what was reimbursed, whenever that came; what was marked less what was reimbursed is what is
+  still owed. A mark is kept by the payee's name, the day and the amount as the statement prints them, never by a row's id
+  (`src/core/spending/claims.ts`).
 
 ## Locking and safety
 

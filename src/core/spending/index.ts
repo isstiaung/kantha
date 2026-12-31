@@ -23,6 +23,11 @@
 // are a marked party's (`payers`), counts them as not counted, and its entries for them name the mark (`ownBy`). Such rows
 // are read like any other, so a party is one party whether marked or not, and are returned apart as `aside`, never among
 // the items: the items still add up to Cash flow's Spending.
+//
+// To be reimbursed (claims.ts): the owner says of a party, or of one row, that it was bought for somebody who pays it back.
+// Such a row stays an item, so every total still agrees with Cash flow; it only carries the word (`claim`). The owner's own
+// spending is the items without those rows and without what was reimbursed (`back`, a payer's "Reimbursed by" line):
+// `ownItems`. What was marked less what was reimbursed, over all days, is what is still owed to the owner (`stillOwed`).
 
 import type { Account, Transaction, TransferLink } from "@/core/db/schema";
 import type { CashFlowEntry } from "@/core/cashflow";
@@ -34,11 +39,13 @@ import { isCardBillPaid } from "@/core/transfers/match";
 import { t, type StringKey } from "@/strings";
 import { categoryOf, type SpendCategory } from "./categories";
 import { feeKinds, type FeeKind } from "./fees";
+import { claimRowKey, type ClaimMarks } from "./claims";
 import type { MerchantMarks } from "./marks";
 import { partyOf, type Party } from "./party";
 
 export * from "./categories";
 export type { MerchantMarks } from "./marks";
+export type { ClaimMark, ClaimMarks } from "./claims";
 
 export interface SpendItem {
   date: IsoDate;
@@ -49,6 +56,14 @@ export interface SpendItem {
   /** The party's key: what its rows are gathered and marked by. */
   party: string;
   category: SpendCategory;
+  /** The owner is to be paid back for it: said of the row, or of its party. */
+  claim: boolean;
+  /** A reimbursement received: a payer's "Reimbursed by" line. */
+  back: boolean;
+  /** What the row's own mark is kept under (claims.ts); null for a line of the statement itself, which cannot be marked. */
+  rowKey: string | null;
+  /** What the owner said of this row alone, when they did. */
+  rowSaid: "yes" | "no" | null;
 }
 
 /** How the key of a line of the statement itself begins (`fix`), and of one that is a payer's reimbursements. */
@@ -69,6 +84,8 @@ export interface SpendParty {
   fixed: boolean;
   /** The marked names its rows are set aside by as an own account not in the app: what Undo takes back. Empty when none are. */
   ownBy: string[];
+  /** The owner said everything paid to it is to be reimbursed. */
+  claimAll: boolean;
 }
 
 /** A row that is no spending: its party is the owner's own account or investment that is not in the app. Positive is money put there, negative is money that came back. */
@@ -90,6 +107,8 @@ export interface SpendingInput {
   /** Cash flow's entries for the same ledger. */
   entries: readonly CashFlowEntry[];
   marks: MerchantMarks;
+  /** What the owner said is to be reimbursed. */
+  claims?: ClaimMarks;
   /** Cash flow's marks on names, given by Cash flow alone when it asks which rows are a marked party's. A page gives Cash flow's entries, which say so themselves. */
   payers?: PayerMarks;
 }
@@ -211,6 +230,7 @@ export function spending(input: SpendingInput): Spending {
   }
 
   // a name the statement cut short joins the one longer name it begins
+  const claims = input.claims ?? {};
   const top = groupKeys(drafts.flatMap((d) => (d.read && !d.brand ? [d.read.key] : [])));
   const parties = new Map<string, SpendParty & { names: Map<string, number>; shop: boolean }>();
   const items: SpendItem[] = [];
@@ -219,11 +239,24 @@ export function spending(input: SpendingInput): Spending {
     const key = d.fixed || d.brand ? own : (top.get(own) ?? own);
     const name = d.fixed ? d.fixed.name : (d.brand ?? d.read!.name);
     let p = parties.get(key);
-    if (!p) parties.set(key, (p = { key, keys: [], name, marked: false, fixed: d.fixed !== null, ownBy: [], names: new Map(), shop: false }));
+    if (!p) parties.set(key, (p = { key, keys: [], name, marked: false, fixed: d.fixed !== null, ownBy: [], claimAll: false, names: new Map(), shop: false }));
     if (d.read?.kind === "merchant") p.shop = true;
     if (!p.keys.includes(own)) p.keys.push(own);
     p.names.set(name, (p.names.get(name) ?? 0) + 1);
-    items.push({ date: d.e.date, txnId: d.t.id, accountId: d.t.accountId, inr: d.inr, party: key, category: d.category ?? "other" });
+    const rowKey = d.read ? claimRowKey(d.read.key, d.t) : null;
+    const rowSaid = rowKey === null ? undefined : claims[rowKey];
+    items.push({
+      date: d.e.date,
+      txnId: d.t.id,
+      accountId: d.t.accountId,
+      inr: d.inr,
+      party: key,
+      category: d.category ?? "other",
+      claim: false,
+      back: reimbursedBy({ key }) !== null,
+      rowKey,
+      rowSaid: rowSaid === "yes" || rowSaid === "no" ? rowSaid : null,
+    });
   }
   // a row whose text says nothing of what was bought is filed by what the party is: cash, a person, or a shop of some kind.
   // A party one statement shows as a shop is a shop on every statement, though another prints it like a person
@@ -242,6 +275,9 @@ export function spending(input: SpendingInput): Spending {
     p.marked = true;
     for (const it of items) if (it.party === p.key) it.category = input.marks[marked]!;
   }
+  // to be reimbursed: every row of a party said to be, but one the owner said was their own; and a row said to be, of any party
+  for (const p of parties.values()) if (!p.fixed) p.claimAll = p.keys.some((k) => claims[k] === "all");
+  for (const it of items) it.claim = it.rowKey !== null && (it.rowSaid === "yes" || (it.rowSaid === null && parties.get(it.party)!.claimAll));
   // no spending: a row Cash flow read as an own account's, and every row of a party marked as one
   const aside: AsideItem[] = [];
   const said = new Map<string, string[]>();
@@ -322,7 +358,41 @@ export interface MonthLine {
   /** YYYY-MM. */
   month: string;
   inr: Dec;
+  /** Of it, what is to be reimbursed. */
+  claim: Dec;
   txnIds: string[];
+}
+
+/** The owner's own spending: the items without what is to be reimbursed and without what was reimbursed. */
+export const ownItems = (items: readonly SpendItem[]): SpendItem[] => items.filter((i) => !i.claim && !i.back);
+
+export interface ClaimSplit {
+  /** The owner's own spending. */
+  own: Dec;
+  /** Marked as to be reimbursed. */
+  claim: Dec;
+  /** Reimbursed, as a positive amount. */
+  back: Dec;
+}
+
+/** How the spending over [from, to] splits: own + claim − back is the total (`spendTotal`). */
+export function claimSplit(items: readonly SpendItem[], from: IsoDate, to: IsoDate): ClaimSplit {
+  const split = { own: ZERO, claim: ZERO, back: ZERO };
+  for (const i of within(items, from, to)) {
+    if (i.back) split.back = split.back.minus(i.inr);
+    else if (i.claim) split.claim = split.claim.plus(i.inr);
+    else split.own = split.own.plus(i.inr);
+  }
+  return split;
+}
+
+/**
+ * What is still owed to the owner on a day: everything marked as to be reimbursed up to it, less everything reimbursed up to it.
+ * Negative when more was reimbursed than was marked: some of what it paid for is not marked.
+ */
+export function stillOwed(items: readonly SpendItem[], asOf: IsoDate): Dec {
+  const all = claimSplit(items.filter((i) => i.date <= asOf), "0000-01-01", asOf);
+  return all.claim.minus(all.back);
 }
 
 /** Each calendar month's total over the days, oldest first; a month with nothing in it is left out. */
@@ -331,8 +401,9 @@ export function byMonth(items: readonly SpendItem[], from: IsoDate, to: IsoDate)
   for (const i of within(items, from, to)) {
     const month = i.date.slice(0, 7);
     let l = lines.get(month);
-    if (!l) lines.set(month, (l = { month, inr: ZERO, txnIds: [] }));
+    if (!l) lines.set(month, (l = { month, inr: ZERO, claim: ZERO, txnIds: [] }));
     l.inr = l.inr.plus(i.inr);
+    if (i.claim) l.claim = l.claim.plus(i.inr);
     l.txnIds.push(i.txnId);
   }
   return [...lines.values()].sort((a, b) => a.month.localeCompare(b.month));

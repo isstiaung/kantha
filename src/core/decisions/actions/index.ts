@@ -3,7 +3,7 @@
 import { accountCreate, accountDelete, accountStatementBalance, accountUpdate } from "./accounts";
 import { depositAdd, depositClosure, depositIgnore, depositInstalments, depositsAddAll, depositUnignore, fixedIncomeCreate, fixedIncomePaidOut, fixedIncomeUpdate } from "./deposits";
 import { fundEventRemove, fundEventSave, fundEventsSaveAll } from "./fundEvents";
-import { cashflowCredit, cashflowPayer, goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, priceManualRemove, settingsSave, spendingMerchant, spendingOwn, targetsReplace } from "./goals";
+import { spendingClaim, cashflowCredit, cashflowPayer, goalCreate, goalDelete, goalLinkAdd, goalLinkDelete, goalLinkUpdate, goalUpdate, presetSave, priceManualAdd, priceManualRemove, settingsSave, spendingMerchant, spendingOwn, targetsReplace } from "./goals";
 import { importAgain, importAssign, importDelete } from "./imports";
 import { importPick, importReader } from "./folderChoices";
 import { instrumentCreate, instrumentDelete, instrumentUpdate } from "./instruments";
@@ -75,6 +75,7 @@ const OWN_ACTIONS = {
   "cashflow.credit": cashflowCredit,
   "spending.merchant": spendingMerchant,
   "spending.own": spendingOwn,
+  "spending.claim": spendingClaim,
   "tax.setting": taxSetting,
   "tax.fmv2018": taxFmv2018,
   "preset.save": presetSave,
