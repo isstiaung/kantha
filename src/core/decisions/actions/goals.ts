@@ -4,6 +4,7 @@ import type { Db } from "@/core/db/drizzle";
 import { payerMarks, setCreditMark, setPaidOwn, setPayerMark } from "@/core/cashflow/marks";
 import type { CreditMark, PayerMark } from "@/core/cashflow/payers";
 import { CATEGORY_LABEL, type SpendCategory } from "@/core/spending/categories";
+import { setClaimMark } from "@/core/spending/claims";
 import { setMerchantMark } from "@/core/spending/marks";
 import type { Goal, Instrument } from "@/core/db/schema";
 import { rebuildAccrualPrices } from "@/core/fixedincome/book";
@@ -278,6 +279,25 @@ export const spendingMerchant = defineAction({
   apply: (db, p: MerchantFiled) => setMerchantMark(db, p.keys, p.category),
   // (worded as src/core/spending/marks.test.ts expects it)
   describe: (p) => (p.category === null ? t("core.decisions.payeeAsAppReads", { payee: p.merchant }) : t("core.decisions.payeeFiled", { payee: p.merchant, category: CATEGORY_LABEL[p.category] ?? p.category })),
+});
+
+/** `row`: the one row it is said of (its day and amount, for the line); without it, it is said of everything paid to the payee. */
+type ClaimSaid = { payee: string; keys: string[]; claim: boolean | null; row?: { date: string; amount: string; currency?: string } };
+
+/**
+ * Spending: what the owner is to be paid back for, kept under the party's name as statements print it, or under one row's
+ * party, day and amount. Of a row, `false` says it was the owner's own though its payee is marked; `null` takes the word back.
+ */
+export const spendingClaim = defineAction({
+  kind: "spending.claim",
+  accounts: noAccounts,
+  retry: true,
+  apply: (db, p: ClaimSaid) => setClaimMark(db, p.keys, p.claim === null || (p.claim === false && !p.row) ? null : p.row ? (p.claim ? "yes" : "no") : "all"),
+  describe: (p) => {
+    if (!p.row) return t(p.claim ? "core.decisions.payeeClaim" : "core.decisions.payeeNotClaim", { payee: p.payee });
+    const values = { amount: money(D(p.row.amount).abs(), p.row.currency ?? "INR"), payee: p.payee, date: p.row.date };
+    return p.claim === null ? t("core.decisions.spendAsPayee", { ...values }) : t(p.claim ? "core.decisions.spendClaim" : "core.decisions.spendNotClaim", { ...values });
+  },
 });
 
 type OwnSaid = { payee: string; keys: string[]; own: boolean };

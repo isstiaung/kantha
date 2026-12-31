@@ -3,7 +3,7 @@ import type { Transaction } from "@/core/db/schema";
 import { cashFlow, cashFlowTotals } from "@/core/cashflow";
 import { mkAccount } from "@/core/engine/testutil";
 import { D } from "@/core/model/decimal";
-import { biggest, brandOf, byCategory, byMonth, byParty, categoryOf, categoryOfCode, reimbursedBy, spending, spendTotal, type MerchantMarks, type SpendCategory } from "./index";
+import { biggest, brandOf, byCategory, byMonth, byParty, categoryOf, categoryOfCode, claimSplit, ownItems, reimbursedBy, spending, spendTotal, stillOwed, type MerchantMarks, type SpendCategory } from "./index";
 import { cardMerchant, paidToSomebody, partyOf, withoutPlace } from "./party";
 import { payerKey } from "@/core/cashflow/payers";
 
@@ -345,5 +345,66 @@ describe("money a payer of income pays back", () => {
     expect(byParty(s, ...ALL).map((p) => [p.party.name, p.party.fixed, p.inr.toFixed()])).toContainEqual(["Reimbursed by NORTHPEAK PRIVATE LIMITED", true, "-9000"]);
     // the line names its payer as Cash flow's "Who pays you" knows it, so the page can lead there; no other line names one
     expect(byParty(s, ...ALL).map((p) => reimbursedBy(p.party)).filter((k) => k !== null)).toEqual([payerKey("NORTHPEAK PRIVATE LIMITED")]);
+  });
+});
+
+describe("spending that is to be reimbursed", () => {
+  const who = "NEFT CR-ABCD0000001-NORTHPEAK PRIVATE LIMITED-A PERSON-N000000000001";
+  const transactions = [
+    ...["2025-04-30", "2025-05-31", "2025-06-30"].map((d) => txn("bank", "DEPOSIT", d, "100000", who)),
+    txn("card", "CARD_SPEND", "2025-05-02", "9000", "AN AIRLINE DELHI"),
+    txn("card", "CARD_SPEND", "2025-05-20", "4000", "AN AIRLINE DELHI"),
+    txn("card", "CARD_SPEND", "2025-05-03", "600", "BLUE CAFE MUMBAI"),
+    // the first flight is paid back the month after
+    txn("bank", "DEPOSIT", "2025-06-12", "9000", who),
+  ];
+  const cf = cashFlow({ accounts, transactions, links: [], marks: { NORTHPEAK: "incomeBack" }, rate: () => null });
+  const read = (claims: Record<string, "all" | "yes" | "no">) => spending({ accounts, transactions, links: [], entries: cf.entries, marks: {}, claims });
+  const flight = (s: ReturnType<typeof read>, day: string) => s.items.find((i) => i.date === day && i.inr.gt(0))!;
+  const split = (s: ReturnType<typeof read>, from: string, to: string) => Object.fromEntries(Object.entries(claimSplit(s.items, from, to)).map(([k, v]) => [k, v.toFixed()]));
+
+  it("unmarked, everything spent is the owner's own, and what was reimbursed stands apart", () => {
+    const s = read({});
+    expect(s.items.some((i) => i.claim)).toBe(false);
+    expect(split(s, ...ALL)).toEqual({ own: "13600", claim: "0", back: "9000" });
+    // more was reimbursed than was marked: some of what it paid for is not marked
+    expect(stillOwed(s.items, "2025-12-31").toFixed()).toBe("-9000");
+  });
+
+  it("one row said to be: it leaves the owner's own spending in its month, whenever it is reimbursed, and no total changes", () => {
+    const plain = read({});
+    const s = read({ [flight(plain, "2025-05-02").rowKey!]: "yes" });
+    expect(s.items.filter((i) => i.claim).map((i) => [i.date, i.inr.toFixed(), i.rowSaid])).toEqual([["2025-05-02", "9000", "yes"]]);
+    expect(split(s, "2025-05-01", "2025-05-31")).toEqual({ own: "4600", claim: "9000", back: "0" });
+    expect(split(s, "2025-06-01", "2025-06-30")).toEqual({ own: "0", claim: "0", back: "9000" });
+    expect(ownItems(s.items).map((i) => i.inr.toFixed())).toEqual(["600", "4000"]);
+    expect(byMonth(s.items, ...ALL).map((m) => [m.month, m.inr.toFixed(), m.claim.toFixed()])).toEqual([["2025-05", "13600", "9000"], ["2025-06", "-9000", "0"]]);
+    // what Cash flow counts is as it was
+    expect(spendTotal(s.items, ...ALL).toFixed(2)).toBe(cashFlowTotals(cf.entries, ...ALL).spending.toFixed(2));
+    // owed until it is paid back, then nothing
+    expect([stillOwed(s.items, "2025-05-31").toFixed(), stillOwed(s.items, "2025-06-30").toFixed()]).toEqual(["9000", "0"]);
+  });
+
+  it("a party said to be: every row of it, but one the owner said was their own", () => {
+    const plain = read({});
+    const airline = plain.parties.get(flight(plain, "2025-05-02").party)!;
+    const all = read(Object.fromEntries(airline.keys.map((k) => [k, "all" as const])));
+    expect(all.parties.get(airline.key)!.claimAll).toBe(true);
+    expect(split(all, ...ALL)).toEqual({ own: "600", claim: "13000", back: "9000" });
+    const butOne = read({ ...Object.fromEntries(airline.keys.map((k) => [k, "all" as const])), [flight(plain, "2025-05-20").rowKey!]: "no" });
+    expect(split(butOne, ...ALL)).toEqual({ own: "4600", claim: "9000", back: "9000" });
+    expect(flight(butOne, "2025-05-20").rowSaid).toBe("no");
+  });
+
+  it("a line of the statement itself cannot be marked, and a mark depends on nothing but what the statement prints", () => {
+    const s = read({});
+    expect(s.items.filter((i) => i.back).map((i) => i.rowKey)).toEqual([null]);
+    // the same rows under other ids and in another order (everything imported again) take the same mark
+    const key = flight(s, "2025-05-02").rowKey!;
+    expect(key).toMatch(/\|2025-05-02\|-?9000\.00$/);
+    const imported = [...transactions].reverse().map((t, i) => ({ ...t, id: `again-${i}` }));
+    const flow = cashFlow({ accounts, transactions: imported, links: [], marks: { NORTHPEAK: "incomeBack" }, rate: () => null });
+    const again = spending({ accounts, transactions: imported, links: [], entries: flow.entries, marks: {}, claims: { [key]: "yes" } });
+    expect(again.items.filter((i) => i.claim).map((i) => [i.date, i.inr.toFixed()])).toEqual([["2025-05-02", "9000"]]);
   });
 });
