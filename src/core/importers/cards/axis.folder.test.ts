@@ -1,13 +1,14 @@
 // Axis Bank card statements in the folder import. Each card is its own account, named as its statement names it, under
 // the name the app's list of accounts gives the bank ("Axis"); the balance before a card's first statement is its start; a
 // month with no lines still records what was owed on its day; a statement whose lines do not reach its totals waits for import
-// by hand.
+// by hand. Each import keeps what its statement prints of the card: its name, and the points of its rewards box with their day.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { testDb } from "@/core/db/testing";
 import * as repo from "@/core/repo";
 import { planFolder, runFolderPlan, RunPasswords, type PlanLine } from "../folder";
+import { cardFactsOfParams, cardFactsParam } from "./facts";
 
 const FIXTURES = join(process.cwd(), "fixtures");
 const read = async (p: string) => new Uint8Array(readFileSync(p));
@@ -48,6 +49,14 @@ describe("Axis Bank card statements in a folder", () => {
         ["2023-10-03", "-1250.00"],
         ["2023-11-04", "-1250.00"],
       ],
+    });
+
+    // each import keeps the card's name and its points on the box's day; a box with nothing under its headings gives none
+    const kept = Object.fromEntries((await repo.listImportBatches(db)).map((b) => [b.filename, cardFactsParam(cardFactsOfParams(b.params)!)]));
+    expect(kept).toEqual({
+      "axis_myzone_like.pdf": { date: "2021-07-08", product: "MY ZONE CREDIT CARD", rewards: [{ programme: "eDGE Reward Points", unit: "points", closing: "1200", balanceOn: "2021-07-02" }] },
+      "axis_privilege_like.pdf": { date: "2023-10-03", product: "Visa Privilege Credit Card", rewards: [{ programme: "eDGE Reward Points", unit: "points", closing: "12480", balanceOn: "2023-09-28" }] },
+      "axis_quiet_like.pdf": { date: "2023-11-04", product: "Visa Privilege Credit Card" },
     });
 
     // read again: each file is in its own card's account

@@ -6,7 +6,8 @@
 // the every-open maintenance reads the copy the import kept (`storedPath`) once per import and recording version. A file the
 // app cannot read alone (an encrypted PDF: no password is kept) waits for the folder, where the run asks for it.
 //
-// Only what an import records of its days (`COVERAGE_PARAMS`) is refreshed. What else it records that the ledger is built on
+// Only what an import records of its days and of its card (`RECORDED_PARAMS`: the card's name and its rewards as the statement
+// prints them, which no row holds) is refreshed. What else it records that the ledger is built on
 // (a broker's orders and overnight-fund parkings, reported dividends and sold lots, checkpoints) is not touched here: the
 // reported lines come with a re-import (the folder plan offers it), the rest with a rebuild.
 
@@ -21,7 +22,7 @@ import { fileDayOf } from "./fileCovers";
 import type { ColumnMapping } from "./generic/mapping";
 import { isPdf, loadGrid } from "./loadGrid";
 import { headerSignatures } from "./presets";
-import { COVERAGE_PARAMS, readStatement, recordedOf, type ReadStatement, type Reader, type StatementFileInput } from "./statementImport";
+import { RECORDED_PARAMS, readStatement, recordedOf, type ReadStatement, type Reader, type StatementFileInput } from "./statementImport";
 import type { Grid } from "./types";
 
 /** A file's table as the folder and the commit read it: a saved mapping's header row and sheet, a PDF's columns by the known headers. */
@@ -40,7 +41,7 @@ export function recordedPatch(batch: Pick<ImportBatch, "source" | "params">, rea
   if (read.source !== batch.source) return null;
   const now = recordedOf(read) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
-  for (const k of COVERAGE_PARAMS) {
+  for (const k of RECORDED_PARAMS) {
     if (now[k] === undefined) continue;
     // the days its rows span are the rows it holds: kept as recorded, only filled in where none were
     if (k === "span" && batch.params.span !== undefined) continue;
@@ -88,8 +89,8 @@ export async function readImportedFile(db: Db, batch: ImportBatch, bytes: Uint8A
   return readStatement(input, reader, account);
 }
 
-/** Bump when a reader learns to record more of a file's days: every import's kept copy is read once more. */
-export const RECORDING_VERSION = 1;
+/** Bump when a reader learns to record more of a file (its days, a card's rewards): every import's kept copy is read once more. */
+export const RECORDING_VERSION = 2;
 export const STORED_COPIES_READ_KEY = "importers.storedCopiesRead";
 
 /** How the app reads a kept copy (the desktop's file system); none in tests or the browser preview. */

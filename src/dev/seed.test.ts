@@ -38,7 +38,8 @@ describe("the sample data", () => {
 
     // both sides of every transfer are there: none is left as money that went nowhere
     const linked = new Set((await listTransferLinks(db)).flatMap((l) => [l.out.id, l.in.id]));
-    const moves = input.transactions.filter((t) => t.type === "CARD_PAYMENT" || /^(CREDIT CARD PAYMENT|ZERODHA|OUTWARD)/.test(t.narration ?? ""));
+    // (a credit on a card that is no payment of its bill, such as a refund, cashback or a fee waived, is no transfer)
+    const moves = input.transactions.filter((t) => /^(PAYMENT RECEIVED|CREDIT CARD PAYMENT|ZERODHA|OUTWARD)/.test(t.narration ?? ""));
     expect(moves.filter((t) => !linked.has(t.id))).toEqual([]);
 
     const goal = (await repo.listGoals(db))[0]!;

@@ -8,6 +8,7 @@ import { isUnreadNote } from "@/core/importers/folder";
 import type { PdfPage } from "@/core/importers/pdf/extract";
 import { D } from "@/core/model/decimal";
 import { balanceContinuity, openingBalanceFromRows } from "@/core/importers/toTransactions";
+import { cardFactsParam } from "./facts";
 import { axisCardStatement, isAxisCardStatementText } from "./axis";
 
 const INR = { accountCurrency: "INR" };
@@ -34,6 +35,18 @@ const headOf = (figures: [number, string][]): [number, ...[number, string][]][] 
   [319, [50, "DATE"], [180, "TRANSACTION DETAILS"], [383, "MERCHANT CATEGORY"], [512, "AMOUNT (Rs.)"]],
   [329, [86, "Card No:"], [122, "4000 00XX XXXX 3001"], [260, "Name"], [287, "A B SAMPLE"]],
   [700, [70, "Your cheque should be payable to Axis Bank Card No.4000 00XX XXXX 3001 ."]],
+];
+
+type TypedLine = [number, ...[number, string][]];
+/** A statement with nothing owed and no lines, made on 11/06/2024, and these lines under its end. */
+const quietOf = (name: string, under: TypedLine[]) => typed(name, [...headOf([[44, "0.00"], [113, "0.00"], [167, "0.00"], [207, "0.00"], [270, "0.00"], [340, "0.00"], [402, "0.00"]]), [343, [248, "**** End of Statement ****"]], ...under]);
+/** The rewards box in its earlier shape, the bank's address to its right: its headings, then what is under them. */
+const boxOf = (...under: [number, string][]): TypedLine[] => [
+  [739, [41, "eDGE REWARD"], [109, "BALANCE AS"], [166, "CUSTOMER"], [222, "s a m p l e b a n k . e x a m p l e / s u p p o r t"]],
+  [747, [54, "POINTS"], [116, "ON DATE"], [183, "ID"]],
+  [751, [222, "Manager, Customer Care, Sample Bank Ltd,"]],
+  [759, ...under, [222, "1 4 t h F l o o r ,"]],
+  [768, [222, "Sample Park, Sample City"]],
 ];
 
 describe("Axis Bank card statement (PDF)", () => {
@@ -161,6 +174,69 @@ describe("Axis Bank card statement (PDF)", () => {
       "The statement's closing balance is -250.00, its previous balance and the lines read give -1250.00: a line was missed or misread",
     ]);
     expect(r.warnings.every(isUnreadNote)).toBe(true);
+  });
+
+  it("reads the card's name and the rewards box in both its shapes: the points and the day they are of", async () => {
+    // the earlier box: "CUSTOMER" over "ID", the figures 20 points under the first heading
+    const early = await axisCardStatement.parse(myzone, INR);
+    expect(cardFactsParam(early.card!)).toEqual({ date: "2021-07-08", product: "MY ZONE CREDIT CARD", rewards: [{ programme: "eDGE Reward Points", unit: "points", closing: "1200", balanceOn: "2021-07-02" }] });
+    // the later box: "CUSTOMER ID" in one piece, the figures further down and to the right, five digits with no comma
+    const later = await axisCardStatement.parse(privilege, INR);
+    expect(cardFactsParam(later.card!)).toEqual({ date: "2023-10-03", product: "Visa Privilege Credit Card", rewards: [{ programme: "eDGE Reward Points", unit: "points", closing: "12480", balanceOn: "2023-09-28" }] });
+    // a statement held for its lines still says them
+    const held = await axisCardStatement.parse(fixtureInput("cards", "axis_misread_like.pdf"), INR);
+    expect(cardFactsParam(held.card!)).toEqual(cardFactsParam(later.card!));
+  });
+
+  it("a box with nothing under its headings, or no box, gives no points; a statement not read says nothing of the card", async () => {
+    const blank = await axisCardStatement.parse(fixtureInput("cards", "axis_quiet_like.pdf"), INR);
+    expect(blank.warnings).toEqual([]);
+    expect(blank.card).toEqual({ date: "2023-11-04", product: "Visa Privilege Credit Card" });
+    const none = await axisCardStatement.parse(quietOf("nobox", []), INR);
+    expect(none.warnings).toEqual([]);
+    expect(none.card).toEqual({ date: "2024-06-11", product: "SAMPLE CREDIT CARD" });
+    const unread = await axisCardStatement.parse(typed("nosummary", [...headOf([[44, "see overleaf"]]), ...boxOf([59, "1200"], [111, "02-06-2024"], [166, "80012345"])]), INR);
+    expect(unread.card).toBeUndefined();
+  });
+
+  it("reads the box's points wherever they are centred, cut off from the customer's id and the address beside them", async () => {
+    const rewardsOf = async (name: string, ...under: [number, string][]) => {
+      const r = await axisCardStatement.parse(quietOf(name, boxOf(...under)), INR);
+      expect(r.warnings, name).toEqual([]);
+      expect(r.rows, name).toEqual([]);
+      return cardFactsParam(r.card!).rewards;
+    };
+    expect(await rewardsOf("two digits", [65, "48"], [111, "02-06-2024"], [166, "80012345"])).toEqual([{ programme: "eDGE Reward Points", unit: "points", closing: "48", balanceOn: "2024-06-02" }]);
+    expect(await rewardsOf("commas", [55, "1,12,480"], [112, "02-06-2024"], [166, "80012345"])).toEqual([{ programme: "eDGE Reward Points", unit: "points", closing: "112480", balanceOn: "2024-06-02" }]);
+    // no customer's id beside them
+    expect(await rewardsOf("no id", [59, "1200"], [111, "02-06-2024"])).toEqual([{ programme: "eDGE Reward Points", unit: "points", closing: "1200", balanceOn: "2024-06-02" }]);
+    // what is under the headings is not points and a day: no guess is made
+    expect(await rewardsOf("no day", [59, "1200"], [166, "80012345"])).toBeUndefined();
+    expect(await rewardsOf("no such day", [59, "1200"], [111, "31-06-2024"], [166, "80012345"])).toBeUndefined();
+    expect(await rewardsOf("words", [50, "see the app"], [111, "02-06-2024"], [166, "80012345"])).toBeUndefined();
+    expect(await rewardsOf("day alone", [111, "02-06-2024"], [166, "80012345"])).toBeUndefined();
+  });
+
+  it("names the box's programme by the first of two names printed over one another, and leaves out a box headed any other way", async () => {
+    const under: TypedLine = [759, [59, "1200"], [111, "02-06-2024"], [166, "80012345"]];
+    const over = await axisCardStatement.parse(
+      quietOf("over", [[739, [41, "eDGE REWARD"], [45, "eDGE MILES"], [109, "BALANCE AS"], [166, "CUSTOMER"]], [747, [54, "POINTS"], [54, "POINTS"], [116, "ON DATE"], [183, "ID"]], under]),
+      INR,
+    );
+    expect(cardFactsParam(over.card!).rewards).toEqual([{ programme: "eDGE Reward Points", unit: "points", closing: "1200", balanceOn: "2024-06-02" }]);
+    for (const [name, lines] of [
+      // two names side by side: which the balance is of is not said
+      ["beside", [[739, [10, "eDGE"], [60, "REWARD"], [109, "BALANCE AS"], [166, "CUSTOMER"]], [747, [54, "POINTS"], [116, "ON DATE"], [183, "ID"]], under]],
+      // no name over the balance
+      ["unnamed", [[739, [109, "BALANCE AS"], [166, "CUSTOMER"]], [747, [116, "ON DATE"], [183, "ID"]], under]],
+      // no second line of headings, no customer's column to cut the line at
+      ["one line", [[739, [41, "eDGE REWARD"], [109, "BALANCE AS"], [166, "CUSTOMER"]], under]],
+      ["two columns", [[739, [41, "eDGE REWARD"], [109, "BALANCE AS"]], [747, [54, "POINTS"], [116, "ON DATE"]], under]],
+    ] as [string, TypedLine[]][]) {
+      const r = await axisCardStatement.parse(quietOf(name, lines), INR);
+      expect(r.warnings, name).toEqual([]);
+      expect(r.card, name).toEqual({ date: "2024-06-11", product: "SAMPLE CREDIT CARD" });
+    }
   });
 
   it("reads Dr and Cr printed as pieces of their own, and a card number masked another way", async () => {

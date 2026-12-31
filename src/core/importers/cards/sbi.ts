@@ -14,6 +14,16 @@
 // The issuer's charges are FEE rows: a debit among the account's own lines that reads as a fee, a charge, interest or a tax,
 // and the tax line under one. The statement prints no product name as text and no foreign-amount column. Rows, their balances
 // and the checks come from cards/statement.ts.
+//
+// What the card gave is printed in two places, kept as the statement's card facts (cards/facts.ts), nothing worked out:
+//   - the points, between the summary and the lines: "<PROGRAMME> SUMMARY" ("SHOP & SMILE SUMMARY"), then under "Previous
+//     Balance | Earned | Redeemed/Expired/Forfeited | Closing Balance | Points Expiry Details" (the third heading over two
+//     lines, its second "/Forfeited" or "/Reversed") one line of four whole numbers and the expiry ("NONE"). The figures are
+//     centred under their headings, so they are read by their order, left of the expiry's column. The expiry is not kept;
+//   - "SAVINGS AND BENEFITS SECTION" on a later page: under "For this statement | For this year | From the card issue date" a
+//     line each for "Cash Back", "Petrol Surcharge Waiver" (rupees) and "Reward Points". The first and last figures are kept:
+//     the statement's, and the card's since it was issued.
+// A block that is not printed, or does not read this way, is left out and nothing is said of it: the rows do not hang on it.
 
 import { addDays, type IsoDate } from "@/core/model/dates";
 import { ZERO, type Dec } from "@/core/model/decimal";
@@ -22,6 +32,7 @@ import type { AccountHint, BespokeParser, ParseInput, ParseOptions, ParseResult 
 import { addMonths, allLines, isPdfInput, pdfPagesFor, type TextLine } from "../bespoke/helpers";
 import { identifiersOf, last4Of } from "../accountHints";
 import { parseAmount } from "../generic/parse";
+import type { CardFacts, CardGiven, CardRewards } from "./facts";
 import { cardRows, type CardLine, type CardSummary } from "./statement";
 import { money as showMoney } from "@/strings/format";
 
@@ -41,6 +52,18 @@ const NUMBER_RE = /[X*\d]{4}(?:[\s-]?[X*\d]{4}){2,3}/i;
 /** A debit among the account's own lines that is the issuer's charge. */
 const CHARGE_RE = /\bFEES?\b|\bCHARGE[SD]?\b|\bINTEREST\b|\bFINANCE\b|\bMARK[\s-]?UP\b|\bPENALTY\b/i;
 const TAX_RE = /\b(?:[ICS]|UT)?GST\b|\bTAX\b|\bCESS\b/i;
+
+/** A count of points: a whole number, with commas or without. */
+const WHOLE = "(?:\\d{1,3}(?:,\\d{2,3})+|\\d+)";
+const WHOLE_RE = new RegExp(`^${WHOLE}$`);
+/** The heading over the points: one column between "Earned" and "Closing Balance", whichever way its second line reads. */
+const POINTS_HEAD_RE = /^Previous\s+Balance\s+Earned\s+(\S+)\s+Closing\s+Balance\b/i;
+const BENEFITS_RE = /^SAVINGS\s+AND\s+BENEFITS\b/i;
+const BENEFIT_COLUMNS_RE = /^For\s+this\s+statement\s+For\s+this\s+year\s+From\s+the\s+card\s+issue\s+date$/i;
+const threeOf = (figure: string) => `\\s(${figure})\\s+(${figure})\\s+(${figure})$`;
+const CASH_BACK_RE = new RegExp(`^Cash\\s*Back\\b.*?${threeOf(FIGURE)}`, "i");
+const FUEL_WAIVER_RE = new RegExp(`^(?:Petrol|Fuel)\\s+Surcharge\\s+Waiver\\b.*?${threeOf(FIGURE)}`, "i");
+const POINTS_RE = new RegExp(`^Reward\\s+Points${threeOf(WHOLE)}`, "i");
 
 /** Whether a PDF's first page is an SBI Card statement. */
 export function isSbiCardStatementText(text: string): boolean {
@@ -136,6 +159,94 @@ function readHead(lines: readonly TextLine[]): Head {
   head.date = head.date ?? dated;
   if (head.date) head.period = { from: from && from <= head.date ? from : addDays(addMonths(head.date, -1), 1), to: head.date };
   return head;
+}
+
+/** A heading printed in capitals, as a name ("SHOP & SMILE" is "Shop & Smile"); a word not all in capitals stays as printed. */
+const asName = (heading: string): string =>
+  heading
+    .split(/\s+/)
+    .map((w) => (/^[A-Z]{2,}$/.test(w) ? w[0]! + w.slice(1).toLowerCase() : w))
+    .join(" ");
+
+/** How many lines above the points' heading its programme's name and its third column's first line are printed, at most. */
+const ABOVE_POINTS = 3;
+/** How many lines the benefits section runs to under its heading, at most. */
+const BENEFIT_LINES = 8;
+
+/** The line of points between the summary and the lines: what was there before, earned, redeemed (or lapsed), and left. */
+function readPoints(lines: readonly TextLine[]): CardRewards | null {
+  for (let i = 0; i < lines.length; i++) {
+    const head = lines[i]!;
+    const columns = POINTS_HEAD_RE.exec(head.text);
+    if (!columns) continue;
+    const above = lines.slice(Math.max(0, i - ABOVE_POINTS), i).filter((l) => l.page === head.page);
+    // the third column says what it counts over two lines: "Redeemed/Expired" above "/Forfeited"
+    if (!/Redeemed/i.test(columns[1]!) && !above.some((l) => /^Redeemed\b/i.test(l.text))) return null;
+    const title = [...above].reverse().find((l) => /\S\s+SUMMARY$/i.test(l.text) && !/^ACCOUNT\s+SUMMARY$/i.test(l.text));
+    const expiry = head.items.find((it) => /^Points\s+Expiry\b/i.test(it.str.trim()))?.x ?? Infinity;
+    for (const l of lines.slice(i + 1, i + 1 + UNDER_LABEL)) {
+      if (l.page !== head.page) break;
+      // by their order: each figure is centred under its heading, so where it starts moves with its width
+      const cells = l.items
+        .filter((it) => it.x < expiry)
+        .flatMap((it) => it.str.trim().split(/\s+/))
+        .filter((c) => c !== "");
+      if (cells.length !== 4 || !cells.every((c) => WHOLE_RE.test(c))) continue;
+      const [opening, earned, redeemed, closing] = cells.map((c) => parseAmount(c));
+      if (!opening || !earned || !redeemed || !closing) return null;
+      const programme = title ? asName(title.text.replace(/\s+SUMMARY$/i, "")) : "";
+      return { ...(programme ? { programme } : {}), unit: "points", opening, earned, redeemed, closing };
+    }
+    return null;
+  }
+  return null;
+}
+
+interface Benefits {
+  /** Each as the statement's own figure and the card's since it was issued. */
+  cashback?: [Dec, Dec];
+  fuelWaiver?: [Dec, Dec];
+  points?: [Dec, Dec];
+}
+
+/** The section of savings and benefits: its three lines, each for this statement, this year and since the card was issued. */
+function readBenefits(lines: readonly TextLine[]): Benefits {
+  const out: Benefits = {};
+  const at = lines.findIndex((l) => BENEFITS_RE.test(l.text));
+  if (at < 0) return out;
+  const section = lines.slice(at + 1, at + 1 + BENEFIT_LINES).filter((l) => l.page === lines[at]!.page);
+  const columns = section.findIndex((l) => BENEFIT_COLUMNS_RE.test(l.text));
+  if (columns < 0) return out;
+  const pair = (m: RegExpExecArray | null): [Dec, Dec] | undefined => {
+    const first = m ? parseAmount(m[1]!) : null;
+    const last = m ? parseAmount(m[3]!) : null;
+    return first && last ? [first, last] : undefined;
+  };
+  for (const l of section.slice(columns + 1)) {
+    const cashback = out.cashback ? undefined : pair(CASH_BACK_RE.exec(l.text));
+    const fuelWaiver = out.fuelWaiver ? undefined : pair(FUEL_WAIVER_RE.exec(l.text));
+    const points = out.points ? undefined : pair(POINTS_RE.exec(l.text));
+    if (cashback) out.cashback = cashback;
+    if (fuelWaiver) out.fuelWaiver = fuelWaiver;
+    if (points) out.points = points;
+  }
+  return out;
+}
+
+/** What the statement prints of what the card gave: its points, and the cashback and fuel waiver it counts. */
+export function sbiCardFacts(date: IsoDate, lines: readonly TextLine[]): CardFacts {
+  const points = readPoints(lines);
+  const benefits = readBenefits(lines);
+  let rewards = points;
+  if (benefits.points) {
+    // the section's own line of points says what was earned too, where the line of points above is not printed
+    const alone: CardRewards = { unit: "points", earned: benefits.points[0] };
+    rewards = { ...(rewards ?? alone), earnedInAll: benefits.points[1] };
+  }
+  const given: CardGiven[] = [];
+  if (benefits.cashback) given.push({ kind: "cashback", amount: benefits.cashback[0], inAll: benefits.cashback[1] });
+  if (benefits.fuelWaiver) given.push({ kind: "fuelWaiver", amount: benefits.fuelWaiver[0], inAll: benefits.fuelWaiver[1] });
+  return { date, ...(rewards ? { rewards: [rewards] } : {}), ...(given.length > 0 ? { given } : {}) };
 }
 
 interface Columns {
@@ -246,6 +357,7 @@ export const sbiCardStatement: BespokeParser = {
     const { read, warnings } = readLines(lines);
     const { rows, warnings: sums } = cardRows(read, { previous: s.previous, closing: s.closing, credits: s.credits, debits: s.debits }, currency, head.period?.from);
     base.rows = rows;
+    base.card = sbiCardFacts(head.date, lines);
     base.warnings.push(...warnings, ...sums);
     // every line is in: the statement also says how much of its debits are the issuer's charges
     const charges = read.reduce((a, line) => (line.fee ? a.plus(line.amount) : a), ZERO);

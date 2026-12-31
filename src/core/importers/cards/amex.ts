@@ -6,12 +6,19 @@
 //   - the lines under "Details | Foreign Spending | Amount Rs": a date with no year ("November 09", "May 5"), the merchant and
 //     its place, the amount in the foreign currency where there is one, the amount in rupees. A line below a row says more
 //     about it: "CR" (a credit), the foreign currency's name or code, the card that paid;
-//   - headings between them: "New domestic transactions for <cardmember>", "New overseas transactions for …", "OTHER ACCOUNT
-//     TRANSACTIONS" (the issuer's own fees and the tax on them); "Total of …" lines are the statement's sums, never rows.
+//   - the lines are in groups, a cardmember's bought at home and bought abroad, named by a line "New domestic transactions
+//     for <cardmember>" or "New overseas transactions for …". A charge card prints that line with no figure above its group,
+//     and "Total of new transactions for …" with the group's sum under it. A credit card prints no line above a group: the
+//     same words with the group's sum beside them come under it, and name the lines before them. Payments ("CR" and the
+//     card that paid under the line) are printed first and are in no group. "OTHER ACCOUNT TRANSACTIONS" heads the issuer's
+//     own fees and the tax on them. A line's group and cardmember are kept in `raw.Section` and `raw.Cardmember`; the lines
+//     of sums ("Total of …", "TOTAL OVERSEAS SPEND …") are never rows.
 // A row's year is the statement's, or the year before for a month after the statement's month (a January statement's
 // December lines). The issuer's charges are FEE rows: everything under OTHER ACCOUNT TRANSACTIONS, and the mark-up on a foreign
 // purchase with its tax, printed beside the purchase. Rows, their balances and the checks come from cards/statement.ts. A
 // credit card prints its period ("From September 20 to October 19, 2023"); a charge card's is the month ending on its statement date.
+// The statement prints nothing of the card's rewards (no points earned, redeemed or left, on any page): what is kept of the
+// card (cards/facts.ts) is its name, as each page's head prints it, on the statement's day.
 
 import { addDays, type IsoDate } from "@/core/model/dates";
 import type { Dec } from "@/core/model/decimal";
@@ -22,6 +29,7 @@ import { addMonths, allLines, isPdfInput, pdfPagesFor, type TextLine } from "../
 import { identifiersOf, last4Of } from "../accountHints";
 import { parseAmount } from "../generic/parse";
 import { cardRows, type CardLine, type CardSummary } from "./statement";
+import type { CardFacts } from "./facts";
 import { money as showMoney } from "@/strings/format";
 
 export const AMEX_INSTITUTION = "American Express";
@@ -35,6 +43,8 @@ const SUMMARY_FIGURE_RE = /^(\d{1,3}(?:,\d{2,3})*\.\d{2}|\d+\.\d{2})\s*(CR)?$/i;
 const NUMBER_RE = /X{2,}[-\s]?X{2,}[-\s]?\d{4,5}/i;
 const CARD_LINE_RE = /^Card\s+Number\s+(\S+)/i;
 /** The issuer's charge printed among the purchases: the mark-up on a foreign purchase, and the tax on a charge. */
+/** The line that names a group of lines: with the group's sum beside it, it comes under the group; with none, above it. */
+const GROUP_RE = /^New\s+(domestic|overseas)\s+transactions\s+for\s+(.+?)(?:\s+([\d,]+\.\d{2}))?$/i;
 const MARKUP_RE = /^(?:ISSUER\s+MARKUP\s+ASSESSMENT|FOREX\s+MARKUP|(?:GST|IGST|CGST|SGST)(?:\/(?:GST|IGST|CGST|SGST))*\s*@\s*[\d.]+\s*%)$/i;
 
 /** Whether a PDF's first page is an American Express statement of account. */
@@ -138,6 +148,8 @@ function readLines(lines: readonly TextLine[], statement: IsoDate): { read: Card
   let section = "";
   let member = "";
   let pending: Pending | null = null;
+  /** Where the lines since the last heading or sum begin: the group a line of sums under them names. */
+  let groupFrom = 0;
   const close = () => {
     if (pending) read.push(pending.line);
     pending = null;
@@ -157,21 +169,41 @@ function readLines(lines: readonly TextLine[], statement: IsoDate): { read: Card
     const mid = (cols.foreign + cols.amount) / 2;
     const first = l.items[0]!;
     const text = l.text;
-    const sectionHead = /^New\s+(domestic|overseas)\s+transactions\s+for\s+(.+?)(?:\s+[\d,]+\.\d{2})?$/i.exec(text);
-    if (sectionHead) {
+    const group = GROUP_RE.exec(text);
+    if (group) {
       close();
-      section = sectionHead[1]!.toLowerCase();
-      member = sectionHead[2]!.trim();
+      const which = group[1]!.toLowerCase();
+      const who = group[2]!.trim();
+      if (group[3] === undefined) {
+        // a charge card's: the lines under it are the group's
+        section = which;
+        member = who;
+      } else {
+        // a credit card's: the group's sum is beside it, and the lines above it are the group's. A payment is in none.
+        for (const line of read.slice(groupFrom)) {
+          if (line.raw.Section || (line.credit && line.raw.Card)) continue;
+          line.raw.Section = which;
+          line.raw.Cardmember = who;
+        }
+        section = "";
+        member = "";
+      }
+      groupFrom = read.length;
       continue;
     }
     if (/^OTHER\s+ACCOUNT\s+TRANSACTIONS\b/i.test(text)) {
       close();
       section = "other";
       member = "";
+      groupFrom = read.length;
       continue;
     }
     if (/^Total\s+of\b|^TOTAL\s+OVERSEAS\s+SPEND\b/i.test(text)) {
+      // a sum ends its group: a line after it is in none until a heading or a sum names its own
       close();
+      section = "";
+      member = "";
+      groupFrom = read.length;
       continue;
     }
     const dated = first.x < cols.foreign / 4 ? ROW_DATE_RE.exec(first.str.trim()) : null;
@@ -250,6 +282,11 @@ export const amexCardStatement: BespokeParser = {
     const hint = amexHint(head);
     const ids = identifiersOf(hint);
     const base: ParseResult = { rows: [], warnings: [], checkpoints: [], instrumentsSeen: [], accountHints: [hint], ...(Object.keys(ids).length > 0 ? { accountIdentifiers: ids } : {}), ...(head.period ? { covers: head.period } : {}) };
+    // the card as this statement names it, on its day: the statement prints nothing of its rewards
+    if (head.date) {
+      const card: CardFacts = { date: head.date, ...(hint.name ? { product: hint.name } : {}) };
+      base.card = card;
+    }
     if (!head.date || !head.summary) {
       base.warnings.push(`The statement's ${!head.date ? "date" : "summary of balances"} could not be read: nothing was read from it`);
       return base;

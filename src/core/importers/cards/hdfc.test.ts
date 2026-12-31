@@ -8,11 +8,18 @@ import { detectAll } from "@/core/importers/bespoke/registry";
 import { isUnreadNote } from "@/core/importers/folder";
 import { D } from "@/core/model/decimal";
 import { balanceContinuity, openingBalanceFromRows } from "@/core/importers/toTransactions";
-import { hdfcCardStatement, hdfcProductName, isHdfcCardStatementText } from "./hdfc";
+import { allLines, pdfPagesFor, type TextLine } from "@/core/importers/bespoke/helpers";
+import { cardFactsParam } from "./facts";
+import { hdfcCardFacts, hdfcCardStatement, hdfcProductName, isHdfcCardStatementText } from "./hdfc";
 
 const INR = { accountCurrency: "INR" };
 const view = (r: { tradeDate: string; type: string; amount: { toFixed(n: number): string }; balance?: { toFixed(n: number): string }; narration?: string }) => [r.tradeDate, r.type, r.amount.toFixed(2), r.balance?.toFixed(2), r.narration];
-const FIXTURES = ["hdfc_older_like.pdf", "hdfc_older_first_like.pdf", "hdfc_newer_like.pdf", "hdfc_newer_credit_like.pdf", "hdfc_newer_empty_like.pdf", "hdfc_misread_like.pdf"];
+const FIXTURES = ["hdfc_older_like.pdf", "hdfc_older_first_like.pdf", "hdfc_older_stays_like.pdf", "hdfc_newer_like.pdf", "hdfc_newer_credit_like.pdf", "hdfc_newer_empty_like.pdf", "hdfc_newer_miles_like.pdf", "hdfc_misread_like.pdf"];
+/** What a statement prints of the card, as an import records it: figures as text, nothing absent written. */
+const factsOf = async (name: string) => {
+  const r = await hdfcCardStatement.parse(fixtureInput("cards", name), INR);
+  return { warnings: r.warnings, card: r.card ? cardFactsParam(r.card) : null };
+};
 
 describe("HDFC Bank card statement (PDF)", () => {
   const older = fixtureInput("cards", "hdfc_older_like.pdf");
@@ -66,11 +73,13 @@ describe("HDFC Bank card statement (PDF)", () => {
       ["2022-09-06", "FEE", "187.45", "9199.50", "MER EMI ,INT NBR:02,000012345678 (Ref# 09999999980000000005)"],
       ["2022-09-06", "CARD_SPEND", "3410.25", "12609.75", "M-SAMPLE PAYMENTS ,P:02,0000123 (Ref# 09999999980000000006)"],
       ["2022-09-06", "FEE", "149.00", "12758.75", "MER EMI ,PROCNG FEE,000012345678 (Ref# 09999999980000000007)"],
-      ["2022-09-06", "FEE", "52.95", "12811.70", "CONSOLIDATED FCY MARKUP FEE (Ref# MT222490000000008)"],
+      // a cashback is the bank's own entry and a credit like any other
+      ["2022-09-06", "CARD_PAYMENT", "50.00", "12708.75", "5% Cashback Sample Business Spends (Ref# 09999999980000000009)"],
+      ["2022-09-06", "FEE", "52.95", "12761.70", "CONSOLIDATED FCY MARKUP FEE (Ref# MT222490000000008)"],
     ]);
-    // the statement's own figures: what was owed before it, and on its day to the paisa (it prints 12,812.00 to pay)
+    // the statement's own figures: what was owed before it, and on its day to the paisa (it prints 12,762.00 to pay)
     expect(openingBalanceFromRows(r.rows)).toMatchObject({ date: "2022-08-06", balance: D("8412.35"), liability: true });
-    expect(r.checkpoints.map((c) => [c.date, c.kind, c.value?.toFixed(2)])).toEqual([["2022-09-06", "balance", "12811.70"]]);
+    expect(r.checkpoints.map((c) => [c.date, c.kind, c.value?.toFixed(2)])).toEqual([["2022-09-06", "balance", "12761.70"]]);
     expect(balanceContinuity(r.rows).breaks).toEqual([]);
     // the older layout prints no period: the month ending on the statement's day
     expect(r.covers).toEqual({ from: "2022-08-07", to: "2022-09-06" });
@@ -164,6 +173,228 @@ describe("HDFC Bank card statement (PDF)", () => {
       "The statement's closing balance is 25109.09, its previous balance and the lines read give 24109.09: a line was missed or misread",
     ]);
     expect(r.warnings.every(isUnreadNote)).toBe(true);
+  });
+
+  it("reads the older layout's points: the balance after a loose digit, the bonus lines as labelled with their total, the cashback's total", async () => {
+    expect(await factsOf("hdfc_older_like.pdf")).toEqual({
+      warnings: [],
+      card: {
+        date: "2022-09-06",
+        product: "Sample Gold MasterCard",
+        rewards: [
+          {
+            programme: "Reward Points",
+            unit: "points",
+            // "3 | 1,200 | 299 | 100 | 72 | 1,327 | 15 | 0": the last seven, the points expiring in 30 days the sixth
+            opening: "1200",
+            earned: "299",
+            redeemed: "100",
+            adjusted: "72",
+            closing: "1327",
+            expiring: "15",
+            // a reversal is printed with its minus, a marker line of one point is a line; the total is printed "79.00"
+            bonus: [
+              { label: "Rev Sample Points_on_Grocery", points: "-20" },
+              { label: "Sample Points_on_Grocery", points: "58" },
+              { label: "SAMPLE LOUNGE ELIGIBLE", points: "1" },
+              { label: "2X RP Sample_Air _Hotels", points: "40" },
+            ],
+            bonusTotal: "79",
+          },
+        ],
+        given: [{ kind: "cashback", amount: "50" }],
+      },
+    });
+  });
+
+  it("reads the first form's points under its plain headings, and no bonus points where none are printed", async () => {
+    expect(await factsOf("hdfc_older_first_like.pdf")).toEqual({
+      warnings: [],
+      card: { date: "2019-04-02", product: "Sample Gold Start MasterCard", rewards: [{ programme: "Reward Points", unit: "points", opening: "0", earned: "84", redeemed: "0", adjusted: "0", closing: "84", expiring: "0" }] },
+    });
+  });
+
+  it("reads a partner's programme in the older layout: what went to the partner as redeemed, and the cycle before as the days it was earned over", async () => {
+    const r = await hdfcCardStatement.parse(fixtureInput("cards", "hdfc_older_stays_like.pdf"), INR);
+    expect(r.warnings).toEqual([]);
+    // the partner's column of points is empty, its notes and summaries are no lines
+    expect(r.rows.map(view)).toEqual([
+      ["2025-03-25", "CARD_SPEND", "2450.00", "7450.00", "BLUE GROCER MUMBAI"],
+      ["2025-04-02", "CARD_SPEND", "860.00", "8310.00", "RED CAFE PUNE"],
+      ["2025-04-10", "CARD_PAYMENT", "5000.00", "3310.00", "NETBANKING TRANSFER (Ref# 09999999980000000011)"],
+      ["2025-04-12", "FEE", "2500.00", "5810.00", "FIRST YEAR MEMBERSHIP FEE (Ref# 09999999980000000012)"],
+      ["2025-04-12", "FEE", "225.00", "6035.00", "CGST-VPS2510212345678-RATE 9.0 -27 (Ref# 09999999980000000012)"],
+      ["2025-04-12", "FEE", "225.00", "6260.00", "SGST-VPS2510212345678-RATE 9.0 -27 (Ref# 09999999980000000012)"],
+    ]);
+    expect(r.rows.some((x) => "Reward Points" in x.raw)).toBe(false);
+    expect(r.covers).toEqual({ from: "2025-03-19", to: "2025-04-18" });
+    expect(r.accountHints?.[0]).toMatchObject({ last4: "3404", name: "Sample Stays" });
+    expect(cardFactsParam(r.card!)).toEqual({
+      date: "2025-04-18",
+      product: "Sample Stays",
+      rewards: [
+        {
+          // "Sample Stays Summary" is of the partner's points
+          programme: "Sample Stays Points",
+          unit: "points",
+          opening: "0",
+          earned: "1480",
+          redeemed: "1480",
+          adjusted: "0",
+          closing: "0",
+          bonus: [
+            { label: "2_Sample_Stays_Grocery_Core", points: "71" },
+            { label: "Retail Spends Greater 15K", points: "1" },
+            { label: "4_Sample_Stays_All_spends", points: "1408" },
+          ],
+          bonusTotal: "1480",
+          // "earned in the previous statement cycle": the month that ended the day before this statement's began; the same
+          // note's "settled in previous calendar month" is not about when they were earned
+          earnedOver: { from: "2025-02-19", to: "2025-03-18" },
+        },
+      ],
+    });
+  });
+
+  it("reads the newer layout's points: what is left under the programme's name, each figure under its heading, the points expiring, the bonus lines in pts", async () => {
+    expect(await factsOf("hdfc_newer_like.pdf")).toEqual({
+      warnings: [],
+      card: {
+        date: "2026-01-10",
+        product: "Sample Gold",
+        rewards: [
+          {
+            programme: "Reward Points",
+            unit: "points",
+            opening: "2160",
+            earned: "650",
+            redeemed: "400",
+            adjusted: "32",
+            closing: "2378",
+            expiring: "120",
+            bonus: [
+              { label: "FCYConversion", points: "1" },
+              { label: "Sample Points_on_Grocery", points: "133" },
+              { label: "Sample Points_on_Utility", points: "100" },
+            ],
+            bonusTotal: "234",
+          },
+        ],
+      },
+    });
+    // the statement's figures agree with themselves: the points beside its lines and its bonus lines are what it says was earned
+    const r = await hdfcCardStatement.parse(newer, INR);
+    const beside = r.rows.map((x) => Number((x.raw["Reward Points"] ?? "0").replace("+", "")));
+    expect(beside.filter((n) => n > 0).reduce((a, b) => a + b, 0) + 234).toBe(650);
+    expect(-beside.filter((n) => n < 0).reduce((a, b) => a + b, 0)).toBe(32);
+  });
+
+  it("reads a partner's programme in the newer layout: what is left printed alone under the other figures, and the cycle before", async () => {
+    expect(await factsOf("hdfc_newer_credit_like.pdf")).toEqual({
+      warnings: [],
+      card: {
+        date: "2025-11-12",
+        product: "Sample Miles",
+        rewards: [
+          {
+            programme: "Sample Miles Points",
+            unit: "points",
+            opening: "0",
+            earned: "4260",
+            redeemed: "1520",
+            adjusted: "740",
+            closing: "2000",
+            bonus: [
+              { label: "2_Sample_Miles_All_spends", points: "1258" },
+              { label: "Sample Miles campaign 3L", points: "3000" },
+              { label: "Retail Spends Greater15K", points: "1" },
+              { label: "Sample_Fresh_2L_Milestone", points: "1" },
+            ],
+            bonusTotal: "4260",
+            // the statement is of 13 Oct to 12 Nov: the cycle before
+            earnedOver: { from: "2025-09-13", to: "2025-10-12" },
+          },
+        ],
+      },
+    });
+  });
+
+  it("reads the bonus points alone where no balance is printed, over the calendar month before; a note with no points gives none", async () => {
+    expect(await factsOf("hdfc_newer_miles_like.pdf")).toEqual({
+      warnings: [],
+      card: {
+        date: "2026-01-12",
+        product: "Sample Miles",
+        rewards: [
+          {
+            programme: "Sample Miles Points",
+            unit: "points",
+            bonus: [
+              { label: "2_Sample_Miles_All_spends", points: "168" },
+              { label: "4_Sample Miles Core_Tra_Ent_Din", points: "45" },
+            ],
+            bonusTotal: "213",
+            // "earned in the previous calendar month", on a statement of 12 Jan
+            earnedOver: { from: "2025-12-01", to: "2025-12-31" },
+          },
+        ],
+      },
+    });
+    const miles = await hdfcCardStatement.parse(fixtureInput("cards", "hdfc_newer_miles_like.pdf"), INR);
+    expect(miles.rows.map(view)).toEqual([
+      ["2025-12-20", "CARD_SPEND", "6400.00", "6399.82", "BLUE STAYSJAIPUR"],
+      ["2026-01-02", "CARD_SPEND", "380.50", "6780.32", "GREEN DAIRYPUNE"],
+      ["2026-01-05", "CARD_PAYMENT", "2000.00", "4780.32", "CREDIT CARD PAYMENTNet Banking (Ref# ST260050000000006)"],
+    ]);
+    // the statement with no table prints the note and no points: the card's name and day, nothing of rewards, and no note of the reader's
+    expect(await factsOf("hdfc_newer_empty_like.pdf")).toEqual({ warnings: [], card: { date: "2025-12-12", product: "Sample Miles" } });
+  });
+
+  it("keeps the card's facts of a statement whose lines do not add up, and says nothing of its own about them", async () => {
+    const r = await factsOf("hdfc_misread_like.pdf");
+    expect(r.card).toMatchObject({ date: "2026-01-10", product: "Sample Gold", rewards: [{ programme: "Reward Points", closing: "2378", bonusTotal: "234" }] });
+    expect(r.warnings).toHaveLength(2);
+  });
+
+  it("leaves out a block that is not as expected, guessing nothing and saying nothing", async () => {
+    const lines = allLines(await pdfPagesFor(fixtureInput("cards", "hdfc_older_like.pdf")));
+    const changed = (change: (l: TextLine) => TextLine | null) => hdfcCardFacts(lines.flatMap((l) => change(l) ?? []));
+    const whole = hdfcCardFacts(lines)!;
+    expect(cardFactsParam(whole)).toEqual((await factsOf("hdfc_older_like.pdf")).card);
+    const figures = (l: TextLine) => /^3 1,200 299 /.test(l.text);
+    // a figure short: the balance is left out, the bonus lines and the cashback stay
+    const short = changed((l) => (figures(l) ? { ...l, items: l.items.slice(0, -2) } : l))!;
+    expect(short.rewards).toEqual([{ programme: "Rewards Program Points", unit: "points", bonus: whole.rewards![0]!.bonus, bonusTotal: whole.rewards![0]!.bonusTotal }]);
+    expect(short.given).toEqual(whole.given);
+    // a figure that is no whole number
+    expect(changed((l) => (figures(l) ? { ...l, items: l.items.map((it) => (it.str === "299" ? { ...it, str: "29x" } : it)) } : l))!.rewards![0]).not.toHaveProperty("earned");
+    // a bonus line whose figure does not read: the lines and their total are left out, the balance stays
+    const line = changed((l) => (/^2 Sample Points_on_Grocery/.test(l.text) ? { ...l, items: l.items.map((it) => (it.str === "58" ? { ...it, str: "n/a" } : it)) } : l))!;
+    expect(line.rewards).toEqual([{ programme: "Reward Points", unit: "points", opening: D(1200), earned: D(299), redeemed: D(100), adjusted: D(72), closing: D(1327), expiring: D(15) }]);
+    // no total under the bonus lines: the lines without one
+    const noTotal = changed((l) => (/^Total 79\.00$/.test(l.text) ? null : l))!;
+    expect(noTotal.rewards![0]!.bonus).toEqual(whole.rewards![0]!.bonus);
+    expect(noTotal.rewards![0]).not.toHaveProperty("bonusTotal");
+    // no total under the cashback: nothing is added up in its place
+    expect(changed((l) => (/^Total 50\.00$/.test(l.text) ? null : l))!.given).toBeUndefined();
+    // two notes that say different days: neither is taken
+    const stays = allLines(await pdfPagesFor(fixtureInput("cards", "hdfc_older_stays_like.pdf")));
+    expect(hdfcCardFacts(stays)!.rewards![0]!.earnedOver).toEqual({ from: "2025-02-19", to: "2025-03-18" });
+    const both = hdfcCardFacts(stays.map((l) => (/^1\. The 'Sample Stays Points Summary'/.test(l.text) ? { ...l, text: l.text.replace("statement cycle", "calendar month") } : l)))!;
+    expect(both.rewards![0]).not.toHaveProperty("earnedOver");
+    // the newer balance: a figure that stands under no heading, or a heading with no figure under it, and the balance is left
+    // out; the bonus lines stay, under the name their own title gives
+    const newerLines = allLines(await pdfPagesFor(newer));
+    const balance = (l: TextLine) => /^2,378 2,160 650 400 32$/.test(l.text);
+    const aside = hdfcCardFacts(newerLines.map((l) => (balance(l) ? { ...l, items: l.items.map((it) => (it.str === "650" ? { ...it, x: it.x + 30 } : it)) } : l)))!;
+    expect(cardFactsParam(aside).rewards).toEqual([{ programme: "Rewards Program Points", unit: "points", bonus: [{ label: "FCYConversion", points: "1" }, { label: "Sample Points_on_Grocery", points: "133" }, { label: "Sample Points_on_Utility", points: "100" }], bonusTotal: "234" }]);
+    const fewer = hdfcCardFacts(newerLines.map((l) => (balance(l) ? { ...l, items: l.items.filter((it) => it.str !== "400") } : l)))!;
+    expect(fewer.rewards![0]).not.toHaveProperty("opening");
+    // the same table printed twice: which is the statement's is not known
+    const twice = hdfcCardFacts([...newerLines, ...newerLines.filter((l) => l.page === 2)])!;
+    expect(cardFactsParam(twice).rewards).toEqual([{ programme: "Reward Points", unit: "points", opening: "2160", earned: "650", redeemed: "400", adjusted: "32", closing: "2378", expiring: "120" }]);
+    // a statement whose day does not read has no facts
+    expect(hdfcCardFacts(lines.filter((l) => !/Statement Date/.test(l.text)))).toBeNull();
   });
 
   it("names the card as its title does, without the bank's own name", () => {

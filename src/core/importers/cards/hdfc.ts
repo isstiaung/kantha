@@ -18,12 +18,27 @@
 // Finance charges are lines of the table like any other and are summed with the debits.
 //
 // The bank's own entries carry its reference ("(Ref# …)"): its charges among them (fees, finance charges, the mark-up on
-// foreign spending, an instalment's interest and the GST on each) are FEE rows. Instalment tables, reward points, offers and
+// foreign spending, an instalment's interest and the GST on each) are FEE rows. Instalment tables, reward summaries, offers and
 // notes are never rows: a row is a line that starts with a date, inside a table, before whatever ends it. Rows, their balances
 // and the checks come from cards/statement.ts.
+//
+// What the statement prints of the card's rewards is read beside the rows, as the card's facts (cards/facts.ts), each figure
+// as printed and none worked out:
+//   - the points balance. Older: "<Programme> Summary" ("Reward Points Summary", a partner's "<Partner> Summary") over
+//     "Opening Balance | … Earned | Disbursed (or Points Transferred to <Partner>) | Adjusted/Lapsed | Closing Balance" and,
+//     on the bank's own programme, "Points expiring in 30 days … | Points expiring in 60 days"; the figures are one line of
+//     whole numbers, at times after a loose digit. Newer, on page one: "<Programme> | Opening Balance | … Earned | Disbursed
+//     (or Point Transferred to <Partner>) | Adjusted/Lapsed", each figure under its heading, the one under the programme's
+//     name (what is left) on that line or alone under it, then "POINTS EXPIRING IN 30 DAYS 0 IN 60 DAYS 0";
+//   - the bonus points, "<Programme> Summary" over "Sr No. | Programs | Bonus Points": a line a programme of the bank's
+//     ("1 | Sample_Bonus | 120", newer "120 pts", a reversal "-40"), then "Total | 120" (some print "120.00", some none);
+//   - "Cash back Summary" over "Sr No. | Transaction | Amount": its "Total", the cashback the statement says it gave;
+//   - a partner's statement says in a note which days its points were earned over: "earned in the previous statement cycle"
+//     or "earned in the previous calendar month".
+// A block that is not printed is absent; one that is not as described here is left out, never guessed at.
 
 import { addDays, type IsoDate } from "@/core/model/dates";
-import type { Dec } from "@/core/model/decimal";
+import { D, type Dec } from "@/core/model/decimal";
 import type { PdfTextItem } from "../pdf/extract";
 import { PdfPasswordError } from "../pdf/extract";
 import type { AccountHint, BespokeParser, ParseInput, ParseOptions, ParseResult } from "../bespoke/types";
@@ -31,6 +46,7 @@ import { addMonths, allLines, isPdfInput, pdfPagesFor, type TextLine } from "../
 import { identifiersOf, last4Of } from "../accountHints";
 import { parseAmount } from "../generic/parse";
 import { cardRows, type CardLine, type CardSummary } from "./statement";
+import type { CardFacts, CardGiven, CardRewards } from "./facts";
 import { money as showMoney } from "@/strings/format";
 
 export const HDFC_INSTITUTION = "HDFC Bank";
@@ -62,6 +78,20 @@ const CHARGE_RE = /^(?:[CSI]GST|UTGST|GST)\b|\bFEES?\b|\bCHARGES?\b|\bMARK-?UP\b
 
 /** How far above or below its row the rest of a long description is printed, at most, in points (rows are 11 or more apart). */
 const BESIDE_ROW = 6;
+
+/** A whole number of points as a balance prints it: "1,350", "0", "-40". */
+const WHOLE_RE = /^-?\s*\d[\d,]*$/;
+/** A bonus line's figure: "120", "-40", "120 pts", and a total's "120.00". */
+const BONUS_FIGURE_RE = /^(-)?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*pts)?$/i;
+/** The title over a summary of the statement's: "Reward Points Summary", "Cash back Summary". */
+const SUMMARY_TITLE_RE = /^(.*\S)\s+Summary$/i;
+const SERIAL_HEAD_RE = /^Sr\.?\s*No\.?$/i;
+/** How far under the newer balance's headings its figures are printed, at most, in points (the next block is 50 or more under). */
+const UNDER_HEADINGS = 40;
+/** How far to the side of its heading's left edge a figure of the newer balance may start, in points (headings are 60 or more apart). */
+const UNDER_ITS_HEADING = 8;
+/** The note of a partner's programme that says which days its points were earned over. */
+const EARNED_OVER_RE = /earned\s+(?:in|for)\s+the\s+previous\s+(statement\s+cycle|calendar\s+month)/gi;
 
 /** Whether a PDF's first page is an HDFC Bank credit card statement, in either layout. */
 export function isHdfcCardStatementText(text: string): boolean {
@@ -314,6 +344,197 @@ function readLines(lines: readonly TextLine[]): { read: CardLine[]; warnings: st
   return { read, warnings };
 }
 
+interface Piece {
+  x: number;
+  str: string;
+}
+
+const piecesOf = (l: TextLine): Piece[] => l.items.map((it) => ({ x: it.x, str: it.str.trim() })).filter((p) => p.str !== "");
+const wholeOf = (s: string): Dec | null => (WHOLE_RE.test(s) ? D(s.replace(/[\s,]/g, "")) : null);
+
+function bonusFigureOf(s: string): Dec | null {
+  const m = BONUS_FIGURE_RE.exec(s);
+  return m ? D(`${m[1] ?? ""}${m[2]!.replace(/,/g, "")}`) : null;
+}
+
+/** The title of a summary among a line's pieces (a loose digit may stand beside it). */
+const summaryTitleOf = (l: TextLine): string | null => piecesOf(l).map((p) => p.str).find((p) => SUMMARY_TITLE_RE.test(p)) ?? null;
+
+/** A programme as its summary's title names it: "Reward Points Summary" is of Reward Points, a partner's "<Partner> Summary" of its points. */
+function programmeOf(title: string): string {
+  const name = title.replace(/\s+Summary$/i, "").replace(/\s+/g, " ").trim();
+  return /\bPoints$/i.test(name) ? name : `${name} Points`;
+}
+
+type Balances = Pick<CardRewards, "programme" | "opening" | "earned" | "redeemed" | "adjusted" | "closing" | "expiring">;
+
+/**
+ * The older layouts' balance under the title at `at`: the headings from "Opening Balance" to "Closing Balance", then one
+ * line of whole numbers in their order (opening, earned, disbursed or transferred, adjusted, closing), with the points
+ * expiring in 30 and in 60 days after them where the headings say so. A loose digit may come before them.
+ */
+function olderBalances(lines: readonly TextLine[], at: number, title: string): Balances | null {
+  const page = lines[at]!.page;
+  const under: TextLine[] = [];
+  for (const l of lines.slice(at + 1, at + 10)) {
+    if (l.page !== page || summaryTitleOf(l)) break;
+    under.push(l);
+  }
+  const h = under.findIndex((l) => {
+    const p = piecesOf(l).map((x) => x.str);
+    return /^Opening\s+Balance$/i.test(p[0] ?? "") && /^Adjusted\b/i.test(p.at(-2) ?? "") && /^Closing\s+Balance$/i.test(p.at(-1) ?? "");
+  });
+  if (h < 0) return null;
+  const figures = under
+    .slice(h + 1, h + 5)
+    .map((l) => piecesOf(l).map((p) => wholeOf(p.str)))
+    .find((f) => f.length >= 5 && f.every((d) => d !== null)) as Dec[] | undefined;
+  if (!figures) return null;
+  const expiring = under.some((l) => /Points\s+expiring/i.test(l.text));
+  const n = expiring ? 7 : 5;
+  if (figures.length !== n && figures.length !== n + 1) return null;
+  const [opening, earned, redeemed, adjusted, closing, in30] = figures.slice(-n) as [Dec, Dec, Dec, Dec, Dec, Dec | undefined];
+  return { programme: programmeOf(title), opening, earned, redeemed, adjusted, closing, ...(expiring && in30 ? { expiring: in30 } : {}) };
+}
+
+/**
+ * The newer layout's balance under the headings at `at` ("<Programme> | Opening Balance | … Earned | Disbursed |
+ * Adjusted/Lapsed"), or null when the line is not those headings: each figure under its own heading, the one under the
+ * programme's name what is left. `false` when the headings are there and the figures are not as expected.
+ */
+function newerBalances(lines: readonly TextLine[], at: number): Balances | false | null {
+  const l = lines[at]!;
+  const heads = piecesOf(l);
+  if (heads.length !== 5 || !/^Opening\s+Balance$/i.test(heads[1]!.str) || !/^Disbursed$|\bTransferred\b/i.test(heads[3]!.str) || !/^Adjusted\b/i.test(heads[4]!.str)) return null;
+  const under = lines.slice(at + 1, at + 8).filter((u) => u.page === l.page && u.y - l.y <= UNDER_HEADINGS);
+  const found: (Dec | undefined)[] = [undefined, undefined, undefined, undefined, undefined];
+  for (const u of under) {
+    const pieces = piecesOf(u);
+    if (!pieces.every((p) => WHOLE_RE.test(p.str))) continue;
+    for (const p of pieces) {
+      const k = heads.findIndex((hd) => Math.abs(hd.x - p.x) <= UNDER_ITS_HEADING);
+      if (k < 0 || found[k] !== undefined) return false;
+      found[k] = wholeOf(p.str)!;
+    }
+  }
+  const [closing, opening, earned, redeemed, adjusted] = found;
+  if (opening === undefined || earned === undefined || redeemed === undefined || adjusted === undefined) return false;
+  const in30 = under.map((u) => /^POINTS\s+EXPIRING\s+IN\s+30\s+DAYS\s+(-?[\d,]+)(?:\s|$)/i.exec(u.text)?.[1]).find((v) => v !== undefined);
+  const expiring = in30 !== undefined ? wholeOf(in30) : null;
+  return { programme: heads[0]!.str.replace(/\s+/g, " "), opening, earned, redeemed, adjusted, ...(closing !== undefined ? { closing } : {}), ...(expiring ? { expiring } : {}) };
+}
+
+interface SerialTable {
+  /** The table's lines: what each is of, and its figure as printed. */
+  rows: { label: string; figure: string }[];
+  total?: string;
+}
+
+/**
+ * The lines under a "Sr No. | … | …" heading at `at`: "1 | <what> | <figure>", then "Total | <figure>" where one is printed.
+ * A loose digit on a line of its own is passed over; anything else ends the table. Null when a numbered line is not as expected.
+ */
+function serialTable(lines: readonly TextLine[], at: number): SerialTable | null {
+  const out: SerialTable = { rows: [] };
+  for (const l of lines.slice(at + 1)) {
+    if (l.page !== lines[at]!.page) break;
+    const p = piecesOf(l).map((x) => x.str);
+    if (p.length === 2 && /^Total$/i.test(p[0]!)) {
+      out.total = p[1]!;
+      break;
+    }
+    if (p.length === 1 && /^\d$/.test(p[0]!)) continue;
+    if (!/^\d+$/.test(p[0] ?? "")) break;
+    if (p.length < 3) return null;
+    out.rows.push({ label: p.slice(1, -1).join(" "), figure: p.at(-1)! });
+  }
+  return out;
+}
+
+/** The title a table stands under: on one of the three lines above its headings. */
+function titleOver(lines: readonly TextLine[], at: number): string | null {
+  for (const l of lines.slice(Math.max(0, at - 3), at).reverse()) {
+    if (l.page !== lines[at]!.page) break;
+    const title = summaryTitleOf(l);
+    if (title) return title;
+  }
+  return null;
+}
+
+/** The days a partner's programme says its points were earned over, where the statement's note says so (and says one thing). */
+function earnedOverOf(lines: readonly TextLine[], head: Head): { from: IsoDate; to: IsoDate } | null {
+  if (!head.date || !head.period) return null;
+  const said = new Set([...lines.map((l) => l.text).join(" ").matchAll(EARNED_OVER_RE)].map((m) => (/cycle/i.test(m[1]!) ? "cycle" : "month")));
+  if (said.size !== 1) return null;
+  // the calendar month before the statement's own; or the month that ended the day before this statement's period began
+  const start = said.has("month") ? (`${head.date.slice(0, 7)}-01` as IsoDate) : head.period.from;
+  return { from: addMonths(start, -1) as IsoDate, to: addDays(start, -1) };
+}
+
+/** What the statement prints of the card and of its rewards (see the head of this file); a block read in two places is left out. */
+function cardFactsOf(lines: readonly TextLine[], head: Head): CardFacts | null {
+  if (!head.date) return null;
+  const balances: (Balances | false)[] = [];
+  const bonuses: ({ programme: string | null; bonus: { label: string; points: Dec }[]; total?: Dec } | false)[] = [];
+  const cashback: (Dec | false)[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    const title = summaryTitleOf(l);
+    if (title) {
+      const older = olderBalances(lines, i, title);
+      if (older) balances.push(older);
+      continue;
+    }
+    const newer = newerBalances(lines, i);
+    if (newer !== null) {
+      balances.push(newer);
+      continue;
+    }
+    const heads = piecesOf(l).map((p) => p.str);
+    const serial = heads.findIndex((p) => SERIAL_HEAD_RE.test(p));
+    if (serial < 0 || heads.length !== serial + 3) continue;
+    const over = titleOver(lines, i);
+    const [what, figure] = [heads[serial + 1]!, heads[serial + 2]!];
+    if (/^Programs?$/i.test(what) && /^Bonus\s+Points$/i.test(figure)) {
+      const table = serialTable(lines, i);
+      const bonus = table?.rows.map((r) => ({ label: r.label, points: bonusFigureOf(r.figure) }));
+      const total = table?.total !== undefined ? bonusFigureOf(table.total) : undefined;
+      if (!table || !bonus || bonus.some((b) => b.points === null) || total === null) bonuses.push(false);
+      else if (bonus.length > 0 || total !== undefined) bonuses.push({ programme: over ? programmeOf(over) : null, bonus: bonus as { label: string; points: Dec }[], ...(total !== undefined ? { total } : {}) });
+    } else if (/^Transactions?$/i.test(what) && /^Amount$/i.test(figure) && over && /^Cash\s*back\s+Summary$/i.test(over)) {
+      const total = serialTable(lines, i)?.total;
+      const amount = total !== undefined && FIGURE_RE.test(total) ? parseAmount(FIGURE_RE.exec(total)![2]!) : null;
+      cashback.push(amount ?? false);
+    }
+  }
+  const card: CardFacts = { date: head.date, ...(head.product ? { product: head.product } : {}) };
+  const balance = balances.length === 1 && balances[0] ? balances[0] : null;
+  const table = bonuses.length === 1 && bonuses[0] ? bonuses[0] : null;
+  if (balance || table) {
+    const over = earnedOverOf(lines, head);
+    const { programme: named, ...figures } = balance ?? ({} as Balances);
+    const programme = named ?? table?.programme;
+    card.rewards = [
+      {
+        ...(programme ? { programme } : {}),
+        unit: "points",
+        ...figures,
+        ...(table && table.bonus.length > 0 ? { bonus: table.bonus } : {}),
+        ...(table?.total !== undefined ? { bonusTotal: table.total } : {}),
+        ...(over ? { earnedOver: over } : {}),
+      },
+    ];
+  }
+  const given: CardGiven[] = cashback.length === 1 && cashback[0] ? [{ kind: "cashback", amount: cashback[0] }] : [];
+  if (given.length > 0) card.given = given;
+  return card;
+}
+
+/** What an HDFC Bank card statement's lines print of the card and of its rewards; null when its day does not read. */
+export function hdfcCardFacts(lines: readonly TextLine[]): CardFacts | null {
+  return cardFactsOf(lines, readHead(lines));
+}
+
 /** The account a statement is of: the card by its number's tail, named as the statement's title names it. */
 export function hdfcCardHint(head: { last4?: string; product: string }): AccountHint {
   const name = head.product;
@@ -344,6 +565,8 @@ export const hdfcCardStatement: BespokeParser = {
     const hint = hdfcCardHint(head);
     const ids = identifiersOf(hint);
     const base: ParseResult = { rows: [], warnings: [], checkpoints: [], instrumentsSeen: [], accountHints: [hint], ...(Object.keys(ids).length > 0 ? { accountIdentifiers: ids } : {}), ...(head.period ? { covers: head.period } : {}) };
+    const card = cardFactsOf(lines, head);
+    if (card) base.card = card;
     if (!head.date || !head.summary || !head.due) {
       base.warnings.push(`The statement's ${!head.date ? "date" : "summary of balances"} could not be read: nothing was read from it`);
       return base;

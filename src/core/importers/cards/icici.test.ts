@@ -7,6 +7,8 @@ import { D } from "@/core/model/decimal";
 import { balanceContinuity, openingBalanceFromRows } from "@/core/importers/toTransactions";
 import { pdfPagesFor, primePdfPages } from "@/core/importers/bespoke/helpers";
 import type { ParseInput } from "@/core/importers/bespoke/types";
+import type { PdfTextItem } from "@/core/importers/pdf/extract";
+import { cardFactsParam, printedPoints } from "./facts";
 import { iciciCardStatement, isIciciCardStatementText, isIciciCharge } from "./icici";
 
 const INR = { accountCurrency: "INR" };
@@ -78,6 +80,63 @@ describe("ICICI Bank card statement (PDF)", () => {
     expect(raw("BLUE GROCER LUCKNOW IN")).toMatchObject({ Date: "02/10/2024", "Transaction date": "2024-10-02" });
     expect(raw("BLUE CINEMA LUCKNOW IN")).toMatchObject({ Card: "1028" });
     expect(raw("Late Payment Fee")).not.toHaveProperty("Intl. amount");
+  });
+
+  it("reads what the card earned from the EARNINGS block: earned and paid out, in money where the statement says they come as a balance", async () => {
+    const r = await iciciCardStatement.parse(card, INR);
+    // of the statement's own day, under the name the account has
+    expect(cardFactsParam(r.card!)).toEqual({ date: "2024-11-03", product: "Skyline Credit Card", rewards: [{ programme: "Skyline Pay balance", unit: "money", earned: "191", redeemed: "191" }] });
+    // Earned is the points beside the lines added up, the refund's taken off, both cards' lines
+    const beside = r.rows.map((x) => printedPoints(x.raw)!);
+    expect(beside).toHaveLength(13);
+    expect(beside.reduce((a, b) => a.plus(b), D(0)).toFixed()).toBe("191");
+    // a statement of refunds alone, one with no lines, and one whose lines do not reach its totals say theirs all the same
+    expect(cardFactsParam((await iciciCardStatement.parse(credit, INR)).card!)).toEqual({ date: "2025-06-03", product: "Harbour Credit Card", rewards: [{ programme: "Harbour Pay balance", unit: "money", earned: "-45", redeemed: "-45" }] });
+    expect(cardFactsParam((await iciciCardStatement.parse(empty, INR)).card!)).toEqual({ date: "2025-08-03", product: "Harbour Credit Card", rewards: [{ programme: "Harbour Pay balance", unit: "money", earned: "0", redeemed: "0" }] });
+    expect(cardFactsParam((await iciciCardStatement.parse(misread, INR)).card!)).toMatchObject({ date: "2025-06-03", rewards: [{ earned: "-45" }] });
+  });
+
+  it("counts the earnings in points where no note says they are a balance, reads long figures, and says nothing where the block is not printed", async () => {
+    const pages = await pdfPagesFor(card);
+    let n = 10;
+    const reread = async (change: (it: PdfTextItem) => PdfTextItem | null) => {
+      const bare: ParseInput = { filename: "bare.pdf", bytes: new Uint8Array([7, 7, n++]) };
+      primePdfPages(
+        bare,
+        pages.map((p) => ({ ...p, items: p.items.flatMap((it) => change(it) ?? []) })),
+      );
+      return iciciCardStatement.parse(bare, INR);
+    };
+    const whole = await iciciCardStatement.parse(card, INR);
+    // the note is what makes them money
+    const noNote = await reread((it) => (/Earnings will be in the form of/.test(it.str) ? null : it));
+    expect(cardFactsParam(noNote.card!).rewards).toEqual([{ programme: "Skyline Pay balance", unit: "points", earned: "191", redeemed: "191" }]);
+    // a comma in a long figure; each figure is the one under its own label
+    let seen = 0;
+    const long = await reread((it) => (it.str.trim() === "191" ? { ...it, str: seen++ === 0 ? "12,191" : "9,000" } : it));
+    expect(cardFactsParam(long.card!).rewards).toEqual([{ programme: "Skyline Pay balance", unit: "money", earned: "12191", redeemed: "9000" }]);
+    // no heading, or no figure under the labels: the card and its day, no rewards, and no note of it; the lines as they were
+    for (const without of [await reread((it) => (it.str.trim() === "EARNINGS" ? null : it)), await reread((it) => (it.str.trim() === "191" ? null : it))]) {
+      expect(cardFactsParam(without.card!)).toEqual({ date: "2024-11-03", product: "Skyline Credit Card" });
+      expect(without.warnings).toEqual([]);
+      expect(without.rows).toEqual(whole.rows);
+    }
+  });
+
+  it("keeps a line's points however they are printed: a comma in a long count, a sign before it", async () => {
+    const pages = await pdfPagesFor(card);
+    const bare: ParseInput = { filename: "bare.pdf", bytes: new Uint8Array([7, 8, 9]) };
+    const printed: Record<string, string> = { "624": "1,624", "59": "+59", "63": "+ 63" };
+    primePdfPages(
+      bare,
+      pages.map((p, i) => (i === 0 ? { ...p, items: p.items.map((it) => ({ ...it, str: printed[it.str.trim()] ?? it.str })) } : p)),
+    );
+    const r = await iciciCardStatement.parse(bare, INR);
+    expect(r.warnings).toEqual([]);
+    const raw = (narration: string) => r.rows.find((x) => x.narration === narration)!.raw;
+    expect(r.rows.filter((x) => x.raw["Intl. amount"] !== undefined).map((x) => x.narration)).toEqual(["TINYCLOUD SAN FRANCISCO US"]);
+    expect([raw("SKYLINE BOOKS HTTP://WWW.SK IN")["Reward Points"], raw("GREEN DAIRY PRIVATE LIM JAIPUR IN")["Reward Points"]]).toEqual(["+59", "+ 63"]);
+    expect(r.rows.map((x) => printedPoints(x.raw)?.toFixed() ?? null)).toEqual(["12", "0", "59", "63", "21", "1624", "-624", "0", "0", "6", "0", "30", "0"]);
   });
 
   it("ends the table at the note under its last line, and carries it onto a page that does not print its heading again", async () => {

@@ -9,6 +9,7 @@ import { isUnreadNote } from "@/core/importers/folder";
 import type { PdfPage } from "@/core/importers/pdf/extract";
 import { D } from "@/core/model/decimal";
 import { balanceContinuity, openingBalanceFromRows } from "@/core/importers/toTransactions";
+import { cardFactsParam } from "./facts";
 import { isSbiCardStatementText, sbiCardDay, sbiCardHint, sbiCardStatement } from "./sbi";
 
 const INR = { accountCurrency: "INR" };
@@ -40,6 +41,28 @@ function statementOf(name: string, summary: string[], lines: [number, number, st
   primePdfPages(input, [page]);
   return input;
 }
+
+/** The line of points under its headings, as pieces: the third heading's second line, the figures, the expiry. */
+const pointsOf = (second: string, figures: [number, string][], expiry: string): [number, number, string][] => [
+  [175, 372, "SHOP & SMILE SUMMARY"],
+  [160, 393, "Redeemed/Expired"],
+  [28, 398, "Previous Balance"],
+  [108, 398, "Earned"],
+  [172, 398, second],
+  [230, 398, "Closing Balance"],
+  [326, 398, "Points Expiry Details"],
+  ...figures.map(([x, str]): [number, number, string] => [x, 413, str]),
+  [342, 413, expiry],
+];
+/** The section of savings and benefits, as pieces under the lines: its three headings, then its lines. */
+const benefitsOf = (headings: [string, string, string], lines: [string, string, string, string][]): [number, number, string][] => [
+  [235, 571, "SAVINGS AND BENEFITS SECTION"],
+  ...headings.map((h, i): [number, number, string] => [[220, 354, 456][i]!, 593, h]),
+  ...lines.flatMap(([label, ...figures], n) => [[37, 606 + 11 * n, label], ...figures.map((f, i) => [[250, 369, 499][i]!, 606 + 11 * n, f])] as [number, number, string][]),
+];
+const HEADINGS: [string, string, string] = ["For this statement", "For this year", "From the card issue date"];
+/** A statement with nothing owed and no lines, and these pieces besides. */
+const quietOf = (name: string, pieces: [number, number, string][]) => statementOf(name, ["0.00", "0.00", "0.00", "0.00", "0.00"], pieces);
 
 describe("SBI Card statement (PDF)", () => {
   const third = fixtureInput("cards", "sbi_card_like.pdf");
@@ -192,6 +215,104 @@ describe("SBI Card statement (PDF)", () => {
     expect(r.warnings).toEqual(["The statement's fees, taxes and interest come to ₹118, the lines taken as the issuer's charges add up to ₹18: a charge may be booked as a purchase, or a purchase as a charge"]);
     expect(r.warnings.some(isUnreadNote)).toBe(false);
     expect(r.checkpoints.map((c) => [c.date, c.value?.toFixed(2)])).toEqual([["2023-09-07", "617.62"]]);
+  });
+
+  it("reads what the card gave: the line of points, and the cash back, fuel waiver and points of the benefits section", async () => {
+    // the later wording ("Redeemed/Expired" over "/Reversed"), five digits with no comma, a waiver since issue with one
+    const r = await sbiCardStatement.parse(third, INR);
+    expect(cardFactsParam(r.card!)).toEqual({
+      date: "2023-09-07",
+      rewards: [{ programme: "Shop & Smile", unit: "points", opening: "1540", earned: "10460", redeemed: "1000", closing: "11000", earnedInAll: "25660" }],
+      given: [
+        { kind: "cashback", amount: "150", inAll: "150" },
+        { kind: "fuelWaiver", amount: "20", inAll: "1310" },
+      ],
+    });
+    // no product is printed, and the expiry ("NONE") is not kept
+    expect(r.card!.product).toBeUndefined();
+    expect(r.card!.rewards![0]!.expiring).toBeUndefined();
+  });
+
+  it("reads the earlier wording of the points' heading, and the months' points follow on from one another", async () => {
+    const one = await sbiCardStatement.parse(first, INR);
+    const two = await sbiCardStatement.parse(second, INR);
+    expect(cardFactsParam(one.card!)).toEqual({
+      date: "2023-07-07",
+      rewards: [{ programme: "Shop & Smile", unit: "points", opening: "1200", earned: "340", redeemed: "0", closing: "1540", earnedInAll: "15200" }],
+      given: [
+        { kind: "cashback", amount: "0", inAll: "0" },
+        { kind: "fuelWaiver", amount: "0", inAll: "1290" },
+      ],
+    });
+    // a month with no lines: nothing earned, what was there still there
+    expect(cardFactsParam(two.card!)).toEqual({
+      date: "2023-08-07",
+      rewards: [{ programme: "Shop & Smile", unit: "points", opening: "1540", earned: "0", redeemed: "0", closing: "1540", earnedInAll: "15200" }],
+      given: [
+        { kind: "cashback", amount: "0", inAll: "0" },
+        { kind: "fuelWaiver", amount: "0", inAll: "1290" },
+      ],
+    });
+    const three = await sbiCardStatement.parse(third, INR);
+    const points = [one, two, three].map((r) => r.card!.rewards![0]!);
+    for (const p of points) expect(p.opening!.plus(p.earned!).minus(p.redeemed!).eq(p.closing!)).toBe(true);
+    expect(points[0]!.closing!.eq(points[1]!.opening!) && points[1]!.closing!.eq(points[2]!.opening!)).toBe(true);
+    expect(points[2]!.earnedInAll!.minus(points[1]!.earnedInAll!).eq(points[2]!.earned!)).toBe(true);
+    // a statement held for its lines still says what the card gave
+    const held = await sbiCardStatement.parse(fixtureInput("cards", "sbi_card_misread_like.pdf"), INR);
+    expect(cardFactsParam(held.card!)).toEqual(cardFactsParam(three.card!));
+  });
+
+  it("a statement that prints neither block says only its day, and one not read says nothing of the card", async () => {
+    const r = await sbiCardStatement.parse(quietOf("bare", []), INR);
+    expect(r.warnings).toEqual([]);
+    expect(r.card).toEqual({ date: "2023-09-07" });
+    const unread = await sbiCardStatement.parse(statementOf("unread", ["100.00", "0.00", "500.00", "0.00", "700.00"], pointsOf("/Forfeited", [[38, "1200"], [108, "340"], [179, "0"], [240, "1540"]], "NONE")), INR);
+    expect(unread.rows).toEqual([]);
+    expect(unread.card).toBeUndefined();
+  });
+
+  it("reads the points by their order wherever each is centred, with commas or without, and keeps no expiry it prints", async () => {
+    const r = await sbiCardStatement.parse(quietOf("wide", pointsOf("/Forfeited", [[36, "12,345"], [113, "0"], [170, "10,000"], [240, "2345"]], "250 on 31 Mar 2024")), INR);
+    expect(r.warnings).toEqual([]);
+    expect(cardFactsParam(r.card!)).toEqual({ date: "2023-09-07", rewards: [{ programme: "Shop & Smile", unit: "points", opening: "12345", earned: "0", redeemed: "10000", closing: "2345" }] });
+    // the figures in one piece of text, as some files give a line
+    const glued = await sbiCardStatement.parse(quietOf("glued", pointsOf("/Reversed", [[38, "1200 340 0 1540"]], "NONE")), INR);
+    expect(cardFactsParam(glued.card!).rewards).toEqual([{ programme: "Shop & Smile", unit: "points", opening: "1200", earned: "340", redeemed: "0", closing: "1540" }]);
+  });
+
+  it("leaves out a block that does not read as it should, with nothing said, and reads the other", async () => {
+    const benefits = benefitsOf(HEADINGS, [
+      ["Cash Back ( ` )#", "12.50", "40.00", "1,040.00"],
+      ["Petrol Surcharge Waiver ( ` )#", "20.00", "140.00", "310.00"],
+      ["Reward Points", "340", "1900", "5200"],
+    ]);
+    const given = [
+      { kind: "cashback", amount: "12.5", inAll: "1040" },
+      { kind: "fuelWaiver", amount: "20", inAll: "310" },
+    ];
+    for (const [name, points] of [
+      // a figure missing: which three they are is not known
+      ["three", pointsOf("/Forfeited", [[38, "1200"], [108, "340"], [240, "1540"]], "NONE")],
+      // a figure that is no count of points
+      ["dashed", pointsOf("/Forfeited", [[38, "1200"], [108, "340"], [179, "-"], [240, "1540"]], "NONE")],
+      // a third column that is not what was redeemed
+      ["other", pointsOf("Adjusted", [[38, "1200"], [108, "340"], [179, "0"], [240, "1540"]], "NONE").filter(([, , str]) => str !== "Redeemed/Expired")],
+    ] as const) {
+      const r = await sbiCardStatement.parse(quietOf(name, [...points, ...benefits]), INR);
+      expect(r.warnings, name).toEqual([]);
+      // the section's own line of points still says what was earned, in this statement and since the card was issued
+      expect(cardFactsParam(r.card!), name).toEqual({ date: "2023-09-07", rewards: [{ unit: "points", earned: "340", earnedInAll: "5200" }], given });
+    }
+    // the section's columns in another order, or a line of it with a figure short: the line of points alone
+    const points = pointsOf("/Forfeited", [[38, "1200"], [108, "340"], [179, "0"], [240, "1540"]], "NONE");
+    const alone = { date: "2023-09-07", rewards: [{ programme: "Shop & Smile", unit: "points", opening: "1200", earned: "340", redeemed: "0", closing: "1540" }] };
+    const reordered = await sbiCardStatement.parse(quietOf("reordered", [...points, ...benefitsOf(["For this year", "For this statement", "From the card issue date"], [["Reward Points", "1900", "340", "5200"]])]), INR);
+    expect(reordered.warnings).toEqual([]);
+    expect(cardFactsParam(reordered.card!)).toEqual(alone);
+    const short = await sbiCardStatement.parse(quietOf("short", [...points, ...benefitsOf(HEADINGS, [["Cash Back ( ` )#", "12.50", "40.00", ""], ["Petrol Surcharge Waiver ( ` )#", "20.00", "140.00", "310.00"]])]), INR);
+    expect(short.warnings).toEqual([]);
+    expect(cardFactsParam(short.card!)).toEqual({ ...alone, given: [{ kind: "fuelWaiver", amount: "20", inAll: "310" }] });
   });
 
   it("reads the days it prints, and gives a card's last four digits only where four are printed", () => {

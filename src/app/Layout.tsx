@@ -6,7 +6,7 @@ import { KeyringWait } from "@/features/import/KeyringWait";
 import { isTauri } from "@/platform/env";
 import { Logo } from "@/ui/Logo";
 import { t, type StringKey } from "@/strings";
-import { useAppSettings } from "./queries";
+import { useAccounts, useAppSettings } from "./queries";
 import { RunGuard } from "./runGuard";
 import { HideFiguresControl } from "./HideFiguresControl";
 import { NewVersionNotice } from "./NewVersionNotice";
@@ -24,6 +24,7 @@ const nav: readonly { group: StringKey | null; pages: readonly { to: string; lab
       { to: "/returns", label: "app.menu.returns" },
       { to: "/cash-flow", label: "app.menu.cashFlow" },
       { to: "/spending", label: "app.menu.spending" },
+      { to: "/cards", label: "app.menu.cards" },
       { to: "/tax", label: "app.menu.tax" },
       { to: "/allocation", label: "app.menu.allocation" },
       { to: "/goals", label: "app.menu.goals" },
@@ -51,9 +52,17 @@ const nav: readonly { group: StringKey | null; pages: readonly { to: string; lab
   { group: null, pages: [{ to: "/settings", label: "app.menu.settings" }] },
 ];
 
-/** The menu's name for the page at `path` (its query left out); null for an address that is no page. */
-function pageName(path: string): string | null {
-  const at = path.split("?")[0];
+/** A credit card's own page: "/cards/<the account's id>". */
+const CARD_PAGE = /^\/cards\/([^/]+)$/;
+
+/**
+ * The name of the page at `path` (its query left out): the menu's, or for a card's page the card's own name (`cardName`,
+ * by the account's id; "the card" until the accounts are known); null for an address that is no page.
+ */
+function pageName(path: string, cardName: (id: string) => string | null): string | null {
+  const at = path.split("?")[0]!;
+  const card = CARD_PAGE.exec(at);
+  if (card) return cardName(decodeURIComponent(card[1]!)) ?? t("cards.page.backName");
   const page = nav.flatMap((g) => g.pages).find((p) => p.to === at);
   return page ? t(page.label) : null;
 }
@@ -70,6 +79,9 @@ export function Layout() {
   const page = useRef<HTMLDivElement>(null);
   const { back, shownAt, startAfresh } = useWayBack(main, page);
   const here = useLocation().pathname;
+  // a card's page is named by its card: Back from its transactions says which card it goes back to
+  const accounts = useAccounts().data;
+  const nameOf = (path: string) => pageName(path, (id) => accounts?.find((a) => a.id === id && a.type === "credit_card")?.name ?? null);
   const shell = (
     <div className="flex h-full">
       <aside className="flex w-52 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
@@ -124,7 +136,7 @@ export function Layout() {
         <ImportLeftOutNotice />
         <NewVersionNotice />
         <div ref={page} className="mx-auto max-w-7xl px-6 py-6">
-          <BackLink to={back} nameOf={pageName} />
+          <BackLink to={back} nameOf={nameOf} />
           <RunGuard>
             {/* asked for afresh, the page is drawn anew: nothing of the last turn is left on it */}
             <ShownAt.Provider key={shownAt.turn} value={shownAt}>

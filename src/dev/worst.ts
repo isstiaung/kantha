@@ -4,6 +4,7 @@
 import type { Db } from "@/core/db/drizzle";
 import type { NewTransaction, Price } from "@/core/db/schema";
 import { createFixedIncomeHolding } from "@/core/fixedincome/book";
+import { cardFactsParam, type CardFacts } from "@/core/importers/cards/facts";
 import { D } from "@/core/model/decimal";
 import { addDays, nowIso } from "@/core/model/dates";
 import * as repo from "@/core/repo";
@@ -79,6 +80,69 @@ export async function seedWorst(db: Db): Promise<void> {
   cash(broker.id, "DEPOSIT", "2025-01-02", "40000000", "Funds added");
   cash(usd.id, "DEPOSIT", "2025-01-02", "1500000", "Wire", { currency: "USD", fxRateToInr: D("85.6123") });
   cash(usd.id, "DEPOSIT", "2025-01-02", "25000", null, { currency: "USD" });
+
+  // cards: what a statement may print at its longest and largest. The long-named card's statements print its name alone,
+  // which changed; one card's print two programmes with a bonus table, one's what it earned in rupees (a refund alone, so less
+  // than nothing), and one's imports recorded nothing of the card
+  const statement = async (accountId: string, source: string, facts: CardFacts | null, covers: { from: string; to: string }, filename: string): Promise<string> => {
+    const id = newId();
+    await repo.createImportBatch(db, { id, source, accountId, filename, sha256: id.replace(/-/g, "").padEnd(64, "0"), storedPath: null, rowCount: 1, params: { covers, ...(facts ? { card: cardFactsParam(facts) } : {}) } });
+    return id;
+  };
+  await statement(card.id, "amex_card_pdf", { date: "2026-10-20", product: "American Express® Gold Card for International Travellers (Supplementary, Issued in Lieu of the Classic Green Charge Card)" }, { from: "2026-09-21", to: "2026-10-20" }, "Statement_Oct 2026.pdf");
+  await statement(card.id, "amex_card_pdf", { date: "2026-11-20", product: "American Express® Platinum Reserve Credit Card for International Travellers with Complimentary Membership of Partner Hotel Programmes (Supplementary)" }, { from: "2026-10-21", to: "2026-11-20" }, "Statement_Nov 2026 (duplicate copy requested at branch, password removed) FINAL v2.pdf");
+  const pointsCard = await acc("Signature Travel and Lifestyle Credit Card with Lounge Access – Add-on for Aleksandra Wiśniewska-Kowalczyk (Corporate Liability Waiver) ••0002", "The Hongkong and Shanghai Banking Corporation Limited", "credit_card");
+  const longProgramme = "Sample International Hotels and Resorts Worldwide Loyalty Programme Bonus Points (Co-branded, Second Year Onwards)";
+  cash(pointsCard.id, "OPENING_BALANCE", "2024-12-31", "0", "Opening balance");
+  for (const [n, day] of ["2026-10-17", "2026-11-17", "2026-12-17"].entries()) {
+    const from = addDays(`${day.slice(0, 5)}${String(Number(day.slice(5, 7)) - 1).padStart(2, "0")}${day.slice(7)}`, 1);
+    const on = await statement(
+      pointsCard.id,
+      "hdfc_card_pdf",
+      {
+        date: day,
+        product: "Signature Travel and Lifestyle Credit Card",
+        rewards: [
+          {
+            programme: longProgramme,
+            unit: "points",
+            opening: D("987654321").plus(n),
+            earned: D("123456789"),
+            redeemed: D("99999999"),
+            adjusted: D(n),
+            closing: D("1011111111"),
+            expiring: D("123456789"),
+            earnedOver: { from: addDays(from, -30), to: addDays(from, -1) },
+            bonus: [
+              { label: "Accelerated_Rewards_On_International_Online_Travel_Spends_Above_Threshold_Q3_FY2026_27_Promo_Code_TRAVELMORE", points: D("123333333") },
+              { label: "J", points: D(1) },
+              { label: "Reversal of bonus points credited in error in the previous statement cycle", points: D("40") },
+            ],
+            bonusTotal: D("123333294"),
+          },
+          ...(n === 1 ? [] : [{ programme: "J", unit: "points" as const, earned: D("0.5"), closing: D(0) }]),
+        ],
+        given: [{ kind: "cashback", amount: D("0.01"), inAll: D("12345678.90") }, { kind: "fuelWaiver", amount: D("9876543.21") }],
+      },
+      { from, to: day },
+      `${day}.pdf`,
+    );
+    const row = { importBatchId: on };
+    cash(pointsCard.id, "CARD_SPEND", addDays(day, -9), "9876543.21", "INTERNATIONAL HOTELS AND RESORTS WORLDWIDE RESERVATIONS CENTRE SINGAPORE SGP USD 109,273.00 @ 90.38 + MARKUP", { ...row, raw: { "Reward Points": "1,23,456" } });
+    cash(pointsCard.id, "CARD_SPEND", addDays(day, -8), "0.01", "J", { ...row, raw: { "Reward Points": "0" } });
+    cash(pointsCard.id, "CARD_PAYMENT", addDays(day, -7), "12345678.90", "INTERNATIONAL HOTELS AND RESORTS WORLDWIDE RESERVATIONS CENTRE SINGAPORE SGP", { ...row, raw: { "Reward Points": "- 9,87,654" } });
+    cash(pointsCard.id, "FEE", addDays(day, -6), "1234567.89", "FOREIGN CURRENCY TRANSACTION FEE (MARKUP) ON INTERNATIONAL HOTELS AND RESORTS WORLDWIDE RESERVATIONS CENTRE", row);
+    cash(pointsCard.id, "CARD_PAYMENT", addDays(day, -5), "0.01", "CONSOLIDATED FSW FOR THE STATEMENT PERIOD", row);
+    cash(pointsCard.id, "CARD_PAYMENT", addDays(day, -4), "98765.43", "CASHBACK CREDIT AGAINST PROMOTIONAL OFFER FOR THE FESTIVE SEASON (TERMS AND CONDITIONS APPLY)", row);
+  }
+  const rupeeCard = await acc("K", "ICICI Bank", "credit_card");
+  cash(rupeeCard.id, "OPENING_BALANCE", "2024-12-31", "0", "Opening balance");
+  const refundOnly = await statement(rupeeCard.id, "icici_card_pdf", { date: "2026-12-12", rewards: [{ programme: "Amazon Pay balance", unit: "money", earned: D("-0.01"), redeemed: D(0) }] }, { from: "2026-11-13", to: "2026-12-12" }, "k.pdf");
+  cash(rupeeCard.id, "CARD_PAYMENT", "2026-12-01", "1", "J", { importBatchId: refundOnly, raw: { "Reward Points": "-0.01" } });
+  const unreadCard = await acc("Card imported before the app read what its statements print about rewards", "SBI Card", "credit_card");
+  cash(unreadCard.id, "OPENING_BALANCE", "2024-12-31", "0", "Opening balance");
+  const unread = await statement(unreadCard.id, "sbi_card_pdf", null, { from: "2026-11-13", to: "2026-12-12" }, "sbi.pdf");
+  cash(unreadCard.id, "CARD_SPEND", "2026-12-02", "45000", "SAMPLE GROCERS EXAMPLETOWN", { importBatchId: unread });
 
   const buy = (accountId: string, instrumentId: string, quantity: string, price: string, currency = "INR") =>
     t.push({ accountId, instrumentId, type: "BUY", tradeDate: "2025-01-06", quantity: D(quantity), price: D(price), amount: D(quantity).times(price).toDecimalPlaces(2), currency, narration: null });

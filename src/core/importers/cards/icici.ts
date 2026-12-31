@@ -6,20 +6,27 @@
 //     "STATEMENT DATE" printed above the summary: what is owed stands on that day. A period can span months (the bank makes
 //     up no statement for a month with nothing owed and nothing bought or paid);
 //   - the lines under "Date | SerNo. | Transaction Details | Reward Points | Intl.# amount | Amount (in ₹)": the day in full,
-//     the serial number, the merchant with its place and country, the points earned (negative on a refund), the amount in
+//     the serial number, the merchant with its place and country, the points earned (0 on a payment or a charge, negative
+//     on a refund; kept as printed in `raw["Reward Points"]`, with a comma or a "+" where one is printed), the amount in
 //     the foreign currency where there is one, the rupee amount, with a trailing CR on a credit. A long merchant runs onto a
 //     line of its own close under its row. A masked card number on a line of its own heads the lines of that card (the
 //     primary card, an add-on, a card that replaced another): all of them are one account with one balance;
 //   - the table ends at the note under its last line ("# International Spends"); a later page that prints the heading again
-//     carries it on. The pie chart of spends printed left of the table, the offers, the reward summary, anything under that
-//     note and the pages of worked examples ("SL. No | Transaction | ₹") are never rows: a row is a line of the table with
-//     a full date in its Date column.
+//     carries it on. The pie chart of spends printed left of the table, the offers, anything under that note and the pages
+//     of worked examples ("SL. No | Transaction | ₹") are never rows: a row is a line of the table with a full date in its
+//     Date column;
+//   - the block headed "EARNINGS", left of the table's foot: "Earned" and "Earnings transfered to <a balance>", each with
+//     its figure under it. Earned is the points beside the period's lines added up, a refund's taken off, whichever card
+//     of the account they are under; the other is what the bank paid out of them. They are the card's rewards
+//     (cards/facts.ts), counted in money where the statement's own note says so ("*Earnings will be in the form of … balance"),
+//     in points otherwise. The block prints no balance before or after. A statement without the block has no rewards read
+//     (a product whose rewards are printed another way is not read here), and nothing is said of it.
 // The bank's own charges are FEE rows: a fee, interest or a charge it names without a place and country, and the tax on
 // one ("IGST-CI@18%"). The mark-up on a foreign purchase is inside its rupee amount. Rows, their balances and the checks
 // come from cards/statement.ts.
 
 import { addDays, type IsoDate } from "@/core/model/dates";
-import type { Dec } from "@/core/model/decimal";
+import { D, type Dec } from "@/core/model/decimal";
 import type { PdfPage, PdfTextItem } from "../pdf/extract";
 import { PdfPasswordError } from "../pdf/extract";
 import type { AccountHint, BespokeParser, ParseInput, ParseOptions, ParseResult } from "../bespoke/types";
@@ -27,6 +34,7 @@ import { addMonths, allLines, isPdfInput, pageLines, pdfPagesFor, type TextLine 
 import { identifiersOf, last4Of } from "../accountHints";
 import { parseAmount } from "../generic/parse";
 import { cardRows, type CardLine, type CardSummary } from "./statement";
+import type { CardFacts, CardRewards } from "./facts";
 import { money as showMoney } from "@/strings/format";
 
 export const ICICI_INSTITUTION = "ICICI Bank";
@@ -48,6 +56,16 @@ const CHARGE_RE = /\b(?:fees?|charges?|interest|surcharge|mark-?up|penal(?:ty)?)
 const ENDS_IN_COUNTRY_RE = /\s[A-Z]{2}$/;
 /** The note printed under the table's last line, on the "#" of its "Intl.# amount" column. */
 const TABLE_END_RE = /^#?\s*International\s+Spends\b/i;
+/** The points beside a line: a whole number, a comma in a long one, a sign before it. */
+const POINTS_RE = /^[+-]?\s*(?:\d{1,3}(?:,\d{2,3})+|\d+)$/;
+/** The block of what the card earned over the statement: its heading, and the labels its two figures stand under. */
+const EARNINGS_RE = /^EARNINGS$/i;
+const EARNED_RE = /^Earned$/i;
+const PAID_OUT_RE = /^Earnings\s+transferr?ed\s+to\b\s*(.*)$/i;
+/** The statement's note that what is earned is money in a balance, not points to redeem. */
+const AS_BALANCE_RE = /Earnings\s+will\s+be\s+in\s+the\s+form\s+of\s+.*\bbalance\b/i;
+/** A figure of that block: a count, with a comma in a long one, a sign, paise where it is money. */
+const COUNT_RE = /^[+-]?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?$/;
 
 /** Whether a PDF's first page is an ICICI Bank credit card statement. */
 export function isIciciCardStatementText(text: string): boolean {
@@ -263,7 +281,7 @@ function readRow(dateItem: PdfTextItem, rest: readonly PdfTextItem[], c: Columns
   const serial = text(rest.filter((it) => it.x < c.details - LEFT));
   const narration = text(rest.filter((it) => it.x >= c.details - LEFT && it.x < c.reward - LEFT));
   const between = right.filter((it) => it !== amountItem && it.x < amountItem.x);
-  const points = between.find((it) => /^-?\d+$/.test(it.str.trim()) && it.x < (c.reward + c.intl) / 2);
+  const points = between.find((it) => POINTS_RE.test(it.str.trim()) && it.x < (c.reward + c.intl) / 2);
   const foreign = text(between.filter((it) => it !== points));
   const credit = figure.credit || right.some((it) => it.x > amountItem.x && /^CR$/i.test(it.str.trim()));
   const raw: Record<string, string> = { Date: dateItem.str.trim() };
@@ -277,6 +295,53 @@ function readRow(dateItem: PdfTextItem, rest: readonly PdfTextItem[], c: Columns
   }
   raw.Amount = amountItem.str.trim();
   return { date: iso(Number(m[3]), month, day), narration, amount: figure.value, credit, raw };
+}
+
+/** How far left or right of a label of the earnings block its figure, or the rest of the label, may reach, in points. */
+const BESIDE = 10;
+/** How far under the block's heading its labels are printed, and how far under a label its figure, at most, in points. */
+const UNDER_HEADING = 40;
+const UNDER_LABEL = 40;
+
+/**
+ * What the statement's "EARNINGS" block says the card earned and the bank paid out of it; nothing where the block is not
+ * printed or prints no figure. A figure is the count printed under its label, in the label's own width.
+ */
+function readRewards(pages: readonly PdfPage[]): CardRewards[] {
+  for (const page of pages) {
+    const items = page.items.filter((it) => it.str.trim() !== "");
+    const heading = items.find((it) => EARNINGS_RE.test(it.str.trim()));
+    if (!heading) continue;
+    const block = items.filter((it) => it.y > heading.y && it.y - heading.y <= UNDER_HEADING);
+    const within = (label: PdfTextItem, x: number) => x >= label.x - BESIDE && x <= label.x + label.width + BESIDE;
+    const figureUnder = (label: PdfTextItem | undefined): PdfTextItem | undefined =>
+      label &&
+      items
+        .filter((it) => it.y > label.y && it.y - label.y <= UNDER_LABEL && COUNT_RE.test(it.str.trim()) && within(label, it.x + it.width / 2))
+        .sort((a, b) => a.y - b.y)[0];
+    const count = (it: PdfTextItem | undefined): Dec | undefined => (it ? D(it.str.trim().replace(/[,+]/g, "")) : undefined);
+    const earnedLabel = block.find((it) => EARNED_RE.test(it.str.trim()));
+    const paidLabel = block.find((it) => PAID_OUT_RE.test(it.str.trim()));
+    const earnedFigure = figureUnder(earnedLabel);
+    const paidFigure = figureUnder(paidLabel);
+    if (!earnedFigure && !paidFigure) return [];
+    // where the earnings go: the rest of the label's own line, and its further lines above its figure
+    let programme = "";
+    if (paidLabel) {
+      const until = paidFigure ? paidFigure.y : paidLabel.y + UNDER_LABEL;
+      const more = items.filter((it) => it.y > paidLabel.y && it.y < until - 1 && within(paidLabel, it.x) && !COUNT_RE.test(it.str.trim())).sort((a, b) => a.y - b.y || a.x - b.x);
+      programme = [PAID_OUT_RE.exec(paidLabel.str.trim())![1]!, ...more.map((it) => it.str.trim())]
+        .join(" ")
+        .replace(/\*+$/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    const asBalance = pageLines(page).some((l) => AS_BALANCE_RE.test(l.text));
+    const earned = count(earnedFigure);
+    const redeemed = count(paidFigure);
+    return [{ ...(programme ? { programme } : {}), unit: asBalance ? "money" : "points", ...(earned !== undefined ? { earned } : {}), ...(redeemed !== undefined ? { redeemed } : {}) }];
+  }
+  return [];
 }
 
 /** The card a statement is of: the number its file is named by, else the last card its lines are under (a card that replaced another is printed after it). */
@@ -315,6 +380,12 @@ export const iciciCardStatement: BespokeParser = {
     const hint = iciciHint({ last4: statementCard(input.filename, cards), product: head.product });
     const ids = identifiersOf(hint);
     const base: ParseResult = { rows: [], warnings: [], checkpoints: [], instrumentsSeen: [], accountHints: [hint], ...(Object.keys(ids).length > 0 ? { accountIdentifiers: ids } : {}), ...(head.period ? { covers: head.period } : {}) };
+    // the card as this statement names it, and what it says the card earned: of the statement's own day, the last of its period
+    if (head.period) {
+      const rewards = readRewards(pages);
+      const card: CardFacts = { date: head.period.to, ...(head.product ? { product: head.product } : {}), ...(rewards.length > 0 ? { rewards } : {}) };
+      base.card = card;
+    }
     if (head.unbalanced) {
       const u = head.unbalanced;
       base.warnings.push(`The statement's summary could not be read: previous ${showMoney(u.previous, currency)} plus purchases ${showMoney(u.purchases, currency)} and cash advances ${showMoney(u.cash, currency)} less payments ${showMoney(u.credits, currency)} is not its total amount due ${showMoney(u.due, currency)}`);

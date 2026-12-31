@@ -9,7 +9,11 @@
 //   - empty_like: the second, no lines at all, the credit balance carried;
 //   - like: the third, the newer heading ("for Statement Period: … to …"), lines over two pages: lines dated on the day before the
 //     period, a payment, a waiver, a fee with its tax, a refund, a purchase abroad, a second cardholder.
-// The fourth prints debits its lines do not reach. All data is synthetic: no real names, numbers or merchants.
+// The fourth prints debits its lines do not reach. Each statement also prints what the card gave: a line of points under
+// "SHOP & SMILE SUMMARY" (its third heading "Redeemed/Expired" over "/Forfeited" in the first two months, over "/Reversed" in
+// the third; each figure centred under its heading, five digits with no comma) and the "SAVINGS AND BENEFITS SECTION" on the
+// page after the lines (cash back, petrol surcharge waiver, reward points: for this statement, this year, since the card was
+// issued). The points follow on from month to month. All data is synthetic: no real names, numbers or merchants.
 //
 //   node scripts/fixtures/sbi-card-pdf.mjs
 
@@ -66,10 +70,14 @@ function build(file, s) {
   put(321, ["( ` )", 51], ["Credits", 130], ["( ` )", 156], ["Debits", 212], ["Interest Charges", 274], ["( ` )", 328], ["( ` )", 380]);
   put(324, ["( ` )", 236]);
   put(341, [owed(s.previous), 38], [fig(s.credits), 120], [fig(s.purchases + (s.printedExtra ?? 0)), 204], [fig(s.charges), 281], [s.printedExtra ? owed(rupee(closing + s.printedExtra)) : total, 370]);
+  // each figure centred under its heading: where it starts moves with its width
+  const centred = (str, middle, y) => text(str, middle - doc.font("Helvetica").fontSize(FONT).widthOfString(str) / 2, y);
+  const [before, earned, redeemed] = s.points;
   put(372, ["SHOP & SMILE SUMMARY", 175]);
   put(393, ["Redeemed/Expired", 160]);
-  put(398, ["Previous Balance", 28], ["Earned", 108], ["/Forfeited", 172], ["Closing Balance", 230], ["Points Expiry Details", 326]);
-  put(413, ["0", 45], ["500", 108], ["0", 179], ["500", 242], ["NONE", 342]);
+  put(398, ["Previous Balance", 28], ["Earned", 108], [s.redeemedHeading, 172], ["Closing Balance", 230], ["Points Expiry Details", 326]);
+  [before, earned, redeemed, before + earned - redeemed].forEach((n, i) => centred(String(n), [47, 114, 181, 248][i], 413));
+  put(413, ["NONE", 342]);
   tableHead(439);
   put(448, [s.heading, 157]);
   let y = 468;
@@ -101,9 +109,14 @@ function build(file, s) {
   doc.addPage();
   put(71, ["SAVINGS AND BENEFITS SECTION", 235]);
   put(93, ["For this statement", 220], ["For this year", 354], ["From the card issue date", 456]);
-  put(106, ["Cash Back", 37], ["( ` )#", 75], ["0.00", 250], ["0.00", 369], ["0.00", 499]);
-  put(117, ["Petrol Surcharge Waiver", 38], ["( ` )#", 128], ["20.00", 248], ["20.00", 367], ["20.00", 496]);
-  put(129, ["Reward Points", 38], ["500", 251], ["500", 370], ["500", 500]);
+  // [for this statement, for this year, from the card issue date], each centred under its heading
+  const across = (y, values, show) => values.forEach((n, i) => centred(show(n), [257, 376, 506][i], y));
+  put(106, ["Cash Back", 37], ["( ` )#", 75]);
+  across(106, s.cashBack, fig);
+  put(117, ["Petrol Surcharge Waiver", 38], ["( ` )#", 128]);
+  across(117, s.waiver, fig);
+  put(129, ["Reward Points", 38]);
+  across(129, [earned, ...s.pointsSince], String);
   put(141, ["# with effect from transactions dated 17-Nov-2011.", 43]);
   put(532, ["DSTMT XXXX Statement Period in MMYY", 402]);
   doc.addPage();
@@ -126,11 +139,17 @@ const NUMBER = "XXXX XXXX XXXX XX42";
 // the first month: a payment a little over what was owed
 const CREDIT = [["16 Jun 23", ["PAYMENT RECEIVED 000AB012345CDEFGH"], 281800, "C"]];
 const one = { previous: 281736, ...totals(CREDIT, () => false) };
-build("sbi_card_credit_like.pdf", { holder: HOLDER, number: NUMBER, date: "07 Jul 2023", due: "27 Jul 2023", heading: "for Statement dated 07 Jul 2023", ...one, lines: CREDIT });
+// what the card gave: `points` is [previous balance, earned, redeemed], `pointsSince` the points earned [this year, since the
+// card was issued], `cashBack` and `waiver` paise [for this statement, this year, since the card was issued]
+const GAVE_ONE = { redeemedHeading: "/Forfeited", points: [1200, 340, 0], pointsSince: [1900, 15200], cashBack: [0, 0, 0], waiver: [0, 12000, 129000] };
+const GAVE_TWO = { redeemedHeading: "/Forfeited", points: [1540, 0, 0], pointsSince: [1900, 15200], cashBack: [0, 0, 0], waiver: [0, 12000, 129000] };
+// the later wording of the third heading; points redeemed, a waiver among the lines, a cash back
+const GAVE_THREE = { redeemedHeading: "/Reversed", points: [1540, 10460, 1000], pointsSince: [12360, 25660], cashBack: [15000, 15000, 15000], waiver: [2000, 14000, 131000] };
+build("sbi_card_credit_like.pdf", { holder: HOLDER, number: NUMBER, date: "07 Jul 2023", due: "27 Jul 2023", heading: "for Statement dated 07 Jul 2023", ...one, ...GAVE_ONE, lines: CREDIT });
 const oneClosing = one.previous - one.credits + one.purchases + one.charges;
 
 // the second month: nothing bought, nothing paid
-build("sbi_card_empty_like.pdf", { holder: HOLDER, number: NUMBER, date: "07 Aug 2023", due: "27 Aug 2023", heading: "for Statement dated 07 Aug 2023", previous: oneClosing, credits: 0, purchases: 0, charges: 0, lines: [] });
+build("sbi_card_empty_like.pdf", { holder: HOLDER, number: NUMBER, date: "07 Aug 2023", due: "27 Aug 2023", heading: "for Statement dated 07 Aug 2023", previous: oneClosing, credits: 0, purchases: 0, charges: 0, ...GAVE_TWO, lines: [] });
 
 // the third month
 const LINES = [
@@ -151,7 +170,7 @@ const LINES = [
   ["01 Sep 23", ["BLUE CINEMA", "SAMPLE CITY IN"], 64000, "D"],
 ];
 const isCharge = (r) => r[0] === null || /^ANNUAL FEE/.test(r[1][0]);
-const three = { holder: HOLDER, number: NUMBER, date: "07 Sep 2023", due: "27 Sep 2023", heading: "for Statement Period: 08 Aug 23 to 07 Sep 23", previous: oneClosing, ...totals(LINES, isCharge), lines: LINES };
+const three = { holder: HOLDER, number: NUMBER, date: "07 Sep 2023", due: "27 Sep 2023", heading: "for Statement Period: 08 Aug 23 to 07 Sep 23", previous: oneClosing, ...totals(LINES, isCharge), ...GAVE_THREE, lines: LINES };
 build("sbi_card_like.pdf", three);
 // the summary says 1,000.00 more was bought than the lines show
 build("sbi_card_misread_like.pdf", { ...three, printedExtra: 100000 });
