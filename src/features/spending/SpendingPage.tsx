@@ -109,10 +109,13 @@ export function SpendingPage() {
     const totalBefore = range.before ? spendTotal(items, range.before.from, range.before.to) : null;
     // what is to be reimbursed: every payee said to be, whenever it was paid, and every payee with a row said to be in these days
     const claimedNow = new Map(byParty({ ...spent, items: spent.items.filter((i) => i.claim) }, from, to).map((l) => [l.party.key, l]));
+    // every payment to each of them in these days, marked or not: what "Choose payments" opens, to say which are the owner's own
+    const paidNow = new Map(byParty(spent, from, to).map((l) => [l.party.key, l]));
+    const ownOf = (key: string) => spent.items.filter((i) => i.party === key && i.rowSaid === "no" && i.date >= from && i.date <= to).length;
     const toBeReimbursed = [...new Set([...[...spent.parties.values()].filter((p) => p.claimAll).map((p) => p.key), ...claimedNow.keys()])]
-      .flatMap((key): { party: SpendParty; line: PartyLine | null }[] => {
+      .flatMap((key): { party: SpendParty; line: PartyLine | null; paid: PartyLine | null; own: number }[] => {
         const party = spent.parties.get(key);
-        return party ? [{ party, line: claimedNow.get(key) ?? null }] : [];
+        return party ? [{ party, line: claimedNow.get(key) ?? null, paid: paidNow.get(key) ?? null, own: ownOf(key) }] : [];
       })
       .sort((a, b) => (b.line?.inr ?? ZERO).cmp(a.line?.inr ?? ZERO) || a.party.name.localeCompare(b.party.name));
     // payees that are no spending: every one of them, whenever its transactions were, with what falls in these days
@@ -464,7 +467,7 @@ export function SpendingPage() {
 
       <section className="mt-8">
         <h2 className="text-sm font-semibold">{t("spending.claim.title")}</h2>
-        <p className="mb-2 text-xs text-neutral-500">{t("spending.claim.intro", { mark: t("spending.claim.mark"), whose: t("spending.whose.own"), payAndBack: t("cashflow.payers.counts.payAndBack"), back: t("cashflow.payers.credit.back") })}</p>
+        <p className="mb-2 text-xs text-neutral-500">{t("spending.claim.intro", { mark: t("spending.claim.mark"), choose: t("spending.claim.choose"), rowNot: t("spending.claim.rowNot"), whose: t("spending.whose.own"), payAndBack: t("cashflow.payers.counts.payAndBack"), back: t("cashflow.payers.credit.back") })}</p>
         {view.toBeReimbursed.length > 0 && (
           <Table>
             <thead>
@@ -478,11 +481,13 @@ export function SpendingPage() {
               </tr>
             </thead>
             <tbody>
-              {view.toBeReimbursed.map(({ party, line }) => (
+              {view.toBeReimbursed.map(({ party, line, paid, own }) => (
                 <tr key={party.key} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                   <Td>
                     <span className="font-medium">{party.name}</span>
-                    <div className="text-xs text-neutral-500">{t(party.claimAll ? "spending.claim.everyPayment" : "spending.claim.somePayments")}</div>
+                    <div className="text-xs text-neutral-500">
+                      {!party.claimAll ? t("spending.claim.somePayments") : own > 0 ? t("spending.claim.everyPaymentBut", { count: own }) : t("spending.claim.everyPayment")}
+                    </div>
                   </Td>
                   <Td right>{line?.count ?? 0}</Td>
                   <Td>{line ? fmtDate(line.first) : "—"}</Td>
@@ -495,6 +500,16 @@ export function SpendingPage() {
                     )}
                   </Td>
                   <Td>
+                    {paid && (
+                      <button
+                        type="button"
+                        className="mr-3 whitespace-nowrap text-xs text-neutral-500 underline underline-offset-2"
+                        aria-label={t("spending.claim.chooseLabel", { payee: party.name })}
+                        onClick={() => open(paid.txnIds, t("spending.labels.payeePeriod", { payee: party.name, period: range.label }))}
+                      >
+                        {t("spending.claim.choose")}
+                      </button>
+                    )}
                     {party.claimAll && (
                       <button
                         type="button"

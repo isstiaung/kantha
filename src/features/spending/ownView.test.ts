@@ -71,3 +71,19 @@ describe("what Spending opens on", () => {
     expect(text).toContain("Spent, FY 2025-26 so far ₹600");
   });
 });
+
+describe("a payee whose every payment is to be reimbursed", () => {
+  it("says it is every payment, says how many the owner took back as their own, and leads to its payments to choose among", () => {
+    const plain = readWith({});
+    const item = plain.items.find((i) => i.txnId === flight.id)!;
+    const airline = plain.parties.get(item.party)!;
+    shown.spent = readWith({ ...Object.fromEntries(airline.keys.map((k) => [k, "all" as const])), [item.rowKey!]: "no" });
+    const html = render(createElement(SpendingPage));
+    const text = words(html);
+    // the button of a payee not yet marked says what it does
+    expect(text).toContain("All to be reimbursed");
+    expect(text).toContain("every payment but 1 you said is your own");
+    expect(text).toContain("Choose payments");
+    expect(html).toContain("Choose which payments to");
+  });
+});

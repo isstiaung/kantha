@@ -119,11 +119,17 @@
   },
   "claim": {
     "title": "To be reimbursed",
-    "intro": "Spending you did for an employer or a client, who pays it back. To mark everything paid to a payee, click \"{mark}\" beside it under Who. To mark one transaction, click an amount to open its transactions and mark it there. What is marked is left out of \"{whose}\" from the day it was spent, whenever it is reimbursed. The money that pays it back counts as a reimbursement once Cash flow knows it is one: under Who pays you, set its payer to \"{payAndBack}\", or set the one credit to \"{back}\". Until then it is still shown as owed to you.",
-    "mark": "To be reimbursed",
+    "intro": "Spending you did for an employer or a client, who pays it back. To mark every payment to a payee, click \"{mark}\" beside it under Who. If some of its payments were your own, click \"{choose}\" beside it below and click \"{rowNot}\" on those. To mark only one transaction, click an amount to open its transactions and mark it there. What is marked is left out of \"{whose}\" from the day it was spent, whenever it is reimbursed. The money that pays it back counts as a reimbursement once Cash flow knows it is one: under Who pays you, set its payer to \"{payAndBack}\", or set the one credit to \"{back}\". Until then it is still shown as owed to you.",
+    "mark": "All to be reimbursed",
+    "choose": "Choose payments",
+    "chooseLabel": "Choose which payments to {payee} are to be reimbursed",
     "markLabel": "Everything paid to {payee} is to be reimbursed",
     "badge": "To be reimbursed",
     "everyPayment": "every payment",
+    "everyPaymentBut": {
+      "one": "every payment but {count} you said is your own",
+      "other": "every payment but {count} you said are your own"
+    },
     "somePayments": "the transactions you marked",
     "undoLabel": "{payee} is no longer to be reimbursed",
     "rowMark": "To be reimbursed",
