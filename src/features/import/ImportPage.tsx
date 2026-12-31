@@ -53,6 +53,7 @@ import { instrumentsToCheckAfterImport } from "@/core/market";
 import { acquireLedgerLock } from "@/core/ledgerLock";
 import { perform, type ReplayResult } from "@/core/decisions";
 import { asWritten, t, type StringKey } from "@/strings";
+import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
 import { money, quantity, withDays } from "@/strings/format";
 import { D } from "@/core/model/decimal";
 
@@ -217,7 +218,7 @@ export function ImportPage() {
   // files picked and read, columns named, nothing imported yet: all of it is lost by leaving the page
   useAskBeforeLeaving(t("imports.guard.unfinished"), !busy && (step === "map" || step === "preview"));
   const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[]; auto: string[] } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[]; auto: string[]; view: TransactionsRowsState } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);
   const pwAsked = useRef(0);
   // the choice to save a password carries from one question to the next
@@ -745,6 +746,16 @@ export function ImportPage() {
         deposits: follow.deposits,
         decisions: replayLines(follow.replay),
         auto: follow.auto?.lines ?? [],
+        // what "View transactions" opens: the rows these files brought; where they brought none (all of it was in already, or
+        // the file has no transactions: holdings, a quiet month), the account's rows
+        view: await (async (): Promise<TransactionsRowsState> => {
+          const written = outcomes.flatMap((o) => (o.commit ? [{ batchId: o.commit.batchId, filename: o.filename }] : []));
+          const withRows = new Set(await repo.importsWithRows(db, written.map((b) => b.batchId)));
+          const brought = written.filter((b) => withRows.has(b.batchId));
+          if (brought.length === 0) return { accountId: account.id };
+          const label = brought.length === 1 ? t("transactions.labels.import", { file: asWritten(brought[0]!.filename), date: day }) : t("transactions.labels.imports", { count: brought.length, date: day });
+          return { importBatchIds: brought.map((b) => b.batchId), label };
+        })(),
       };
       if (!parser && mapping && savePreset && presetName.trim()) {
         await perform(db, "preset.save", {
@@ -1245,7 +1256,7 @@ export function ImportPage() {
           )}
           <div className="mt-1 text-xs text-neutral-500">{t("imports.done.copiesKept")}</div>
           <div className="mt-4 flex gap-2">
-            <Button variant="primary" onClick={() => navigate("/transactions")}>
+            <Button variant="primary" onClick={() => void navigate("/transactions", { state: result.view })}>
               {t("imports.done.viewTransactions")}
             </Button>
             <Button onClick={reset}>{t("imports.done.importMore")}</Button>

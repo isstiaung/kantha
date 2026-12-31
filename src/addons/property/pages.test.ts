@@ -2,6 +2,7 @@
 // no place for it on the form for any other account, which says where it is added.
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { Db } from "@/core/db/drizzle";
@@ -21,7 +22,7 @@ async function pages(db: Db) {
   client.setQueryData(["instruments"], input.instruments);
   client.setQueryData(["engineInput"], input);
   client.setQueryData(["settings"], await repo.getAppSettings(db));
-  return { input, html: (el: ReactElement) => renderToStaticMarkup(createElement(QueryClientProvider, { client }, el)) };
+  return { input, html: (el: ReactElement) => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, el))) };
 }
 const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
 const form = { onSubmit: () => undefined, onCancel: () => undefined };

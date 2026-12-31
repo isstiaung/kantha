@@ -65,7 +65,7 @@ export function SpendingPage() {
   const file = useDbMutation((d, p: Filed) => perform(d, "spending.merchant", p));
   const own = useDbMutation((d, p: Own) => perform(d, "spending.own", p));
   const claim = useDbMutation((d, p: Claimed) => perform(d, "spending.claim", p));
-  const [whoseSaid, setWhose] = useViewState<Whose>("whose", "own");
+  const [whoseSaid, setWhose] = useViewState<Whose | null>("whose", null);
   const [step, setStep] = useViewState<CashFlowStep>("step", "fy");
   /** A period's key, ALL, or null for the period today falls in. */
   const [picked, setPicked] = useViewState<string | null>("picked", null);
@@ -76,7 +76,9 @@ export function SpendingPage() {
 
   // there is a choice only once something is to be reimbursed, or was: until then all of it is the owner's own
   const hasSplit = useMemo(() => spent?.items.some((i) => i.claim || i.back) ?? false, [spent]);
-  const whose: Whose = hasSplit ? whoseSaid : "all";
+  // until the owner marks something, the page is what it always was: everything, as Cash flow counts it
+  const anyClaim = useMemo(() => spent?.items.some((i) => i.claim) ?? false, [spent]);
+  const whose: Whose = !hasSplit ? "all" : (whoseSaid ?? (anyClaim ? "own" : "all"));
   const first = analytics?.earliest ?? null;
   const periods = useMemo(() => (first ? cashFlowPeriods(step, first, asOf) : []), [first, step, asOf]);
 
@@ -169,6 +171,9 @@ export function SpendingPage() {
     setAllParties(false);
   };
   const changeOfTotal = changeOn(view.total, view.totalBefore ?? undefined);
+  /** What the rows behind a total of the page are, in words: the owner's own spending or all of it, over `period`. */
+  const spentLabel = (period: string) => (whose === "own" ? t("spending.labels.ownPeriod", { period }) : t("spending.labels.spentPeriod", { period }));
+  const topMonth = view.topMonth;
 
   return (
     <>
@@ -249,8 +254,18 @@ export function SpendingPage() {
           }
         />
         <Tile label={t("spending.tiles.perMonth")} value={fmtInrCompact(view.perMonth)} note={t("spending.tiles.perMonthNote")} />
-        <Tile label={t("spending.tiles.topMonth")} value={view.topMonth ? monthLabel(view.topMonth.month) : "—"} note={view.topMonth ? fmtMoney(view.topMonth.inr, "INR", 0) : ""} />
-        <Tile label={t("spending.tiles.biggest")} value={top ? fmtInrCompact(top.inr) : "—"} note={top ? t("spending.tiles.biggestNote", { payee: nameOf(top.party), date: top.date }) : ""} />
+        <Tile
+          label={t("spending.tiles.topMonth")}
+          value={topMonth ? monthLabel(topMonth.month) : "—"}
+          note={topMonth ? fmtMoney(topMonth.inr, "INR", 0) : ""}
+          onOpen={topMonth ? () => open(topMonth.txnIds, spentLabel(monthLabel(topMonth.month))) : undefined}
+        />
+        <Tile
+          label={t("spending.tiles.biggest")}
+          value={top ? fmtInrCompact(top.inr) : "—"}
+          note={top ? t("spending.tiles.biggestNote", { payee: nameOf(top.party), date: top.date }) : ""}
+          onOpen={top ? () => open([top.txnId], t("spending.labels.payeeDate", { payee: nameOf(top.party), date: top.date })) : undefined}
+        />
       </div>
 
       <h2 className="mb-2 text-sm font-semibold">{t("spending.when.title")}</h2>
@@ -339,7 +354,7 @@ export function SpendingPage() {
           <tr className="font-medium">
             <Td>{t("spending.spent")}</Td>
             <Td right>
-              <span className="num">{fmtMoney(view.total, "INR", 0)}</span>
+              <Amount value={view.total} onClick={() => open(view.categories.flatMap((c) => c.txnIds), spentLabel(range.label))} />
             </Td>
             <Td right />
             <Td right>{view.categories.reduce((n, c) => n + c.count, 0)}</Td>
@@ -350,12 +365,12 @@ export function SpendingPage() {
         </tbody>
       </Table>
       <p className="mt-2 text-xs text-neutral-500">
-        {t("spending.what.note")}
+        {whose === "own" ? t("spending.what.ownNote", { all: t("spending.whose.all") }) : t("spending.what.note")}
       </p>
 
       <section className="mt-8">
         <h2 className="text-sm font-semibold">{t("spending.who.title")}</h2>
-        <p className="mb-1 text-xs text-neutral-500">{t("spending.who.intro")}</p>
+        <p className="mb-1 text-xs text-neutral-500">{t(whose === "own" ? "spending.who.ownIntro" : "spending.who.intro")}</p>
         <p className="mb-2 text-xs text-neutral-500">{t("spending.who.notSpendingHint", { option: t("spending.who.notSpending"), pay: t("terms.pay") })}</p>
         <Table>
           <thead>
@@ -449,7 +464,7 @@ export function SpendingPage() {
 
       <section className="mt-8">
         <h2 className="text-sm font-semibold">{t("spending.claim.title")}</h2>
-        <p className="mb-2 text-xs text-neutral-500">{t("spending.claim.intro", { mark: t("spending.claim.mark"), whose: t("spending.whose.own") })}</p>
+        <p className="mb-2 text-xs text-neutral-500">{t("spending.claim.intro", { mark: t("spending.claim.mark"), whose: t("spending.whose.own"), payAndBack: t("cashflow.payers.counts.payAndBack"), back: t("cashflow.payers.credit.back") })}</p>
         {view.toBeReimbursed.length > 0 && (
           <Table>
             <thead>
@@ -581,11 +596,20 @@ export function SpendingPage() {
   );
 }
 
-function Tile({ label, value, note }: { label: string; value: string; note: ReactNode }) {
+/** A figure of the page; with `onOpen`, its value opens the rows behind it. */
+function Tile({ label, value, note, onOpen }: { label: string; value: string; note: ReactNode; onOpen?: (() => void) | undefined }) {
   return (
     <Card className="p-4">
       <div className="text-xs text-neutral-500">{label}</div>
-      <div className="num mt-1 text-2xl font-semibold">{value}</div>
+      <div className="num mt-1 text-2xl font-semibold">
+        {onOpen ? (
+          <button type="button" className="underline decoration-neutral-300 underline-offset-4 hover:decoration-current dark:decoration-neutral-700" title={t("spending.openTransactions")} onClick={onOpen}>
+            {value}
+          </button>
+        ) : (
+          value
+        )}
+      </div>
       <div className="mt-1 text-xs text-neutral-500">{note}</div>
     </Card>
   );

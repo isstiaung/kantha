@@ -7,7 +7,7 @@ import type { Instrument } from "@/core/db/schema";
 import type * as repo from "@/core/repo";
 import { perform } from "@/core/decisions";
 import { useDbMutation, useInstruments } from "@/app/queries";
-import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState, LongName } from "@/ui/primitives";
+import { Badge, Button, Dialog, EmptyState, ErrorText, Input, loadGate, PageHeader, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
 import { ASSET_CLASS_LABELS, GEO_LABELS, KIND_LABELS } from "@/ui/labels";
 import { InstrumentForm, type GrantFairValue } from "./InstrumentForm";
 import { goldPurityAssumed } from "@/core/market/sources/gold";
@@ -18,6 +18,8 @@ import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { allIdentifiers } from "./kinds";
 import { useViewState } from "@/app/viewState";
+import { useFocusRow } from "@/app/focusRow";
+import { ToTransactions } from "@/features/accounts/ToTransactions";
 
 const PURITY_KEY: Record<string, StringKey> = { "24k": "instruments.source.carat24", "22k": "instruments.source.carat22", "18k": "instruments.source.carat18" };
 
@@ -38,6 +40,8 @@ export function InstrumentsPage() {
   const editing = useSavingDialog<Instrument | "new">();
   const [q, setQ] = useViewState("q", "");
   const deleting = useSavingDialog<Instrument>();
+  // the instrument another page's item is about (Reconcile's "Needs attention", a To settle item)
+  const focus = useFocusRow();
   // /instruments?events=<id> opens that holding's Events list (a To settle item links there)
   const [params, setParams] = useSearchParams();
   const eventsFor = params.get("events");
@@ -107,9 +111,9 @@ export function InstrumentsPage() {
           </thead>
           <tbody>
             {rows.map((i) => (
-              <tr key={i.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+              <tr key={i.id} {...focus.row(i.id, "hover:bg-neutral-50 dark:hover:bg-neutral-900/60")}>
                 <Td>
-                  <LongName text={i.name} className="font-medium" />
+                  <ToTransactions rows={{ instrumentId: i.id }} name={i.name} long className="font-medium" />
                 </Td>
                 <Td className="whitespace-nowrap">{KIND_LABELS[i.kind]}</Td>
                 <Td className="num">{i.symbol ?? "—"}</Td>

@@ -281,8 +281,11 @@ export const spendingMerchant = defineAction({
   describe: (p) => (p.category === null ? t("core.decisions.payeeAsAppReads", { payee: p.merchant }) : t("core.decisions.payeeFiled", { payee: p.merchant, category: CATEGORY_LABEL[p.category] ?? p.category })),
 });
 
-/** `row`: the one row it is said of (its day and amount, for the line); without it, it is said of everything paid to the payee. */
-type ClaimSaid = { payee: string; keys: string[]; claim: boolean | null; row?: { date: string; amount: string; currency?: string } };
+/**
+ * `row`: the one row it is said of (its day and amount, for the line; `back` when it is money that came from the payee);
+ * without it, it is said of everything paid to the payee.
+ */
+type ClaimSaid = { payee: string; keys: string[]; claim: boolean | null; row?: { date: string; amount: string; currency?: string; back?: true } };
 
 /**
  * Spending: what the owner is to be paid back for, kept under the party's name as statements print it, or under one row's
@@ -296,6 +299,7 @@ export const spendingClaim = defineAction({
   describe: (p) => {
     if (!p.row) return t(p.claim ? "core.decisions.payeeClaim" : "core.decisions.payeeNotClaim", { payee: p.payee });
     const values = { amount: money(D(p.row.amount).abs(), p.row.currency ?? "INR"), payee: p.payee, date: p.row.date };
+    if (p.row.back) return p.claim === null ? t("core.decisions.refundAsPayee", { ...values }) : t(p.claim ? "core.decisions.refundClaim" : "core.decisions.refundNotClaim", { ...values });
     return p.claim === null ? t("core.decisions.spendAsPayee", { ...values }) : t(p.claim ? "core.decisions.spendClaim" : "core.decisions.spendNotClaim", { ...values });
   },
 });

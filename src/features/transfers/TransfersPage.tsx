@@ -33,6 +33,23 @@ import { t, type StringKey } from "@/strings";
 import { money, percent, quantity } from "@/strings/format";
 import { D } from "@/core/model/decimal";
 import { useViewState } from "@/app/viewState";
+import { useFocusRow } from "@/app/focusRow";
+import { ToTransactions } from "@/features/accounts/ToTransactions";
+import { askedAndNotListed, TRANSFER_SECTIONS } from "./sections";
+
+/** How many transfers with no other side, or with more than one account to choose from, are listed before "and N more". */
+const LISTED = 50;
+
+/** The two transactions of a transfer, linked or only possible, on the Transactions page: a quiet link among a row's buttons. */
+function BothSides({ out, inn, from, to }: { out: Transaction; inn: Transaction; from: Account | undefined; to: Account | undefined }) {
+  const name = (a: Account | undefined) => (a ? `${a.institution} · ${a.name}` : t("transfers.page.unknownAccount"));
+  const label = t("transfers.page.bothSides", { from: name(from), to: name(to), date: out.tradeDate });
+  return (
+    <ToTransactions rows={{ ids: [out.id, inn.id], label }} name={label} className="self-center whitespace-nowrap px-1 text-xs text-neutral-600 dark:text-neutral-400">
+      {t("terms.transactions")}
+    </ToTransactions>
+  );
+}
 
 const SUGGESTIONS_KEY = (o: SuggestOptions) => ["transfers", "suggestions", o] as const;
 const LINKS_KEY = ["transfers", "links"] as const;
@@ -114,7 +131,18 @@ export function TransfersPage() {
   const keep = useDbMutation((db, linkId: string) => perform(db, "transfer.keep", { linkId }));
 
   const rows = suggestions.data ?? [];
+  // the transaction, or the part of the page, another page's item is about (Reconcile's "Needs attention")
+  const focus = useFocusRow();
+  /** What a row is found by: the asked transaction where it is one of the row's, else the row's own key. */
+  const foundBy = (ids: readonly string[], own: string) => ids.find((id) => id === focus.asked) ?? own;
+  /** The first of a list, and all of it when the transaction asked for comes later in it. */
+  const listed = <T extends { leg: Transaction }>(all: readonly T[]): readonly T[] => (all.slice(LISTED).some((x) => x.leg.id === focus.asked) ? all : all.slice(0, LISTED));
   const highCount = rows.filter((s) => s.score >= AUTO_CONFIRM_SCORE).length;
+  // the transaction asked for is in none of the lists once they are all read: said at the top, with the way to it
+  const notListed =
+    suggestions.data && mirrors.data && unplaced.data
+      ? askedAndNotListed(focus.asked, [...rows.flatMap((s) => [s.from.id, s.to.id]), ...mirrors.data.map((m) => m.leg.id), ...unplaced.data.map((u) => u.leg.id)])
+      : null;
 
   // each row says how its own buttons went
   const ofLink = (linkId: string) => rowAction((id: string) => id === linkId, [unlink, keep]);
@@ -147,6 +175,14 @@ export function TransfersPage() {
         }
       />
       <ErrorText error={lastError([auto, mirrorEvery])} />
+      {notListed !== null && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+          <span>{t("transfers.page.notListed", { linkByHand: t("transfers.page.linkByHand"), notATransfer: t("transfers.possible.notATransfer"), needsAttention: t("terms.needsAttention") })}</span>
+          <ToTransactions rows={{ ids: [notListed], label: t("transfers.page.cameFor") }} name={t("transfers.page.cameFor")} className="whitespace-nowrap">
+            {t("transfers.page.seeTransaction")}
+          </ToTransactions>
+        </div>
+      )}
       {[doubtful, mirrors, unplaced].map((q, i) => (
         <ErrorText key={i} error={q.error} />
       ))}
@@ -189,7 +225,7 @@ export function TransfersPage() {
       </div>
 
       {(doubtful.data?.length ?? 0) > 0 && (
-        <div className="mb-4">
+        <div {...focus.row(TRANSFER_SECTIONS.doubtful, "mb-4 rounded-lg")}>
           <div className="mb-2 flex flex-wrap items-center gap-3">
             <h2 className="text-sm font-semibold">{t("transfers.doubtful.title", { count: doubtful.data!.length })}</h2>
             <span className="text-xs text-neutral-500">{t("transfers.doubtful.about")}</span>
@@ -236,6 +272,7 @@ export function TransfersPage() {
                           {t("terms.actions.keep")}
                         </Button>
                       )}
+                      <BothSides out={d.out} inn={d.in} from={d.fromAccount} to={d.toAccount} />
                     </div>
                     <RowError error={ofLink(d.link.id).error} />
                   </Td>
@@ -247,7 +284,7 @@ export function TransfersPage() {
       )}
 
       {(mirrors.data?.length ?? 0) > 0 && (
-        <div className="mb-4">
+        <div {...focus.row(TRANSFER_SECTIONS.otherSides, "mb-4 rounded-lg")}>
           <div className="mb-2 flex flex-wrap items-center gap-3">
             <h2 className="text-sm font-semibold">{t("transfers.otherSide.title")}</h2>
             <span className="text-xs text-neutral-500">{t("transfers.otherSide.about")}</span>
@@ -267,8 +304,8 @@ export function TransfersPage() {
               </tr>
             </thead>
             <tbody>
-              {mirrors.data!.slice(0, 50).map((m) => (
-                <tr key={m.leg.id}>
+              {listed(mirrors.data!).map((m) => (
+                <tr key={m.leg.id} {...focus.row(m.leg.id)}>
                   <Td className="num whitespace-nowrap">{fmtDate(m.leg.tradeDate)}</Td>
                   <Td className="text-xs">
                     <LongName text={`${m.fromAccount.institution} · ${m.fromAccount.name}`} />
@@ -297,7 +334,7 @@ export function TransfersPage() {
               ))}
             </tbody>
           </Table>
-          {mirrors.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">{t("transfers.page.more", { count: mirrors.data!.length - 50 })}</div>}
+          {mirrors.data!.length > listed(mirrors.data!).length && <div className="mt-1 text-xs text-neutral-500">{t("transfers.page.more", { count: mirrors.data!.length - LISTED })}</div>}
         </div>
       )}
 
@@ -318,8 +355,8 @@ export function TransfersPage() {
               </tr>
             </thead>
             <tbody>
-              {unplaced.data!.slice(0, 50).map((u) => (
-                <tr key={u.leg.id}>
+              {listed(unplaced.data!).map((u) => (
+                <tr key={u.leg.id} {...focus.row(u.leg.id)}>
                   <Td className="num whitespace-nowrap">{fmtDate(u.leg.tradeDate)}</Td>
                   <Td className="text-xs">
                     {u.fromAccount.institution} · {u.fromAccount.name}
@@ -356,7 +393,7 @@ export function TransfersPage() {
               ))}
             </tbody>
           </Table>
-          {unplaced.data!.length > 50 && <div className="mt-1 text-xs text-neutral-500">{t("transfers.page.more", { count: unplaced.data!.length - 50 })}</div>}
+          {unplaced.data!.length > listed(unplaced.data!).length && <div className="mt-1 text-xs text-neutral-500">{t("transfers.page.more", { count: unplaced.data!.length - LISTED })}</div>}
         </div>
       )}
 
@@ -378,7 +415,7 @@ export function TransfersPage() {
           </thead>
           <tbody>
             {rows.map((s) => (
-              <tr key={`${s.from.id}|${s.to.id}`} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+              <tr key={`${s.from.id}|${s.to.id}`} {...focus.row(foundBy([s.from.id, s.to.id], `${s.from.id}|${s.to.id}`), "hover:bg-neutral-50 dark:hover:bg-neutral-900/60")}>
                 <Td>
                   <Leg txn={s.from} account={s.fromAccount} />
                 </Td>
@@ -404,6 +441,7 @@ export function TransfersPage() {
                     <Button size="sm" variant="ghost" disabled={ofPair(s).busy} onClick={() => reject.mutate({ fromTxnId: s.from.id, toTxnId: s.to.id })}>
                       {t("transfers.possible.notATransfer")}
                     </Button>
+                    <BothSides out={s.from} inn={s.to} from={s.fromAccount} to={s.toAccount} />
                   </div>
                   <RowError error={ofPair(s).error} />
                 </Td>
@@ -441,16 +479,19 @@ export function TransfersPage() {
                   <LinkedByBadge by={linkMadeBy(link, isCreatedSide(out) || isCreatedSide(inn))} />
                 </Td>
                 <Td right>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={ofLink(link.id).busy}
-                    onClick={async () => {
-                      if (await ask(t("transfers.links.unlinkAsk"), t("terms.actions.unlink"))) unlink.mutate(link.id);
-                    }}
-                  >
-                    {t("terms.actions.unlink")}
-                  </Button>
+                  <div className="flex justify-end gap-1">
+                    <BothSides out={out} inn={inn} from={accountById.get(out.accountId)} to={accountById.get(inn.accountId)} />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={ofLink(link.id).busy}
+                      onClick={async () => {
+                        if (await ask(t("transfers.links.unlinkAsk"), t("terms.actions.unlink"))) unlink.mutate(link.id);
+                      }}
+                    >
+                      {t("terms.actions.unlink")}
+                    </Button>
+                  </div>
                   <RowError error={ofLink(link.id).error} />
                 </Td>
               </tr>

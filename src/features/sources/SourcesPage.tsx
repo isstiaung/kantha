@@ -12,6 +12,7 @@ import { fmtDate } from "@/ui/format";
 import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { readerLabel } from "@/ui/readerLabel";
 import { GuideDetails } from "@/features/reconcile/GuideDetails";
+import type { ReconcileState } from "@/features/reconcile/SettleList";
 import { useViewState } from "@/app/viewState";
 
 const STATUS_TONE: Record<SourceStatus, "green" | "amber" | "blue" | "neutral"> = { imported: "green", by_hand: "green", partly: "amber", account_only: "blue", hinted: "blue", unused: "neutral" };
@@ -155,7 +156,12 @@ function SourceItem({ s }: { s: SourceRow }) {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {s.openItems > 0 && (
-            <Link to="/reconcile" className="text-xs text-neutral-600 hover:underline dark:text-neutral-400">
+            <Link
+              to="/reconcile"
+              // Reconcile opens on this source's items alone, counted by the same rule (`itemIsOf`)
+              state={{ settleOf: { sourceId: s.id, accountIds: s.accounts.map((a) => a.id), name: `${s.institution} · ${s.title}` } } satisfies ReconcileState}
+              className="text-xs text-neutral-600 hover:underline dark:text-neutral-400"
+            >
               {t("sources.source.toSettle", { count: s.openItems })}
             </Link>
           )}

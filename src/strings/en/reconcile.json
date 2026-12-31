@@ -78,6 +78,7 @@
   },
   "attention": {
     "checking": "Checking…",
+    "lineAbove": "Its line above ↑",
     "nothing": "Nothing needs attention: every open account has a statement balance, every instrument you hold has a recent price, and no large transfer is left unlinked.",
     "severity": {
       "info": "Note",
@@ -89,6 +90,11 @@
     "intro": "Everything that keeps a figure from being exact, with the statement that settles it. Money that differs from a statement or moved with no record comes first, largest first; then values resting on something unconfirmed. The list is worked out from your data on every visit: importing the statement settles the item. A past “As of” date shows the list as it was, without changing it.",
     "working": "Working out what is to settle…",
     "nothing": "Nothing to settle: every figure is backed by a statement.",
+    "only": {
+      "line": "Only what is to settle for {name} is shown.",
+      "nothing": "Nothing is left to settle for {name}.",
+      "showAll": "Show everything to settle"
+    },
     "kind": {
       "mismatch": "Differs",
       "doubt": "Unconfirmed",

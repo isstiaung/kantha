@@ -70,6 +70,20 @@ export function itemState(item: OpenItem, acceptance: Acceptance | undefined): I
   return movedSinceAccepted(acceptance, item) ? { s: "reopened", was: acceptance } : { s: "accepted", acceptance };
 }
 
+/** What a page says to see only what is to settle for one source: the source and the accounts that are its own. */
+export interface SettleOf {
+  sourceId: string;
+  accountIds: readonly string[];
+}
+
+/**
+ * Whether an item is one of a source's: the source's own, or about one of its accounts. The number Sources shows beside a
+ * source counts by this, and Reconcile opened from that number shows by it, so the two never differ.
+ */
+export function itemIsOf(item: Pick<OpenItem, "sourceId" | "accountId">, of: SettleOf): boolean {
+  return item.sourceId === of.sourceId || (item.accountId !== undefined && of.accountIds.includes(item.accountId));
+}
+
 /**
  * The items that are questions of their own, each with where it stands. An item another one already asks (`askedBy`: import a
  * source, beside the payments seen going to it) is left out unless the user accepted it by itself; if they did and it has

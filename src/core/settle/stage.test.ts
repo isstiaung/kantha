@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { D } from "@/core/model/decimal";
 import type { SourceDue } from "./due";
-import { comparePlan, isPending, itemState, sourceStage, standings, worstDue } from "./stage";
+import { comparePlan, isPending, itemIsOf, itemState, sourceStage, standings, worstDue } from "./stage";
 import type { Acceptance } from "./state";
 import type { OpenItem } from "./types";
 
@@ -58,5 +58,19 @@ describe("itemState and standings", () => {
   it("still to import: most money first, then by title", () => {
     const m = (id: string, inr: string | null) => item(id, { atStake: inr === null ? null : { amount: D(inr), currency: "INR", inr: D(inr), measure: "unrecorded" } });
     expect([m("b", null), m("small", "1"), m("a", null), m("big", "9")].sort(comparePlan).map((i) => i.id)).toEqual(["big", "small", "a", "b"]);
+  });
+});
+
+describe("itemIsOf", () => {
+  const of = { sourceId: "sample-bank", accountIds: ["a1", "a2"] };
+  it("an item is a source's when it is the source's own, or about one of its accounts", () => {
+    expect(itemIsOf(item("plan:sample-bank", { sourceId: "sample-bank" }), of)).toBe(true);
+    expect(itemIsOf(item("gap:behind:a2", { accountId: "a2" }), of)).toBe(true);
+  });
+  it("another source's, another account's, or one about no account is not", () => {
+    expect(itemIsOf(item("plan:other", { sourceId: "other-bank" }), of)).toBe(false);
+    expect(itemIsOf(item("gap:behind:a3", { accountId: "a3" }), of)).toBe(false);
+    expect(itemIsOf(item("doubt:noprice:i1", { instrumentId: "i1" }), of)).toBe(false);
+    expect(itemIsOf(item("gap:behind:a1", { accountId: "a1" }), { sourceId: "sample-bank", accountIds: [] })).toBe(false);
   });
 });

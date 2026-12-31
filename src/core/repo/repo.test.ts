@@ -96,6 +96,79 @@ describe("transactions", () => {
     await repo.deleteImportBatch(db, batch.id);
     expect(await repo.listImportBatches(db)).toHaveLength(0);
   });
+
+  it("a search finds an amount, however it is typed and whichever way the money moved", async () => {
+    const a = await repo.createAccount(db, { name: "Savings", institution: "Sample Bank", type: "bank", currency: "INR", country: "IN" });
+    const row = (type: "DEPOSIT" | "WITHDRAWAL" | "OPENING_BALANCE", amount: string, narration: string, notes?: string) =>
+      repo.createTransaction(db, { accountId: a.id, type, tradeDate: "2024-05-10", amount: D(amount), fees: D(0), taxes: D(0), currency: "INR", narration, ...(notes ? { notes } : {}) });
+    await row("DEPOSIT", "285000", "NEFT SAMPLE WORKS");
+    await row("WITHDRAWAL", "285000.50", "RENT MAY");
+    await row("OPENING_BALANCE", "-285000", "CARD OWED");
+    await row("WITHDRAWAL", "2850", "UPI REF 285000 TEA STALL");
+    await row("WITHDRAWAL", "28500", "GROCER", "paid 285000.50 in all");
+    await row("DEPOSIT", "0.1", "INTEREST");
+    const found = async (search: string) => (await repo.listTransactions(db, { search })).rows.map((r) => r.narration).sort();
+
+    // no paise typed: the amount with any paise, of either sign, and the text wherever it is written
+    expect(await found("285000")).toEqual(["CARD OWED", "GROCER", "NEFT SAMPLE WORKS", "RENT MAY", "UPI REF 285000 TEA STALL"]);
+    expect(await found("2,85,000")).toEqual(["CARD OWED", "NEFT SAMPLE WORKS", "RENT MAY"]);
+    expect(await found(" ₹2,85,000 ")).toEqual(["CARD OWED", "NEFT SAMPLE WORKS", "RENT MAY"]);
+    expect(await found("-285000")).toEqual(["CARD OWED", "NEFT SAMPLE WORKS", "RENT MAY"]);
+    // paise typed: that amount exactly
+    expect(await found("285000.50")).toEqual(["GROCER", "RENT MAY"]);
+    expect(await found("2,85,000.5")).toEqual(["RENT MAY"]);
+    expect(await found("285000.")).toEqual(["CARD OWED", "GROCER", "NEFT SAMPLE WORKS", "RENT MAY"]);
+    expect(await found("0.1")).toEqual(["INTEREST"]);
+    expect(await found("0.10")).toEqual(["INTEREST"]);
+    // digits that are part of a longer amount find that amount only where it is written out
+    expect(await found("2850")).toEqual(["GROCER", "UPI REF 285000 TEA STALL"]);
+    expect(await found("850")).toEqual(["GROCER", "UPI REF 285000 TEA STALL"]);
+    // text that is no amount is searched as text only, and an amount search stays inside the other filters
+    expect(await found("rent")).toEqual(["RENT MAY"]);
+    expect(await found("12 may")).toEqual([]);
+    expect((await repo.listTransactions(db, { search: "285000", type: "DEPOSIT" })).total).toBe(1);
+
+    expect(repo.amountSearched("2,85,000")).toEqual({ amount: "285000", whole: true });
+    expect(repo.amountSearched("₹ 1,499.50")).toEqual({ amount: "1499.50", whole: false });
+    expect(repo.amountSearched("−640")).toEqual({ amount: "640", whole: true });
+    for (const text of ["", "rent", "12 may", "1.2.3", ".", "1e5", "--5", "5%"]) expect(repo.amountSearched(text)).toBeNull();
+  });
+
+  it("filters to the rows of several imports, and to a list of ids too long for a variable each", async () => {
+    const a = await repo.createAccount(db, { name: "Card", institution: "Sample Bank", type: "credit_card", currency: "INR", country: "IN" });
+    const batch = (filename: string) => repo.createImportBatch(db, { source: "generic", accountId: a.id, filename, sha256: filename, storedPath: null, rowCount: 2, params: {} });
+    const [jan, feb, mar] = [await batch("jan.csv"), await batch("feb.csv"), await batch("mar.csv")];
+    const now = new Date().toISOString();
+    const rows = [jan, jan, feb, mar, null].map((b, k) => ({
+      id: repo.newId(), accountId: a.id, type: "CARD_SPEND" as const, tradeDate: "2024-03-01", amount: D(k + 1),
+      fees: D(0), taxes: D(0), currency: "INR", importBatchId: b?.id ?? null, sourceRowHash: `row-${k}`, createdAt: now,
+    }));
+    await repo.insertTransactions(db, rows);
+    expect((await repo.listTransactions(db, { importBatchIds: [jan.id, mar.id] })).total).toBe(3);
+    expect((await repo.listTransactions(db, { importBatchIds: [feb.id] })).total).toBe(1);
+    expect((await repo.listTransactions(db, { importBatchIds: [] })).total).toBe(0);
+
+    // more ids than SQLite takes variables: the rows named are still found, and no others
+    const many = [...Array.from({ length: 33_000 }, () => repo.newId()), rows[0]!.id, rows[4]!.id];
+    expect((await repo.listTransactions(db, { ids: many })).rows.map((r) => r.id).sort()).toEqual([rows[0]!.id, rows[4]!.id].sort());
+  });
+
+  it("says which rows are one side of a transfer, and where the other side is", async () => {
+    const bank = await repo.createAccount(db, { name: "Savings", institution: "Sample Bank", type: "bank", currency: "INR", country: "IN" });
+    const broker = await repo.createAccount(db, { name: "Demat", institution: "Sample Broker", type: "broker", currency: "INR", country: "IN" });
+    const txn = (accountId: string, type: "DEPOSIT" | "WITHDRAWAL", tradeDate: string) => repo.createTransaction(db, { accountId, type, tradeDate, amount: D(50000), fees: D(0), taxes: D(0), currency: "INR" });
+    const out = await txn(bank.id, "WITHDRAWAL", "2024-04-02");
+    const into = await txn(broker.id, "DEPOSIT", "2024-04-03");
+    const alone = await txn(bank.id, "WITHDRAWAL", "2024-04-09");
+    await repo.restoreTransferLinks(db, [{ id: repo.newId(), outTxnId: out.id, inTxnId: into.id, confidence: "manual", confirmed: true, note: null, createdAt: "2024-04-03T00:00:00.000Z" }]);
+
+    expect(await repo.otherSidesOf(db, [out.id, alone.id])).toEqual([{ txnId: out.id, otherTxnId: into.id, otherAccountId: broker.id, way: "to" }]);
+    expect(await repo.otherSidesOf(db, [into.id])).toEqual([{ txnId: into.id, otherTxnId: out.id, otherAccountId: bank.id, way: "from" }]);
+    // both sides on one page: each is told of the other, once
+    expect((await repo.otherSidesOf(db, [out.id, into.id])).map((s) => `${s.txnId} ${s.way} ${s.otherTxnId}`).sort()).toEqual([`${out.id} to ${into.id}`, `${into.id} from ${out.id}`].sort());
+    expect(await repo.otherSidesOf(db, [alone.id])).toEqual([]);
+    expect(await repo.otherSidesOf(db, [])).toEqual([]);
+  });
 });
 
 describe("market data & settings", () => {

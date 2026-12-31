@@ -14,27 +14,67 @@ export interface TransactionFilter {
   type?: TransactionType;
   from?: IsoDate;
   to?: IsoDate;
+  /** Text of the narration or the notes, or an amount (`amountSearched`). */
   search?: string;
   importBatchId?: string;
+  /** Only the rows these imports brought (the files of one pick); an empty list matches none. */
+  importBatchIds?: readonly string[];
   /** Only these rows (a click-through from a total to the rows it adds up); an empty list matches none. */
   ids?: readonly string[];
 }
 
+/**
+ * The amount a search names, as a plain decimal: "285000", "2,85,000", "₹2,85,000.50" and "-285000" are amounts, with or without
+ * the sign and the grouping (in lakhs or in thousands). `whole` when no paise were typed. Null for any other text: digits with a
+ * space inside or with leading zeros are a reference (a cheque number), not an amount.
+ */
+export function amountSearched(text: string): { amount: string; whole: boolean } | null {
+  const typed = text.trim().replace(/^₹\s*/, "").replace(/^[+\-−]\s*/, "").replace(/^₹\s*/, "");
+  const m = /^(0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{2,3})*,\d{3})(?:\.(\d{0,2}))?$/.exec(typed);
+  if (!m) return null;
+  const rupees = m[1]!.replace(/,/g, "");
+  const paise = m[2] ?? "";
+  return { amount: paise === "" ? rupees : `${rupees}.${paise}`, whole: paise === "" };
+}
+
+/** Above this many, a list of ids goes to SQLite as one text: each id as a variable of its own would pass its limit of 32,766 variables. */
+const IDS_AS_ONE_TEXT_ABOVE = 30_000;
+
 function whereFor(f: TransactionFilter): SQL | undefined {
   const conds: SQL[] = [];
-  if (f.ids) conds.push(f.ids.length ? inArray(transactions.id, [...f.ids]) : sql`0`);
+  if (f.ids) {
+    if (f.ids.length === 0) conds.push(sql`0`);
+    else if (f.ids.length > IDS_AS_ONE_TEXT_ABOVE) conds.push(sql`${transactions.id} IN (SELECT value FROM json_each(${JSON.stringify(f.ids)}))`);
+    else conds.push(inArray(transactions.id, [...f.ids]));
+  }
   if (f.accountId) conds.push(eq(transactions.accountId, f.accountId));
   if (f.instrumentId) conds.push(eq(transactions.instrumentId, f.instrumentId));
   if (f.type) conds.push(eq(transactions.type, f.type));
   if (f.from) conds.push(gte(transactions.tradeDate, f.from));
   if (f.to) conds.push(lte(transactions.tradeDate, f.to));
   if (f.importBatchId) conds.push(eq(transactions.importBatchId, f.importBatchId));
+  if (f.importBatchIds) conds.push(f.importBatchIds.length ? inArray(transactions.importBatchId, [...f.importBatchIds]) : sql`0`);
   if (f.search) {
     // The user's text is literal: escape LIKE's own wildcards.
     const q = `%${f.search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    conds.push(or(sql`${transactions.narration} LIKE ${q} ESCAPE '\\'`, sql`${transactions.notes} LIKE ${q} ESCAPE '\\'`)!);
+    const found: SQL[] = [sql`${transactions.narration} LIKE ${q} ESCAPE '\\'`, sql`${transactions.notes} LIKE ${q} ESCAPE '\\'`];
+    // An amount is found by its size as the page shows it (to the paisa), whichever way the money moved. The column is exact
+    // decimal text: it is read as a number only to compare, as the sort does, and both sides are read by SQLite itself. Without
+    // paise typed, any paise are found.
+    const amount = amountSearched(f.search);
+    const size = sql`ROUND(ABS(CAST(${transactions.amount} AS REAL)), 2)`;
+    if (amount) found.push(amount.whole ? sql`(${size} >= CAST(${amount.amount} AS REAL) AND ${size} < CAST(${amount.amount} AS REAL) + 1)` : sql`${size} = CAST(${amount.amount} AS REAL)`);
+    conds.push(or(...found)!);
   }
   return conds.length ? and(...conds) : undefined;
+}
+
+/** Of these imports, those that have rows of their own: a file can be recorded without bringing any (all of it was in already). */
+export async function importsWithRows(db: Db, batchIds: readonly string[]): Promise<string[]> {
+  if (batchIds.length === 0) return [];
+  const rows = await db.selectDistinct({ id: transactions.importBatchId }).from(transactions).where(inArray(transactions.importBatchId, [...batchIds]));
+  const have = new Set(rows.map((r) => r.id));
+  return batchIds.filter((id) => have.has(id));
 }
 
 export type TransactionSortKey = "tradeDate" | "amount" | "type" | "accountId" | "createdAt";
@@ -132,6 +172,35 @@ export async function deleteTransferLinksForTransactions(db: Db, txnIds: readonl
 export async function listTransferLinksForTransactions(db: Db, txnIds: readonly string[]): Promise<TransferLink[]> {
   if (txnIds.length === 0) return [];
   return db.select().from(transferLinks).where(or(inArray(transferLinks.outTxnId, [...txnIds]), inArray(transferLinks.inTxnId, [...txnIds])));
+}
+
+/** A transaction that is one side of a transfer, and the transaction on the other side of it. */
+export interface OtherSide {
+  txnId: string;
+  otherTxnId: string;
+  /** The account the other side is in. */
+  otherAccountId: string;
+  /** Whether the money went to the other side or came from it. */
+  way: "to" | "from";
+}
+
+/** The other side of each of these transactions that is one side of a transfer; one linked more than once is given once a link. */
+export async function otherSidesOf(db: Db, txnIds: readonly string[]): Promise<OtherSide[]> {
+  const CHUNK = 400;
+  const links: TransferLink[] = [];
+  for (let i = 0; i < txnIds.length; i += CHUNK) links.push(...(await listTransferLinksForTransactions(db, txnIds.slice(i, i + CHUNK))));
+  const mine = new Set(txnIds);
+  const sides = [...new Map(links.map((l) => [l.id, l])).values()].flatMap((l) => [
+    ...(mine.has(l.outTxnId) ? [{ txnId: l.outTxnId, otherTxnId: l.inTxnId, way: "to" as const }] : []),
+    ...(mine.has(l.inTxnId) ? [{ txnId: l.inTxnId, otherTxnId: l.outTxnId, way: "from" as const }] : []),
+  ]);
+  const others = [...new Set(sides.map((s) => s.otherTxnId))];
+  const accountOf = new Map<string, string>();
+  for (let i = 0; i < others.length; i += CHUNK) {
+    const rows = await db.select({ id: transactions.id, accountId: transactions.accountId }).from(transactions).where(inArray(transactions.id, others.slice(i, i + CHUNK)));
+    for (const r of rows) accountOf.set(r.id, r.accountId);
+  }
+  return sides.flatMap((s) => (accountOf.has(s.otherTxnId) ? [{ ...s, otherAccountId: accountOf.get(s.otherTxnId)! }] : []));
 }
 
 /** Put stored links back as they were; both legs count as internal again. */

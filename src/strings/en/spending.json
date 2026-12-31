@@ -33,10 +33,12 @@
     "ofTotal": "Of the total",
     "open": "Who the money went to",
     "whoHeader": "{category}: who",
+    "ownNote": "Your own spending: what is to be reimbursed and what was reimbursed are left out, so this does not add up to Spending on the Cash flow page; \"{all}\" does. A credit card's bill is not counted; its purchases are. An amount with a minus sign is money back.",
     "note": "Adds up to Spending on the Cash flow page for the same days. A credit card's bill is not counted; its purchases are. Where a card's statements are missing, what it came to owe in those months counts as spending on the day before its next statement. An amount with a minus sign is money back: a reimbursement, a payment into a card that no bank account here made (someone else paid it, or its bank debit is waiting on Transfers), cashback, or refunds larger than what was spent."
   },
   "who": {
     "title": "Who",
+    "ownIntro": "Everyone you paid in these days for yourself, the most first, less what they paid back. What is to be reimbursed is listed further down. Change a category that is wrong; every payment to them follows, and it stays that way.",
     "intro": "Everyone you paid in these days, the most first, less what they paid back. Change a category that is wrong; every payment to them follows, and it stays that way.",
     "filedByYou": "Filed by you",
     "changeReimbursements": "Pay or reimbursement? Set it on Cash flow",
@@ -60,7 +62,9 @@
     "payeePeriod": "{payee} · {period}",
     "payeeNotSpendingPeriod": "{payee} · not spending · {period}",
     "payeeDate": "{payee} · {date}",
-    "payeeClaimPeriod": "{payee} · to be reimbursed · {period}"
+    "payeeClaimPeriod": "{payee} · to be reimbursed · {period}",
+    "spentPeriod": "spending · {period}",
+    "ownPeriod": "your own spending · {period}"
   },
   "categories": {
     "groceries": "Groceries",
@@ -115,7 +119,7 @@
   },
   "claim": {
     "title": "To be reimbursed",
-    "intro": "Spending you did for an employer or a client, who pays it back. To mark everything paid to a payee, click \"{mark}\" beside it under Who. To mark one transaction, click an amount to open its transactions and mark it there. What is marked is left out of \"{whose}\" from the day it was spent, whenever it is reimbursed.",
+    "intro": "Spending you did for an employer or a client, who pays it back. To mark everything paid to a payee, click \"{mark}\" beside it under Who. To mark one transaction, click an amount to open its transactions and mark it there. What is marked is left out of \"{whose}\" from the day it was spent, whenever it is reimbursed. The money that pays it back counts as a reimbursement once Cash flow knows it is one: under Who pays you, set its payer to \"{payAndBack}\", or set the one credit to \"{back}\". Until then it is still shown as owed to you.",
     "mark": "To be reimbursed",
     "markLabel": "Everything paid to {payee} is to be reimbursed",
     "badge": "To be reimbursed",
@@ -124,6 +128,9 @@
     "undoLabel": "{payee} is no longer to be reimbursed",
     "rowMark": "To be reimbursed",
     "rowMarkLabel": "{amount} on {date} is to be reimbursed",
+    "rowMarkBack": "Refund of what is to be reimbursed",
+    "rowMarkBackLabel": "{amount} that came back on {date} is a refund of spending that is to be reimbursed",
+    "rowNotBackLabel": "{amount} that came back on {date} is a refund of your own spending",
     "rowNot": "Not this one",
     "rowNotLabel": "{amount} on {date} is your own, not to be reimbursed",
     "rowOwn": "Your own",

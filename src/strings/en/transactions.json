@@ -19,11 +19,31 @@
     "allTypes": "All types",
     "fromDate": "From date",
     "toDate": "To date",
-    "search": "Search narration",
-    "searchPlaceholder": "Search narration…",
+    "search": "Search narration or amount",
+    "searchPlaceholder": "Search narration or amount…",
     "onlyThese": "Only the transactions of {what}",
+    "onlyBehind": "Only the transactions behind \"{title}\"",
     "onlySome": "Only some transactions are shown",
-    "showAll": "Show all transactions"
+    "showAll": "Show all transactions",
+    "allInstruments": "All instruments"
+  },
+  "row": {
+    "onlyAccount": "Show only {account}",
+    "onlyInstrument": "Show only {instrument}",
+    "transferTo": "Transfer to {account}",
+    "transferFrom": "Transfer from {account}",
+    "transfer": "One side of a transfer",
+    "bothSides": "Show both sides of this transfer",
+    "fromImport": "From {file}, imported {date}",
+    "importRows": "Show the transactions of {file}"
+  },
+  "labels": {
+    "transfer": "Transfer · {amount} · {date}",
+    "import": "{file}, imported {date}",
+    "imports": {
+      "one": "{count} statement imported on {date}",
+      "other": "{count} statements imported on {date}"
+    }
   },
   "table": {
     "type": "Type",

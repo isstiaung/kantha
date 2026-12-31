@@ -5,7 +5,22 @@ export interface Stop {
   key: string;
   /** The page's address with its query. */
   path: string;
+  /**
+   * Come to by a jump the page made within itself (`JUMP`): a stop of its own, though on the same page as the one before it.
+   * Back from it returns to the part of the page it was made from. A page put in its place (the menu asking for the page
+   * afresh) is a jump only if it says so too.
+   */
+  jump?: true;
 }
+
+/**
+ * What a page passes as the router's state, with whatever else it needs to know of it, when one of its parts opens another (a
+ * figure on Tax that needs the slab rate opens Tax's own Settings tab). Choosing a part from the page's own tabs is no jump.
+ */
+export const JUMP = { jump: true } as const;
+
+/** Whether a stop's router state says it was come to by a jump within its page. */
+export const isJump = (state: unknown): boolean => typeof state === "object" && state !== null && (state as { jump?: unknown }).jump === true;
 
 export interface Trail {
   stops: readonly Stop[];
@@ -45,18 +60,20 @@ export interface Way {
 function wayFrom(trail: Trail, direction: -1 | 1): Way | null {
   const here = trail.stops[trail.at];
   if (!here) return null;
-  // the nearest stop on another page: a page that only changed its own query (a list it opened, an account it was told of) is one page
+  // the nearest stop on another page: a page that only changed its own query (a list it opened, an account it was told of) is one page.
+  // A jump within the page is a step of its own: back to the stop the jump was made from, forward to the stop it led to.
   for (let i = trail.at + direction; i >= 0 && i < trail.stops.length; i += direction) {
     const stop = trail.stops[i]!;
-    if (pageOf(stop.path) !== pageOf(here.path)) return { stop, steps: i - trail.at };
+    const jumped = direction === -1 ? trail.stops[i + 1]!.jump === true : stop.jump === true;
+    if (jumped || pageOf(stop.path) !== pageOf(here.path)) return { stop, steps: i - trail.at };
   }
   return null;
 }
 
-/** Where Back goes: the last stop on another page, or null when there is none. */
+/** Where Back goes: the last stop on another page, or the part of this page a jump was made from; null when there is none. */
 export const wayBack = (trail: Trail): Way | null => wayFrom(trail, -1);
 
-/** Where Forward goes: the next stop on another page, or null when there is none. */
+/** Where Forward goes: the next stop on another page, or the part of this page a jump led to; null when there is none. */
 export const wayForward = (trail: Trail): Way | null => wayFrom(trail, 1);
 
 /**
@@ -78,7 +95,7 @@ export function trailFromText(text: string | null): Trail {
     const stops = Array.isArray(t?.stops) ? t.stops : null;
     if (!stops || stops.length === 0 || stops.length > 500 || !stops.every((s) => typeof s?.key === "string" && typeof s?.path === "string" && s.path.startsWith("/"))) return NO_TRAIL;
     const at = typeof t?.at === "number" && Number.isInteger(t.at) && t.at >= 0 && t.at < stops.length ? t.at : stops.length - 1;
-    return { stops: stops.map((s) => ({ key: s.key, path: s.path })), at };
+    return { stops: stops.map((s) => (s.jump === true ? { key: s.key, path: s.path, jump: true } : { key: s.key, path: s.path })), at };
   } catch {
     return NO_TRAIL;
   }

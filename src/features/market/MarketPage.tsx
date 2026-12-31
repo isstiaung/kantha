@@ -13,6 +13,9 @@ import { DEMO } from "@/demo/demo";
 import { t } from "@/strings";
 import { quantity } from "@/strings/format";
 import { useViewState } from "@/app/viewState";
+import { useFocusRow } from "@/app/focusRow";
+import { ToTransactions } from "@/features/accounts/ToTransactions";
+import { fxPair } from "./fxPair";
 
 /** When a refresh last ran, in this computer's own time; "never" before the first one. */
 function fmtTimestamp(iso: string | null | undefined): string {
@@ -48,6 +51,8 @@ export function MarketPage() {
   const valuedBy = useHeldValuedBy();
   const byHand = useSavingDialog<string>();
   const manualFor = byHand.target;
+  // the holding, or the pair of currencies, another page's item is about (the dashboard's "No price", Reconcile's "Needs attention")
+  const focus = useFocusRow();
 
   const asOf = today();
   const staleDays = settings.data?.staleDays ?? 7;
@@ -191,9 +196,9 @@ export function MarketPage() {
           </thead>
           <tbody>
             {rows.map(({ instr, price, sources }) => (
-              <tr key={instr.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+              <tr key={instr.id} {...focus.row(instr.id, "hover:bg-neutral-50 dark:hover:bg-neutral-900/60")}>
                 <Td className="font-medium">
-                  {instr.name}
+                  <ToTransactions rows={{ instrumentId: instr.id }} name={instr.name} />
                   {instr.symbol && <span className="num ml-1 text-neutral-500">{instr.symbol}</span>}
                 </Td>
                 <Td className="whitespace-nowrap">{KIND_LABELS[instr.kind]}</Td>
@@ -248,7 +253,7 @@ export function MarketPage() {
             {(fx.data ?? []).map((r) => {
               const age = daysBetween(r.date, asOf);
               return (
-                <tr key={`${r.base}/${r.quote}`}>
+                <tr key={`${r.base}/${r.quote}`} {...focus.row(fxPair(r.base, r.quote))}>
                   <Td className="num font-medium">
                     {r.base}/{r.quote}
                   </Td>
