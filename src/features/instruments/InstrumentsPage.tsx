@@ -50,7 +50,8 @@ export function InstrumentsPage() {
         else next.delete("events");
         return next;
       },
-      { replace: id === null },
+      // in place, both ways: opening a list is not another page to go back from
+      { replace: true },
     );
 
   // each is a decision, kept in the journal for a replay

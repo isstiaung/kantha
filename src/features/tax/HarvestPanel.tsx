@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import type { Dec } from "@/core/model/decimal";
 import { harvest, type GainHarvest, type HarvestSale, type LossHarvest } from "@/core/tax";
 import { Badge, Button, Card, Table, Td, Th } from "@/ui/primitives";
@@ -221,7 +221,7 @@ function NilOr({ value }: { value: Dec }) {
 }
 
 function Gains({ rows, nameOf, accountOf }: { rows: GainHarvest[]; nameOf: (id: string) => string; accountOf: (id: string) => string }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useViewState<string | null>("harvest.gains.open", null);
   return (
     <Table>
       <thead>
@@ -264,7 +264,7 @@ function Gains({ rows, nameOf, accountOf }: { rows: GainHarvest[]; nameOf: (id: 
 }
 
 function Losses({ rows, nameOf, accountOf }: { rows: LossHarvest[]; nameOf: (id: string) => string; accountOf: (id: string) => string }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useViewState<string | null>("harvest.losses.open", null);
   return (
     <Table>
       <thead>

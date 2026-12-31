@@ -75,7 +75,13 @@
   },
   "back": {
     "to": "Back to {page}",
-    "plain": "Back"
+    "plain": "Back",
+    "withKeys": "{what} (⌘[)"
+  },
+  "leaving": {
+    "title": "Leave this page?",
+    "message": "{what} is not finished. If you leave this page, the files you picked and what you typed are lost.",
+    "leave": "Leave"
   },
   "running": {
     "title": "Still running",

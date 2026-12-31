@@ -1,44 +1,84 @@
 // The app's own Back: a line above the page that names the page it goes to, Cmd+[ and Cmd+] on a Mac, and the page's scroll box
 // put back where it was left. What the page itself was showing comes back by viewState.ts.
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { t } from "@/strings";
-import { nextTrail, NO_TRAIL, scrollOnArrival, stopAfter, stopBefore, type Stop } from "./trail";
-import { keepOnlyStops } from "./viewState";
+import { nextTrail, pageOf, scrollOnArrival, stopId, trailAsText, trailFromText, wayBack, wayForward, type Trail, type Way } from "./trail";
+import { carryViews, keepOnlyStops } from "./viewState";
 
 /** How long a page come back to is waited for to grow to where it was scrolled, while its figures load. */
 const WAIT_FOR_PAGE_MS = 3000;
 const USER_SCROLLS = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+/** Where the trail is kept while the window lives: it has pages' addresses in it and nothing else. */
+const STORE = "kantha.trail";
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
 
-/**
- * Keeps the trail, and the scroll of `box` (whose content is `content`) for each stop of it. Answers the stops Back and Forward
- * go to, null where there is none.
- */
-export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>): { back: Stop | null; forward: Stop | null } {
+function storedTrail(): Trail {
+  try {
+    return trailFromText(globalThis.sessionStorage?.getItem(STORE) ?? null);
+  } catch {
+    return trailFromText(null);
+  }
+}
+
+export interface WayBackState {
+  back: Way | null;
+  forward: Way | null;
+  /** What the page on screen is shown at, for `ShownAt`. */
+  shownAt: { stop: string; turn: number };
+  /** The menu's link to the page on screen was clicked: the page is to start afresh when the window has come to its new stop. */
+  startAfresh: () => void;
+}
+
+/** Keeps the trail, and the scroll of `box` (whose content is `content`) for each stop of it. */
+export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>): WayBackState {
   const location = useLocation();
   const move = useNavigationType();
-  const [trail, setTrail] = useState(NO_TRAIL);
+  const [trail, setTrail] = useState(storedTrail);
+  const [turn, setTurn] = useState(0);
   const scrolls = useRef(new Map<string, number>());
   /** The stop whose scroll is being kept; null while a page come back to is still being put where it was. */
   const keeping = useRef<string | null>(null);
+  /** The stop shown before this one. */
+  const last = useRef<{ id: string; page: string } | null>(null);
+  const afresh = useRef(false);
   const path = location.pathname + location.search;
+  const id = stopId({ key: location.key, path });
 
   useLayoutEffect(() => {
-    setTrail((was) => {
-      const now = nextTrail(was, move, { key: location.key, path });
-      if (now !== was) {
-        const keys = new Set(now.stops.map((s) => s.key));
-        keepOnlyStops(keys);
-        for (const key of [...scrolls.current.keys()]) if (!keys.has(key)) scrolls.current.delete(key);
+    const was = last.current;
+    const samePage = was !== null && was.page === pageOf(path) && was.id !== id;
+    const anew = afresh.current && samePage;
+    afresh.current = false;
+    last.current = { id, page: pageOf(path) };
+    // the same page under a new stop (only its query changed) goes on as it was, the parts of it not on screen too
+    if (samePage && !anew && move !== "POP") carryViews(was.id, id);
+    if (anew) setTurn((n) => n + 1);
+    setTrail((before) => {
+      const now = nextTrail(before, move, { key: location.key, path });
+      if (now !== before) {
+        const ids = new Set(now.stops.map(stopId));
+        keepOnlyStops(ids);
+        for (const stop of [...scrolls.current.keys()]) if (!ids.has(stop)) scrolls.current.delete(stop);
+        try {
+          globalThis.sessionStorage?.setItem(STORE, trailAsText(now));
+        } catch {
+          // no store (a private window): Back is then not offered after the window is loaded again
+        }
       }
       return now;
     });
     const el = box.current;
     if (!el) return;
-    const want = scrollOnArrival(move, scrolls.current.get(location.key));
+    const want = scrollOnArrival(move, scrolls.current.get(id), samePage, anew);
+    if (want === null) {
+      keeping.current = id;
+      scrolls.current.set(id, el.scrollTop);
+      return;
+    }
     el.scrollTop = want;
     if (el.scrollTop >= want - 1) {
-      keeping.current = location.key;
+      keeping.current = id;
       return;
     }
     // the page is shorter than it was while its figures load: it is put back as it grows, unless the user scrolls first
@@ -47,7 +87,7 @@ export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObjec
       watch.disconnect();
       clearTimeout(late);
       for (const e of USER_SCROLLS) el.removeEventListener(e, done);
-      keeping.current = location.key;
+      keeping.current = id;
     };
     const watch = new ResizeObserver(() => {
       el.scrollTop = want;
@@ -57,8 +97,8 @@ export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObjec
     const late = setTimeout(done, WAIT_FOR_PAGE_MS);
     for (const e of USER_SCROLLS) el.addEventListener(e, done, { passive: true });
     return done;
-    // a stop is come to once: its key says which
-  }, [location.key]);
+    // a stop is come to once: its id says which
+  }, [id]);
 
   useEffect(() => {
     const el = box.current;
@@ -70,8 +110,8 @@ export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObjec
     return () => el.removeEventListener("scroll", onScroll);
   }, [box]);
 
-  const back = stopBefore(trail);
-  const forward = stopAfter(trail);
+  const back = useMemo(() => wayBack(trail), [trail]);
+  const forward = useMemo(() => wayForward(trail), [trail]);
   const navigate = useNavigate();
   useEffect(() => {
     // Cmd+[ and Cmd+], as in a browser on a Mac. Not under a dialog, which is closed first.
@@ -81,29 +121,38 @@ export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObjec
       const to = e.key === "[" ? back : forward;
       if (!to) return;
       e.preventDefault();
-      void navigate(e.key === "[" ? -1 : 1);
+      void navigate(to.steps);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [back, forward, navigate]);
 
-  return { back, forward };
+  const shownAt = useMemo(() => ({ stop: id, turn }), [id, turn]);
+  const startAfresh = useCallback(() => void (afresh.current = true), []);
+  return { back, forward, shownAt, startAfresh };
 }
 
-/** The line above a page that goes back to the page before it; nothing at the first page. `nameOf` names a page by its path. */
-export function BackLink({ to, nameOf }: { to: Stop | null; nameOf: (path: string) => string | null }) {
+/**
+ * The line above a page that goes back to the page before it; nothing where there is none. It stays in view as the page scrolls.
+ * `nameOf` names a page by its address.
+ */
+export function BackLink({ to, nameOf }: { to: Way | null; nameOf: (path: string) => string | null }) {
   const navigate = useNavigate();
   if (!to) return null;
-  const page = nameOf(to.path);
+  const page = nameOf(to.stop.path);
+  const says = page ? t("app.back.to", { page }) : t("app.back.plain");
   return (
-    <button
-      type="button"
-      aria-keyshortcuts="Meta+["
-      onClick={() => void navigate(-1)}
-      className="-ml-1.5 mb-2 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
-    >
-      <span aria-hidden>←</span>
-      {page ? t("app.back.to", { page }) : t("app.back.plain")}
-    </button>
+    <div className="back-line sticky top-0 z-10 -mx-6 -mt-6 mb-2 bg-neutral-50/95 px-6 pb-1 pt-2 backdrop-blur-sm dark:bg-neutral-950/95">
+      <button
+        type="button"
+        title={IS_MAC ? t("app.back.withKeys", { what: says }) : undefined}
+        aria-keyshortcuts={IS_MAC ? "Meta+[" : undefined}
+        onClick={() => void navigate(to.steps)}
+        className="-ml-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-neutral-600 hover:bg-neutral-200/70 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+      >
+        <span aria-hidden>←</span>
+        {says}
+      </button>
+    </div>
   );
 }

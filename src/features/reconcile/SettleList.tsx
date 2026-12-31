@@ -58,8 +58,8 @@ function acceptedLine(a: Acceptance): string {
   return `${said} ${reopens(a.basis, a.amount !== null)}`;
 }
 
-function SettlerView({ s }: { s: Settler }) {
-  const [open, setOpen] = useState(false);
+function SettlerView({ s, at }: { s: Settler; at: string }) {
+  const [open, setOpen] = useViewState(`settler ${at}`, false);
   let g;
   try {
     g = guideById(s.guideId);
@@ -94,7 +94,7 @@ function ItemRow({ item, was, onAccept, onApply, onPayout, busy }: { item: OpenI
         <div className="text-xs text-neutral-500">{item.detail}</div>
         {was && <div className="text-xs text-amber-700 dark:text-amber-400">{t("reconcile.settle.accepted.before", { date: was.acceptedAt, reason: was.reason })}</div>}
         {item.settlers.map((s) => (
-          <SettlerView key={`${s.guideId}|${s.from ?? ""}|${s.to ?? ""}`} s={s} />
+          <SettlerView key={`${s.guideId}|${s.from ?? ""}|${s.to ?? ""}`} s={s} at={`${item.id}|${s.guideId}|${s.from ?? ""}|${s.to ?? ""}`} />
         ))}
         {item.suggestion && (
           <div className="rounded-md border border-blue-200 bg-blue-50 p-2 text-xs dark:border-blue-900 dark:bg-blue-950/40">

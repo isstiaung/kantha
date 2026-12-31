@@ -1,6 +1,5 @@
 // Sources: every institution the user has something at, where it stands, what was imported for it and what may still be
 // missing; the others the app can import; and every format the app reads. Read-only: the Import button takes the source's account to the Import page.
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useDb } from "@/app/DbProvider";
@@ -13,6 +12,7 @@ import { fmtDate } from "@/ui/format";
 import { ACCOUNT_STATUS_LABELS, ACCOUNT_TYPE_LABELS } from "@/ui/labels";
 import { readerLabel } from "@/ui/readerLabel";
 import { GuideDetails } from "@/features/reconcile/GuideDetails";
+import { useViewState } from "@/app/viewState";
 
 const STATUS_TONE: Record<SourceStatus, "green" | "amber" | "blue" | "neutral"> = { imported: "green", by_hand: "green", partly: "amber", account_only: "blue", hinted: "blue", unused: "neutral" };
 
@@ -68,7 +68,7 @@ function DueText({ due }: { due: SourceDue | null }) {
 }
 
 function DueItem({ s }: { s: SourceRow }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useViewState(`source ${s.id}`, false);
   const due = s.due!;
   const target = s.accounts.find((a) => a.id === s.dueAccountId) ?? s.accounts[0];
   return (
@@ -117,7 +117,7 @@ function DueNow({ rows }: { rows: SourceRow[] }) {
 }
 
 function SourceItem({ s }: { s: SourceRow }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useViewState(`source ${s.id}`, false);
   const target = s.accounts[0];
   return (
     <li className="border-b border-neutral-100 py-2.5 last:border-0 dark:border-neutral-800">
@@ -208,7 +208,7 @@ function SourceItem({ s }: { s: SourceRow }) {
 }
 
 function CanImportItem({ s }: { s: SourceRow }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useViewState(`source ${s.id}`, false);
   return (
     <li className="border-b border-neutral-100 py-2 last:border-0 dark:border-neutral-800">
       <button type="button" className="text-left text-sm font-medium hover:underline" onClick={() => setOpen((x) => !x)}>

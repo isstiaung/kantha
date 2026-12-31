@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { TDS_KINDS, type IncomeYear, type TaxLine, type TaxYear } from "@/core/tax";
 import { Badge, Button, Card, EmptyState, Select, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
@@ -347,8 +347,8 @@ type HoldingCol = "name" | "asset" | "lots" | "short" | "long" | "gainForTax" | 
 
 function HoldingsSection({ year, names }: { year: TaxYear; names: Names }) {
   const holdings = useMemo(() => gainsByHolding(year.lines), [year.lines]);
-  const [sort, setSort] = useState<SortState<HoldingCol> | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [sort, setSort] = useViewState<SortState<HoldingCol> | null>("year.holdings.sort", null);
+  const [open, setOpen] = useViewState<string | null>("year.holdings.open", null);
   // as worked out (largest gain or loss first) until a column is chosen
   const rows = useMemo(() => {
     if (!sort) return holdings;

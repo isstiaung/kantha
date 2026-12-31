@@ -65,7 +65,9 @@ function lineKind(line: ReconciliationLine): string {
 export function ReconcilePage() {
   const { db } = useDb();
   const instruments = useInstruments();
-  const [asOf, setAsOf] = useViewState("asOf", today());
+  // null is today, whichever day the page is come back to on
+  const [pickedDay, setAsOf] = useViewState<string | null>("asOf", null);
+  const asOf = pickedDay !== null && pickedDay < today() ? pickedDay : today();
   const qc = useQueryClient();
   const [adjusted, setAdjusted] = useState<{ accountId: string; text: string } | null>(null);
   const adjust = useMutation({
@@ -118,7 +120,7 @@ export function ReconcilePage() {
         subtitle={t("reconcile.subtitle")}
         actions={
           <Field label={t("reconcile.asOf")}>
-            <Input type="date" value={asOf} max={today()} onChange={(e) => setAsOf(e.target.value || today())} className="w-40" />
+            <Input type="date" value={asOf} max={today()} onChange={(e) => setAsOf(e.target.value && e.target.value < today() ? e.target.value : null)} className="w-40" />
           </Field>
         }
       />

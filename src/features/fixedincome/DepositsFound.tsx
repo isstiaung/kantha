@@ -35,6 +35,7 @@ import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { money } from "@/strings/format";
 import { termText } from "./labels";
+import { useViewState } from "@/app/viewState";
 
 /** "FD" or "RD", as a bank calls a fixed or a recurring deposit. */
 const kindShort = (kind: DepositCandidate["kind"]): string => (kind === "rd" ? t("fixedincome.found.rd") : t("fixedincome.found.fd"));
@@ -67,8 +68,8 @@ export function DepositsFound() {
   const qc = useQueryClient();
   const accounts = useAccounts();
   const data = useCandidates();
-  const [showIgnored, setShowIgnored] = useState(false);
-  const [showAdopted, setShowAdopted] = useState(false);
+  const [showIgnored, setShowIgnored] = useViewState("found.showIgnored", false);
+  const [showAdopted, setShowAdopted] = useViewState("found.showAdopted", false);
   const adding = useSavingDialog<DepositCandidate>();
   const adopting = adding.target;
   const [addedAll, setAddedAll] = useState<AdoptAllResult | null>(null);

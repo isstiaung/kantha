@@ -1,6 +1,7 @@
 {
   "guard": {
     "import": "The import",
+    "unfinished": "The import you started",
     "folderImport": "The folder import"
   },
   "page": {

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import {
   BENCHMARKS,
   PERIOD_KINDS,
@@ -73,7 +73,14 @@ export function ReturnsPage() {
   const [view, setView] = useViewState<View>("view", "portfolio");
   const asOf = today();
   // a custom period: its first and last day, both included
-  const [custom, setCustom] = useViewState<{ first: string; last: string }>("custom", { first: "", last: asOf });
+  // a last day left at today is kept as "today" (null), so that it is today again on another day
+  const [customKept, setCustomKept] = useViewState<{ first: string; last: string | null }>("custom", { first: "", last: null });
+  const custom = useMemo(() => ({ first: customKept.first, last: customKept.last ?? asOf }), [customKept, asOf]);
+  const setCustom = (next: { first: string; last: string } | ((c: { first: string; last: string }) => { first: string; last: string })) =>
+    setCustomKept((kept) => {
+      const now = typeof next === "function" ? next({ first: kept.first, last: kept.last ?? asOf }) : next;
+      return { first: now.first, last: now.last === asOf ? null : now.last };
+    });
 
   // (from, to]: values at the end of `from` and of `to`, flows in between (periods.ts)
   const range = useMemo(() => {
@@ -243,12 +250,12 @@ export function ReturnsPage() {
 
           <Card className="mb-4 p-4">
             <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.portfolio.byAccount")}</div>
-            <ScopeTable rows={report.accounts} name={(s) => (s.scope.kind === "account" ? (accountName.get(s.scope.accountId) ?? s.scope.accountId) : s.key)} />
+            <ScopeTable id="accounts" rows={report.accounts} name={(s) => (s.scope.kind === "account" ? (accountName.get(s.scope.accountId) ?? s.scope.accountId) : s.key)} />
           </Card>
 
           <Card className="mb-4 p-4">
             <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.portfolio.byHolding")}</div>
-            <ScopeTable rows={report.instruments} name={(s) => (s.scope.kind === "instrument" ? (instrumentName.get(s.scope.instrumentId) ?? s.scope.instrumentId) : s.key)} />
+            <ScopeTable id="holdings" rows={report.instruments} name={(s) => (s.scope.kind === "instrument" ? (instrumentName.get(s.scope.instrumentId) ?? s.scope.instrumentId) : s.key)} />
           </Card>
         </>
       )}
@@ -440,8 +447,8 @@ function BenchmarkBadge({ b, annualised }: { b: BenchmarkComparison; annualised:
 
 type SortKey = "name" | "start" | "end" | "contrib" | "gain" | "xirr" | "twr";
 
-function ScopeTable({ rows, name }: { rows: ScopeReturns[]; name: (s: ScopeReturns) => string }) {
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "end", dir: -1 });
+function ScopeTable({ id, rows, name }: { id: string; rows: ScopeReturns[]; name: (s: ScopeReturns) => string }) {
+  const [sort, setSort] = useViewState<{ key: SortKey; dir: 1 | -1 }>(`sort ${id}`, { key: "end", dir: -1 });
   const num = (s: ScopeReturns, k: SortKey): number => {
     switch (k) {
       case "start":
@@ -601,11 +608,11 @@ function CohortView({ r, accountName, instrumentName }: { r: CohortReport; accou
 
       <Card className="mb-4 p-4">
         <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.bought.byAccount")}</div>
-        <CohortTable rows={r.accounts} name={(x) => accountName(x.accountId ?? "")} />
+        <CohortTable id="cohort accounts" rows={r.accounts} name={(x) => accountName(x.accountId ?? "")} />
       </Card>
       <Card className="mb-4 p-4">
         <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.bought.byHolding")}</div>
-        <CohortTable rows={r.instruments} name={(x) => instrumentName(x.instrumentId ?? "")} />
+        <CohortTable id="cohort holdings" rows={r.instruments} name={(x) => instrumentName(x.instrumentId ?? "")} />
       </Card>
     </>
   );
@@ -613,8 +620,8 @@ function CohortView({ r, accountName, instrumentName }: { r: CohortReport; accou
 
 type CohortSortKey = "name" | "invested" | "received" | "value" | "gain" | "gainPct" | "xirr";
 
-function CohortTable({ rows, name }: { rows: CohortRow[]; name: (r: CohortRow) => string }) {
-  const [sort, setSort] = useState<{ key: CohortSortKey; dir: 1 | -1 }>({ key: "invested", dir: -1 });
+function CohortTable({ id, rows, name }: { id: string; rows: CohortRow[]; name: (r: CohortRow) => string }) {
+  const [sort, setSort] = useViewState<{ key: CohortSortKey; dir: 1 | -1 }>(`sort ${id}`, { key: "invested", dir: -1 });
   const num = (r: CohortRow, k: CohortSortKey): number => {
     switch (k) {
       case "invested":

@@ -118,8 +118,14 @@ dialog[open]::backdrop {
 /* A table no wider than its place keeps its headings in view while the page scrolls. */
 .table-fits > table > thead th {
   position: sticky;
-  top: 0;
+  /* under the Back line, where the page has one (WayBack.tsx): its height */
+  top: var(--under-back-line, 0px);
   z-index: 2;
+}
+
+/* The Back line stays at the top of the scrolling page: 0.5rem above it, a 1.5rem button, 0.25rem below. */
+main:has(.back-line) {
+  --under-back-line: 2.25rem;
 }
 
 /* A wider one scrolls sideways, and keeps the last column, its rows' buttons, in view. */

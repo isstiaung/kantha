@@ -5,6 +5,7 @@ import { createRefreshRunner, type RefreshRunner } from "@/core/market";
 import { refreshWithFollowUps } from "@/core/holdings/afterRefresh";
 import { withDecisionsHeld } from "@/core/decisions/journal";
 import { httpGet } from "@/platform/http";
+import { forgetAllViews } from "@/app/viewState";
 
 const runners = new WeakMap<Db, RefreshRunner>();
 
@@ -23,5 +24,8 @@ export function marketRunner(db: Db): RefreshRunner {
  * decision (a goal or a setting saved meanwhile, which takes no ledger lock) lands on the replaced data.
  */
 export function replacingData<T>(db: Db, fn: () => Promise<T>): Promise<T> {
-  return marketRunner(db).runAlone(() => withDecisionsHeld(db, fn));
+  // what the pages kept of their view names rows and accounts of the data that is going: none of it is come back to
+  return marketRunner(db)
+    .runAlone(() => withDecisionsHeld(db, fn))
+    .finally(forgetAllViews);
 }

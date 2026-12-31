@@ -12,7 +12,7 @@ import { HideFiguresControl } from "./HideFiguresControl";
 import { NewVersionNotice } from "./NewVersionNotice";
 import { ImportLeftOutNotice, UnfinishedNotice } from "./UnfinishedNotice";
 import { LockControl, useVault } from "./VaultGate";
-import { StopKey } from "./viewState";
+import { ShownAt } from "./viewState";
 import { BackLink, useWayBack } from "./WayBack";
 
 // the menu, in sentence case; "Reconcile" is the page's name everywhere. In groups, in the order the pages always had
@@ -68,8 +68,8 @@ export function Layout() {
   }, [lockAfter, setLockAfter]);
   const main = useRef<HTMLElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  const { back } = useWayBack(main, page);
-  const stop = useLocation().key;
+  const { back, shownAt, startAfresh } = useWayBack(main, page);
+  const here = useLocation().pathname;
   const shell = (
     <div className="flex h-full">
       <aside className="flex w-52 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
@@ -90,6 +90,10 @@ export function Layout() {
                   key={n.to}
                   to={n.to}
                   end={n.to === "/"}
+                  // the page on screen, asked for again: it starts as it does from anywhere else in the menu
+                  onClick={() => {
+                    if (n.to === here) startAfresh();
+                  }}
                   className={({ isActive }) =>
                     `rounded-md px-2 py-1 text-sm ${
                       isActive
@@ -122,9 +126,10 @@ export function Layout() {
         <div ref={page} className="mx-auto max-w-7xl px-6 py-6">
           <BackLink to={back} nameOf={pageName} />
           <RunGuard>
-            <StopKey.Provider value={stop}>
+            {/* asked for afresh, the page is drawn anew: nothing of the last turn is left on it */}
+            <ShownAt.Provider key={shownAt.turn} value={shownAt}>
               <Outlet />
-            </StopKey.Provider>
+            </ShownAt.Provider>
           </RunGuard>
         </div>
       </main>

@@ -500,9 +500,9 @@ function TxnPicker({
 }) {
   const { db } = useDb();
   const keys = SIDE_KEYS[side];
-  const [accountId, setAccountId] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [accountId, setAccountId] = useViewState(`pick ${side} account`, "");
+  const [from, setFrom] = useViewState(`pick ${side} from`, "");
+  const [to, setTo] = useViewState(`pick ${side} to`, "");
   const filter = useMemo<repo.TransactionFilter>(() => ({ accountId: accountId || undefined, from: from || undefined, to: to || undefined }), [accountId, from, to]);
   const txns = useQuery({
     queryKey: ["transfers", "pick", filter],

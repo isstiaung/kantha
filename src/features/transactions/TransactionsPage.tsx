@@ -73,6 +73,11 @@ export function TransactionsPage() {
     setFilter((p) => ({ ...p, ...patch }));
   };
 
+  // an account kept in the filter that is no longer there (it was deleted since) would hide every row behind "All accounts"
+  useEffect(() => {
+    if (accounts.data && filter.accountId && !accounts.data.some((a) => a.id === filter.accountId)) setFilter((p) => ({ ...p, accountId: undefined }));
+  }, [accounts.data, filter.accountId, setFilter]);
+
   const rows = txns.data?.rows ?? [];
   const total = txns.data?.total ?? 0;
   // Deleting the last rows of the final page leaves the offset past the end; pull it back onto the last page.
@@ -115,9 +120,9 @@ export function TransactionsPage() {
         <Input aria-label={t("transactions.filter.search")} placeholder={t("transactions.filter.searchPlaceholder")} value={filter.search ?? ""} onChange={(e) => setF({ search: e.target.value || undefined })} className="min-w-44 flex-1" />
       </div>
 
-      {filter.ids && rowsLabel !== null ? (
+      {filter.ids ? (
         <div className="mb-3 flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-          <span>{t("transactions.filter.onlyThese", { what: rowsLabel })}</span>
+          <span>{rowsLabel !== null ? t("transactions.filter.onlyThese", { what: rowsLabel }) : t("transactions.filter.onlySome")}</span>
           <Button
             size="sm"
             variant="ghost"

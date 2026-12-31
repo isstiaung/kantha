@@ -2,7 +2,7 @@
 // (the TIS; the AIS for who reported it and for tax paid), as filed (the return), as computed (the intimation). A figure a
 // column does not have is a dash that says why; a real difference is said in words under the row; what a row is made of, who
 // reported it and why two figures may rightly differ open with the row. Nothing here changes a figure of the app.
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo } from "react";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import type { IncomeYear, TaxYear } from "@/core/tax";
 import {
@@ -26,6 +26,7 @@ import { t } from "@/strings";
 import { financialYear, list, money } from "@/strings/format";
 import type { TaxData } from "./useTax";
 import type { Names } from "./yearNames";
+import { useViewState } from "@/app/viewState";
 
 const rupees = (v: Dec): string => fmtMoney(v.abs().lt(1) ? ZERO : v, "INR", 0);
 
@@ -201,7 +202,7 @@ function More({ row, names }: { row: CompareRow; names: Names }) {
 
 /** The comparison as a table. `open` starts every row closed; a test opens them all. */
 export function OnRecordTable({ cmp, names, openAll = false }: { cmp: YearComparison; names: Names; openAll?: boolean }) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [open, setOpen] = useViewState<ReadonlySet<string>>("onRecord.open", new Set());
   const toggle = (id: string) =>
     setOpen((was) => {
       const next = new Set(was);
