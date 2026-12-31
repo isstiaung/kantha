@@ -51,6 +51,13 @@ export interface SpendItem {
   category: SpendCategory;
 }
 
+/** How the key of a line of the statement itself begins (`fix`), and of one that is a payer's reimbursements. */
+const FIXED = "=";
+const PAID_BACK = "BACK:";
+
+/** The payer whose reimbursements this line is (as Cash flow's "Who pays you" knows it), or null for any other line. */
+export const reimbursedBy = (party: { key: string }): string | null => (party.key.startsWith(FIXED + PAID_BACK) ? party.key.slice(FIXED.length + PAID_BACK.length) : null);
+
 export interface SpendParty {
   key: string;
   /** Every form of the name met; a mark is kept under each. */
@@ -156,7 +163,7 @@ export function spending(input: SpendingInput): Spending {
     const account = t ? accountById.get(t.accountId) : undefined;
     if (!t || !account) continue;
     const inr = e.kind === "out" ? e.inr : e.inr.neg();
-    const fix = (key: string, name: string, category: SpendCategory): Draft => ({ e, t, inr, fixed: { key: `=${key}`, name, category }, read: null, brand: null, category });
+    const fix = (key: string, name: string, category: SpendCategory): Draft => ({ e, t, inr, fixed: { key: `${FIXED}${key}`, name, category }, read: null, brand: null, category });
     const others = linkedWith.get(t.id);
     if (others) {
       // what is left of a move between own accounts
@@ -170,7 +177,7 @@ export function spending(input: SpendingInput): Spending {
     }
     if (e.paidBackBy !== undefined) {
       // a payer of income paying back what the owner spent for it: one line a payer, beside the card payments made for the owner
-      drafts.push(fix(`BACK:${payerKey(e.paidBackBy) ?? e.paidBackBy}`, NAMES.paidBackBy(e.paidBackBy), "paidForYou"));
+      drafts.push(fix(`${PAID_BACK}${payerKey(e.paidBackBy) ?? e.paidBackBy}`, NAMES.paidBackBy(e.paidBackBy), "paidForYou"));
       continue;
     }
     if (account.type === "credit_card" && isBalancePlug(t)) {

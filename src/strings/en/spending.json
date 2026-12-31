@@ -37,6 +37,7 @@
     "title": "Who",
     "intro": "Everyone you paid in these days, the most first, less what they paid back. Change a category that is wrong; every payment to them follows, and it stays that way.",
     "filedByYou": "Filed by you",
+    "changeReimbursements": "Pay or reimbursement? Set it on Cash flow",
     "filedUnderLabel": "What {payee} is filed under",
     "notSpending": "Not spending: your own account or investment elsewhere",
     "notSpendingHint": "If a payee here is your own account or investment that the app does not have (an FD or wallet in a payment app, an account abroad, a chit fund, money kept with family), choose \"{option}\" for it. What you sent there and what came back are then neither spending nor money back, here and on Cash flow. If you have set the same name as {pay} on Cash flow, the money it pays you stays pay."

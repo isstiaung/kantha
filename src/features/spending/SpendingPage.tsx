@@ -7,7 +7,7 @@ import { allTransferLinks } from "@/core/credits";
 import { perform } from "@/core/decisions";
 import { ZERO, type Dec } from "@/core/model/decimal";
 import { daysBetween, today, type IsoDate } from "@/core/model/dates";
-import { biggest, byCategory, byMonth, byParty, categoryLabel, MARKABLE, spending, spendTotal, type PartyLine, type SpendCategory, type Spending, type SpendParty } from "@/core/spending";
+import { biggest, byCategory, byMonth, byParty, categoryLabel, MARKABLE, spending, spendTotal, reimbursedBy, type PartyLine, type SpendCategory, type Spending, type SpendParty } from "@/core/spending";
 import { merchantMarks } from "@/core/spending/marks";
 import { useDb } from "@/app/DbProvider";
 import { useDbMutation } from "@/app/queries";
@@ -19,6 +19,7 @@ import { t, type StringKey } from "@/strings";
 import { month as monthLabel, percentChange } from "@/strings/format";
 import { SpendingChart, type MonthBar } from "./SpendingChart";
 import { useViewState } from "@/app/viewState";
+import type { CashFlowOpenState } from "@/features/cashflow/CashFlowPage";
 
 const STEP_KEY: Record<CashFlowStep, StringKey> = { fy: "cashflow.steps.fy", year: "cashflow.steps.year", month: "cashflow.steps.month" };
 const ALL = "all";
@@ -334,7 +335,19 @@ export function SpendingPage() {
                 </Td>
                 <Td>
                   {l.party.fixed ? (
-                    <span className="text-neutral-500">{categoryLabel(l.category)}</span>
+                    <>
+                      <span className="text-neutral-500">{categoryLabel(l.category)}</span>
+                      {/* which of a payer's credits are pay and which are reimbursements is said on Cash flow: straight to that payer there */}
+                      {reimbursedBy(l.party) !== null && (
+                        <button
+                          type="button"
+                          className="ml-2 text-xs text-neutral-500 underline underline-offset-2"
+                          onClick={() => navigate("/cash-flow", { state: { payer: reimbursedBy(l.party)! } satisfies CashFlowOpenState })}
+                        >
+                          {t("spending.who.changeReimbursements")}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <>
                       <Select
