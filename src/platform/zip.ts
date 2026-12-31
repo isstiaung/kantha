@@ -1,5 +1,6 @@
 // Packing and opening a backup without holding up the page: zipWorker.ts does it on a thread of its own. Where there is none to be
 // had, the page does it itself: slower to look at, and the same file.
+import { t } from "@/strings";
 import { pack, unpack, type Files } from "./packing";
 
 export type Asked = { files: Files; zip?: undefined } | { zip: Uint8Array; files?: undefined };
@@ -35,7 +36,9 @@ async function ask<T>(asked: Asked, give: readonly Uint8Array[], here: () => T, 
   if (!worker) return here();
   try {
     return await new Promise<T>((done, failed) => {
-      worker.onerror = (e) => failed(new Error(e.message));
+      // an error that says nothing, or an answer that cannot be read, is still said in words
+      worker.onerror = (e) => failed(new Error(e.message || t("settings.backup.errors.packingStopped")));
+      worker.onmessageerror = () => failed(new Error(t("settings.backup.errors.packingStopped")));
       worker.onmessage = ({ data }: MessageEvent<Answer>) => {
         if ("part" in data) at?.(data.part);
         else if ("error" in data) failed(new Error(data.error));

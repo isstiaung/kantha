@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pack, unpack } from "./packing";
+import { MOST_BYTES, MOST_FILES, pack, tooMuchForOneZip, unpack } from "./packing";
 import { unzipAway, zipFilesAway } from "./zip";
 
 /** Bytes that cannot be packed any smaller, as an encrypted file's. */
@@ -36,5 +36,20 @@ describe("a backup's zip", () => {
 
   it("a file that is no zip is refused", async () => {
     await expect(unzipAway(noise(1000))).rejects.toThrow();
+  });
+});
+
+describe("what one zip can hold", () => {
+  const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`imports/${i}.pdf`, { length: 10 }]));
+
+  it("is 65,535 files and no more: one more reads back as a part of itself", () => {
+    expect(tooMuchForOneZip(many(MOST_FILES))).toBeNull();
+    expect(tooMuchForOneZip(many(MOST_FILES + 1))).toBe("files");
+  });
+
+  it("is under 4 GB, the names and headings counted", () => {
+    expect(tooMuchForOneZip({ "finance.sqlite": { length: MOST_BYTES - 1024 } })).toBeNull();
+    expect(tooMuchForOneZip({ "finance.sqlite": { length: MOST_BYTES - 100 } })).toBe("bytes");
+    expect(tooMuchForOneZip({ a: { length: 2 ** 31 }, b: { length: 2 ** 31 } })).toBe("bytes");
   });
 });

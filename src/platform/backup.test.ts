@@ -458,6 +458,26 @@ describe("what a long one says it is at", () => {
     expect(onScreen).toBeNull();
     expect(said).toEqual(["Opening the backup", null, "Checking the password", "Keeping a copy of the data you have now", "Putting in the data from the backup", "Putting back your statements: 1 of 1 [0.0]"]);
   });
+
+  it("a restore counts only the statements it puts back: a name that would land outside the folder is neither written nor counted", async () => {
+    plainApp("ledger NOW", {});
+    pickBackup({ "finance.sqlite": strToU8("ledger THEN"), "imports/a.pdf": strToU8("statement a"), "imports/../outside.pdf": strToU8("not a statement"), "imports/b.pdf": strToU8("statement b") });
+    const said: (string | null)[] = [];
+    await restoreBackup(never, undefined, sayInto(said));
+    expect(said.filter((x) => x?.startsWith("Putting back"))).toEqual(["Putting back your statements: 1 of 2 [0.0]", "Putting back your statements: 2 of 2 [0.5]"]);
+    expect(keptOnDisk()).toEqual({ "a.pdf": "statement a", "b.pdf": "statement b" });
+  });
+});
+
+describe("more than one backup file can hold", () => {
+  it("is not written, and the reason is said", async () => {
+    plainApp("ledger A", {});
+    const one = strToU8("s");
+    for (let i = 0; i < 65_535; i++) h.disk.set(`${DATA}/imports/${i}.pdf`, one);
+    await expect(createBackup()).rejects.toThrow("Could not save the backup. There are 65,536 files to back up, and one backup file can hold 65,535. Nothing was saved.");
+    expect(h.disk.has(SAVED)).toBe(false);
+    expect(scratchLeft()).toEqual([]);
+  });
 });
 
 describe("a file that is not a backup, or no file", () => {

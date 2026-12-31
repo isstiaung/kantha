@@ -3,6 +3,18 @@ import { deflateSync, unzipSync, Zip, ZipDeflate, ZipPassThrough } from "fflate"
 
 export type Files = Record<string, Uint8Array>;
 
+/** What one zip file can hold as the app writes it (no ZIP64): this many files, and under this many bytes. */
+export const MOST_FILES = 65_535;
+export const MOST_BYTES = 0xffff_ffff;
+
+/** Why these files do not fit one zip, or null when they do. A zip of more reads back as a part of itself, with no error. */
+export function tooMuchForOneZip(files: Record<string, { length: number }>): "files" | "bytes" | null {
+  const all = Object.values(files);
+  if (all.length > MOST_FILES) return "files";
+  // the names and each file's few dozen bytes of headings are in the file too: a margin for them
+  return all.reduce((sum, f) => sum + f.length + 512, 0) > MOST_BYTES ? "bytes" : null;
+}
+
 const PIECE = 1 << 20;
 const SAMPLE = 1 << 14;
 
