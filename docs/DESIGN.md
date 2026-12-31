@@ -51,6 +51,11 @@ file → which reader? → rows → known accounts and instruments → already h
 - **After saving**, the matching steps run: transfers between accounts, card bills, deposits, dividends and coupons, fund and pension payments. They use
   references, names, dates and amounts, and must give the same answer in any order of import.
 
+- **What an import records of its file beside its rows** is the days the file covers and, for a card statement, what it prints of the card: its
+  name and its rewards (`src/core/importers/cards/facts.ts`). Both are brought up to date in place when a reader learns to read more: the copy
+  the import kept is read once more, or the file is met again in its folder, and nothing is imported twice (`src/core/importers/recorded.ts`).
+  None of it is what the ledger is built on.
+
 An import cut short by the app closing is finished or undone when it opens next. See [STATE-MACHINES.md](STATE-MACHINES.md).
 
 ## Add-ons
@@ -107,6 +112,68 @@ kept in the database, so the app works offline.
   one); until then what it paid for is still owed. Spending opens on everything, as Cash flow counts it, until something is marked. A mark
   is kept by the payee's name, the day and the amount as the statement prints them, never by a row's id; money back from the payee and an
   amount in another currency are kept apart from a purchase of the same figure (`src/core/spending/claims.ts`).
+
+## Cards
+
+A page for each credit card says what the card gave and what it cost, read from its statements (`src/core/cards/`). Nobody types anything in, nobody
+picks their card from a list, and the page gives no advice.
+
+- **Every figure is one of three kinds, and the page says which under each section.** Printed: a figure a statement prints, added up over the
+  statements dated in the days chosen. Added up: the card's own transactions, over the same days. Worked out: what the issuer's published rule
+  gives, only where a statement prints nothing of what was earned (below). The three are never added to one another.
+- **Money ties to Spending.** Each line of a card (purchases, refunds, charges by kind, charges waived, cashback and reward credits, payments by
+  someone else, months with no statement) is made of Spending's items for the account, so the lines add up to what Spending and Cash flow count for
+  it, to the paisa. Whether a purchase is to be reimbursed makes no difference: the card earned on it either way.
+- **The return in rupees** is money back less charges, each also per ₹100 spent (purchases less refunds). Money back is the cashback and reward
+  credits among the card's transactions, plus earnings a statement prints in rupees and pays out elsewhere. Charges are less those waived. A credit
+  worded as a waiver, "FSW" for a fuel surcharge among them, comes off the charges.
+- **Points are never turned into rupees.** They are counted beside the return, a programme at a time, in the programme's own unit: earned,
+  redeemed or transferred, adjusted or lapsed, the latest balance and the day it is of, what will lapse soon, and earned since the card was issued,
+  each where printed.
+- **What was earned splits** into what is printed beside the statement's transactions and the bonus the programme's table prints. The bonus is the
+  total the table prints; its lines are shown exactly as printed under the issuer's own labels, and are added up only where no total is printed,
+  which the page marks. Where a statement prints no earned figure but a table total, that total is shown as earned and marked. A statement's
+  transactions are those its import brought, or those of the days it says its earned figure is for.
+- **The check is shown, not hidden**: on how many statements what is printed beside the transactions and the bonus add up to the earned figure
+  printed, with each statement that differs marked and by how much.
+- **Every statement stays listed.** A statement that prints nothing for a programme is in that programme's table without figures, and the page
+  counts such statements. A reader leaves unread a block that is not as it expects, and this is the only sign of it.
+- **A balance is not earnings.** Where no statement of a card prints what a programme earned, its balances are listed by day with how each moved,
+  worded as a balance that moved.
+- **Where it earned**, for a card whose statements print a figure beside each purchase: by Spending's payee and category, what was spent, what was
+  earned and that per ₹100; and the purchases that earned nothing. Only statements that print such figures are counted, so that a statement in a
+  layout that prints none does not read as purchases that earned nothing.
+- **What a card's statements print** is said at the top of its page: a figure beside each purchase, a summary only, a balance only, nothing, or not
+  read yet, when no import of the card recorded it. Importing the statements again from their folder records it and duplicates nothing.
+- **Cashback and waivers a statement prints as totals** are shown beside the card's money and never added to it: the credits they stand for are
+  among the card's transactions.
+- Two files of one statement are one statement. A figure leads to its transactions, and a statement's line to its import.
+
+### Points worked out from an issuer's published rule
+
+Some issuers print nothing of what a card earned on its statements and show it only behind a login. For those, the app ships the rule the issuer
+publishes (`src/core/cards/rules/`, one file an issuer; its README says how an entry is written) and works the points out.
+
+- **A rule is the issuer's own published terms as data**: the card's name as its statements print it, the programme, a base rate (points for every
+  whole number of rupees of a purchase), the kinds of purchase the issuer treats differently (their own rate, a limit for a calendar month, or
+  nothing), a multiple for purchases in another currency, the days each version held for, and the document it is from with the day it was read. A
+  rule covers every card of the document it is read from that the app can tell apart, never only the cards somebody happens to hold.
+- **A card is known by its statement.** The rule used is the one of the account's issuer whose name is the whole name the statement prints. A
+  statement that names no card, or one there is no rule for, is not worked out.
+- **Printed always wins.** A statement that prints what was earned (beside its purchases, in a summary, or as cashback given) is never worked out. A
+  balance alone says nothing of what was earned, so such a statement is.
+- **Each purchase is counted on its own**, as Spending counts it: whole lots of rupees earn, what is left over earns nothing, and a refund takes
+  off what the same amount would have earned. Charges, cash and bill payments are no purchases. A month's limit counts every purchase of the
+  calendar month, whichever days are asked for. A purchase is under the rule version of its own day.
+- **The kind of a purchase is the app's reading** (`rules/classes.ts`): insurance is what Spending files under Insurance; fuel is a fuel seller
+  among fuel, cabs and commute; electricity, water and gas are told from the rest of bills and recharges. An issuer goes by the merchant's
+  category code, which statements seldom print, so the page lists the purchases the rule gave nothing for, by why, and filing a payee elsewhere on
+  the Spending page moves them.
+- **The page says it is worked out, by which rule, and what is left out**: the rule is shown line by line with its source and the day it was
+  read; bonus points for reaching a spend, offers and instalment purchases are not counted, so the figure can be less than what was earned; and
+  the rule is the one published now, which may have differed in earlier years.
+- Nothing worked out is stored: it is derived each time from the transactions and the rules the app ships, so a corrected rule in a later version
+  changes the figure, and importing everything again gives the same answer.
 
 ## Locking and safety
 

@@ -244,6 +244,19 @@ describe("spending", () => {
     expect(categories).toEqual({ travel: "9000", fees: "18", cashback: "-50", paidForYou: "-9000" });
     expect(parties["Payments into Card Co with no bank debit here"]).toBe("-9000");
   });
+  it("a credit worded \"FSW\" is a fuel surcharge waiver like the others: it comes off the card's charges, and is no cashback or refund", () => {
+    const { categories, parties } = run([
+      txn("card", "CARD_SPEND", "2025-05-20", "2000", "BLUE FUELS MUMBAI"),
+      txn("card", "FEE", "2025-05-20", "20", "FUEL SURCHARGE"),
+      txn("card", "CARD_PAYMENT", "2025-06-02", "20", "CONSOLIDATED FSW FOR MAY 2025"),
+      txn("card", "CARD_PAYMENT", "2025-06-03", "5", "Consolidated FSW for the month"),
+      // the letters inside another word are no waiver
+      txn("card", "CARD_PAYMENT", "2025-06-04", "30", "BLUEFSWORKS MUMBAI"),
+    ]);
+    expect(categories.fees).toBe("-5");
+    expect(parties["Card Co other charges"]).toBe("-5");
+    expect(categories.cashback).toBeUndefined();
+  });
   it("the owner files a party once: every row follows, under each form of its name, and a statement's own lines cannot be filed", () => {
     const rows = [
       txn("bank", "WITHDRAWAL", "2025-05-06", "28000", "UPI-R SHARMA-9000000001@YBL-ABCD0000001-000000000001-UPI"),

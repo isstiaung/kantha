@@ -1,0 +1,351 @@
+{
+  "page": {
+    "title": "Cards",
+    "subtitle": "What each credit card gave you and what it cost you, {from} to {to}",
+    "loadWhat": "Could not load the cards",
+    "emptyTitle": "No credit card yet",
+    "emptyHint": "Import a credit card's statements and the card gets a page here.",
+    "notFoundTitle": "Card not found",
+    "notFoundHint": "There is no credit card at this address.",
+    "toCards": "See all cards",
+    "cardSubtitle": "Credit card with {institution}, {from} to {to}",
+    "cardSubtitleNamed": "{product}, a credit card with {institution}, {from} to {to}",
+    "backName": "the card",
+    "periodLabel": "Period the figures are for"
+  },
+  "list": {
+    "card": "Card",
+    "spent": "Spent",
+    "back": "Money back",
+    "cost": "Charges",
+    "net": "Net in rupees",
+    "netPer100": "Net per {hundred} spent",
+    "points": "Rewards",
+    "prints": "What its statements print",
+    "all": "All cards",
+    "open": "Open this card's page",
+    "earned": "{programme}: {earned} earned",
+    "earnedBalance": "{programme}: {earned} earned, balance {balance} on {date}",
+    "balance": "{programme}: balance {balance} on {date}",
+    "inRupees": "{programme}: {earned} earned, counted in Money back",
+    "noPoints": "None printed in these days",
+    "worked": "{programme}: {points} worked out from the issuer's rule",
+    "source": "Spent, money back and charges are added up from each card's transactions, as Spending counts them. Charges are less those waived. Rewards are what the statements dated in these days print; where a card's statements print none and its issuer publishes a rule, they are worked out from it and say so. Points are never turned into rupees."
+  },
+  "prints": {
+    "badge": {
+      "rows": "Rewards beside purchases",
+      "summary": "Statement summary only",
+      "balance": "Balance only",
+      "nothing": "Nothing about rewards",
+      "notRead": "Not read yet",
+      "noStatements": "No statement imported",
+      "worked": "Worked out from the issuer's rule"
+    },
+    "toImport": "Go to Import",
+    "notReadSome": {
+      "one": "{count} card's statements were imported before the app read what they print about rewards, so its points do not show yet. Go to Import and import your statements folder again. Each statement is only read again; nothing is imported twice.",
+      "other": "{count} cards' statements were imported before the app read what they print about rewards, so their points do not show yet. Go to Import and import your statements folder again. Each statement is only read again; nothing is imported twice."
+    },
+    "says": {
+      "rows": "This card's statements print what was earned beside each purchase.",
+      "summary": "This card's statements print a summary of what the card gave, and nothing beside each purchase.",
+      "balance": "This card's statements print a balance of points only, and nothing of what was earned.",
+      "nothing": "This card's statements print nothing about rewards, so there are no points to show.",
+      "notRead": "No points show here yet: these statements were imported before the app read what they print about rewards. Go to Import and import your statements folder again. Each statement is only read again; nothing is imported twice.",
+      "noStatements": "No statement of this card has been imported, so nothing is known of its rewards. The money below is from its transactions.",
+      "nothingWorked": "This card's statements print nothing about rewards. The points below are worked out from the rule its issuer publishes, and are named as worked out wherever they show.",
+      "balanceWorked": "This card's statements print a balance of points only. What was earned is worked out below from the rule its issuer publishes, and is named as worked out wherever it shows."
+    },
+    "statements": {
+      "zero": "No statement of this card is dated in these days.",
+      "one": "{count} statement of this card is dated in these days.",
+      "other": "{count} statements of this card are dated in these days."
+    },
+    "names": "Its statements have named it {names}.",
+    "nameRun": "{product} ({from} to {to})",
+    "nameOnce": "{product} ({date})"
+  },
+  "tiles": {
+    "spent": "Spent on the card",
+    "spentNote": "Purchases less refunds",
+    "back": "Money back",
+    "cost": "Charges, less those waived",
+    "net": "Net in rupees",
+    "netNote": "Money back less charges",
+    "per100": "{amount} per {hundred} spent",
+    "pointsApart": "Points are counted in their own programme above. They are no part of these rupee figures.",
+    "earned": "{programme} earned",
+    "earnedNote": "Balance {balance} on {date}",
+    "earnedPer100": "{rate} per {hundred} spent beside purchases",
+    "earnedOnly": "As the statements dated in these days print",
+    "noneEarned": "No statement dated in these days prints what was earned",
+    "balance": "{programme} balance",
+    "balanceNote": "On {date}. The statements print only a balance",
+    "inRupees": "Counted in Money back below",
+    "redeemed": "{programme} redeemed or transferred",
+    "redeemedNote": "Adjusted or lapsed: {adjusted}",
+    "moneyTitle": "In rupees",
+    "worked": "{programme} worked out",
+    "workedNote": "By {issuer}'s published rule; not printed by a statement",
+    "workedPer100": "{rate} per {hundred} spent"
+  },
+  "worked": {
+    "title": "{programme}, worked out from {issuer}'s published rule",
+    "summary": "No statement prints what this card earned, so the app applied the issuer's rule to each purchase: {points} on {spent} spent, {per100} per {hundred}.",
+    "summaryNoRate": "No statement prints what this card earned, so the app applied the issuer's rule to each purchase: {points} on {spent} spent.",
+    "low": "Bonus points for reaching a spend, and offers, are not in this figure, so what the card really earned can be more.",
+    "ruleTitle": "The rule used",
+    "ruleCard": "Card and days",
+    "ruleWhat": "Purchase",
+    "ruleEarns": "Earns",
+    "ruleAllDays": "{product}",
+    "ruleFrom": "{product}, from {from}",
+    "ruleTo": "{product}, until {to}",
+    "ruleBetween": "{product}, {from} to {to}",
+    "base": "Every other purchase",
+    "baseOnly": "Every purchase",
+    "overseas": "A purchase in another currency",
+    "rate": {
+      "one": "{count} point for every whole {per}",
+      "other": "{count} points for every whole {per}"
+    },
+    "rateCapped": {
+      "one": "{count} point for every whole {per}, at most {cap} points a calendar month",
+      "other": "{count} points for every whole {per}, at most {cap} points a calendar month"
+    },
+    "nothing": "Nothing",
+    "times": "{times} times its rate",
+    "classes": {
+      "fuel": "Fuel",
+      "insurance": "Insurance",
+      "utilities": "Electricity, water and gas",
+      "telecom": "Phone, internet and television"
+    },
+    "why": {
+      "fuel": "Fuel",
+      "insurance": "Insurance",
+      "utilities": "Electricity, water and gas",
+      "telecom": "Phone, internet and television",
+      "small": "Too small for one point"
+    },
+    "sourceLine": "From {title}, as read on {date}: {url}",
+    "byPayee": "By payee",
+    "byCategory": "By category",
+    "noneTitle": "Purchases the rule gives nothing for",
+    "noneAll": "The rule gives points for every purchase in these days.",
+    "noneSays": {
+      "one": "{count} purchase, {spent} in all, earns nothing by the rule.",
+      "other": "{count} purchases, {spent} in all, earn nothing by the rule."
+    },
+    "noneWhy": "Why",
+    "overseasSays": {
+      "one": "{count} purchase in another currency ({spent}) is counted at the rule's rate for those: {points}.",
+      "other": "{count} purchases in another currency ({spent}) are counted at the rule's rate for those: {points}."
+    },
+    "cappedSays": {
+      "one": "{count} purchase was cut short by the rule's limit for a calendar month.",
+      "other": "{count} purchases were cut short by the rule's limit for a calendar month."
+    },
+    "source": "Worked out, not printed. A purchase earns for every whole lot of rupees in it; what is left over earns nothing, and a refund takes off what it would have earned. Not counted: bonus points for reaching a spend, offers, and purchases paid in instalments. What kind a purchase is comes from how Spending files its payee, where the issuer goes by the merchant's own code, so a purchase can land in the wrong kind: file its payee under another category on the Spending page to move it. The rule is the one the issuer publishes now, and may have been different in earlier years."
+  },
+  "ret": {
+    "title": "Return in rupees",
+    "what": "What",
+    "per100": "Per {hundred} spent",
+    "from": "Where the figure comes from",
+    "credits": "Cashback and reward credits on the card",
+    "printed": "Earnings the statements print in rupees",
+    "back": "Money back",
+    "charged": "Charges",
+    "waived": "Charges waived or reversed",
+    "cost": "Charges, less those waived",
+    "net": "Net: money back less charges",
+    "fromTransactions": "Added up from the card's transactions",
+    "fromStatements": {
+      "one": "Printed by {count} statement dated in these days",
+      "other": "Printed by {count} statements dated in these days"
+    },
+    "fromLines": "Worked out from the lines above",
+    "nothingSpent": "Purchases less refunds come to nothing, or less, in these days, so there is nothing per {hundred} to show.",
+    "source": "Money back is the cashback and reward credits among the card's transactions, and earnings a statement prints in rupees. Charges are the card's fees, interest, forex markup and the GST on them. Points are not counted here and are never turned into rupees."
+  },
+  "money": {
+    "title": "The card's money, line by line",
+    "line": "Line",
+    "kinds": {
+      "purchases": "Purchases",
+      "refunds": "Refunds and other money back from payees",
+      "membership": "Annual and membership fees",
+      "forex": "Forex markup",
+      "interest": "Interest and late payment charges",
+      "tax": "GST and other tax on charges",
+      "other": "Other charges",
+      "waived": "Charges waived or reversed",
+      "given": "Cashback and reward credits",
+      "paidForYou": "Payments into the card with no bank debit here",
+      "unseen": "Spent in months with no statement here",
+      "rest": "Other lines Spending counts on the card"
+    },
+    "total": "What Spending counts for this card",
+    "source": "Every line is added up from the card's transactions exactly as Spending and Cash flow count them, so the total agrees with both. Money back is shown with a minus. A purchase to be reimbursed is counted like any other: the card earned on it either way. Payments of the card's bill from your own accounts are transfers, and are not here."
+  },
+  "points": {
+    "unnamed": "Reward points",
+    "unnamedMoney": "Rewards in rupees",
+    "inRupees": "This programme is counted in rupees: what it earned is part of Money back above.",
+    "figure": "Figure",
+    "value": "Value",
+    "from": "Where it comes from",
+    "earned": "Earned",
+    "earnedFrom": {
+      "one": "Printed by {count} statement dated in these days",
+      "other": "Printed by {count} statements dated in these days, added up"
+    },
+    "beside": "Of it, beside purchases",
+    "besideFrom": {
+      "one": "Added up from the figure printed beside {count} transaction",
+      "other": "Added up from the figures printed beside {count} transactions"
+    },
+    "bonus": "Of it, bonus",
+    "bonusFrom": "The totals the programme's table of bonus points prints, added up",
+    "bonusLine": "Bonus line: {label}",
+    "bonusLineFrom": "The lines under the issuer's own name, as printed, added up",
+    "redeemed": "Redeemed or transferred",
+    "adjusted": "Adjusted or lapsed",
+    "printed": "Printed by the statements dated in these days, added up",
+    "balance": "Balance on {date}",
+    "balanceFromDay": "Printed by the latest statement, which says the day",
+    "balanceFromStatement": "Printed by the latest statement; the day is the statement's own",
+    "expiring": "Lapsing soon",
+    "inAll": "Earned since the card was issued",
+    "printedOn": "Printed by the statement of {date}",
+    "notPrinted": "Not printed",
+    "tableNote": {
+      "one": "{count} statement prints no earned figure: the total of the programme's table is shown as earned, and marked.",
+      "other": "{count} statements print no earned figure: the total of the programme's table is shown as earned, and marked."
+    },
+    "check": {
+      "all": {
+        "one": "On the {count} statement that prints both, what is printed beside the purchases and the bonus add up to the earned figure.",
+        "other": "On all {count} statements that print both, what is printed beside the purchases and the bonus add up to the earned figure."
+      },
+      "some": "On {agree} of {checked} statements, what is printed beside the purchases and the bonus add up to the earned figure printed. The others are marked in the table below.",
+      "noneAgree": {
+        "one": "On the {count} statement that prints both, what is printed beside the purchases and the bonus do not add up to the earned figure. It is marked in the table below.",
+        "other": "On none of the {count} statements that print both do the figures beside the purchases and the bonus add up to the earned figure. They are marked in the table below."
+      },
+      "none": "No statement here prints both an earned figure and a figure beside its purchases, so the two cannot be compared."
+    },
+    "byStatement": "Statement by statement",
+    "statement": "Statement of",
+    "opening": "Opening balance",
+    "besideCol": "Beside purchases",
+    "bonusCol": "Bonus",
+    "closing": "Balance",
+    "checkCol": "Adds up to earned",
+    "agrees": "Yes",
+    "differs": "Differs by {difference}",
+    "notCompared": "Nothing to compare",
+    "tableTotal": "Table total",
+    "earnedOver": "For {from} to {to}",
+    "balanceOnly": {
+      "says": "The statements print this programme's balance and nothing of what was earned. A balance moves by what was earned less what was used, so its change is not shown as earnings.",
+      "balanceOn": "Balance on",
+      "moved": "Change since the balance before",
+      "noneBefore": "No balance before",
+      "rose": "The balance was {balance} on {date}: {change} more than on {since}.",
+      "fell": "The balance was {balance} on {date}: {change} less than on {since}.",
+      "same": "The balance was {balance} on {date}, as it was on {since}.",
+      "only": "The balance was {balance} on {date}.",
+      "source": "The balances are printed by the statements dated in these days. Every statement of the card is listed, with or without a balance. A statement's day opens its import."
+    },
+    "source": "Earned, redeemed, adjusted, the bonus and the balances are printed by the statements dated in these days. What was earned beside purchases is added up from each statement's transactions. Every statement of the card is listed, with or without figures. A statement's day opens its import.",
+    "bonusFromLines": {
+      "one": "On {count} statement the bonus table prints no total: its lines are added up instead.",
+      "other": "On {count} statements the bonus table prints no total: its lines are added up instead."
+    },
+    "bonusLinesDiffer": {
+      "one": "On {count} statement the lines of the bonus table do not add up to the total it prints: an issuer prints some corrections without a sign. The printed total is what is counted, and the lines are shown as printed.",
+      "other": "On {count} statements the lines of the bonus table do not add up to the total it prints: an issuer prints some corrections without a sign. The printed total is what is counted, and the lines are shown as printed."
+    },
+    "missing": "{missing} of {total} statements dated in these days printed no figures for this programme. They are listed without figures, and add nothing to the figures above.",
+    "nonePrinted": {
+      "one": "The statement dated in these days printed no figures for this programme. The card's statements printed it from {from} to {to}.",
+      "other": "None of the {count} statements dated in these days printed figures for this programme. The card's statements printed it from {from} to {to}."
+    },
+    "bonusLinesCol": "Bonus lines, as printed",
+    "bonusLinePrinted": "{label}: {points}",
+    "linesAdded": "Lines added up",
+    "noFigures": "No figures printed"
+  },
+  "earning": {
+    "title": "Where it earned",
+    "summaryPoints": "{spent} spent on purchases whose statements print points earned {points} points: {per100} per {hundred}.",
+    "summaryPointsNoRate": "Purchases whose statements print points come to {spent} after refunds, and earned {points} points.",
+    "summaryMoney": "{spent} spent on purchases whose statements print what they earned brought {points}: {per100} per {hundred}.",
+    "summaryMoneyNoRate": "Purchases whose statements print what they earned come to {spent} after refunds, and brought {points}.",
+    "bonusApart": "These rates leave out the bonus: {bonus} bonus points in these days. The statements print the bonus in a table of its own, under the issuer's labels, and do not say which purchase earned it. Read the bonus lines above alongside these rates.",
+    "byPayee": "By payee",
+    "byCategory": "By category",
+    "spent": "Spent",
+    "points": "Points",
+    "earned": "Earned",
+    "per100": "Per {hundred} spent",
+    "showAll": {
+      "one": "Show {count} payee",
+      "other": "Show all {count} payees"
+    },
+    "showFewer": "Show fewer",
+    "none": {
+      "title": "Purchases that earned nothing",
+      "says": {
+        "one": "{count} purchase of {spent} has nothing printed beside it, or a zero.",
+        "other": "{count} purchases adding up to {spent} have nothing printed beside them, or a zero."
+      },
+      "allEarned": "Every purchase here has a figure printed beside it.",
+      "purchases": "Purchases"
+    },
+    "outside": {
+      "one": "{points} more is printed beside {count} transaction that is no spending: a transfer between your accounts, or a payee you said is your own account.",
+      "other": "{points} more is printed beside {count} transactions that are no spending: transfers between your accounts, or payees you said are your own accounts."
+    },
+    "source": "Spent is purchases less refunds, by Spending's payees and categories. What was earned is the figure printed beside each transaction, a refund's taken off. Only statements that print such figures are counted, so a statement that prints none does not show as purchases that earned nothing."
+  },
+  "given": {
+    "title": "Cashback and waivers the statements print",
+    "what": "What",
+    "amount": "Over these statements",
+    "statements": "Statements that print it",
+    "inAll": "Since the card was issued",
+    "kinds": {
+      "cashback": "Cashback",
+      "fuelWaiver": "Fuel surcharge waived"
+    },
+    "inAllOn": "{amount}, as the statement of {date} prints",
+    "source": "These are the statements' own totals. The credits they stand for are among the card's transactions, counted above as cashback and as charges waived, so nothing here is added again."
+  },
+  "statements": {
+    "title": "Statements read",
+    "day": "Statement of",
+    "file": "File",
+    "name": "Card name printed",
+    "printed": "Rewards printed",
+    "nothing": "Nothing",
+    "cashback": "Cashback and waivers",
+    "openImport": "Open the transactions of this import",
+    "empty": "No statement of this card is dated in these days.",
+    "source": "The statements of this card dated in these days, as the app read them. A file's name opens its import."
+  },
+  "labels": {
+    "of": "{what} · {card} · {period}",
+    "besideWhat": "Earned beside purchases, {programme}",
+    "workedNoneWhat": "Purchases the rule gives nothing for: {why}",
+    "workedOverseasWhat": "Purchases in another currency",
+    "workedCappedWhat": "Purchases cut short by a month's limit",
+    "noneWhat": "Purchases that earned nothing",
+    "noneCategoryWhat": "Purchases that earned nothing, {category}",
+    "outsideWhat": "Earned beside transactions that are no spending",
+    "allWhat": "Everything Spending counts"
+  }
+}

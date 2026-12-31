@@ -114,7 +114,8 @@ export interface SpendingInput {
 }
 
 const mirrored = (t: Transaction): boolean => ((t.raw as Record<string, unknown> | null) ?? {}).mirrorOf !== undefined;
-const WAIVED = /\bWAIVER\b|\bWAIVED\b|\bREVERSAL OF (?:FEE|CHARGE|INTEREST)|\bFEE REVERSAL\b|\bCHARGES? REVERS/i;
+/** A charge given back. "FSW" is how a statement abbreviates a fuel surcharge waiver ("Consolidated FSW for …"). */
+const WAIVED = /\bWAIVER\b|\bWAIVED\b|\bFSW\b|\bREVERSAL OF (?:FEE|CHARGE|INTEREST)|\bFEE REVERSAL\b|\bCHARGES? REVERS/i;
 const GIVEN = /CASH\s*BACK|\bREWARDS?\b|CREDIT\s+ADJUSTMENT/i;
 /** "SBI Card" is a card already; "HDFC" is "the HDFC card". */
 const cardOf = (a: Account): string => (/\bcards?\b/i.test(a.institution) ? a.institution : t("spending.parties.card", { institution: a.institution }));
