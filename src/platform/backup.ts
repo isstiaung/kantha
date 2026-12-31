@@ -27,6 +27,7 @@ import type { Say } from "./progress";
 import { appDataDir, ensureBackupsDir, ensureImportsDir, importsDir } from "./paths";
 import { toVaultError, VaultError, vaultAdopt, vaultExportPlain, vaultStatus } from "./vault";
 import { vaultProblemText } from "./vaultText";
+import { MOST_FILES, tooMuchForOneZip } from "./packing";
 import { unzipAway, zipFilesAway } from "./zip";
 
 const DB_ENTRY = "finance.sqlite";
@@ -158,6 +159,10 @@ async function addKeptCopies(entries: Record<string, Uint8Array>, read: (path: s
 
 /** Packs the entries and writes the one file. */
 async function saveZip(dest: string, entries: Record<string, Uint8Array>, say: Say): Promise<void> {
+  // refused before anything is written: such a file would open as a part of the data, and say nothing of the rest
+  const tooMuch = tooMuchForOneZip(entries);
+  if (tooMuch === "files") throw new Error(t("settings.backup.errors.tooManyFiles", { count: count(Object.keys(entries).length), most: count(MOST_FILES) }));
+  if (tooMuch === "bytes") throw new Error(t("settings.backup.errors.tooLarge"));
   const packing = t("settings.backup.progress.packing");
   say(packing, 0, 1);
   const zip = await zipFilesAway(entries, (part) => say(packing, part, 1));
@@ -363,12 +368,11 @@ async function replaceWith(archive: Record<string, Uint8Array>, dbBytes: Uint8Ar
       const imports = await ensureImportsDir();
       // the kept copies of the lock that was replaced open with no password any more (or were never encrypted): none stays
       if (how === "adopt") await attempt(() => clearDir(imports));
-      const kept = Object.entries(archive).filter(([name]) => name.startsWith(IMPORTS_PREFIX) && !name.endsWith("/"));
+      // a name that would land outside the folder is left out, and not counted either
+      const kept = Object.entries(archive).filter(([name]) => name.startsWith(IMPORTS_PREFIX) && !name.endsWith("/") && isSafeRelativePath(name.slice(IMPORTS_PREFIX.length)));
       for (const [i, [name, bytes]] of kept.entries()) {
         say(t("settings.backup.progress.putting", { done: count(i + 1), total: count(kept.length) }), i, kept.length);
-        const rel = name.slice(IMPORTS_PREFIX.length);
-        if (!isSafeRelativePath(rel)) continue;
-        const path = await join(imports, rel);
+        const path = await join(imports, name.slice(IMPORTS_PREFIX.length));
         // A copy the backup holds already encrypted goes back exactly as it is: its key is the app's key now. Any other is
         // written through the lock, which encrypts it when a password is set and leaves it as it is when none is.
         await attempt(() => (archive[VAULT_ENTRY] !== undefined && isEncrypted(bytes) ? writeBytesAsStored(path, bytes) : writeBytes(path, bytes)));
