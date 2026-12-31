@@ -16,6 +16,7 @@ import { txnTypeLabel } from "@/ui/labels";
 import { readerLabel } from "@/ui/readerLabel";
 import { t, type StringKey } from "@/strings";
 import { money } from "@/strings/format";
+import { useViewState } from "@/app/viewState";
 
 type Tone = "green" | "amber" | "red" | "neutral" | "blue";
 
@@ -64,7 +65,9 @@ function lineKind(line: ReconciliationLine): string {
 export function ReconcilePage() {
   const { db } = useDb();
   const instruments = useInstruments();
-  const [asOf, setAsOf] = useState(today());
+  // null is today, whichever day the page is come back to on
+  const [pickedDay, setAsOf] = useViewState<string | null>("asOf", null);
+  const asOf = pickedDay !== null && pickedDay < today() ? pickedDay : today();
   const qc = useQueryClient();
   const [adjusted, setAdjusted] = useState<{ accountId: string; text: string } | null>(null);
   const adjust = useMutation({
@@ -92,7 +95,7 @@ export function ReconcilePage() {
   });
   const recon = useQuery({ queryKey: ["reconcile", asOf], queryFn: () => reconcileAccounts(db, asOf) });
   const health = useQuery({ queryKey: ["dataHealth", asOf], queryFn: () => dataHealth(db, asOf) });
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useViewState<Set<string>>("expanded", new Set());
   const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
 
   const rows = recon.data ?? [];
@@ -117,7 +120,7 @@ export function ReconcilePage() {
         subtitle={t("reconcile.subtitle")}
         actions={
           <Field label={t("reconcile.asOf")}>
-            <Input type="date" value={asOf} max={today()} onChange={(e) => setAsOf(e.target.value || today())} className="w-40" />
+            <Input type="date" value={asOf} max={today()} onChange={(e) => setAsOf(e.target.value && e.target.value < today() ? e.target.value : null)} className="w-40" />
           </Field>
         }
       />

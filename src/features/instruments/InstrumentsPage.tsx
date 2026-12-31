@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useDb } from "@/app/DbProvider";
@@ -17,6 +17,7 @@ import { AutoPricesLine } from "@/features/market/AutoPricesLine";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { allIdentifiers } from "./kinds";
+import { useViewState } from "@/app/viewState";
 
 const PURITY_KEY: Record<string, StringKey> = { "24k": "instruments.source.carat24", "22k": "instruments.source.carat22", "18k": "instruments.source.carat18" };
 
@@ -35,7 +36,7 @@ export function InstrumentsPage() {
   // funds get the Events button, and so does any holding an event already names
   const withEvents = useQuery({ queryKey: ["fundEvents", "instruments"], queryFn: () => instrumentsWithEvents(db) });
   const editing = useSavingDialog<Instrument | "new">();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useViewState("q", "");
   const deleting = useSavingDialog<Instrument>();
   // /instruments?events=<id> opens that holding's Events list (a To settle item links there)
   const [params, setParams] = useSearchParams();
@@ -49,7 +50,8 @@ export function InstrumentsPage() {
         else next.delete("events");
         return next;
       },
-      { replace: id === null },
+      // in place, both ways: opening a list is not another page to go back from
+      { replace: true },
     );
 
   // each is a decision, kept in the journal for a replay
@@ -62,7 +64,7 @@ export function InstrumentsPage() {
   const autoPrices = useAutoPrices();
 
   type Col = "name" | "kind" | "symbol" | "isin" | "assetClass" | "geography" | "currency" | "pricing";
-  const [sort, setSort] = useState<SortState<Col>>({ by: "name", dir: "asc" });
+  const [sort, setSort] = useViewState<SortState<Col>>("sort", { by: "name", dir: "asc" });
   const rows = useMemo(() => {
     const all = instruments.data ?? [];
     const s = q.trim().toLowerCase();

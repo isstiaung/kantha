@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router";
-import { useGuardWhileRunning } from "@/app/runGuard";
+import { useAskBeforeLeaving, useGuardWhileRunning } from "@/app/runGuard";
 import type { Account, ImportPreset } from "@/core/db/schema";
 import {
   applyMapping,
@@ -214,6 +214,8 @@ export function ImportPage() {
   /** Files were dropped while others were being read: they were left alone, and the page says so. */
   const [notRead, setNotRead] = useState(false);
   useGuardWhileRunning(t("imports.guard.import"), busy);
+  // files picked and read, columns named, nothing imported yet: all of it is lost by leaving the page
+  useAskBeforeLeaving(t("imports.guard.unfinished"), !busy && (step === "map" || step === "preview"));
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<{ inserted: number; batches: number; checkpointed: boolean; holdingCheckpoints: number; instrumentsCreated: number; termsUpdated: number; gaps: number; mirrorsReplaced: number; openingRecorded: boolean; openingChanges: PlugChange[]; incomeReported: number; incomeMatched: number; superseded: string[]; skipped: string[]; mirrorsDropped: number; reconstructed: string[]; settled: string[]; deposits: string[]; decisions: string[]; auto: string[] } | null>(null);
   const [pwPrompt, setPwPrompt] = useState<PasswordPrompt | null>(null);

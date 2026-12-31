@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useAppSettings, useInstruments } from "@/app/queries";
 import { priceSourceLabel, sourceIdsFor, type IncompleteHistory } from "@/core/market";
 import { daysBetween, today } from "@/core/model/dates";
@@ -12,6 +12,7 @@ import { useSavingDialog } from "@/ui/savingDialog";
 import { DEMO } from "@/demo/demo";
 import { t } from "@/strings";
 import { quantity } from "@/strings/format";
+import { useViewState } from "@/app/viewState";
 
 /** When a refresh last ran, in this computer's own time; "never" before the first one. */
 function fmtTimestamp(iso: string | null | undefined): string {
@@ -52,7 +53,7 @@ export function MarketPage() {
   const staleDays = settings.data?.staleDays ?? 7;
   const priceById = useMemo(() => new Map((prices.data ?? []).map((p) => [p.instrumentId, p])), [prices.data]);
   type Col = "name" | "kind" | "source" | "price" | "date";
-  const [sort, setSort] = useState<SortState<Col>>({ by: "name", dir: "asc" });
+  const [sort, setSort] = useViewState<SortState<Col>>("sort", { by: "name", dir: "asc" });
   const rows = useMemo(() => {
     const all = (instruments.data ?? []).map((instr) => ({ instr, price: priceById.get(instr.id), sources: instr.manualValued ? [] : sourceIdsFor(instr) }));
     return sortRows(all, sort, (r, by) => {

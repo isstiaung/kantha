@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { cashFlow, cashFlowPeriods, cashFlowTotals, gainsOf, keptOfIncome, yearBefore, type CashFlowPeriod, type CashFlowStep, type CashFlowTotals, type FlowKind, countsAsIncome, creditKey, type CreditMark, type CreditMarks, type Payer, type PayerMark } from "@/core/cashflow";
@@ -18,6 +18,7 @@ import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { t, type StringKey } from "@/strings";
 import { month, signed } from "@/strings/format";
 import { SavingsChart } from "./SavingsChart";
+import { useViewState } from "@/app/viewState";
 
 const STEP_KEY: Record<CashFlowStep, StringKey> = { fy: "cashflow.steps.fy", year: "cashflow.steps.year", month: "cashflow.steps.month" };
 const PAYERS_SHOWN = 15;
@@ -55,10 +56,10 @@ export function CashFlowPage() {
   const credits = useQuery({ queryKey: ["cashflow", "credits"] as const, queryFn: () => creditMarks(db) });
   const mark = useDbMutation((d, p: { payer: string; keys: string[]; mark: PayerMark | null }) => perform(d, "cashflow.payer", p));
   const markCredit = useDbMutation((d, p: { payer: string; key: string; date: string; amount: string; currency: string; mark: CreditMark | null }) => perform(d, "cashflow.credit", p));
-  const [step, setStep] = useState<CashFlowStep>("fy");
-  const [picked, setPicked] = useState<string | null>(null);
-  const [allPayers, setAllPayers] = useState(false);
-  const [allMonths, setAllMonths] = useState(false);
+  const [step, setStep] = useViewState<CashFlowStep>("step", "fy");
+  const [picked, setPicked] = useViewState<string | null>("picked", null);
+  const [allPayers, setAllPayers] = useViewState("allPayers", false);
+  const [allMonths, setAllMonths] = useViewState("allMonths", false);
   const asOf = today();
 
   const flow = useMemo(
@@ -329,7 +330,7 @@ interface PayersProps {
 }
 
 function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: PayersProps) {
-  const [listed, setListed] = useState<string | null>(null);
+  const [listed, setListed] = useViewState<string | null>("payers.listed", null);
   const sorted = useMemo(
     () => [...payers].sort((x, y) => Number(countsAsIncome(y.counts)) - Number(countsAsIncome(x.counts)) || y.inr.cmp(x.inr)),
     [payers],

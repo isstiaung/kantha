@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { D, ZERO, type Dec } from "@/core/model/decimal";
 import { TDS_KINDS, type IncomeYear, type TaxLine, type TaxYear } from "@/core/tax";
 import { Badge, Button, Card, EmptyState, Select, SortTh, Table, Td, Th, sortRows, type SortState } from "@/ui/primitives";
@@ -35,6 +35,7 @@ import {
   yearsNewestFirst,
   type HoldingGains,
 } from "./year";
+import { useViewState } from "@/app/viewState";
 
 /** A number of things, grouped as the app groups numbers. */
 const count = (n: number): string => quantity(D(n));
@@ -63,7 +64,7 @@ const Note = ({ children }: { children: ReactNode }) => <p className="mt-2 text-
 export function YearPanel({ tax, go }: TaxPanelProps) {
   // a year the statements have nothing in is still listed when a tax document is about it
   const years = useMemo(() => yearsNewestFirst(tax.report, tax.income, { years: tax.docs }), [tax.report, tax.income, tax.docs]);
-  const [picked, setPicked] = useState<number | null>(null);
+  const [picked, setPicked] = useViewState<number | null>("year.picked", null);
   const names = useNames(tax);
   const fy = picked !== null && years.includes(picked) ? picked : defaultYear(years, tax.today);
   if (fy === null) return <EmptyState title={t("tax.year.none.title")} hint={t("tax.year.none.hint")} />;
@@ -346,8 +347,8 @@ type HoldingCol = "name" | "asset" | "lots" | "short" | "long" | "gainForTax" | 
 
 function HoldingsSection({ year, names }: { year: TaxYear; names: Names }) {
   const holdings = useMemo(() => gainsByHolding(year.lines), [year.lines]);
-  const [sort, setSort] = useState<SortState<HoldingCol> | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [sort, setSort] = useViewState<SortState<HoldingCol> | null>("year.holdings.sort", null);
+  const [open, setOpen] = useViewState<string | null>("year.holdings.open", null);
   // as worked out (largest gain or loss first) until a column is chosen
   const rows = useMemo(() => {
     if (!sort) return holdings;

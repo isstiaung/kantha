@@ -15,6 +15,7 @@ import { GuideDetails } from "./GuideDetails";
 import { D } from "@/core/model/decimal";
 import { t, type StringKey } from "@/strings";
 import { money, withDays } from "@/strings/format";
+import { useViewState } from "@/app/viewState";
 
 const KIND_LABEL: Record<OpenItemKind, StringKey> = { mismatch: "reconcile.settle.kind.mismatch", doubt: "reconcile.settle.kind.doubt", gap: "reconcile.settle.kind.gap", plan: "reconcile.settle.kind.plan" };
 const KIND_TONE: Record<OpenItemKind, "red" | "amber" | "blue" | "neutral"> = { mismatch: "red", doubt: "amber", gap: "blue", plan: "neutral" };
@@ -57,8 +58,8 @@ function acceptedLine(a: Acceptance): string {
   return `${said} ${reopens(a.basis, a.amount !== null)}`;
 }
 
-function SettlerView({ s }: { s: Settler }) {
-  const [open, setOpen] = useState(false);
+function SettlerView({ s, at }: { s: Settler; at: string }) {
+  const [open, setOpen] = useViewState(`settler ${at}`, false);
   let g;
   try {
     g = guideById(s.guideId);
@@ -93,7 +94,7 @@ function ItemRow({ item, was, onAccept, onApply, onPayout, busy }: { item: OpenI
         <div className="text-xs text-neutral-500">{item.detail}</div>
         {was && <div className="text-xs text-amber-700 dark:text-amber-400">{t("reconcile.settle.accepted.before", { date: was.acceptedAt, reason: was.reason })}</div>}
         {item.settlers.map((s) => (
-          <SettlerView key={`${s.guideId}|${s.from ?? ""}|${s.to ?? ""}`} s={s} />
+          <SettlerView key={`${s.guideId}|${s.from ?? ""}|${s.to ?? ""}`} s={s} at={`${item.id}|${s.guideId}|${s.from ?? ""}|${s.to ?? ""}`} />
         ))}
         {item.suggestion && (
           <div className="rounded-md border border-blue-200 bg-blue-50 p-2 text-xs dark:border-blue-900 dark:bg-blue-950/40">
@@ -139,10 +140,10 @@ export function SettleList({ asOf }: { asOf: string }) {
   const { db } = useDb();
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ["settle", asOf], queryFn: () => settleList(db, asOf) });
-  const [showAll, setShowAll] = useState(false);
-  const [showPlan, setShowPlan] = useState(true);
-  const [showAccepted, setShowAccepted] = useState(false);
-  const [showSettled, setShowSettled] = useState(false);
+  const [showAll, setShowAll] = useViewState("settle.showAll", false);
+  const [showPlan, setShowPlan] = useViewState("settle.showPlan", true);
+  const [showAccepted, setShowAccepted] = useViewState("settle.showAccepted", false);
+  const [showSettled, setShowSettled] = useViewState("settle.showSettled", false);
   // the item being accepted with the reason typed for it: closing the dialog drops both, so a reason is never another item's
   const [accepting, setAccepting] = useState<{ item: OpenItem; reason: string } | null>(null);
   const [applying, setApplying] = useState<OpenItem | null>(null);

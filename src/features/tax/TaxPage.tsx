@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Button, EmptyState, loadGate, PageHeader } from "@/ui/primitives";
 import { t, type StringKey } from "@/strings";
 import { useTax, type TaxData } from "./useTax";
@@ -8,6 +8,7 @@ import { WhatIfPanel } from "./WhatIfPanel";
 import { HarvestPanel } from "./HarvestPanel";
 import { AdvancePanel } from "./AdvancePanel";
 import { SettingsPanel } from "./SettingsPanel";
+import { useViewState } from "@/app/viewState";
 
 const TABS = ["year", "schedule", "whatIf", "harvest", "advance", "settings"] as const;
 export type TaxTab = (typeof TABS)[number];
@@ -28,7 +29,7 @@ export interface TaxPanelProps {
 
 export function TaxPage() {
   const { tax, queries } = useTax();
-  const [tab, setTab] = useState<TaxTab>("year");
+  const [tab, setTab] = useViewState<TaxTab>("tab", "year");
 
   const waiting = loadGate(queries, { failed: t("tax.page.loadWhat") });
   if (waiting) return waiting;

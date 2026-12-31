@@ -134,6 +134,14 @@ kept in the database, so the app works offline.
 
 - No page says "nothing here" while it is still loading, or when loading failed.
 - A window that is saving cannot be closed; if saving fails, what was typed stays.
+- Every page reached from another has a way back: a line that stays above the page names the page it goes back to (`src/app/WayBack.tsx`;
+  Cmd+[ and Cmd+] on a Mac). Back leaves the page: a page that only changed its own query is one page. The way back outlives the window being
+  loaded again (the app locking itself).
+- A page come back to is as it was left: its period, filters, opened rows and scroll (`useViewState` in `src/app/viewState.ts`, for what a page
+  shows, never for what is being typed into a form). A page opened from the menu starts fresh, the page on screen too. What was kept is
+  forgotten when the data is replaced (a restore, a rebuild, all of it deleted).
+- Leaving a page with unfinished work on it (an import picked and not yet imported) asks first (`useAskBeforeLeaving`).
+- Long work says what it is at in a window over the page, with a bar where its end is known, and never holds up the window.
 - Dates read `24 Dec 2026`; rupees are grouped in lakhs and crores. Words are those an Indian bank's app would use.
 - The online demo (`npm run build:demo`, `src/demo/`) is the same screens on the sample data, which always ends today. It makes no request beyond its own
   files, takes no statements and keeps nothing. None of it is in the desktop build.

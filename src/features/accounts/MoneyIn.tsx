@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { useDb } from "@/app/DbProvider";
@@ -22,6 +22,7 @@ import { days, money } from "@/strings/format";
 import { Input, loadGate, Select, Table, Td, Th } from "@/ui/primitives";
 import { fmtMoney } from "@/ui/format";
 import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
+import { useViewState } from "@/app/viewState";
 
 /** Credits left out of the total, by kind: the line that says how many and how much (it opens them), and what their list is called. */
 const NOT_COUNTED_FIGURE: Record<NotCountedKind, StringKey> = { balances: "accounts.moneyIn.notCounted.balances", reversals: "accounts.moneyIn.notCounted.reversals" };
@@ -34,9 +35,9 @@ export function MoneyIn() {
   const input = useEngineInput();
   // any change to the ledger invalidates every query (useDbMutation), this one with it
   const links = useQuery({ queryKey: ["credits", "transferLinks"] as const, queryFn: () => allTransferLinks(db) });
-  const [period, setPeriod] = useState<CreditPeriod>("fy");
-  const [customFrom, setCustomFrom] = useState("");
-  const [customTo, setCustomTo] = useState("");
+  const [period, setPeriod] = useViewState<CreditPeriod>("moneyIn.period", "fy");
+  const [customFrom, setCustomFrom] = useViewState("moneyIn.from", "");
+  const [customTo, setCustomTo] = useViewState("moneyIn.to", "");
 
   const range = period === "custom" ? (customFrom && customTo && customFrom <= customTo ? { from: customFrom, to: customTo } : null) : creditPeriodDates(period, today());
   const from = range?.from ?? null;

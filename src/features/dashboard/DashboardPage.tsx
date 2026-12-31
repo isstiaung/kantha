@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { netWorthAt, netWorthSeries, earliestDate, type NetWorthPoint } from "@/core/engine/networth";
 import type { ValuedPosition } from "@/core/engine/valuation";
 import { D, type Dec } from "@/core/model/decimal";
@@ -14,6 +14,7 @@ import { money } from "@/strings/format";
 import { NetWorthChart } from "./NetWorthChart";
 import { SettleTile } from "./SettleTile";
 import { ASSET_CLASS_COLORS } from "./palette";
+import { useViewState } from "@/app/viewState";
 
 type Range = "1Y" | "3Y" | "5Y" | "ALL";
 type Dim = "byAssetClass" | "bySubClass" | "byAccount" | "byCurrency" | "byGeography" | "byLiquidity";
@@ -70,8 +71,8 @@ export function DashboardPage() {
   const settings = useAppSettings();
   const accounts = useAccounts();
   const instruments = useInstruments();
-  const [range, setRange] = useState<Range>("ALL");
-  const [dim, setDim] = useState<Dim>("byAssetClass");
+  const [range, setRange] = useViewState<Range>("range", "ALL");
+  const [dim, setDim] = useViewState<Dim>("dim", "byAssetClass");
 
   const asOf = today();
   const engineInput = useMemo(
@@ -212,7 +213,7 @@ function Attention({
   accountName: Map<string, string>;
   instrumentName: (id: string) => string;
 }) {
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useViewState("attention.showAll", false);
   const items: { label: string; detail: string; tone: "red" | "amber"; badge: string }[] = [];
   for (const v of valued) {
     const name = v.position.instrumentId ? instrumentName(v.position.instrumentId) : t("dashboard.attention.cash", { currency: v.position.currency });
@@ -288,7 +289,7 @@ function HoldingsTable({
   instrumentName: (id: string) => string;
 }) {
   type Col = "account" | "holding" | "qty" | "price" | "value" | "valueInr";
-  const [sort, setSort] = useState<SortState<Col>>({ by: "valueInr", dir: "desc" });
+  const [sort, setSort] = useViewState<SortState<Col>>("holdings.sort", { by: "valueInr", dir: "desc" });
   const rows = sortRows(valued, sort, (v, by) => {
     switch (by) {
       case "account":

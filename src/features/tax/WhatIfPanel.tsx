@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { Dec } from "@/core/model/decimal";
 import { whatIfSell, type WhatIfFailure, type WhatIfLot, type WhatIfResult, type WhatIfSale } from "@/core/tax";
 import { Badge, Button, Card, ErrorText, Field, Input, Table, Td, Th } from "@/ui/primitives";
@@ -30,6 +30,7 @@ import {
   whyTexts,
   type SellableHolding,
 } from "./whatIfView";
+import { useViewState } from "@/app/viewState";
 
 const LABEL = "text-xs font-medium text-neutral-600 dark:text-neutral-400";
 const HINT = "text-[11px] text-neutral-500";
@@ -38,10 +39,10 @@ const WARN = "text-xs text-amber-700 dark:text-amber-400";
 /** "What if I sell": a holding, a number of units and a day; what the sale would bring and what it adds to the year's tax. */
 export function WhatIfPanel({ tax, go }: TaxPanelProps) {
   const holdings = useMemo(() => sellableHoldings(tax.analytics, tax.today, tax.options.fundKinds), [tax.analytics, tax.today, tax.options.fundKinds]);
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
-  const [typed, setTyped] = useState("");
-  const [day, setDay] = useState<string>(tax.today);
+  const [query, setQuery] = useViewState("whatIf.query", "");
+  const [picked, setPicked] = useViewState<string | null>("whatIf.picked", null);
+  const [typed, setTyped] = useViewState("whatIf.typed", "");
+  const [day, setDay] = useViewState<string>("whatIf.day", tax.today);
 
   const holding = picked === null ? null : (holdings.find((h) => holdingKey(h) === picked) ?? null);
   const units = parseUnits(typed);
@@ -175,8 +176,8 @@ function SetSlabRate({ go }: Pick<TaxPanelProps, "go">) {
 /** A what-if with an answer: the sale, the purchases it takes, why it adds the tax it adds, what waiting changes, and every note. */
 function Sale({ sale, name, go }: { sale: WhatIfSale; name: string; go: TaxPanelProps["go"] }) {
   const b = useMemo(() => whatIfBreakdown(sale), [sale]);
-  const [allPurchases, setAllPurchases] = useState(false);
-  const [allWaits, setAllWaits] = useState(false);
+  const [allPurchases, setAllPurchases] = useViewState("whatIf.allPurchases", false);
+  const [allWaits, setAllWaits] = useViewState("whatIf.allWaits", false);
   const slabRate = sale.tax.with.slabRate;
   const gain = sale.gains.forTax;
   const added = sale.tax.added;

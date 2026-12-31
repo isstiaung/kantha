@@ -32,6 +32,7 @@ import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { money, percent, quantity } from "@/strings/format";
 import { D } from "@/core/model/decimal";
+import { useViewState } from "@/app/viewState";
 
 const SUGGESTIONS_KEY = (o: SuggestOptions) => ["transfers", "suggestions", o] as const;
 const LINKS_KEY = ["transfers", "links"] as const;
@@ -79,12 +80,12 @@ function Leg({ txn, account }: { txn: Transaction; account: Account | undefined 
 export function TransfersPage() {
   const { db } = useDb();
   const accounts = useAccounts();
-  const [maxDays, setMaxDays] = useState(3);
-  const [fxTolerancePct, setFxTolerancePct] = useState(1.5);
+  const [maxDays, setMaxDays] = useViewState("maxDays", 3);
+  const [fxTolerancePct, setFxTolerancePct] = useViewState("fxTolerancePct", 1.5);
   // What is typed, kept apart from what is applied: a field emptied to type a new figure keeps the last one in force rather
   // than reading as 0 (same day only, no FX difference) and redrawing the suggestions.
-  const [maxDaysText, setMaxDaysText] = useState("3");
-  const [fxText, setFxText] = useState("1.5");
+  const [maxDaysText, setMaxDaysText] = useViewState("maxDaysText", "3");
+  const [fxText, setFxText] = useViewState("fxText", "1.5");
   const opts = useMemo<SuggestOptions>(() => ({ maxDays, fxTolerancePct }), [maxDays, fxTolerancePct]);
   const suggestions = useQuery({ queryKey: SUGGESTIONS_KEY(opts), queryFn: () => suggestTransfers(db, opts) });
   const links = useQuery({ queryKey: LINKS_KEY, queryFn: () => listTransferLinks(db) });
@@ -499,9 +500,9 @@ function TxnPicker({
 }) {
   const { db } = useDb();
   const keys = SIDE_KEYS[side];
-  const [accountId, setAccountId] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [accountId, setAccountId] = useViewState(`pick ${side} account`, "");
+  const [from, setFrom] = useViewState(`pick ${side} from`, "");
+  const [to, setTo] = useViewState(`pick ${side} to`, "");
   const filter = useMemo<repo.TransactionFilter>(() => ({ accountId: accountId || undefined, from: from || undefined, to: to || undefined }), [accountId, from, to]);
   const txns = useQuery({
     queryKey: ["transfers", "pick", filter],

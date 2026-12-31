@@ -22,6 +22,7 @@
     "search": "Search narration",
     "searchPlaceholder": "Search narration…",
     "onlyThese": "Only the transactions of {what}",
+    "onlySome": "Only some transactions are shown",
     "showAll": "Show all transactions"
   },
   "table": {
