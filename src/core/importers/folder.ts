@@ -738,7 +738,7 @@ export function compareLines(x: PlanLine, y: PlanLine): number {
 /**
  * The file already imported into this account, read again as it is now: an import its reader has since learned to keep more
  * of (its sold lots, its dividends) goes in again, replacing it, as the Import page offers; an import that lacks what
- * the reader records today of its days (its printed period) is brought up to it in place, its rows untouched
+ * the reader records today of its days (its printed period) or of its card (its rewards) is brought up to it in place, its rows untouched
  * (recorded.ts). Otherwise there is nothing to do.
  */
 async function statusOfImported(db: Db, read: ReadFile, account: Account, same: ImportBatch, part?: string): Promise<{ status: LineStatus; detail: string; upgrade?: boolean }> {
@@ -753,7 +753,9 @@ async function statusOfImported(db: Db, read: ReadFile, account: Account, same: 
   const patch = recordedPatch(same, r);
   if (patch) {
     await applyRecordedPatch(db, same.id, patch);
-    return { ...already, detail: t("imports.detail.alreadyNowRecorded", { file: same.filename }) };
+    // only the card's own facts were missing (a statement imported before its reader read its rewards): said as that
+    const onlyCard = Object.keys(patch).every((k) => k === "card");
+    return { ...already, detail: t(onlyCard ? "imports.detail.alreadyCardRecorded" : "imports.detail.alreadyNowRecorded", { file: same.filename }) };
   }
   return already;
 }

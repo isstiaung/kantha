@@ -35,7 +35,7 @@ describe("American Express statements in a folder", () => {
     };
     // owed 43,500 the day before the statement's first line: cash of −43,500 on a card
     expect(await of("Platinum Card")).toEqual({ type: "credit_card", identifiers: { last4: "1007" }, rows: 21, opening: [["2022-12-08", "-43500"]], closing: [["2023-01-08", "17452.70"]] });
-    expect(await of("Platinum Reserve Credit Card")).toEqual({ type: "credit_card", identifiers: { last4: "1003" }, rows: 5, opening: [["2023-09-19", "-8400"]], closing: [["2023-10-19", "-1250.00"]] });
+    expect(await of("Platinum Reserve Credit Card")).toEqual({ type: "credit_card", identifiers: { last4: "1003" }, rows: 7, opening: [["2023-09-19", "-8400"]], closing: [["2023-10-19", "-1250.00"]] });
 
     // read again: each file is in its own card's account
     const again = await planFolder(db, entries(files), io());

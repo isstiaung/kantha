@@ -21,6 +21,13 @@
 // a payment among its lines. The lines are held to the summary's credits and debits when the summary adds up; when it does
 // not, they are held to what it says was owed before and after, which the statements either side bear out.
 //
+// The rewards are a box at the foot of the first page, kept as the statement's card facts (cards/facts.ts): a balance and
+// its day, nothing earned or redeemed. Its three headings are printed over two lines, "eDGE REWARD | BALANCE AS | CUSTOMER"
+// above "POINTS | ON DATE | ID" (or "CUSTOMER ID" in one piece on the first), and under them the points, the day
+// ("12-07-2021", some days before the statement was made) and the customer's id; the bank's address runs on to the right of
+// all three lines, so the points and the day are the two pieces left of the customer's column. A box with nothing under its
+// headings gives no balance. The customer's id is not kept. Nothing is said of a box that is not there or does not read so.
+//
 // The printed period can start a day or two after the day the statement before was made, and end a day after the day its own
 // statement was made. The closing balance stands on the day the statement was made; a line dated before the printed first day
 // is booked on it (cards/statement.ts), its own day kept.
@@ -33,6 +40,7 @@ import type { AccountHint, BespokeParser, ParseInput, ParseOptions, ParseResult 
 import { allLines, isPdfInput, pdfPagesFor, type TextLine } from "../bespoke/helpers";
 import { identifiersOf, last4Of } from "../accountHints";
 import { parseAmount } from "../generic/parse";
+import type { CardFacts, CardRewards } from "./facts";
 import { cardRows, type CardLine, type CardSummary } from "./statement";
 
 export const AXIS_CARD_INSTITUTION = "Axis Bank";
@@ -137,6 +145,63 @@ function readHead(lines: readonly TextLine[]): Head {
     }
   }
   return head;
+}
+
+/** A heading printed in capitals, as a name ("eDGE REWARD POINTS" is "eDGE Reward Points"); a word not all in capitals stays as printed. */
+const asName = (heading: string): string =>
+  heading
+    .split(/\s+/)
+    .map((w) => (/^[A-Z]{2,}$/.test(w) ? w[0]! + w.slice(1).toLowerCase() : w))
+    .join(" ");
+
+/** How far under the first line of the rewards box's headings its second line and its figures are printed, at most. */
+const BOX_REACH = 30;
+/** A count of points: a whole number, with commas or without. */
+const WHOLE_RE = /^(?:\d{1,3}(?:,\d{2,3})+|\d+)$/;
+const BOX_DAY_RE = /^(\d{2})-(\d{2})-(\d{4})$/;
+
+/** The one name a heading's cell prints: its piece, or the first of pieces printed over one another; null for pieces side by side. */
+function cellName(pieces: readonly PdfTextItem[]): string | null {
+  const [first, ...others] = [...pieces].sort((a, b) => a.x - b.x);
+  if (!first || others.some((o) => o.x >= first.x + first.width)) return null;
+  return first.str.trim();
+}
+
+/** The rewards box: the programme its first column names, the balance under it and the day under "BALANCE AS ON DATE". */
+function readRewards(lines: readonly TextLine[]): CardRewards | null {
+  for (let i = 0; i < lines.length; i++) {
+    const top = lines[i]!;
+    const as = top.items.find((it) => /^BALANCE\s+AS$/i.test(it.str.trim()));
+    if (!as) continue;
+    const customer = top.items.find((it) => it.x > as.x && /^CUSTOMER\b/i.test(it.str.trim()));
+    const under = lines.slice(i + 1).filter((l) => l.page === top.page && l.y > top.y && l.y - top.y <= BOX_REACH);
+    const second = under.find((l) => l.items.some((it) => /^ON\s+DATE$/i.test(it.str.trim())));
+    const on = second?.items.find((it) => /^ON\s+DATE$/i.test(it.str.trim()));
+    // not the box's headings: another line that happens to say the same
+    if (!customer || !second || !on) continue;
+    const names = [cellName(top.items.filter((it) => it.x < as.x)), cellName(second.items.filter((it) => it.x < on.x))];
+    if (!names[0] || !names[1]) return null;
+    // the customer's id and the bank's address are printed on the same line, to the right
+    const cut = (as.x + as.width + customer.x) / 2;
+    for (const l of under) {
+      if (l.y <= second.y) continue;
+      const cells = l.items.filter((it) => it.x < cut).map((it) => it.str.trim());
+      if (cells.length === 0) continue;
+      const day = cells.length === 2 ? BOX_DAY_RE.exec(cells[1]!) : null;
+      const balanceOn = day ? isoOf(`${day[1]}/${day[2]}/${day[3]}`) : null;
+      const closing = day && WHOLE_RE.test(cells[0]!) ? parseAmount(cells[0]!) : null;
+      if (!balanceOn || !closing) return null;
+      return { programme: asName(`${names[0]} ${names[1]}`), unit: "points", closing, balanceOn };
+    }
+    return null;
+  }
+  return null;
+}
+
+/** What the statement prints of the card beside its lines: its name, and its points on the day the box says. */
+export function axisCardFacts(date: IsoDate, product: string, lines: readonly TextLine[]): CardFacts {
+  const rewards = readRewards(lines);
+  return { date, ...(product ? { product } : {}), ...(rewards ? { rewards: [rewards] } : {}) };
 }
 
 interface Columns {
@@ -321,6 +386,7 @@ export const axisCardStatement: BespokeParser = {
     const { read, warnings } = readLines(lines);
     const { rows, warnings: sums } = cardRows(read, summary, currency, head.period?.from);
     base.rows = rows;
+    base.card = axisCardFacts(head.date, head.product, lines);
     base.warnings.push(...warnings, ...sums);
     // what is owed on the day the statement was made, whatever day its last line is
     base.checkpoints.push({ date: head.date, kind: "balance", value: summary.closing, currency });

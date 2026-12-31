@@ -2,8 +2,10 @@
 // Bank "CREDIT CARD STATEMENT" PDFs in the bank's layout. The first page holds the name and address, the statement date (the
 // last day of its period) and the due date, the summary (total due = previous + purchases + cash advances − payments, the figures under a line of signs), the
 // credit limits, then the lines under "Date | SerNo. | Transaction Details | Reward Points | Intl.# amount | Amount (in `)"
-// with a pie chart's labels printed left of them, and at its foot the statement period. A masked card number heads each
-// card's lines. The first fixture has two cards, a line dated before the period, a merchant that runs onto a second line, a
+// with a pie chart's labels printed left of them, and at its foot the statement period. Left of the table's foot is the
+// block of what the card earned: "EARNINGS", then "Earned" and "Earnings transfered to <a balance>*" (the bank's spelling)
+// with a figure under each, both the points beside the lines added up, and the note that the earnings are paid as that
+// balance. A masked card number heads each card's lines. The first fixture has two cards, a line dated before the period, a merchant that runs onto a second line, a
 // refund with points taken back, a foreign purchase, a late fee with its tax, a cash advance, runs onto a second page, and
 // prints a loan's table under the note that ends its lines; then come the terms (naming the card) and a page of worked
 // examples that are not lines. The second ends in credit
@@ -177,11 +179,17 @@ function build(file, s) {
   doc.switchToPage(0);
   text("Others-83%", 53, 523);
   text("Dining-17%", 126, 523);
+  // what the lines earned, and the same paid out: each figure centred under its label
+  const earned = String(rowsOf(s.lines).reduce((a, r) => a + r[2], 0));
+  const centred = (str, x, y) => text(str, x - doc.font("Helvetica").fontSize(FONT).widthOfString(str) / 2, y);
   text("EARNINGS", 91, 656);
   text("Earned", 59, 676);
   text("Earnings transfered to", 112, 672);
-  text("120", 68, 697);
-  text("120", 145, 697);
+  text(`${s.balance}*`, 113, 679);
+  centred(earned, 74, 697);
+  centred(earned, 151, 697);
+  text(`*Earnings will be in the form of ${s.balance} and can be`, 36, 710, 5);
+  text("used for purchasing at the partner's shop and at its partner merchants.", 36, 717, 5);
   text("IMPORTANT MESSAGES", 211, 710);
   text("Mark-up fee and corresponding GST levied is included in the transaction amount displayed.", 223, 776, 5);
   text("ICICI Bank Credit Card GST Number: 27AAAAA0000A1Z5", 40, 765, 5);
@@ -261,10 +269,10 @@ const CREDIT = [
 ];
 
 const card = totals(15000, CARD);
-build("icici_card_like.pdf", { product: "Skyline Credit Card", date: "November 3, 2024", due: "November 21, 2024", period: "October 4, 2024 to November 3, 2024", pages: 4, serialFrom: 100, loan: true, ...card, lines: CARD });
+build("icici_card_like.pdf", { product: "Skyline Credit Card", balance: "Skyline Pay balance", date: "November 3, 2024", due: "November 21, 2024", period: "October 4, 2024 to November 3, 2024", pages: 4, serialFrom: 100, loan: true, ...card, lines: CARD });
 
 const credit = totals(1250, CREDIT);
-const creditBase = { product: "Harbour Credit Card", date: "June 3, 2025", due: "June 21, 2025", period: "May 4, 2025 to June 3, 2025", pages: 3, serialFrom: 500, lines: CREDIT };
+const creditBase = { product: "Harbour Credit Card", balance: "Harbour Pay balance", date: "June 3, 2025", due: "June 21, 2025", period: "May 4, 2025 to June 3, 2025", pages: 3, serialFrom: 500, lines: CREDIT };
 build("icici_credit_like.pdf", { ...creditBase, ...credit });
 // the months after it, with nothing bought or paid: the credit balance carried
 build("icici_empty_like.pdf", { ...creditBase, date: "August 3, 2025", due: "August 21, 2025", period: "June 4, 2025 to August 3, 2025", ...totals(credit.due_, []), lines: [] });

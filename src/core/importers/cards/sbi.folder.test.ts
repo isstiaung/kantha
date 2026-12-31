@@ -1,12 +1,14 @@
 // SBI Card statements in the folder import. The statement prints two digits of the card's number and no name for it, so
 // its months go into the one account of the issuer; what was owed before the first is the account's start, each month's closing
-// balance stands on its own day, and a statement whose lines do not reach its totals waits for import by hand.
+// balance stands on its own day, and a statement whose lines do not reach its totals waits for import by hand. Each import
+// keeps what its statement prints of what the card gave: its points, its cash back and its fuel waiver.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { testDb } from "@/core/db/testing";
 import * as repo from "@/core/repo";
 import { planFolder, runFolderPlan, RunPasswords, type PlanLine } from "../folder";
+import { cardFactsOfParams, cardFactsParam } from "./facts";
 
 const FIXTURES = join(process.cwd(), "fixtures");
 const read = async (p: string) => new Uint8Array(readFileSync(p));
@@ -41,6 +43,35 @@ describe("SBI Card statements in a folder", () => {
       ["2023-08-07", "-0.64"],
       ["2023-09-07", "5653.01"],
     ]);
+
+    // each import keeps its statement's points and what the card gave, and the months' points follow on from one another
+    const kept = Object.fromEntries((await repo.listImportBatches(db)).map((b) => [b.filename, cardFactsParam(cardFactsOfParams(b.params)!)]));
+    expect(kept).toEqual({
+      "sbi_card_credit_like.pdf": {
+        date: "2023-07-07",
+        rewards: [{ programme: "Shop & Smile", unit: "points", opening: "1200", earned: "340", redeemed: "0", closing: "1540", earnedInAll: "15200" }],
+        given: [
+          { kind: "cashback", amount: "0", inAll: "0" },
+          { kind: "fuelWaiver", amount: "0", inAll: "1290" },
+        ],
+      },
+      "sbi_card_empty_like.pdf": {
+        date: "2023-08-07",
+        rewards: [{ programme: "Shop & Smile", unit: "points", opening: "1540", earned: "0", redeemed: "0", closing: "1540", earnedInAll: "15200" }],
+        given: [
+          { kind: "cashback", amount: "0", inAll: "0" },
+          { kind: "fuelWaiver", amount: "0", inAll: "1290" },
+        ],
+      },
+      "sbi_card_like.pdf": {
+        date: "2023-09-07",
+        rewards: [{ programme: "Shop & Smile", unit: "points", opening: "1540", earned: "10460", redeemed: "1000", closing: "11000", earnedInAll: "25660" }],
+        given: [
+          { kind: "cashback", amount: "150", inAll: "150" },
+          { kind: "fuelWaiver", amount: "20", inAll: "1310" },
+        ],
+      },
+    });
 
     // read again: each file is in the card's account
     const again = await planFolder(db, entries(files), io());

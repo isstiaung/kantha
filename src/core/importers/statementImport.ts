@@ -8,6 +8,7 @@
 //
 // The caller holds the ledger lock (src/core/ledgerLock.ts). Pure TS: the file's bytes come in, the archive is a callback.
 
+import { cardFactsParam } from "./cards/facts";
 import type { Db } from "@/core/db/drizzle";
 import { settlePaidOut } from "@/core/fixedincome/paidOut";
 import { attributeInterestPaidToBank } from "@/core/fixedincome/payouts";
@@ -103,15 +104,20 @@ function spanParam(rows: readonly { tradeDate: IsoDate }[]): { span?: { from: Is
 
 /** What an import records of the days its file covers, beside its rows: what `recorded.ts` brings an earlier import of the same file up to. */
 export const COVERAGE_PARAMS = ["period", "covers", "span"] as const;
+/**
+ * All an import records of its file beside its rows that a later reading of the same file may bring up to date in place: the
+ * days it covers, and what a card statement prints of the card and its rewards. None of it is what the ledger is built on.
+ */
+export const RECORDED_PARAMS = [...COVERAGE_PARAMS, "card"] as const;
 
 /**
  * The days a read file says it covers, as its import records them (`import_batches.params`): a report's printed period, the
  * period printed above a statement's rows (`covers`), the first and last days of its rows (`span`). One description, used by
  * the commit and by the repair of imports made before a reader recorded all of it.
  */
-export function recordedOf(read: Pick<ReadStatement, "parsed" | "covers" | "rows">): { period?: { from: IsoDate; to: IsoDate; scope?: string }; covers?: { from: IsoDate; to: IsoDate }; span?: { from: IsoDate; to: IsoDate } } {
+export function recordedOf(read: Pick<ReadStatement, "parsed" | "covers" | "rows">): { period?: { from: IsoDate; to: IsoDate; scope?: string }; covers?: { from: IsoDate; to: IsoDate }; span?: { from: IsoDate; to: IsoDate }; card?: Record<string, unknown> } {
   const covers = read.parsed?.covers ?? read.covers;
-  return { ...(read.parsed?.period ? { period: read.parsed.period } : {}), ...(covers ? { covers } : {}), ...spanParam(read.rows) };
+  return { ...(read.parsed?.period ? { period: read.parsed.period } : {}), ...(covers ? { covers } : {}), ...spanParam(read.rows), ...(read.parsed?.card ? { card: cardFactsParam(read.parsed.card) } : {}) };
 }
 
 /**

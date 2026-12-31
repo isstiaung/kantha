@@ -422,6 +422,7 @@
   "detail": {
     "alreadyImportedAs": "already imported as {file}",
     "alreadyNowRecorded": "already imported as {file}; what it covers is now recorded",
+    "alreadyCardRecorded": "already imported as {file}, so no rows were added; the card and rewards details it prints have now been read and saved",
     "bringsMore": "brings what its earlier import did not keep; replaces {files}",
     "youChoseNot": "you chose not to import it",
     "newAccount": "into a new account {account}",

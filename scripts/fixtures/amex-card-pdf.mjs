@@ -3,9 +3,12 @@
 // (previous − credits + debits = closing), then lines under "Details | Foreign Spending | Amount Rs": a date with no year, the
 // merchant and its place, a foreign amount where there is one, the rupee amount, and under a row a "CR", the currency's name
 // or the card that paid. The charge-card fixture is made in January with December lines, runs onto a second page, and has a
-// refund, foreign purchases with their mark-up and tax, a second card in an office's name and the issuer's fees. The credit-card
-// fixture prints a statement period, single-digit days and a credit balance ("1,250.00CR"). The third prints debits its lines
-// do not reach. All data is synthetic: no real names, numbers or merchants.
+// refund, foreign purchases with their mark-up and tax, a second card in an office's name and the issuer's fees: each group of
+// lines under "New domestic transactions for <cardmember>" (or "New overseas …") and the card's number, with "Total of new
+// transactions for …" and the group's sum under it. The credit-card fixture prints a statement period, single-digit days and
+// a credit balance ("1,250.00CR"), and its groups as a credit card's statement does: no line above a group, and "New domestic
+// transactions for <cardmember>" with the group's sum beside it under the group, the payments first and in neither group.
+// The third prints debits its lines do not reach. All data is synthetic: no real names, numbers or merchants.
 //
 //   node scripts/fixtures/amex-card-pdf.mjs
 
@@ -24,7 +27,8 @@ const FONT = 8;
 
 // A row: [date, merchant, place | null, foreign | null, amount, under] where `under` is the lines printed under it:
 // "CR", "CARD" (the card that paid, with CR), or a currency's name, optionally "<name>|CR".
-// A string is a heading or total line; ["PAGE"] starts a new page.
+// A string is a heading or total line, "<words>|<sum>" where it prints a sum (a group's lines with its refunds taken off; the
+// overseas spend is the sums of the groups bought abroad); ["PAGE"] starts a new page.
 function build(file, s) {
   const doc = new PDFDocument({ size: "A4", margin: 0, autoFirstPage: false, info: { Title: "Statement of Account" } });
   doc.pipe(createWriteStream(join(outDir, file)));
@@ -160,7 +164,7 @@ const CHARGE = [
   ["December 17", "CORNER STORE #0142", "TORONTO", 27.35, 1698.15, ["CANADIAN DOLLAR"]],
   ["PAGE"],
   ["January 03", "GATEWAY*Green Dairy Jaipur", null, null, 4200],
-  "Total of new transactions for A B SAMPLE|9,122.80",
+  "Total of new transactions for A B SAMPLE|9,117.80",
   "New overseas transactions for A B SAMPLE",
   "Card Number XXXX-XXXXXX-41007",
   ["December 13", "LINEWORK.APP", "SAN FRANCISCO", null, 2874.36],
@@ -170,7 +174,7 @@ const CHARGE = [
   ["December 17", "FOREX MARKUP", null, null, 59.44],
   ["December 17", "GST/IGST@18%", null, null, 10.70],
   ["December 18", "RECORD SHOP PL", "TORONTO", 24.5, 1521.25, ["CANADIAN DOLLAR|CR"]],
-  "Total of new overseas transactions for A B SAMPLE|3,347.40",
+  "Total of new overseas transactions for A B SAMPLE|1,826.15",
   "New domestic transactions for SAMPLE OFFICE",
   "Card Number XXXX-XXXXXX-41015",
   ["January 05", "Blue Cinema", "LUCKNOW", null, 575],
@@ -181,16 +185,19 @@ const CHARGE = [
   ["January 08", "MEMBERSHIP FEE", null, null, 5000],
   ["January 08", "GST/IGST@18%", null, null, 900],
   "Total of other account transactions|5,933.75",
-  "TOTAL OVERSEAS SPEND IN CURRENT MONTH|4,959.43",
+  "TOTAL OVERSEAS SPEND IN CURRENT MONTH|1,826.15",
 ];
 
 const CREDIT = [
   ["October 2", "PAYMENT RECEIVED. THANK YOU", null, null, 8400, ["CARD"]],
-  ["October 16", "PAYMENT RECEIVED. THANK YOU", null, null, 2895, ["CARD"]],
-  "New domestic transactions for A B SAMPLE|1,645.00",
-  "Card Number XXXX-XXXXXX-71003",
+  ["October 16", "PAYMENT RECEIVED. THANK YOU", null, null, 3436, ["CARD"]],
   ["September 20", "Blue Cafe", "Indore", null, 912],
   ["September 29", "Blue Cafe", "Indore", null, 733],
+  "New domestic transactions for A B SAMPLE|1,645.00",
+  ["October 4", "SKYFLARE", "SAN FRANCISCO", 12.5, 1040.5, ["UNITED STATES DOLLAR"]],
+  ["October 9", "LINEWORK.APP", "SAN FRANCISCO", 6, 499.5, ["UNITED STATES DOLLAR|CR"]],
+  "New overseas transactions for A B SAMPLE|541.00",
+  "TOTAL OVERSEAS SPEND IN CURRENT MONTH|541.00",
 ];
 
 const charge = { previous: 43500, credits: sum(CHARGE, true), debits: sum(CHARGE, false) };

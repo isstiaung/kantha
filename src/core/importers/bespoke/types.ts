@@ -7,6 +7,7 @@ import type { IsoDate } from "@/core/model/dates";
 import type { AccountType, InstrumentKind } from "@/core/model/enums";
 import type { CanonicalRow, Grid } from "../types";
 import type { InstrumentRef } from "../toTransactions";
+import type { CardFacts } from "../cards/facts";
 
 export interface ParseInput {
   filename: string;
@@ -105,6 +106,8 @@ export interface AccountHint {
 
 export interface ParseResult {
   rows: CanonicalRow[];
+  /** A card statement: the card's name and its rewards as the statement prints them (`cards/facts.ts`), kept with the import. */
+  card?: CardFacts;
   /**
    * Human-readable notes: skipped lines, unrecognised narrations, non-zero opening balances. They stop nothing here, but one that says
    * a line was not read makes the folder import leave the file for the person to import by hand (`isUnreadNote`, folder.ts).

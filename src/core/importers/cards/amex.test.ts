@@ -8,8 +8,19 @@ import { D } from "@/core/model/decimal";
 import { balanceContinuity, openingBalanceFromRows } from "@/core/importers/toTransactions";
 import { amexCardStatement, amexRowDate, isAmexStatementText } from "./amex";
 import { cardRows, type CardLine } from "./statement";
+import { cardFactsParam } from "./facts";
 
 const INR = { accountCurrency: "INR" };
+/** What each group's lines come to, credits taken off: by its group and cardmember. */
+const netOf = (rows: readonly { type: string; amount: { toFixed(n: number): string }; raw: Record<string, string> }[]) => {
+  const net = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.raw.Section) continue;
+    const key = [r.raw.Section, r.raw.Cardmember].filter(Boolean).join(" ");
+    net.set(key, (net.get(key) ?? 0) + Number(r.amount.toFixed(2)) * (r.type === "CARD_PAYMENT" ? -100 : 100));
+  }
+  return Object.fromEntries([...net].map(([k, v]) => [k, (Math.round(v) / 100).toFixed(2)]));
+};
 const view = (r: { tradeDate: string; type: string; amount: { toFixed(n: number): string }; balance?: { toFixed(n: number): string }; narration?: string }) => [r.tradeDate, r.type, r.amount.toFixed(2), r.balance?.toFixed(2), r.narration];
 
 describe("American Express card statement (PDF)", () => {
@@ -79,6 +90,57 @@ describe("American Express card statement (PDF)", () => {
     expect(raw("MEMBERSHIP FEE")).toMatchObject({ Section: "other" });
   });
 
+  it("names each line's group and cardmember on a charge card: the heading above the group, its sum under it", async () => {
+    const r = await amexCardStatement.parse(charge, INR);
+    // as printed: the payment before any heading is in no group; the mark-up and its tax are with the purchases abroad
+    expect([...r.rows].sort((a, b) => a.rowIndex! - b.rowIndex!).map((x) => [x.narration, x.raw.Section ?? null, x.raw.Cardmember ?? null])).toEqual([
+      ["PAYMENT RECEIVED. THANK YOU", null, null],
+      ["GATEWAY*Blue Grocer Jaipur", "domestic", "A B SAMPLE"],
+      ["PAYCO*TINYCLOUD DEL", "domestic", "A B SAMPLE"],
+      ["PAYCO*TINYCLOUD DEL", "domestic", "A B SAMPLE"],
+      ["Blue Books 8 Nagpur", "domestic", "A B SAMPLE"],
+      ["SAMPLE AIRPORT SERV 000300", "domestic", "A B SAMPLE"],
+      ["CORNER STORE #0142 TORONTO", "domestic", "A B SAMPLE"],
+      ["GATEWAY*Green Dairy Jaipur", "domestic", "A B SAMPLE"],
+      ["LINEWORK.APP SAN FRANCISCO", "overseas", "A B SAMPLE"],
+      ["SKYFLARE SAN FRANCISCO", "overseas", "A B SAMPLE"],
+      ["ISSUER MARKUP ASSESSMENT", "overseas", "A B SAMPLE"],
+      ["GST/IGST@18%", "overseas", "A B SAMPLE"],
+      ["FOREX MARKUP", "overseas", "A B SAMPLE"],
+      ["GST/IGST@18%", "overseas", "A B SAMPLE"],
+      ["RECORD SHOP PL TORONTO", "overseas", "A B SAMPLE"],
+      ["Blue Cinema LUCKNOW", "domestic", "SAMPLE OFFICE"],
+      ["1% CONVENIENCE FEE ON FUEL", "other", null],
+      ["GST/IGST@18%", "other", null],
+      ["MEMBERSHIP FEE", "other", null],
+      ["GST/IGST@18%", "other", null],
+    ]);
+    // each group's lines, its refunds taken off, come to the sum printed under it
+    expect(netOf(r.rows)).toEqual({ "domestic A B SAMPLE": "9117.80", "overseas A B SAMPLE": "1826.15", "domestic SAMPLE OFFICE": "575.00", other: "5933.75" });
+  });
+
+  it("names each line's group and cardmember on a credit card: no heading above the group, its name and sum under it", async () => {
+    const r = await amexCardStatement.parse(credit, INR);
+    // as printed: the payments first, in no group; then the lines the line under them names
+    expect([...r.rows].sort((a, b) => a.rowIndex! - b.rowIndex!).map((x) => [x.narration, x.raw.Section ?? null, x.raw.Cardmember ?? null])).toEqual([
+      ["PAYMENT RECEIVED. THANK YOU", null, null],
+      ["PAYMENT RECEIVED. THANK YOU", null, null],
+      ["Blue Cafe Indore", "domestic", "A B SAMPLE"],
+      ["Blue Cafe Indore", "domestic", "A B SAMPLE"],
+      ["SKYFLARE SAN FRANCISCO", "overseas", "A B SAMPLE"],
+      ["LINEWORK.APP SAN FRANCISCO", "overseas", "A B SAMPLE"],
+    ]);
+    expect(netOf(r.rows)).toEqual({ "domestic A B SAMPLE": "1645.00", "overseas A B SAMPLE": "541.00" });
+    expect(r.rows.find((x) => x.narration === "LINEWORK.APP SAN FRANCISCO")!.raw).toEqual({ Date: "October 9", Details: "LINEWORK.APP SAN FRANCISCO", "Amount Rs": "499.50", "Foreign Spending": "6.00", Currency: "UNITED STATES DOLLAR", Section: "overseas", Cardmember: "A B SAMPLE" });
+  });
+
+  it("keeps the card's name on the statement's day, and no rewards: the statement prints none", async () => {
+    expect(cardFactsParam((await amexCardStatement.parse(charge, INR)).card!)).toEqual({ date: "2023-01-08", product: "Platinum Card" });
+    expect(cardFactsParam((await amexCardStatement.parse(credit, INR)).card!)).toEqual({ date: "2023-10-19", product: "Platinum Reserve Credit Card" });
+    // a statement held back for its lines names its card all the same
+    expect(cardFactsParam((await amexCardStatement.parse(fixtureInput("cards", "amex_misread_like.pdf"), INR)).card!)).toEqual({ date: "2023-10-19", product: "Platinum Reserve Credit Card" });
+  });
+
   it("reads a credit card's statement: its printed period, single-digit days, a credit balance", async () => {
     const r = await amexCardStatement.parse(credit, INR);
     expect(r.warnings).toEqual([]);
@@ -86,7 +148,10 @@ describe("American Express card statement (PDF)", () => {
       ["2023-09-20", "CARD_SPEND", "912.00", "9312.00", "Blue Cafe Indore"],
       ["2023-09-29", "CARD_SPEND", "733.00", "10045.00", "Blue Cafe Indore"],
       ["2023-10-02", "CARD_PAYMENT", "8400.00", "1645.00", "PAYMENT RECEIVED. THANK YOU"],
-      ["2023-10-16", "CARD_PAYMENT", "2895.00", "-1250.00", "PAYMENT RECEIVED. THANK YOU"],
+      // bought abroad, and a refund from abroad: the currency's name under each, "CR" beside the refund's
+      ["2023-10-04", "CARD_SPEND", "1040.50", "2685.50", "SKYFLARE SAN FRANCISCO"],
+      ["2023-10-09", "CARD_PAYMENT", "499.50", "2186.00", "LINEWORK.APP SAN FRANCISCO"],
+      ["2023-10-16", "CARD_PAYMENT", "3436.00", "-1250.00", "PAYMENT RECEIVED. THANK YOU"],
     ]);
     expect(r.covers).toEqual({ from: "2023-09-20", to: "2023-10-19" });
     // "1,250.00CR": the issuer owes the cardholder
@@ -97,7 +162,7 @@ describe("American Express card statement (PDF)", () => {
   it("says so when its lines do not reach the statement's own totals, as lines not read", async () => {
     const r = await amexCardStatement.parse(fixtureInput("cards", "amex_misread_like.pdf"), INR);
     expect(r.warnings).toEqual([
-      "The statement's debits come to 2645.00, the debit lines read add up to 1645.00: a line was missed or misread",
+      "The statement's debits come to 3685.50, the debit lines read add up to 2685.50: a line was missed or misread",
       "The statement's closing balance is -250.00, its previous balance and the lines read give -1250.00: a line was missed or misread",
     ]);
     expect(r.warnings.every(isUnreadNote)).toBe(true);

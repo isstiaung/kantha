@@ -14,6 +14,10 @@
 //   axis_quiet_like.pdf       the month after it: no lines at all, the same credit balance before and after.
 //   axis_unsummed_like.pdf    a summary that does not add up: "Payments" printed 0.00 in a month with a payment among its lines.
 //   axis_misread_like.pdf     a summary that adds up and says 1,000.00 more was bought than the lines show.
+// The rewards box at the page's foot has two shapes, and the bank's address runs on to the right of both:
+//   - the earlier (my zone; quiet): "eDGE REWARD | BALANCE AS | CUSTOMER" over "POINTS | ON DATE | ID", the points, the day and
+//     the customer's id 20 points under the first; quiet_like prints the headings with nothing under them;
+//   - the later (privilege and the two made from it): "CUSTOMER ID" in one piece, the figures 22 points under, further right.
 // All data is synthetic: no real names, numbers or merchants.
 //
 //   node scripts/fixtures/axis-card-pdf.mjs
@@ -66,15 +70,44 @@ function build(file, s) {
     text("I M P O R T A N T M E S S A G E", 33, y + 33);
     text("* Schedule of charges on your credit card is being revised w.e.f. 12th April 2024, please refer MITC for details", 33, y + 40);
     text("CONTACT US", 363, y + 63);
-    text("eDGE REWARD", 41, y + 97);
-    text("BALANCE AS", 109, y + 97);
-    text("CUSTOMER", 166, y + 97);
-    text("POINTS", 54, y + 105);
-    text("ON DATE", 116, y + 105);
-    text("ID", 183, y + 105);
-    text("1200", 59, y + 117);
-    text(s.rewardsOn, 111, y + 117);
-    text("80012345", 166, y + 117);
+    // the rewards box: its figures are centred under "POINTS", and the bank's address is printed on its lines, to the right
+    const centred = (str, middle, at) => text(str, middle - doc.font("Helvetica").fontSize(FONT).widthOfString(str) / 2, at);
+    const blank = s.points === null;
+    text("For any assistance please visit", 222, y + 92);
+    if (s.box === "old") {
+      text("eDGE REWARD", 41, y + 97);
+      text("BALANCE AS", 109, y + 97);
+      text("CUSTOMER", 166, y + 97);
+      text("s a m p l e b a n k . e x a m p l e / s u p p o r t", 222, y + 97);
+      text("POINTS", 54, y + 105);
+      text("ON DATE", 116, y + 105);
+      text("ID", 183, y + 105);
+      text("Manager, Customer Care, Sample Bank Ltd,", 222, y + 109);
+      text("n o d a l . o f f i c e r @ s a m p l e b a n k . e x a m p l e", 379, y + 109);
+      if (!blank) {
+        centred(String(s.points), 67, y + 117);
+        text(s.rewardsOn, 111, y + 117);
+        text("80012345", 166, y + 117);
+      }
+      text("1 4 t h F l o o r ,", 222, y + 117);
+      text('" S a m p l e p l e x " , P l o t N o 1 ,', 222, y + 126);
+    } else {
+      text("eDGE REWARD", 43, y + 97);
+      text("BALANCE AS", 112, y + 97);
+      text("CUSTOMER ID", 164, y + 97);
+      text("Manager, Customer Care, Sample Bank Ltd, 1st Floor,", 222, y + 101);
+      text("POINTS", 57, y + 105);
+      text("ON DATE", 117, y + 105);
+      text('"Sampleplex", Plot No 1, Sample Park, Sample Town', 222, y + 110);
+      text("Sample Bank Ltd, 1st Floor, Sample Park", 379, y + 110);
+      if (!blank) {
+        centred(String(s.points), 69, y + 119);
+        text(s.rewardsOn, 114, y + 119);
+        text("80012345", 170, y + 119);
+      }
+      text("Sample City-000001", 222, y + 119);
+      text("Park, Sample Town, Sample City- 000001", 379, y + 119);
+    }
     text(`Page : ${pageNo} of ${s.pages}`, 535, old ? 1001 : 1073);
   };
 
@@ -249,7 +282,7 @@ const PRIVILEGE = [
   ["01/10/2023", "UPI PAYMENT RECEIVED - 327412345678", null, 5683.86, "Cr"],
 ];
 
-const base = { cash: 0, minimum: 100, rewardsOn: "02-07-2021" };
+const base = { cash: 0, minimum: 100, box: "old", points: 1200, rewardsOn: "02-07-2021" };
 
 const myzone = sums(MYZONE);
 build("axis_myzone_like.pdf", {
@@ -281,6 +314,8 @@ const privilegeBase = {
   previous: 8200,
   previousInOnePiece: true,
   minimum: 0,
+  box: "new",
+  points: 12480,
   rewardsOn: "28-09-2023",
   lines: PRIVILEGE,
 };
@@ -291,7 +326,9 @@ build("axis_quiet_like.pdf", {
   period: "05/10/2023 - 04/11/2023",
   due: "25/11/2023",
   made: "04/11/2023",
-  rewardsOn: "26-10-2023",
+  // the earlier box, with nothing under its headings
+  box: "old",
+  points: null,
   previous: owing,
   payments: 0,
   credits: 0,
