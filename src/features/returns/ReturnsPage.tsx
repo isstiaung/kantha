@@ -32,6 +32,7 @@ import { rupeesInWords } from "@/strings/format";
 import { ASSET_CLASS_COLORS, BENCHMARK_COLORS, INK } from "@/features/dashboard/palette";
 import { BenchmarkChart, type GrowthLine } from "./BenchmarkChart";
 import { useAnalytics } from "./useAnalytics";
+import { useViewState } from "@/app/viewState";
 
 function pctOf(d: Dec | null | undefined): number | null {
   return d === null || d === undefined ? null : d.times(100).toNumber();
@@ -68,11 +69,11 @@ export function ReturnsPage() {
   const { analytics, queries } = useAnalytics();
   const accounts = useAccounts();
   const instruments = useInstruments();
-  const [kind, setKind] = useState<Kind>("1Y");
-  const [view, setView] = useState<View>("portfolio");
+  const [kind, setKind] = useViewState<Kind>("kind", "1Y");
+  const [view, setView] = useViewState<View>("view", "portfolio");
   const asOf = today();
   // a custom period: its first and last day, both included
-  const [custom, setCustom] = useState<{ first: string; last: string }>({ first: "", last: asOf });
+  const [custom, setCustom] = useViewState<{ first: string; last: string }>("custom", { first: "", last: asOf });
 
   // (from, to]: values at the end of `from` and of `to`, flows in between (periods.ts)
   const range = useMemo(() => {

@@ -8,6 +8,7 @@ import { financialYear, quantity } from "@/strings/format";
 import { reasonText } from "./reasons";
 import type { TaxPanelProps } from "./TaxPage";
 import { combinationTexts, firstRows, gainDetail, harvestCaveatText, harvestCaveats, harvestSkipText, harvestSkips, lossDetail, lossesTogetherTexts } from "./harvestView";
+import { useViewState } from "@/app/viewState";
 
 const LABEL = "text-xs font-medium text-neutral-600 dark:text-neutral-400";
 const HINT = "text-[11px] text-neutral-500";
@@ -19,8 +20,8 @@ const rowKey = (s: HarvestSale): string => `${s.accountId}|${s.instrumentId}`;
 /** Harvesting: what the yearly tax-free limit could still cover, and the losses that could be booked, as of today. */
 export function HarvestPanel({ tax, go }: TaxPanelProps) {
   const report = useMemo(() => harvest(tax.analytics, tax.today, tax.options), [tax.analytics, tax.today, tax.options]);
-  const [allGains, setAllGains] = useState(false);
-  const [allLosses, setAllLosses] = useState(false);
+  const [allGains, setAllGains] = useViewState("harvest.allGains", false);
+  const [allLosses, setAllLosses] = useViewState("harvest.allLosses", false);
   const { ctx } = tax.analytics;
   const nameOf = (instrumentId: string): string => ctx.instruments.get(instrumentId)?.name ?? instrumentId;
   const accountOf = (accountId: string): string => {

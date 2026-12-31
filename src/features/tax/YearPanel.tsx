@@ -35,6 +35,7 @@ import {
   yearsNewestFirst,
   type HoldingGains,
 } from "./year";
+import { useViewState } from "@/app/viewState";
 
 /** A number of things, grouped as the app groups numbers. */
 const count = (n: number): string => quantity(D(n));
@@ -63,7 +64,7 @@ const Note = ({ children }: { children: ReactNode }) => <p className="mt-2 text-
 export function YearPanel({ tax, go }: TaxPanelProps) {
   // a year the statements have nothing in is still listed when a tax document is about it
   const years = useMemo(() => yearsNewestFirst(tax.report, tax.income, { years: tax.docs }), [tax.report, tax.income, tax.docs]);
-  const [picked, setPicked] = useState<number | null>(null);
+  const [picked, setPicked] = useViewState<number | null>("year.picked", null);
   const names = useNames(tax);
   const fy = picked !== null && years.includes(picked) ? picked : defaultYear(years, tax.today);
   if (fy === null) return <EmptyState title={t("tax.year.none.title")} hint={t("tax.year.none.hint")} />;

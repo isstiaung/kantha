@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { NavLink, Outlet } from "react-router";
+import { useEffect, useRef } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { DEMO } from "@/demo/demo";
 import { DemoFrame } from "@/demo/DemoFrame";
 import { KeyringWait } from "@/features/import/KeyringWait";
@@ -12,6 +12,8 @@ import { HideFiguresControl } from "./HideFiguresControl";
 import { NewVersionNotice } from "./NewVersionNotice";
 import { ImportLeftOutNotice, UnfinishedNotice } from "./UnfinishedNotice";
 import { LockControl, useVault } from "./VaultGate";
+import { StopKey } from "./viewState";
+import { BackLink, useWayBack } from "./WayBack";
 
 // the menu, in sentence case; "Reconcile" is the page's name everywhere. In groups, in the order the pages always had
 const nav: readonly { group: StringKey | null; pages: readonly { to: string; label: StringKey }[] }[] = [
@@ -49,6 +51,13 @@ const nav: readonly { group: StringKey | null; pages: readonly { to: string; lab
   { group: null, pages: [{ to: "/settings", label: "app.menu.settings" }] },
 ];
 
+/** The menu's name for the page at `path` (its query left out); null for an address that is no page. */
+function pageName(path: string): string | null {
+  const at = path.split("?")[0];
+  const page = nav.flatMap((g) => g.pages).find((p) => p.to === at);
+  return page ? t(page.label) : null;
+}
+
 export function Layout() {
   const settings = useAppSettings();
   // App lock: how long the app waits before it locks itself is a setting, read once the data is open
@@ -57,6 +66,10 @@ export function Layout() {
   useEffect(() => {
     if (lockAfter !== undefined) setLockAfter(lockAfter);
   }, [lockAfter, setLockAfter]);
+  const main = useRef<HTMLElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const { back } = useWayBack(main, page);
+  const stop = useLocation().key;
   const shell = (
     <div className="flex h-full">
       <aside className="flex w-52 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
@@ -97,7 +110,7 @@ export function Layout() {
       <KeyringWait />
       {/* positioned: text kept only for a screen reader (sr-only) is absolute, and unless this box holds it, it stretches the window
           itself far down the page and the whole layout scrolls away */}
-      <main className="relative min-w-0 flex-1 overflow-auto">
+      <main ref={main} className="relative min-w-0 flex-1 overflow-auto">
         {!DEMO && !isTauri() && (
           <div className="border-b border-amber-200 bg-amber-50 px-6 py-1.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
             {t("app.preview.before")} <code>{t("app.preview.command")}</code> {t("app.preview.after")}
@@ -106,9 +119,12 @@ export function Layout() {
         <UnfinishedNotice />
         <ImportLeftOutNotice />
         <NewVersionNotice />
-        <div className="mx-auto max-w-7xl px-6 py-6">
+        <div ref={page} className="mx-auto max-w-7xl px-6 py-6">
+          <BackLink to={back} nameOf={pageName} />
           <RunGuard>
-            <Outlet />
+            <StopKey.Provider value={stop}>
+              <Outlet />
+            </StopKey.Provider>
           </RunGuard>
         </div>
       </main>

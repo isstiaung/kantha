@@ -15,6 +15,7 @@ import { GuideDetails } from "./GuideDetails";
 import { D } from "@/core/model/decimal";
 import { t, type StringKey } from "@/strings";
 import { money, withDays } from "@/strings/format";
+import { useViewState } from "@/app/viewState";
 
 const KIND_LABEL: Record<OpenItemKind, StringKey> = { mismatch: "reconcile.settle.kind.mismatch", doubt: "reconcile.settle.kind.doubt", gap: "reconcile.settle.kind.gap", plan: "reconcile.settle.kind.plan" };
 const KIND_TONE: Record<OpenItemKind, "red" | "amber" | "blue" | "neutral"> = { mismatch: "red", doubt: "amber", gap: "blue", plan: "neutral" };
@@ -139,10 +140,10 @@ export function SettleList({ asOf }: { asOf: string }) {
   const { db } = useDb();
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ["settle", asOf], queryFn: () => settleList(db, asOf) });
-  const [showAll, setShowAll] = useState(false);
-  const [showPlan, setShowPlan] = useState(true);
-  const [showAccepted, setShowAccepted] = useState(false);
-  const [showSettled, setShowSettled] = useState(false);
+  const [showAll, setShowAll] = useViewState("settle.showAll", false);
+  const [showPlan, setShowPlan] = useViewState("settle.showPlan", true);
+  const [showAccepted, setShowAccepted] = useViewState("settle.showAccepted", false);
+  const [showSettled, setShowSettled] = useViewState("settle.showSettled", false);
   // the item being accepted with the reason typed for it: closing the dialog drops both, so a reason is never another item's
   const [accepting, setAccepting] = useState<{ item: OpenItem; reason: string } | null>(null);
   const [applying, setApplying] = useState<OpenItem | null>(null);

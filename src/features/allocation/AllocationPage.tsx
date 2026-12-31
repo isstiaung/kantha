@@ -14,6 +14,7 @@ import { useAnalytics } from "@/features/returns/useAnalytics";
 import { t, type StringKey } from "@/strings";
 import { money } from "@/strings/format";
 import { useTargets } from "./hooks";
+import { useViewState } from "@/app/viewState";
 
 const DIM_KEY: Record<TargetDimension, StringKey> = { asset_class: "terms.assetClass", geography: "allocation.dimension.geography", currency: "terms.currency" };
 const TARGETS_BY_KEY: Record<TargetDimension, StringKey> = { asset_class: "allocation.targets.byAssetClass", geography: "allocation.targets.byGeography", currency: "allocation.targets.byCurrency" };
@@ -40,8 +41,8 @@ export function AllocationPage() {
   const { analytics, queries } = useAnalytics();
   const targets = useTargets();
   const dark = usePrefersDark();
-  const [dimension, setDimension] = useState<TargetDimension>("asset_class");
-  const [universe, setUniverse] = useState<"portfolio" | "networth">("networth");
+  const [dimension, setDimension] = useViewState<TargetDimension>("dimension", "asset_class");
+  const [universe, setUniverse] = useViewState<"portfolio" | "networth">("universe", "networth");
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const save = useDbMutation((db, rows: { key: string; targetPct: Dec }[]) => perform(db, "targets.replace", { dimension, rows }));
 

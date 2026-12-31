@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { today, daysBetween } from "@/core/model/dates";
 import { Badge, Button, Dialog, EmptyState, loadGate, PageHeader, Table, Td, Th, LongName } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtPct } from "@/ui/format";
@@ -13,6 +13,7 @@ import { fixedIncomeTotals } from "@/core/fixedincome/principal";
 import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { quantity } from "@/strings/format";
+import { useViewState } from "@/app/viewState";
 
 /** "(estimated)" after a value no bank figure gave: shown so it can be checked and edited. */
 function Assumed({ show }: { show: boolean }) {
@@ -51,7 +52,7 @@ export function FixedIncomePage() {
   const create = useCreateFixedIncome();
   const update = useUpdateFixedIncome();
   const editing = useSavingDialog<FixedIncomeHolding | "new">();
-  const [showClosed, setShowClosed] = useState(false);
+  const [showClosed, setShowClosed] = useViewState("showClosed", false);
   const paidOut = useSavingDialog<MaturedHolding>();
 
   const holdings = data.data?.holdings ?? [];

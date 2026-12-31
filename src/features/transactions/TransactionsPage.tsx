@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useLocation } from "react-router";
 import type { Transaction } from "@/core/db/schema";
 import { perform } from "@/core/decisions";
@@ -16,6 +16,7 @@ import { useSavingDialog } from "@/ui/savingDialog";
 import { t } from "@/strings";
 import { quantity, withDays } from "@/strings/format";
 import { D } from "@/core/model/decimal";
+import { useViewState } from "@/app/viewState";
 
 const PAGE = 100;
 // Types shown with the money-in colour. The "+" or "−" itself follows the row's cash effect (core cashDirection, enums.ts conventions):
@@ -47,10 +48,10 @@ export function TransactionsPage() {
   const accounts = useAccounts();
   const instruments = useInstruments();
   const opened = useLocation().state as TransactionsRowsState | null;
-  const [rowsLabel, setRowsLabel] = useState<string | null>(Array.isArray(opened?.ids) ? opened!.label : null);
-  const [filter, setFilter] = useState<repo.TransactionFilter>(() => (Array.isArray(opened?.ids) ? { ids: opened!.ids, accountId: opened!.accountId, from: opened!.from, to: opened!.to } : {}));
-  const [offset, setOffset] = useState(0);
-  const [sort, setSort] = useState<SortState<repo.TransactionSortKey>>({ by: "tradeDate", dir: "desc" });
+  const [rowsLabel, setRowsLabel] = useViewState<string | null>("rowsLabel", Array.isArray(opened?.ids) ? opened!.label : null);
+  const [filter, setFilter] = useViewState<repo.TransactionFilter>("filter", () => (Array.isArray(opened?.ids) ? { ids: opened!.ids, accountId: opened!.accountId, from: opened!.from, to: opened!.to } : {}));
+  const [offset, setOffset] = useViewState("offset", 0);
+  const [sort, setSort] = useViewState<SortState<repo.TransactionSortKey>>("sort", { by: "tradeDate", dir: "desc" });
   const txns = useTransactions(filter, { limit: PAGE, offset, sort });
   const changeSort = (s: SortState<repo.TransactionSortKey>) => {
     setOffset(0);

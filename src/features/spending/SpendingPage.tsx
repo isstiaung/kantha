@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { cashFlow, cashFlowPeriods, payerMarkOf, yearBefore, type CashFlowStep, type PayerMark } from "@/core/cashflow";
@@ -18,6 +18,7 @@ import { fmtDate, fmtInrCompact, fmtMoney, fmtPct } from "@/ui/format";
 import { t, type StringKey } from "@/strings";
 import { month as monthLabel, percentChange } from "@/strings/format";
 import { SpendingChart, type MonthBar } from "./SpendingChart";
+import { useViewState } from "@/app/viewState";
 
 const STEP_KEY: Record<CashFlowStep, StringKey> = { fy: "cashflow.steps.fy", year: "cashflow.steps.year", month: "cashflow.steps.month" };
 const ALL = "all";
@@ -68,12 +69,12 @@ export function SpendingPage() {
   const marks = useQuery({ queryKey: ["spending", "merchants"] as const, queryFn: () => merchantMarks(db) });
   const file = useDbMutation((d, p: Filed) => perform(d, "spending.merchant", p));
   const own = useDbMutation((d, p: Own) => perform(d, "spending.own", p));
-  const [step, setStep] = useState<CashFlowStep>("fy");
+  const [step, setStep] = useViewState<CashFlowStep>("step", "fy");
   /** A period's key, ALL, or null for the period today falls in. */
-  const [picked, setPicked] = useState<string | null>(null);
-  const [openCategory, setOpenCategory] = useState<SpendCategory | null>(null);
-  const [allInCategory, setAllInCategory] = useState(false);
-  const [allParties, setAllParties] = useState(false);
+  const [picked, setPicked] = useViewState<string | null>("picked", null);
+  const [openCategory, setOpenCategory] = useViewState<SpendCategory | null>("openCategory", null);
+  const [allInCategory, setAllInCategory] = useViewState("allInCategory", false);
+  const [allParties, setAllParties] = useViewState("allParties", false);
   const asOf = today();
 
   const spent = useMemo<Spending | null>(() => {

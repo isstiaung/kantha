@@ -73,6 +73,10 @@
     "ownBuild": "This copy has an add-on, which the download does not. Update it by building it again.",
     "hide": "Hide until the next version"
   },
+  "back": {
+    "to": "Back to {page}",
+    "plain": "Back"
+  },
   "running": {
     "title": "Still running",
     "another": "Wait for this to finish first: {what}.",

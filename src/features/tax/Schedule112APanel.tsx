@@ -28,6 +28,7 @@ import type { TaxData } from "./useTax";
 import { reasonText } from "./reasons";
 import { crossCheckText, fetchErrorText, fetchedText, fmvRows, scheduleYears, type FmvRow } from "./schedule";
 import { useNames, type Names } from "./yearNames";
+import { useViewState } from "@/app/viewState";
 
 type After2018 = "consolidated" | "scripwise";
 const FORMS: readonly Itr112AForm[] = ["ITR-2", "ITR-3"];
@@ -46,8 +47,8 @@ const Warn = ({ children }: { children: ReactNode }) => <div className="rounded-
 
 export function Schedule112APanel({ tax }: TaxPanelProps) {
   const years = useMemo(() => scheduleYears(tax.report), [tax.report]);
-  const [picked, setPicked] = useState<number | null>(null);
-  const [after2018, setAfter2018] = useState<After2018>("consolidated");
+  const [picked, setPicked] = useViewState<number | null>("112a.picked", null);
+  const [after2018, setAfter2018] = useViewState<After2018>("112a.after2018", "consolidated");
   const names = useNames(tax);
   const fy = picked !== null && years.includes(picked) ? picked : (years[0] ?? null);
   const schedule = useMemo(() => {

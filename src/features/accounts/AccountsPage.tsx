@@ -16,6 +16,7 @@ import { AccountForm } from "./AccountForm";
 import { OWN_FORMS } from "./ownForms";
 import { MoneyIn } from "./MoneyIn";
 import { moneyText } from "@/core/model/moneyInput";
+import { useViewState } from "@/app/viewState";
 
 export function AccountsPage() {
   const [note, setNote] = useState<string | null>(null);
@@ -67,7 +68,7 @@ export function AccountsPage() {
   const statementBalance = useDbMutation((db, b: { id: string; date: string; balance: string; trackFrom: boolean }) => perform(db, "account.statementBalance", b));
 
   type Col = "institution" | "name" | "type" | "status" | "openedAt";
-  const [sort, setSort] = useState<SortState<Col>>({ by: "institution", dir: "asc" });
+  const [sort, setSort] = useViewState<SortState<Col>>("sort", { by: "institution", dir: "asc" });
   const rows = sortRows(accounts.data ?? [], sort, (a, by) => a[by]);
 
   return (
