@@ -1,6 +1,8 @@
 import { useMemo, type ReactNode } from "react";
+import { Link } from "react-router";
 import { netWorthAt, netWorthSeries, earliestDate, type NetWorthPoint } from "@/core/engine/networth";
 import type { ValuedPosition } from "@/core/engine/valuation";
+import type { Instrument } from "@/core/db/schema";
 import { D, type Dec } from "@/core/model/decimal";
 import { addDays, eachDay, eachMonthEnd, today, type IsoDate } from "@/core/model/dates";
 import { useAccounts, useAppSettings, useEngineInput, useInstruments } from "@/app/queries";
@@ -15,6 +17,12 @@ import { NetWorthChart } from "./NetWorthChart";
 import { SettleTile } from "./SettleTile";
 import { ASSET_CLASS_COLORS } from "./palette";
 import { useViewState } from "@/app/viewState";
+import { ToTransactions } from "@/features/accounts/ToTransactions";
+import { leadOf, type Lead } from "./lead";
+import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
+
+/** How a line that leads somewhere is told from one that does not: a quiet underline, full on hover. */
+const LEADS = "underline decoration-neutral-300 underline-offset-2 hover:decoration-current dark:decoration-neutral-600";
 
 type Range = "1Y" | "3Y" | "5Y" | "ALL";
 type Dim = "byAssetClass" | "bySubClass" | "byAccount" | "byCurrency" | "byGeography" | "byLiquidity";
@@ -140,13 +148,28 @@ export function DashboardPage() {
           <OutsideLine valued={now.valued} />
         </Tile>
         <Tile label={t("dashboard.tiles.portfolio")} value={point.portfolioInr} />
-        <Tile label={t("dashboard.tiles.cardsOwe")} value={point.liabilitiesInr} tone={point.liabilitiesInr.isZero() ? undefined : "red"} />
+        <Tile label={t("dashboard.tiles.cardsOwe")} to="/accounts" value={point.liabilitiesInr} tone={point.liabilitiesInr.isZero() ? undefined : "red"} />
         <Card className="p-4">
           <div className="text-xs text-neutral-500">{t("terms.needsAttention")}</div>
           <div className="mt-1 flex flex-wrap gap-1">
-            {point.unpricedCount > 0 ? <Badge tone="amber">{t("dashboard.summary.noPrice", { count: point.unpricedCount })}</Badge> : <Badge tone="green">{t("dashboard.summary.allPriced")}</Badge>}
-            {now.valued.some((v) => v.stale) && <Badge tone="amber">{t("dashboard.summary.oldPrice", { count: now.valued.filter((v) => v.stale).length })}</Badge>}
-            {now.warnings.length > 0 && <Badge tone="red">{t("dashboard.summary.ledgerWarnings", { count: now.warnings.length })}</Badge>}
+            {/* each count leads to where it is put right: prices on Market data, the ledger's warnings in Reconcile's list */}
+            {point.unpricedCount > 0 ? (
+              <Link to="/market" className="hover:opacity-80">
+                <Badge tone="amber">{t("dashboard.summary.noPrice", { count: point.unpricedCount })}</Badge>
+              </Link>
+            ) : (
+              <Badge tone="green">{t("dashboard.summary.allPriced")}</Badge>
+            )}
+            {now.valued.some((v) => v.stale) && (
+              <Link to="/market" className="hover:opacity-80">
+                <Badge tone="amber">{t("dashboard.summary.oldPrice", { count: now.valued.filter((v) => v.stale).length })}</Badge>
+              </Link>
+            )}
+            {now.warnings.length > 0 && (
+              <Link to="/reconcile" className="hover:opacity-80">
+                <Badge tone="red">{t("dashboard.summary.ledgerWarnings", { count: now.warnings.length })}</Badge>
+              </Link>
+            )}
           </div>
           <SettleTile />
         </Card>
@@ -189,7 +212,7 @@ export function DashboardPage() {
 
         <Card className="p-4">
           <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("terms.needsAttention")}</div>
-          <Attention valued={now.valued} warnings={now.warnings.map((w) => describeLedgerWarning(w, instrumentById, accountById))} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? t("dashboard.names.aHolding")} />
+          <Attention instrumentById={instrumentById} valued={now.valued} warnings={now.warnings.map((w) => ({ ...describeLedgerWarning(w, instrumentById, accountById), txnId: w.txnId }))} accountName={accountName} instrumentName={(id) => instrumentById.get(id)?.name ?? t("dashboard.names.aHolding")} />
         </Card>
       </div>
 
@@ -206,30 +229,36 @@ function Attention({
   warnings,
   accountName,
   instrumentName,
+  instrumentById,
 }: {
   valued: ValuedPosition[];
-  /** The ledger's warnings, in names (`describeLedgerWarning`). */
-  warnings: { title: string; detail: string }[];
+  /** The ledger's warnings, in names (`describeLedgerWarning`), each with the transaction it was noticed in. */
+  warnings: { title: string; detail: string; txnId: string }[];
   accountName: Map<string, string>;
   instrumentName: (id: string) => string;
+  instrumentById: ReadonlyMap<string, Instrument>;
 }) {
   const [showAll, setShowAll] = useViewState("attention.showAll", false);
-  const items: { label: string; detail: string; tone: "red" | "amber"; badge: string }[] = [];
+  const day = today();
+  const items: { label: string; detail: string; tone: "red" | "amber"; badge: string; lead: Lead }[] = [];
   for (const v of valued) {
     const name = v.position.instrumentId ? instrumentName(v.position.instrumentId) : t("dashboard.attention.cash", { currency: v.position.currency });
     const account = accountName.get(v.position.accountId) ?? t("dashboard.names.anAccount");
-    if (v.atCost) items.push({ label: name, detail: t("dashboard.attention.atCost", { account }), tone: "amber", badge: t("dashboard.attention.atCostBadge") });
-    else if (v.unpriced) items.push({ label: name, detail: t("dashboard.attention.noPrice", { account }), tone: "red", badge: t("dashboard.attention.noPriceBadge") });
+    const lead = leadOf(v, v.position.instrumentId ? instrumentById.get(v.position.instrumentId) : undefined, day);
+    if (v.atCost) items.push({ label: name, detail: t("dashboard.attention.atCost", { account }), tone: "amber", badge: t("dashboard.attention.atCostBadge"), lead });
+    else if (v.unpriced) items.push({ label: name, detail: t("dashboard.attention.noPrice", { account }), tone: "red", badge: t("dashboard.attention.noPriceBadge"), lead });
     else if (v.fxStale)
       items.push({
         label: name,
         detail: v.priceDate ? t("dashboard.attention.oldRateAndPrice", { account, date: fmtDate(v.fxDate), priceDate: fmtDate(v.priceDate) }) : t("dashboard.attention.oldRate", { account, date: fmtDate(v.fxDate) }),
         tone: "amber",
         badge: t("dashboard.attention.oldRateBadge"),
+        lead,
       });
-    else if (v.stale) items.push({ label: name, detail: t("dashboard.attention.oldPrice", { account, date: fmtDate(v.priceDate) }), tone: "amber", badge: t("dashboard.attention.oldPriceBadge") });
+    else if (v.stale) items.push({ label: name, detail: t("dashboard.attention.oldPrice", { account, date: fmtDate(v.priceDate) }), tone: "amber", badge: t("dashboard.attention.oldPriceBadge"), lead });
   }
-  for (const w of warnings) items.push({ label: w.title, detail: w.detail, tone: "amber", badge: t("dashboard.attention.ledgerBadge") });
+  // a warning leads to the transaction it was noticed in
+  for (const w of warnings) items.push({ label: w.title, detail: w.detail, tone: "amber", badge: t("dashboard.attention.ledgerBadge"), lead: { to: "/transactions", state: { ids: [w.txnId], title: w.title } } });
   if (items.length === 0) return <div className="text-sm text-neutral-500">{t("dashboard.attention.nothing")}</div>;
   return (
     <ul className={`${showAll ? "max-h-96" : "max-h-56"} overflow-auto text-sm`}>
@@ -237,7 +266,9 @@ function Attention({
         <li key={i} className="flex items-start gap-2 border-b border-neutral-100 py-1.5 last:border-0 dark:border-neutral-800/60">
           <Badge tone={it.tone}>{it.badge}</Badge>
           <div className="min-w-0">
-            <div className="truncate font-medium" title={it.label}>{it.label}</div>
+            <Link to={it.lead.to} state={it.lead.state} className={`block truncate font-medium ${LEADS}`} title={it.label}>
+              {it.label}
+            </Link>
             <div className="truncate text-xs text-neutral-500" title={it.detail}>{it.detail}</div>
           </div>
         </li>
@@ -253,10 +284,19 @@ function Attention({
   );
 }
 
-function Tile({ label, value, tone, children }: { label: string; value: Dec; tone?: "red"; children?: ReactNode }) {
+/** `to`: the page the figure is made up on, where there is one; the label then leads there. */
+function Tile({ label, value, tone, to, children }: { label: string; value: Dec; tone?: "red"; to?: string; children?: ReactNode }) {
   return (
     <Card className="p-4">
-      <div className="text-xs text-neutral-500">{label}</div>
+      <div className="text-xs text-neutral-500">
+        {to ? (
+          <Link to={to} className={LEADS}>
+            {label}
+          </Link>
+        ) : (
+          label
+        )}
+      </div>
       <div className={`num mt-1 text-2xl font-semibold ${tone === "red" ? "text-red-700 dark:text-red-400" : ""}`} title={fmtMoney(value, "INR")}>
         {fmtInrCompact(value)}
       </div>
@@ -323,13 +363,18 @@ function HoldingsTable({
         {rows.map((v) => {
           const p = v.position;
           const name = v.accountLevel ? t("dashboard.holdings.wholeAccount") : p.instrumentId ? instrumentName(p.instrumentId) : t("dashboard.attention.cash", { currency: p.currency });
+          const account = accountName.get(p.accountId) ?? t("dashboard.names.anAccount");
+          // a holding's transactions are its instrument's; an account's cash, or an account valued as a whole, has its account's
+          const behind: TransactionsRowsState = p.instrumentId && !v.accountLevel ? { instrumentId: p.instrumentId } : { accountId: p.accountId };
           return (
             <tr key={p.key}>
               <Td className="text-xs text-neutral-600 dark:text-neutral-400">
-                <LongName text={accountName.get(p.accountId) ?? t("dashboard.names.anAccount")} />
+                <LongName text={account} />
               </Td>
               <Td className="w-full">
-                <LongName text={name} className="max-w-none font-medium" />
+                <ToTransactions rows={behind} name={behind.instrumentId ? name : account} long className="max-w-none font-medium">
+                  {name}
+                </ToTransactions>
               </Td>
               <Td right className="whitespace-nowrap">{p.instrumentId && !v.accountLevel ? fmtQty(p.quantity, 4) : t("terms.format.none")}</Td>
               <Td right className="whitespace-nowrap">{fmtPrice(v.priceNative, v.currency)}</Td>

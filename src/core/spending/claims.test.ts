@@ -16,9 +16,12 @@ describe("spending.claim", () => {
 
   it("of one row is kept under its party, day and amount: to be reimbursed, the owner's own, or by its payee again", async () => {
     const { db } = await testDb();
-    const key = claimRowKey("ANAIRLINE", { tradeDate: "2025-05-02", amount: D("-9000") });
-    expect(key).toBe("ANAIRLINE|2025-05-02|-9000.00");
-    const row = { date: "2025-05-02", amount: "-9000" };
+    const key = claimRowKey("ANAIRLINE", { tradeDate: "2025-05-02", amount: D("9000"), currency: "INR" }, false);
+    expect(key).toBe("ANAIRLINE|2025-05-02|9000.00");
+    // money back from the same payee, and the same figure in another currency, are other rows
+    expect(claimRowKey("ANAIRLINE", { tradeDate: "2025-05-02", amount: D("9000"), currency: "INR" }, true)).toBe("ANAIRLINE|2025-05-02|in:9000.00");
+    expect(claimRowKey("ANAIRLINE", { tradeDate: "2025-05-02", amount: D("9000"), currency: "USD" }, false)).toBe("ANAIRLINE|2025-05-02|USD:9000.00");
+    const row = { date: "2025-05-02", amount: "9000" };
     await perform(db, "spending.claim", { payee: "AN AIRLINE", keys: [key], claim: true, row });
     expect(await claimMarks(db)).toEqual({ [key]: "yes" });
     await perform(db, "spending.claim", { payee: "AN AIRLINE", keys: [key], claim: false, row });

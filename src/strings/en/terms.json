@@ -57,6 +57,7 @@
     "unlink": "Unlink",
     "keep": "Keep",
     "showAll": "Show all {count}",
+    "transactionsOf": "{name}: show its transactions",
     "yes": "Yes",
     "no": "No"
   },

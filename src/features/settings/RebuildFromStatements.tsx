@@ -5,8 +5,10 @@
 // (three tries at most), and compare with the snapshot. Every file goes to Documents/statements under a dated name. A step that
 // fails stops the run where it is; the data stays as that step left it. A run that did not reach its end, the app closed in the
 // middle included, can be carried on from its step (core/rebuild/unfinished).
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "react-router";
+import { useViewState } from "@/app/viewState";
 import { useDb } from "@/app/DbProvider";
 import { runJob } from "@/app/jobs";
 import { useJobs } from "@/app/runGuard";
@@ -65,6 +67,13 @@ function stamp(now = new Date()): string {
 
 class StepFailed extends Error {}
 
+/** What another page opens Settings with: the notice of an unfinished rebuild asks for this section, which is far down the page. */
+export interface SettingsOpenState {
+  rebuild?: boolean;
+}
+/** What the reader does that says where on the page they want to be. */
+const TOUCHES = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+
 export function RebuildFromStatements() {
   const { db } = useDb();
   const qc = useQueryClient();
@@ -82,6 +91,29 @@ export function RebuildFromStatements() {
   const unfinished = useQuery({ queryKey: ["rebuildUnfinished"], queryFn: () => unfinishedRebuild(db) });
   // set the moment step 3 starts deleting: from then on a failure cannot say "nothing was deleted"
   const wipeStarted = useRef(false);
+
+  // asked for by the notice above every page: the section is brought under the Back line, once (a page come back to keeps its scroll)
+  const wanted = (useLocation().state as SettingsOpenState | null)?.rebuild === true;
+  const [shownWanted, setShownWanted] = useViewState("rebuild.shownWanted", false);
+  const section = useRef<HTMLDivElement>(null);
+  const loaded = unfinished.isSuccess;
+  useEffect(() => {
+    const el = section.current;
+    if (!wanted || shownWanted || !loaded || !el) return;
+    setShownWanted(true);
+    const show = () => el.scrollIntoView({ block: "start" });
+    requestAnimationFrame(show);
+    // what is above it may still be loading and would push it down: it is kept in place for a moment, unless the page is touched first
+    const watch = new ResizeObserver(show);
+    if (el.parentElement) watch.observe(el.parentElement);
+    const stop = () => {
+      watch.disconnect();
+      clearTimeout(late);
+      for (const e of TOUCHES) window.removeEventListener(e, stop);
+    };
+    const late = setTimeout(stop, 1500);
+    for (const e of TOUCHES) window.addEventListener(e, stop, { passive: true });
+  }, [wanted, shownWanted, loaded, setShownWanted]);
 
   const mark = (id: StepId, state: StepState, text = "") => setSteps((s) => (s ? { ...s, [id]: { state, text } } : s));
 
@@ -267,91 +299,93 @@ export function RebuildFromStatements() {
   const toImport = lines.filter((l) => l.line.status === "new");
 
   return (
-    <Card className="mt-4 p-4">
-      {confirmDialog}
-      {passwordDialog}
-      <h2 className="mb-1 text-sm font-semibold">{t("settings.rebuild.title")}</h2>
-      <p className="mb-3 text-xs text-neutral-500">{t("settings.rebuild.intro")}</p>
-      {note && (
-        <div role="status" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-          <p className="font-medium">{t("settings.rebuild.unfinished.title", { date: dayTime(note.startedAt) })}</p>
-          <p className="mt-1">{t("settings.rebuild.unfinished.what", { step: t(STAGE_LABEL[note.stage]) })}</p>
-          <p className="mt-1 break-all">{t("settings.rebuild.unfinished.backup", { path: note.backupPath })}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" disabled={jobs.size > 0} onClick={() => void carryOn(note)}>
-              {t("settings.rebuild.unfinished.carryOn")}
-            </Button>
-            <Button size="sm" disabled={jobs.size > 0} onClick={() => void leaveAsItIs()}>
-              {t("settings.rebuild.unfinished.leave")}
-            </Button>
+    <div ref={section} className="scroll-mt-12">
+      <Card className="mt-4 p-4">
+        {confirmDialog}
+        {passwordDialog}
+        <h2 className="mb-1 text-sm font-semibold">{t("settings.rebuild.title")}</h2>
+        <p className="mb-3 text-xs text-neutral-500">{t("settings.rebuild.intro")}</p>
+        {note && (
+          <div role="status" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            <p className="font-medium">{t("settings.rebuild.unfinished.title", { date: dayTime(note.startedAt) })}</p>
+            <p className="mt-1">{t("settings.rebuild.unfinished.what", { step: t(STAGE_LABEL[note.stage]) })}</p>
+            <p className="mt-1 break-all">{t("settings.rebuild.unfinished.backup", { path: note.backupPath })}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="primary" disabled={jobs.size > 0} onClick={() => void carryOn(note)}>
+                {t("settings.rebuild.unfinished.carryOn")}
+              </Button>
+              <Button size="sm" disabled={jobs.size > 0} onClick={() => void leaveAsItIs()}>
+                {t("settings.rebuild.unfinished.leave")}
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
-      {/* not while one is unfinished: a second one would save the half-built data as "your data" */}
-      <Button variant="danger" disabled={running || jobs.size > 0 || !unfinished.isSuccess || note !== null} onClick={() => void run()}>
-        {running ? t("settings.rebuild.running") : t("settings.rebuild.start")}
-      </Button>
-      {steps && (
-        <ol className="mt-3 space-y-1.5 text-xs">
-          {STEPS.map((s, i) => (
-            <li key={s.id}>
-              <div className="flex items-center gap-2">
-                <span className="w-4 text-right text-neutral-500">{t("settings.rebuild.stepNumber", { number: i + 1 })}</span>
-                <span className="font-medium">{t(s.label)}</span>
-                <Badge tone={TONE[steps[s.id].state]}>{t(STEP_STATE[steps[s.id].state])}</Badge>
-              </div>
-              {steps[s.id].text && <div className="ml-6 break-all text-neutral-600 dark:text-neutral-400">{steps[s.id].text}</div>}
-              {s.id === "import" && steps.import.state === "running" && toImport.length > 0 && (
-                <ProgressBar done={toImport.filter((l) => l.state !== "waiting" && l.state !== "running").length} total={toImport.length} className="ml-6 mt-1 max-w-md" />
-              )}
-              {s.id === "import" && lines.length > 0 && (
-                <details className="ml-6 mt-1">
-                  <summary className="cursor-pointer text-neutral-500">
-                    {t("settings.rebuild.importedOf", { done: lines.filter((l) => l.state === "done").length, total: toImport.length })}
-                  </summary>
-                  <ul className="mt-1 max-h-64 space-y-0.5 overflow-auto">
-                    {lines.map((l) => (
-                      <li key={l.line.id} className="flex gap-2">
-                        <span className="w-16 shrink-0 text-neutral-500">{t(LINE_STATE[l.state])}</span>
-                        <span className="break-all">
-                          {l.line.hint?.part ? t("settings.rebuild.linePart", { file: asWritten(l.line.file.relPath), part: l.line.hint.part }) : l.line.file.relPath}: <span className="text-neutral-500">{l.text}</span>
-                          {l.line.warnings?.map((w) => (
-                            <span key={w} className="block text-amber-700 dark:text-amber-300">
-                              {t("settings.rebuild.warning", { warning: w })}
-                            </span>
-                          ))}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-      {stopped && <div className="mt-3 text-xs text-red-700 dark:text-red-400">{stopped}</div>}
-      {comparison && (
-        <div className="mt-3 text-xs">
-          {comparison.differences.length === 0 ? (
-            <span className="font-medium text-emerald-700 dark:text-emerald-400">{t("settings.rebuild.noDifferencesLong")}</span>
-          ) : (
-            <Button size="sm" onClick={() => setShowComparison(true)}>
-              {t("settings.rebuild.showDifferences", { count: comparison.differences.length })}
-            </Button>
-          )}
-        </div>
-      )}
-      {waitingLines.length > 0 && (
-        <div className="mt-2 space-y-0.5 text-xs text-amber-700 dark:text-amber-300">
-          {waitingLines.map((l) => (
-            <p key={l}>{l}</p>
-          ))}
-        </div>
-      )}
-      <Dialog open={showComparison && comparison !== null} onClose={() => setShowComparison(false)} title={t("settings.rebuild.title")} width="max-w-5xl">
-        {comparison && <ComparisonView c={comparison} />}
-      </Dialog>
-    </Card>
+        )}
+        {/* not while one is unfinished: a second one would save the half-built data as "your data" */}
+        <Button variant="danger" disabled={running || jobs.size > 0 || !unfinished.isSuccess || note !== null} onClick={() => void run()}>
+          {running ? t("settings.rebuild.running") : t("settings.rebuild.start")}
+        </Button>
+        {steps && (
+          <ol className="mt-3 space-y-1.5 text-xs">
+            {STEPS.map((s, i) => (
+              <li key={s.id}>
+                <div className="flex items-center gap-2">
+                  <span className="w-4 text-right text-neutral-500">{t("settings.rebuild.stepNumber", { number: i + 1 })}</span>
+                  <span className="font-medium">{t(s.label)}</span>
+                  <Badge tone={TONE[steps[s.id].state]}>{t(STEP_STATE[steps[s.id].state])}</Badge>
+                </div>
+                {steps[s.id].text && <div className="ml-6 break-all text-neutral-600 dark:text-neutral-400">{steps[s.id].text}</div>}
+                {s.id === "import" && steps.import.state === "running" && toImport.length > 0 && (
+                  <ProgressBar done={toImport.filter((l) => l.state !== "waiting" && l.state !== "running").length} total={toImport.length} className="ml-6 mt-1 max-w-md" />
+                )}
+                {s.id === "import" && lines.length > 0 && (
+                  <details className="ml-6 mt-1">
+                    <summary className="cursor-pointer text-neutral-500">
+                      {t("settings.rebuild.importedOf", { done: lines.filter((l) => l.state === "done").length, total: toImport.length })}
+                    </summary>
+                    <ul className="mt-1 max-h-64 space-y-0.5 overflow-auto">
+                      {lines.map((l) => (
+                        <li key={l.line.id} className="flex gap-2">
+                          <span className="w-16 shrink-0 text-neutral-500">{t(LINE_STATE[l.state])}</span>
+                          <span className="break-all">
+                            {l.line.hint?.part ? t("settings.rebuild.linePart", { file: asWritten(l.line.file.relPath), part: l.line.hint.part }) : l.line.file.relPath}: <span className="text-neutral-500">{l.text}</span>
+                            {l.line.warnings?.map((w) => (
+                              <span key={w} className="block text-amber-700 dark:text-amber-300">
+                                {t("settings.rebuild.warning", { warning: w })}
+                              </span>
+                            ))}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+        {stopped && <div className="mt-3 text-xs text-red-700 dark:text-red-400">{stopped}</div>}
+        {comparison && (
+          <div className="mt-3 text-xs">
+            {comparison.differences.length === 0 ? (
+              <span className="font-medium text-emerald-700 dark:text-emerald-400">{t("settings.rebuild.noDifferencesLong")}</span>
+            ) : (
+              <Button size="sm" onClick={() => setShowComparison(true)}>
+                {t("settings.rebuild.showDifferences", { count: comparison.differences.length })}
+              </Button>
+            )}
+          </div>
+        )}
+        {waitingLines.length > 0 && (
+          <div className="mt-2 space-y-0.5 text-xs text-amber-700 dark:text-amber-300">
+            {waitingLines.map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+          </div>
+        )}
+        <Dialog open={showComparison && comparison !== null} onClose={() => setShowComparison(false)} title={t("settings.rebuild.title")} width="max-w-5xl">
+          {comparison && <ComparisonView c={comparison} />}
+        </Dialog>
+      </Card>
+    </div>
   );
 }

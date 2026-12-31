@@ -103,8 +103,10 @@ kept in the database, so the app works offline.
 - **Spending to be reimbursed** (bought for an employer or a client, who pays it back) is said by the owner, of a payee or of one transaction;
   nothing in a statement's line says it. Such a row stays in every total, so Spending still agrees with Cash flow. "Your own" on Spending
   leaves it out from the day it was spent, with what was reimbursed, whenever that came; what was marked less what was reimbursed is what is
-  still owed. A mark is kept by the payee's name, the day and the amount as the statement prints them, never by a row's id
-  (`src/core/spending/claims.ts`).
+  still owed. A credit counts as reimbursed once Cash flow knows it is a reimbursement (its payer pays back, or the one credit is said to be
+  one); until then what it paid for is still owed. Spending opens on everything, as Cash flow counts it, until something is marked. A mark
+  is kept by the payee's name, the day and the amount as the statement prints them, never by a row's id; money back from the payee and an
+  amount in another currency are kept apart from a purchase of the same figure (`src/core/spending/claims.ts`).
 
 ## Locking and safety
 
@@ -140,11 +142,19 @@ kept in the database, so the app works offline.
 - No page says "nothing here" while it is still loading, or when loading failed.
 - A window that is saving cannot be closed; if saving fails, what was typed stays.
 - Every page reached from another has a way back: a line that stays above the page names the page it goes back to (`src/app/WayBack.tsx`;
-  Cmd+[ and Cmd+] on a Mac). Back leaves the page: a page that only changed its own query is one page. The way back outlives the window being
-  loaded again (the app locking itself).
+  Cmd+[ and Cmd+] on a Mac). Back leaves the page: a page that only changed its own query is one page. The one exception is a jump a page
+  makes within itself for the reader (a Tax panel's button that opens another tab): that is a stop, and Back returns to the tab left. The way
+  back outlives the window being loaded again (the app locking itself).
 - A page come back to is as it was left: its period, filters, opened rows and scroll (`useViewState` in `src/app/viewState.ts`, for what a page
   shows, never for what is being typed into a form). A page opened from the menu starts fresh, the page on screen too. What was kept is
   forgotten when the data is replaced (a restore, a rebuild, all of it deleted).
+- A figure, a name or a warning leads to what it is about. A name of an account or a holding opens its transactions; a transaction leads to
+  its account, its holding, the other side of its transfer and the import it came from; an item that needs attention opens the page where it
+  is put right, on its row. Transactions opened this way always says what it is showing, with a way to show everything
+  (`TransactionsRowsState`).
+- A page asked to land on a row scrolls it into view and marks it for a moment, once: coming back to that page later is to where the reader
+  left it, not to the row again (`src/app/focusRow.ts`). A row that would be hidden (a closed FD, a list cut at its first rows) is shown.
+- A page opened on part of its list (Reconcile on one source's items) says so in a line that also shows everything.
 - Leaving a page with unfinished work on it (an import picked and not yet imported) asks first (`useAskBeforeLeaving`).
 - Long work says what it is at in a window over the page, with a bar where its end is known, and never holds up the window.
 - Dates read `24 Dec 2026`; rupees are grouped in lakhs and crores. Words are those an Indian bank's app would use.

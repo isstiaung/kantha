@@ -15,7 +15,7 @@ import { writtenByApp } from "@/core/transfers/coverage";
 import { PLAN_SOURCES, guideById, sourceForAccount, statementGuideFor } from "./catalogue";
 import { sourceDue, type ActivityEvidence, type SourceDue } from "./due";
 import { batchNamesSource, readItems, sourceState } from "./items";
-import { itemState, sourceStage, worstDue, type SourceStage } from "./stage";
+import { itemIsOf, itemState, sourceStage, worstDue, type SourceStage } from "./stage";
 import { loadAccepted } from "./state";
 import type { PlanGroup, PlanSource } from "./types";
 import { HAND_STATEMENT_SOURCE } from "@/core/importers/opening";
@@ -385,7 +385,7 @@ export async function sourcesOverview(db: Db, asOf: IsoDate = today(), opts: { w
       from: froms[0] ?? null,
       to: tos.at(-1) ?? null,
       guides: [...s.guides],
-      openItems: open.filter((i) => i.sourceId === s.id || (i.accountId !== undefined && mineIds.has(i.accountId))).length,
+      openItems: open.filter((i) => itemIsOf(i, { sourceId: s.id, accountIds: [...mineIds] })).length,
       due,
       dueAccountId: worst?.accountId ?? null,
     };

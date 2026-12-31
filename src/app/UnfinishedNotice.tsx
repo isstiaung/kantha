@@ -5,6 +5,7 @@ import { Link, useLocation } from "react-router";
 import { forgetRemoved, leftOut } from "@/core/importers/unfinished";
 import { withLedgerLock } from "@/core/ledgerLock";
 import { unfinishedRebuild } from "@/core/rebuild/unfinished";
+import type { SettingsOpenState } from "@/features/settings/RebuildFromStatements";
 import { asWritten, t } from "@/strings";
 import { useDb } from "./DbProvider";
 import { useJobs } from "./runGuard";
@@ -21,7 +22,7 @@ export function UnfinishedNotice() {
   return (
     <div role="status" className={BAR}>
       {t("app.unfinishedRebuild.message")}{" "}
-      <Link to="/settings" className="underline">
+      <Link to="/settings" state={{ rebuild: true } satisfies SettingsOpenState} className="underline">
         {t("app.unfinishedRebuild.open")}
       </Link>
     </div>

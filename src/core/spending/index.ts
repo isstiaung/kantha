@@ -243,7 +243,7 @@ export function spending(input: SpendingInput): Spending {
     if (d.read?.kind === "merchant") p.shop = true;
     if (!p.keys.includes(own)) p.keys.push(own);
     p.names.set(name, (p.names.get(name) ?? 0) + 1);
-    const rowKey = d.read ? claimRowKey(d.read.key, d.t) : null;
+    const rowKey = d.read ? claimRowKey(d.read.key, d.t, d.inr.lt(0)) : null;
     const rowSaid = rowKey === null ? undefined : claims[rowKey];
     items.push({
       date: d.e.date,

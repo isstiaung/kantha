@@ -2,10 +2,10 @@
 // settles it and where to get it; what is still to import; what was accepted, and what settled lately.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { useDb } from "@/app/DbProvider";
 import { readAgain } from "@/app/queries";
-import { guideById, settleList, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Acceptance, type OpenItem, type OpenItemKind, type Settler } from "@/core/settle";
+import { guideById, itemIsOf, settleList, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Acceptance, type OpenItem, type OpenItemKind, type SettleOf, type Settler } from "@/core/settle";
 import { perform } from "@/core/decisions";
 import { NoLongerNeeded } from "@/core/decisions/refs";
 import { payoutSuggestionOf } from "@/core/fixedincome/payoutSuggestions";
@@ -16,6 +16,20 @@ import { D } from "@/core/model/decimal";
 import { t, type StringKey } from "@/strings";
 import { money, withDays } from "@/strings/format";
 import { useViewState } from "@/app/viewState";
+import { itemLanding } from "./landing";
+
+/** One source's items alone, with the source's name for the line that says so. */
+export type SettleOnly = SettleOf & { name: string };
+
+/** What another page passes Reconcile to see only what is to settle for one source (the number beside it on Sources). */
+export interface ReconcileState {
+  settleOf?: SettleOnly;
+}
+
+function settleOnlyOf(state: unknown): SettleOnly | null {
+  const of = (state as ReconcileState | null)?.settleOf;
+  return of && typeof of.sourceId === "string" && typeof of.name === "string" && Array.isArray(of.accountIds) ? of : null;
+}
 
 const KIND_LABEL: Record<OpenItemKind, StringKey> = { mismatch: "reconcile.settle.kind.mismatch", doubt: "reconcile.settle.kind.doubt", gap: "reconcile.settle.kind.gap", plan: "reconcile.settle.kind.plan" };
 const KIND_TONE: Record<OpenItemKind, "red" | "amber" | "blue" | "neutral"> = { mismatch: "red", doubt: "amber", gap: "blue", plan: "neutral" };
@@ -84,6 +98,8 @@ function SettlerView({ s, at }: { s: Settler; at: string }) {
 function ItemRow({ item, was, onAccept, onApply, onPayout, busy }: { item: OpenItem; was?: Acceptance; onAccept: (i: OpenItem) => void; onApply: (i: OpenItem) => void; onPayout?: (i: OpenItem, yes: boolean) => void; busy?: boolean }) {
   // credits that look like a holding's interest: the user says whether they are
   const payout = onPayout && payoutSuggestionOf(item) !== null;
+  // the page with the account or the holding the item is about: Import with the account chosen, another page at its row
+  const landing = itemLanding(item);
   return (
     <li className="flex gap-3 border-b border-neutral-100 py-2.5 last:border-0 dark:border-neutral-800">
       <div className="w-20 shrink-0 pt-0.5">
@@ -124,7 +140,7 @@ function ItemRow({ item, was, onAccept, onApply, onPayout, busy }: { item: OpenI
               </Button>
             </>
           )}
-          <Link to={item.route + (item.routeSearch ?? "")}>
+          <Link to={landing.to} state={landing.state}>
             <Button size="sm">{item.routeLabel ?? t(ROUTE_LABEL[item.route])}</Button>
           </Link>
           <Button size="sm" variant="ghost" onClick={() => onAccept(item)} title={t("reconcile.settle.accept.hint")}>
@@ -144,6 +160,9 @@ export function SettleList({ asOf }: { asOf: string }) {
   const [showPlan, setShowPlan] = useViewState("settle.showPlan", true);
   const [showAccepted, setShowAccepted] = useViewState("settle.showAccepted", false);
   const [showSettled, setShowSettled] = useViewState("settle.showSettled", false);
+  // opened from a source's "2 to settle": that source's items alone, until the reader asks for all of them
+  const asked = useLocation().state;
+  const [only, setOnly] = useViewState<SettleOnly | null>("settle.only", () => settleOnlyOf(asked));
   // the item being accepted with the reason typed for it: closing the dialog drops both, so a reason is never another item's
   const [accepting, setAccepting] = useState<{ item: OpenItem; reason: string } | null>(null);
   const [applying, setApplying] = useState<OpenItem | null>(null);
@@ -190,8 +209,12 @@ export function SettleList({ asOf }: { asOf: string }) {
   });
 
   const data = list.data;
-  const open = data?.open ?? [];
-  const shown = showAll ? open : open.slice(0, SHOWN);
+  const wanted = (i: OpenItem) => only === null || itemIsOf(i, only);
+  const open = (data?.open ?? []).filter(wanted);
+  const plan = (data?.plan ?? []).filter(wanted);
+  const accepted = (data?.accepted ?? []).filter((x) => wanted(x.item));
+  // one source's items are few: all of them are shown
+  const shown = showAll || only !== null ? open : open.slice(0, SHOWN);
 
   return (
     <Card className="mb-4 p-4">
@@ -214,7 +237,15 @@ export function SettleList({ asOf }: { asOf: string }) {
       {message && <div className="mb-2 text-xs text-green-700 dark:text-green-400">{message}</div>}
       {list.isLoading && <div className="text-sm text-neutral-500">{t("reconcile.settle.working")}</div>}
 
-      {data && open.length === 0 && data.plan.length === 0 && <div className="text-sm text-green-700 dark:text-green-400">{t("reconcile.settle.nothing")}</div>}
+      {only && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs dark:border-sky-900 dark:bg-sky-950/40">
+          <span>{data && open.length === 0 && plan.length === 0 ? t("reconcile.settle.only.nothing", { name: only.name }) : t("reconcile.settle.only.line", { name: only.name })}</span>
+          <Button size="sm" variant="ghost" onClick={() => setOnly(null)}>
+            {t("reconcile.settle.only.showAll")}
+          </Button>
+        </div>
+      )}
+      {data && !only && open.length === 0 && plan.length === 0 && <div className="text-sm text-green-700 dark:text-green-400">{t("reconcile.settle.nothing")}</div>}
       {open.length > 0 && (
         <ul>
           {shown.map((item) => (
@@ -222,20 +253,20 @@ export function SettleList({ asOf }: { asOf: string }) {
           ))}
         </ul>
       )}
-      {open.length > SHOWN && (
+      {!only && open.length > SHOWN && (
         <Button size="sm" variant="ghost" onClick={() => setShowAll((x) => !x)}>
           {showAll ? t("reconcile.settle.showLargest") : t("terms.actions.showAll", { count: open.length })}
         </Button>
       )}
 
-      {data && data.plan.length > 0 && (
+      {data && plan.length > 0 && (
         <div className="mt-3">
           <button type="button" className="text-sm font-medium hover:underline" onClick={() => setShowPlan((x) => !x)}>
-            {showPlan ? "▾" : "▸"} {t("reconcile.settle.plan.heading", { count: data.plan.length })}
+            {showPlan ? "▾" : "▸"} {t("reconcile.settle.plan.heading", { count: plan.length })}
           </button>
           {showPlan && (
             <ul className="mt-1">
-              {data.plan.map((item) => (
+              {plan.map((item) => (
                 <ItemRow key={item.id} item={item} was={data.reopened[item.id]} onAccept={startAccepting} onApply={setApplying} />
               ))}
             </ul>
@@ -249,14 +280,14 @@ export function SettleList({ asOf }: { asOf: string }) {
         </Link>
       )}
 
-      {data && data.accepted.length > 0 && (
+      {data && accepted.length > 0 && (
         <div className="mt-3">
           <button type="button" className="text-sm font-medium hover:underline" onClick={() => setShowAccepted((x) => !x)}>
-            {showAccepted ? "▾" : "▸"} {t("reconcile.settle.accepted.heading", { count: data.accepted.length })}
+            {showAccepted ? "▾" : "▸"} {t("reconcile.settle.accepted.heading", { count: accepted.length })}
           </button>
           {showAccepted && (
             <ul className="mt-1 space-y-1">
-              {data.accepted.map(({ item, acceptance }) => (
+              {accepted.map(({ item, acceptance }) => (
                 <li key={item.id} className="flex items-start justify-between gap-3 text-xs">
                   <div>
                     <div className="font-medium">{item.title}</div>
@@ -272,7 +303,8 @@ export function SettleList({ asOf }: { asOf: string }) {
         </div>
       )}
 
-      {data && data.settled.length > 0 && (
+      {/* what settled lately is kept by its title alone: not known to be one source's, so not shown among one source's items */}
+      {data && !only && data.settled.length > 0 && (
         <div className="mt-3">
           <button type="button" className="text-sm font-medium hover:underline" onClick={() => setShowSettled((x) => !x)}>
             {showSettled ? "▾" : "▸"} {t("reconcile.settle.settled.heading", { days: SETTLED_SHOWN_DAYS, count: data.settled.length })}

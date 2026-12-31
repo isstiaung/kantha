@@ -36,6 +36,7 @@ import { t } from "@/strings";
 import { money } from "@/strings/format";
 import { termText } from "./labels";
 import { useViewState } from "@/app/viewState";
+import { ToTransactions } from "@/features/accounts/ToTransactions";
 
 /** "FD" or "RD", as a bank calls a fixed or a recurring deposit. */
 const kindShort = (kind: DepositCandidate["kind"]): string => (kind === "rd" ? t("fixedincome.found.rd") : t("fixedincome.found.fd"));
@@ -187,7 +188,10 @@ export function DepositsFound() {
                     <Badge tone={c.kind === "rd" ? "blue" : "neutral"}>{kindShort(c.kind)}</Badge>
                   </Td>
                   <Td className="mono text-xs">…{c.reference.slice(-6)}</Td>
-                  <Td className="text-xs">{accountName(c.accountId)}</Td>
+                  <Td className="text-xs">
+                    {/* a deposit found is no holding yet: its transactions are among its account's */}
+                    <ToTransactions rows={{ accountId: c.accountId }} name={accountName(c.accountId)} />
+                  </Td>
                   <Td className="num whitespace-nowrap">{fmtDate(c.startDate)}</Td>
                   <Td className="num whitespace-nowrap">
                     {c.closedDate ? fmtDate(c.closedDate) : <Badge tone="green">{t("fixedincome.found.open")}</Badge>}

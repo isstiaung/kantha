@@ -17,6 +17,8 @@ import { readerLabel } from "@/ui/readerLabel";
 import { t, type StringKey } from "@/strings";
 import { money } from "@/strings/format";
 import { useViewState } from "@/app/viewState";
+import { useFocusRow } from "@/app/focusRow";
+import { issueLanding } from "./landing";
 
 type Tone = "green" | "amber" | "red" | "neutral" | "blue";
 
@@ -96,6 +98,8 @@ export function ReconcilePage() {
   const recon = useQuery({ queryKey: ["reconcile", asOf], queryFn: () => reconcileAccounts(db, asOf) });
   const health = useQuery({ queryKey: ["dataHealth", asOf], queryFn: () => dataHealth(db, asOf) });
   const [expanded, setExpanded] = useViewState<Set<string>>("expanded", new Set());
+  // an account's first line is where an item about its statement balance leads
+  const focus = useFocusRow();
   const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
 
   const rows = recon.data ?? [];
@@ -159,7 +163,7 @@ export function ReconcilePage() {
               return (
                 <Fragment key={r.account.id}>
                   {lines.map((line, i) => (
-                    <tr key={line?.checkpointId ?? "none"} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+                    <tr key={line?.checkpointId ?? "none"} {...(i === 0 ? focus.row(r.account.id, "hover:bg-neutral-50 dark:hover:bg-neutral-900/60") : { className: "hover:bg-neutral-50 dark:hover:bg-neutral-900/60" })}>
                       <Td>
                         {i === 0 && (
                           <div className="text-xs">
@@ -269,7 +273,9 @@ export function ReconcilePage() {
       ) : (
         <Card>
           <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
-            {(health.data ?? []).map((issue) => (
+            {(health.data ?? []).map((issue) => {
+              const landing = issueLanding(issue);
+              return (
               <li key={issue.id} className="flex items-start gap-3 px-4 py-2 text-sm">
                 <Badge tone={severityTone(issue.severity)}>{t(SEVERITY_LABELS[issue.severity])}</Badge>
                 <div className="min-w-0 flex-1">
@@ -277,7 +283,7 @@ export function ReconcilePage() {
                   {issue.detail && <div className="truncate text-xs text-neutral-500" title={issue.detail}>{issue.detail}</div>}
                   {issue.kind === "reconstructed_holdings" && rebuilt && rebuilt.accountId === issue.accountId && <div className="text-xs text-neutral-600 dark:text-neutral-300">{rebuilt.text}</div>}
                   {issue.kind === "reconstructed_holdings" && rebuild.error && rebuild.variables === issue.accountId ? <ErrorText error={rebuild.error} /> : null}
-                  {notTransfer.error && notTransfer.variables.legId === issue.transactionId ? <ErrorText error={notTransfer.error} /> : null}
+                  {issue.kind === "unmatched_transfer" && notTransfer.error && notTransfer.variables.legId === issue.transactionId ? <ErrorText error={notTransfer.error} /> : null}
                 </div>
                 {issue.kind === "reconstructed_holdings" && issue.accountId && (
                   <Button size="sm" variant="ghost" onClick={() => rebuild.mutate(issue.accountId!)} disabled={rebuild.isPending} title={t("reconcile.rebuild.hint")}>
@@ -294,11 +300,19 @@ export function ReconcilePage() {
                     {t("transfers.possible.notATransfer")}
                   </Button>
                 )}
-                <Link to={issue.route} className="whitespace-nowrap text-xs text-sky-700 hover:underline dark:text-sky-400">
-                  {t("reconcile.pages.goTo", { page: t(ROUTE_LABELS[issue.route]) })}
-                </Link>
+                {"here" in landing ? (
+                  // its line is in the table above: brought into view, not another page
+                  <button type="button" onClick={() => focus.show(landing.here)} className="whitespace-nowrap text-xs text-sky-700 hover:underline dark:text-sky-400">
+                    {t("reconcile.attention.lineAbove")}
+                  </button>
+                ) : (
+                  <Link to={landing.to} state={landing.state} className="whitespace-nowrap text-xs text-sky-700 hover:underline dark:text-sky-400">
+                    {t("reconcile.pages.goTo", { page: t(ROUTE_LABELS[issue.route]) })}
+                  </Link>
+                )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         </Card>
       )}

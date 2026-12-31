@@ -401,7 +401,7 @@ describe("spending that is to be reimbursed", () => {
     expect(s.items.filter((i) => i.back).map((i) => i.rowKey)).toEqual([null]);
     // the same rows under other ids and in another order (everything imported again) take the same mark
     const key = flight(s, "2025-05-02").rowKey!;
-    expect(key).toMatch(/\|2025-05-02\|-?9000\.00$/);
+    expect(key).toMatch(/\|2025-05-02\|9000\.00$/);
     const imported = [...transactions].reverse().map((t, i) => ({ ...t, id: `again-${i}` }));
     const flow = cashFlow({ accounts, transactions: imported, links: [], marks: { NORTHPEAK: "incomeBack" }, rate: () => null });
     const again = spending({ accounts, transactions: imported, links: [], entries: flow.entries, marks: {}, claims: { [key]: "yes" } });

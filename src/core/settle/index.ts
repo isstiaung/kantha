@@ -16,7 +16,7 @@ import { t } from "@/strings";
 export * from "./types";
 export { acceptItem, reopenItem, REOPEN_TOLERANCE, SETTLED_SHOWN_DAYS, type Acceptance, type SettledItem } from "./state";
 export { openItems } from "./items";
-export { sourceStage, isPending, itemState, type SourceStage, type ItemState } from "./stage";
+export { sourceStage, isPending, itemState, itemIsOf, type SourceStage, type ItemState, type SettleOf } from "./stage";
 export { guideById, planGroupLabel } from "./catalogue";
 
 export interface SettleList {

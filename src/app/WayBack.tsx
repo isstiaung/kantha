@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { t } from "@/strings";
-import { nextTrail, pageOf, scrollOnArrival, stopId, trailAsText, trailFromText, wayBack, wayForward, type Trail, type Way } from "./trail";
+import { isJump, nextTrail, pageOf, scrollOnArrival, stopId, trailAsText, trailFromText, wayBack, wayForward, type Trail, type Way } from "./trail";
 import { carryViews, keepOnlyStops } from "./viewState";
 
 /** How long a page come back to is waited for to grow to where it was scrolled, while its figures load. */
@@ -44,6 +44,8 @@ export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObjec
   const afresh = useRef(false);
   const path = location.pathname + location.search;
   const id = stopId({ key: location.key, path });
+  /** The page opened another part of itself (trail.ts, `JUMP`): a stop Back returns from, shown from its top. */
+  const jump = isJump(location.state);
 
   useLayoutEffect(() => {
     const was = last.current;
@@ -55,7 +57,7 @@ export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObjec
     if (samePage && !anew && move !== "POP") carryViews(was.id, id);
     if (anew) setTurn((n) => n + 1);
     setTrail((before) => {
-      const now = nextTrail(before, move, { key: location.key, path });
+      const now = nextTrail(before, move, jump ? { key: location.key, path, jump: true } : { key: location.key, path });
       if (now !== before) {
         const ids = new Set(now.stops.map(stopId));
         keepOnlyStops(ids);
@@ -70,7 +72,7 @@ export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObjec
     });
     const el = box.current;
     if (!el) return;
-    const want = scrollOnArrival(move, scrolls.current.get(id), samePage, anew);
+    const want = scrollOnArrival(move, scrolls.current.get(id), samePage && !jump, anew);
     if (want === null) {
       keeping.current = id;
       scrolls.current.set(id, el.scrollTop);
@@ -138,8 +140,10 @@ export function useWayBack(box: RefObject<HTMLElement | null>, content: RefObjec
  */
 export function BackLink({ to, nameOf }: { to: Way | null; nameOf: (path: string) => string | null }) {
   const navigate = useNavigate();
+  const here = useLocation().pathname;
   if (!to) return null;
-  const page = nameOf(to.stop.path);
+  // back within the page (from a part of it a jump led to): the page's name would say nothing of where
+  const page = pageOf(to.stop.path) === here ? null : nameOf(to.stop.path);
   const says = page ? t("app.back.to", { page }) : t("app.back.plain");
   return (
     <div className="back-line sticky top-0 z-10 -mx-6 -mt-6 mb-2 bg-neutral-50/95 px-6 pb-1 pt-2 backdrop-blur-sm dark:bg-neutral-950/95">

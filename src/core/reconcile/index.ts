@@ -436,9 +436,12 @@ export interface HealthIssue {
   title: string;
   detail?: string;
   route: HealthRoute;
+  /** The account it is about; for a holding fixed from the Accounts page, the account that holds it. */
   accountId?: string;
   instrumentId?: string;
   transactionId?: string;
+  /** The transactions it is about, where it is about given ones: the row a ledger warning was noticed in, the rows the app rebuilt. */
+  transactionIds?: string[];
   /**
    * A finer reason within the kind: a stale_price whose feed ended (the fund was wound up or the share delisted), or whose
    * deposit or bond is past its maturity with nothing paying it back (`accountId` holds it).
@@ -615,9 +618,10 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
           detail: laterIn ? t("reconcile.health.overnight.detailMissing") : t("reconcile.health.overnight.detail"),
           route: "/accounts",
           instrumentId: inst.id,
+          accountId: holders[0]!.position.accountId,
         });
       } else if (missing && estimate) {
-        issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t(estimate.none, { name: inst.name }), detail: t(estimate.noneDetail), route: "/accounts", instrumentId: inst.id });
+        issues.push({ id: `no_price:${inst.id}`, kind: "no_price", severity: "warn", title: t(estimate.none, { name: inst.name }), detail: t(estimate.noneDetail), route: "/accounts", instrumentId: inst.id, accountId: holders[0]!.position.accountId });
       } else if (missing) {
         // the engine carries a held instrument with no price at what it cost: say so, rather than "cannot be valued"
         const cost = without.filter((h) => h.position.quantity.gt(0)).reduce((sum, h) => (h.position.costInr ? sum.plus(h.position.costInr) : sum), ZERO);
@@ -630,7 +634,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       } else if (old && inst.priceSource === "accrual") {
         issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "warn", title: t("reconcile.health.accrualStopped.title", { name: inst.name, date: p.date }), detail: t("reconcile.health.accrualStopped.detail"), route: "/instruments", instrumentId: inst.id });
       } else if (old && estimate) {
-        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "info", title: t(estimate.old, { name: inst.name, date: p.date }), detail: t(estimate.oldDetail), route: "/accounts", instrumentId: inst.id });
+        issues.push({ id: `stale_price:${inst.id}`, kind: "stale_price", severity: "info", title: t(estimate.old, { name: inst.name, date: p.date }), detail: t(estimate.oldDetail), route: "/accounts", instrumentId: inst.id, accountId: holders[0]!.position.accountId });
       } else if (old) {
         const age = daysBetween(p.date, date);
         // a feed ended only when a refresh of everything ran long after the last price and still found nothing newer; an app left
@@ -690,6 +694,8 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
         detail: t("reconcile.health.countedTwice.detail", { broker: label(e.broker), folio: label(e.folio) }),
         route: "/accounts",
         instrumentId: e.instrumentId,
+        // the folio account is the one that counts the purchase again
+        accountId: e.folio,
       });
     }
   }
@@ -819,9 +825,10 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
   }
 
   // Holdings the app reconstructed from the broker's own reports: assumptions, listed so they are seen.
-  const reconstructed = new Map<string, number>();
-  for (const row of input.transactions) if ((row.raw as Record<string, unknown> | null)?.reconstructed) reconstructed.set(row.accountId, (reconstructed.get(row.accountId) ?? 0) + 1);
-  for (const [accountId, n] of reconstructed) {
+  const reconstructed = new Map<string, string[]>();
+  for (const row of input.transactions) if ((row.raw as Record<string, unknown> | null)?.reconstructed) reconstructed.set(row.accountId, [...(reconstructed.get(row.accountId) ?? []), row.id]);
+  for (const [accountId, rebuiltIds] of reconstructed) {
+    const n = rebuiltIds.length;
     const a = accountById.get(accountId);
     issues.push({
       id: `reconstructed_holdings:${accountId}`,
@@ -831,6 +838,7 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
       detail: t("reconcile.health.rebuilt.detail"),
       route: "/transactions",
       accountId,
+      transactionIds: rebuiltIds,
     });
   }
 
@@ -839,10 +847,12 @@ export async function dataHealth(db: Db, asOf?: IsoDate, opts: HealthOptions = {
   const instrumentById = new Map(input.instruments.map((i) => [i.id, i]));
   book.warnings.slice(0, LEDGER_CAP).forEach((w, i) => {
     const d = describeLedgerWarning(w, instrumentById, accountById);
-    issues.push({ id: `ledger_warning:${i}`, kind: "ledger_warning", severity: "warn", title: d.title, detail: d.detail, route: "/transactions", ...(d.instrumentId ? { instrumentId: d.instrumentId } : {}) });
+    issues.push({ id: `ledger_warning:${i}`, kind: "ledger_warning", severity: "warn", title: d.title, detail: d.detail, route: "/transactions", accountId: w.accountId, transactionIds: [w.txnId], ...(d.instrumentId ? { instrumentId: d.instrumentId } : {}) });
   });
   if (book.warnings.length > LEDGER_CAP) {
-    issues.push({ id: "ledger_warning:more", kind: "ledger_warning", severity: "info", title: t("reconcile.health.ledger.more", { count: book.warnings.length - LEDGER_CAP }), route: "/transactions" });
+    // the rows the warnings not listed were noticed in, each once
+    const rest = [...new Set(book.warnings.slice(LEDGER_CAP).map((w) => w.txnId))];
+    issues.push({ id: "ledger_warning:more", kind: "ledger_warning", severity: "info", title: t("reconcile.health.ledger.more", { count: book.warnings.length - LEDGER_CAP }), route: "/transactions", transactionIds: rest });
   }
 
   const rank: Record<HealthSeverity, number> = { error: 0, warn: 1, info: 2 };

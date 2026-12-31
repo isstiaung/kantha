@@ -1,10 +1,12 @@
-import { Fragment, useEffect, useMemo } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router";
+import { useDb } from "@/app/DbProvider";
 import type { Transaction } from "@/core/db/schema";
 import { perform } from "@/core/decisions";
-import type * as repo from "@/core/repo";
+import * as repo from "@/core/repo";
 import { TRANSACTION_TYPES, type TransactionType } from "@/core/model/enums";
-import { useAccounts, useDbMutation, useInstruments, useTransactions } from "@/app/queries";
+import { useAccounts, useDbMutation, useImportBatches, useInstruments, useTransactions } from "@/app/queries";
 import { Badge, Button, Dialog, EmptyState, Input, loadGate, PageHeader, Select, RowError, SortTh, Table, Td, Th, type SortState } from "@/ui/primitives";
 import { fmtDate, fmtMoney, fmtPrice, fmtQty } from "@/ui/format";
 import { cashDirection } from "@/core/engine/cashDirection";
@@ -13,8 +15,8 @@ import { useConfirm } from "@/ui/confirm";
 import { txnTypeLabel } from "@/ui/labels";
 import { rowAction } from "@/ui/rowAction";
 import { useSavingDialog } from "@/ui/savingDialog";
-import { t } from "@/strings";
-import { quantity, withDays } from "@/strings/format";
+import { asWritten, t } from "@/strings";
+import { money, quantity, withDays } from "@/strings/format";
 import { D } from "@/core/model/decimal";
 import { useViewState } from "@/app/viewState";
 import { ClaimMark, ClaimMarksProvider } from "@/features/spending/ClaimMarks";
@@ -31,17 +33,57 @@ function plugLabel(txn: { type: string; raw: Record<string, unknown> | null }): 
   return kind === "statement_gap" ? t("transactions.table.balanceAdjustment") : kind === "closed" ? t("transactions.table.writeOff") : null;
 }
 
-/** What another page passes when it opens this one on the rows behind a figure (the Accounts page's money in). */
+/**
+ * What another page passes when it opens this one: the rows behind a figure (the Accounts page's money in), an account's or a
+ * holding's rows, what an import brought. Every part is optional and any may be given together; each is shown on the page
+ * and can be taken off there: an account and days in the filters, a holding and a list of rows or imports in a line above the rows.
+ */
 export interface TransactionsRowsState {
-  ids: string[];
-  /** What the rows are, in words: "Interest · Savings · 1 Apr 2026 to 31 Mar 2027". */
-  label: string;
+  /** Only these rows. */
+  ids?: string[];
+  /** What the rows of `ids` or `importBatchIds` are, in words: "Interest · Savings · 1 Apr 2026 to 31 Mar 2027". */
+  label?: string;
+  /** In place of `label`, the heading of what the rows are behind (a warning's title, a sentence of its own): shown quoted. */
+  title?: string;
   accountId?: string;
+  /** Only the rows of this holding. */
+  instrumentId?: string;
   from?: string;
   to?: string;
+  /** Only the rows these imports brought (the files of one pick on Import). */
+  importBatchIds?: string[];
   /** Opened from Spending: each row that is spending can be said to be reimbursed (`ClaimMark`). */
   claims?: boolean;
 }
+
+const texts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+
+/** The filter the page starts with when another page opened it; nothing of it when the page was opened by itself. */
+function openedFilter(opened: TransactionsRowsState | null): repo.TransactionFilter {
+  if (opened === null || typeof opened !== "object") return {};
+  const f: repo.TransactionFilter = {};
+  if (texts(opened.ids)) f.ids = opened.ids;
+  if (texts(opened.importBatchIds)) f.importBatchIds = opened.importBatchIds;
+  for (const k of ["accountId", "instrumentId", "from", "to"] as const) {
+    const v = text(opened[k]);
+    if (v !== undefined) f[k] = v;
+  }
+  return f;
+}
+
+/** The day of a stored moment on this computer's own calendar, as the app keeps a day. */
+function dayOf(moment: string): string {
+  const at = new Date(moment);
+  if (Number.isNaN(at.getTime())) return moment.slice(0, 10);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}`;
+}
+
+/** A quiet link inside a row: it leads to other rows. */
+const ROW_LINK = "min-w-0 truncate underline decoration-neutral-300 underline-offset-2 hover:text-neutral-800 hover:decoration-current dark:decoration-neutral-700 dark:hover:text-neutral-200";
+/** A name in a row that shows only its rows when clicked: it reads as a link under the pointer or the keyboard. */
+const NAME_LINK = "block max-w-full truncate text-left underline-offset-2 hover:underline focus-visible:underline";
 
 /** A narration as the statement printed it; one the app wrote has its days shown as days (`withDays`). */
 const shownNarration = (txn: { importBatchId: string | null; narration: string | null }): string => (txn.importBatchId === null ? withDays(txn.narration ?? "") : (txn.narration ?? ""));
@@ -54,8 +96,15 @@ export function TransactionsPage() {
   // opened from Spending: its rows can be marked as to be reimbursed, which needs Spending read
   const marking = opened?.claims === true;
   const Marking = marking ? ClaimMarksProvider : Fragment;
-  const [rowsLabel, setRowsLabel] = useViewState<string | null>("rowsLabel", Array.isArray(opened?.ids) ? opened!.label : null);
-  const [filter, setFilter] = useViewState<repo.TransactionFilter>("filter", () => (Array.isArray(opened?.ids) ? { ids: opened!.ids, accountId: opened!.accountId, from: opened!.from, to: opened!.to } : {}));
+  const { db } = useDb();
+  const batches = useImportBatches();
+  const [filter, setFilter] = useViewState<repo.TransactionFilter>("filter", () => openedFilter(opened));
+  // what the rows opened are, in words: said of a list of rows or of imports, which nothing else on the page names
+  const [rowsLabel, setRowsLabel] = useViewState<string | null>("rowsLabel", () => {
+    const f = openedFilter(opened);
+    return f.ids || f.importBatchIds ? (text(opened?.label) ?? null) : null;
+  });
+  const [rowsTitle, setRowsTitle] = useViewState<string | null>("rowsTitle", () => (openedFilter(opened).ids ? (text(opened?.title) ?? null) : null));
   const [offset, setOffset] = useViewState("offset", 0);
   const [sort, setSort] = useViewState<SortState<repo.TransactionSortKey>>("sort", { by: "tradeDate", dir: "desc" });
   const txns = useTransactions(filter, { limit: PAGE, offset, sort });
@@ -73,18 +122,49 @@ export function TransactionsPage() {
 
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
   const instrumentById = useMemo(() => new Map((instruments.data ?? []).map((i) => [i.id, i])), [instruments.data]);
+  const batchById = useMemo(() => new Map((batches.data ?? []).map((b) => [b.id, b])), [batches.data]);
 
   const setF = (patch: Partial<repo.TransactionFilter>) => {
     setOffset(0);
     setFilter((p) => ({ ...p, ...patch }));
+  };
+  const filters = useRef<HTMLDivElement>(null);
+  /** A row's link changed what is shown: the filters, which now say so, are brought into view from far down the list. */
+  const showFilters = () => requestAnimationFrame(() => filters.current?.scrollIntoView({ block: "nearest" }));
+  /** A name clicked in a row: only its rows, within whatever else is chosen. */
+  const narrow = (patch: Partial<repo.TransactionFilter>) => {
+    setF(patch);
+    showFilters();
+  };
+  /** A row leads to other rows (both sides of its transfer, the import it came with): those rows and nothing else chosen, so that all of them show. */
+  const openOnly = (only: Pick<repo.TransactionFilter, "ids" | "importBatchIds">, label: string) => {
+    setOffset(0);
+    setFilter(only);
+    setRowsLabel(label);
+    setRowsTitle(null);
+    showFilters();
   };
 
   // an account kept in the filter that is no longer there (it was deleted since) would hide every row behind "All accounts"
   useEffect(() => {
     if (accounts.data && filter.accountId && !accounts.data.some((a) => a.id === filter.accountId)) setFilter((p) => ({ ...p, accountId: undefined }));
   }, [accounts.data, filter.accountId, setFilter]);
+  // and an instrument that is no longer there would hide every row with nothing on the page to say why
+  useEffect(() => {
+    if (instruments.data && filter.instrumentId && !instruments.data.some((i) => i.id === filter.instrumentId)) setFilter((p) => ({ ...p, instrumentId: undefined }));
+  }, [instruments.data, filter.instrumentId, setFilter]);
 
   const rows = txns.data?.rows ?? [];
+  // which of the rows on screen are one side of a transfer, and where the other side is
+  const shownIds = useMemo(() => (txns.data?.rows ?? []).map((r) => r.id), [txns.data]);
+  const otherSides = useQuery({ queryKey: ["transactions", "otherSides", shownIds] as const, queryFn: () => repo.otherSidesOf(db, shownIds), enabled: shownIds.length > 0, placeholderData: keepPreviousData });
+  const sidesOf = useMemo(() => {
+    const by = new Map<string, repo.OtherSide[]>();
+    for (const s of otherSides.data ?? []) by.set(s.txnId, [...(by.get(s.txnId) ?? []), s]);
+    return by;
+  }, [otherSides.data]);
+  const onlyInstrument = filter.instrumentId ? instrumentById.get(filter.instrumentId) : undefined;
+  const oneImport = filter.importBatchIds?.length === 1 ? filter.importBatchIds[0] : filter.importBatchId;
   const total = txns.data?.total ?? 0;
   // Deleting the last rows of the final page leaves the offset past the end; pull it back onto the last page.
   useEffect(() => {
@@ -104,7 +184,7 @@ export function TransactionsPage() {
         }
       />
 
-      <div className="mb-3 flex flex-wrap gap-2 [&>*]:w-auto">
+      <div ref={filters} className="mb-3 flex scroll-mt-12 flex-wrap gap-2 [&>*]:w-auto">
         <Select aria-label={t("transactions.filter.account")} value={filter.accountId ?? ""} onChange={(e) => setF({ accountId: e.target.value || undefined })} className="min-w-56 flex-1">
           <option value="">{t("transactions.filter.allAccounts")}</option>
           {(accounts.data ?? []).map((a) => (
@@ -126,18 +206,27 @@ export function TransactionsPage() {
         <Input aria-label={t("transactions.filter.search")} placeholder={t("transactions.filter.searchPlaceholder")} value={filter.search ?? ""} onChange={(e) => setF({ search: e.target.value || undefined })} className="min-w-44 flex-1" />
       </div>
 
-      {filter.ids ? (
+      {filter.ids || filter.importBatchIds ? (
         <div className="mb-3 flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-          <span>{rowsLabel !== null ? t("transactions.filter.onlyThese", { what: rowsLabel }) : t("transactions.filter.onlySome")}</span>
+          <span>{rowsTitle !== null ? t("transactions.filter.onlyBehind", { title: rowsTitle }) : rowsLabel !== null ? t("transactions.filter.onlyThese", { what: rowsLabel }) : t("transactions.filter.onlySome")}</span>
           <Button
             size="sm"
             variant="ghost"
             onClick={() => {
               setRowsLabel(null);
-              setF({ ids: undefined });
+              setRowsTitle(null);
+              setF({ ids: undefined, importBatchIds: undefined });
             }}
           >
             {t("transactions.filter.showAll")}
+          </Button>
+        </div>
+      ) : null}
+      {onlyInstrument ? (
+        <div className="mb-3 flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+          <span>{t("transactions.filter.onlyThese", { what: asWritten(onlyInstrument.name) })}</span>
+          <Button size="sm" variant="ghost" onClick={() => setF({ instrumentId: undefined })}>
+            {t("transactions.filter.allInstruments")}
           </Button>
         </div>
       ) : null}
@@ -179,18 +268,28 @@ export function TransactionsPage() {
                 const credit = CREDIT_TYPES.has(txn.type);
                 const cash = cashDirection(txn);
                 const removal = rowAction((id: string) => id === txn.id, [remove]);
+                const sides = sidesOf.get(txn.id) ?? [];
+                // the other side's account is named when there is one other side, or all of them are in one account
+                const far = sides.length > 0 && sides.every((x) => x.otherAccountId === sides[0]!.otherAccountId && x.way === sides[0]!.way) ? accountById.get(sides[0]!.otherAccountId) : undefined;
+                // not said of each row where the page shows one import only: the line above the rows says it
+                const batch = txn.importBatchId !== null && txn.importBatchId !== oneImport ? batchById.get(txn.importBatchId) : undefined;
                 return (
                   <tr key={txn.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                     <Td className="num whitespace-nowrap">{fmtDate(txn.tradeDate)}</Td>
                     <Td className="text-xs text-neutral-600 dark:text-neutral-400">
                       <div className="max-w-36 truncate" title={a ? `${a.institution} · ${a.name}` : undefined}>
-                        {a ? (
+                        {!a ? (
+                          t("transactions.table.unknownAccount")
+                        ) : filter.accountId === a.id ? (
                           <>
                             <span className="hidden lg:inline">{a.institution} · </span>
                             {a.name}
                           </>
                         ) : (
-                          t("transactions.table.unknownAccount")
+                          <button type="button" className={NAME_LINK} aria-label={t("transactions.row.onlyAccount", { account: asWritten(`${a.institution} · ${a.name}`) })} onClick={() => narrow({ accountId: a.id })}>
+                            <span className="hidden lg:inline">{a.institution} · </span>
+                            {a.name}
+                          </button>
                         )}
                       </div>
                     </Td>
@@ -198,8 +297,46 @@ export function TransactionsPage() {
                       <Badge tone={credit ? "green" : txn.type === "BUY" ? "blue" : "neutral"}>{plugLabel(txn) ?? txnTypeLabel(txn.type)}</Badge>
                     </Td>
                     <Td className="w-full max-w-0">
-                      {i && <div className="truncate font-medium" title={i.name}>{i.name}</div>}
+                      {i &&
+                        (filter.instrumentId === i.id ? (
+                          <div className="truncate font-medium" title={i.name}>{i.name}</div>
+                        ) : (
+                          <button type="button" className={`${NAME_LINK} font-medium`} title={i.name} aria-label={t("transactions.row.onlyInstrument", { instrument: asWritten(i.name) })} onClick={() => narrow({ instrumentId: i.id })}>
+                            {i.name}
+                          </button>
+                        ))}
                       {txn.narration && <div className="truncate text-xs text-neutral-500" title={shownNarration(txn)}>{shownNarration(txn)}</div>}
+                      {(sides.length > 0 || batch) && (
+                        <div className="flex gap-x-3 text-[11px] text-neutral-500">
+                          {sides.length > 0 && (
+                            <button
+                              type="button"
+                              className={ROW_LINK}
+                              title={t("transactions.row.bothSides")}
+                              onClick={() =>
+                                openOnly(
+                                  { ids: [...new Set([txn.id, ...sides.map((x) => x.otherTxnId)])] },
+                                  t("transactions.labels.transfer", { amount: money(txn.amount.abs(), txn.currency), date: txn.tradeDate }),
+                                )
+                              }
+                            >
+                              {far
+                                ? t(sides[0]!.way === "to" ? "transactions.row.transferTo" : "transactions.row.transferFrom", { account: asWritten(`${far.institution} · ${far.name}`) })
+                                : t("transactions.row.transfer")}
+                            </button>
+                          )}
+                          {batch && (
+                            <button
+                              type="button"
+                              className={ROW_LINK}
+                              title={t("transactions.row.importRows", { file: asWritten(batch.filename) })}
+                              onClick={() => openOnly({ importBatchIds: [batch.id] }, t("transactions.labels.import", { file: asWritten(batch.filename), date: dayOf(batch.importedAt) }))}
+                            >
+                              {t("transactions.row.fromImport", { file: asWritten(batch.filename), date: dayOf(batch.importedAt) })}
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {marking && <ClaimMark txn={txn} />}
                     </Td>
                     <Td right className="hidden whitespace-nowrap lg:table-cell">{fmtQty(txn.quantity)}</Td>

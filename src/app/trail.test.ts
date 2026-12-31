@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
-import { nextTrail, NO_TRAIL, scrollOnArrival, stopId, trailAsText, trailFromText, wayBack, wayForward, type Move, type Trail } from "./trail";
+import { isJump, JUMP, nextTrail, NO_TRAIL, scrollOnArrival, stopId, trailAsText, trailFromText, wayBack, wayForward, type Move, type Trail } from "./trail";
 import { carryViews, forgetAllViews, keepAt, keepOnlyStops, keptAt, ShownAt, useViewState } from "./viewState";
 
 const walk = (moves: readonly [Move, string, string][], from: Trail = NO_TRAIL): Trail => moves.reduce((trail, [move, key, path]) => nextTrail(trail, move, { key, path }), from);
@@ -50,6 +50,45 @@ describe("where the window has been", () => {
     expect(wayForward(home)).toEqual({ stop: { key: "a", path: "/instruments" }, steps: 1 });
     const one = walk([["POP", "default", "/import?account=x"], ["PUSH", "a", "/import"]]);
     expect(wayBack(one)).toBeNull();
+  });
+
+  it("a jump a page makes within itself is a stop: Back returns to the part it was made from, Forward to the part it led to", () => {
+    // Tax's year, whose "Set your slab rate" opened Tax's Settings tab
+    const jumped = nextTrail(walk([["POP", "default", "/spending"], ["PUSH", "a", "/tax"]]), "PUSH", { key: "b", path: "/tax", jump: true });
+    expect(wayBack(jumped)).toEqual({ stop: { key: "a", path: "/tax" }, steps: -1 });
+    const back = walk([["POP", "a", "/tax"]], jumped);
+    expect(back.at).toBe(1);
+    expect([wayBack(back)?.stop.path, wayBack(back)?.steps]).toEqual(["/spending", -1]);
+    expect(wayForward(back)).toEqual({ stop: { key: "b", path: "/tax", jump: true }, steps: 1 });
+    // from the page before, Forward is to the page as it was first opened, not past it to the jump
+    expect(wayForward(walk([["POP", "default", "/spending"]], back))?.stop.key).toBe("a");
+
+    // a page opened from the part jumped to comes back to that part, and from there Back is still to the part before the jump
+    const on = walk([["PUSH", "c", "/transactions"]], jumped);
+    expect(wayBack(on)?.stop.key).toBe("b");
+    expect(wayBack(walk([["POP", "b", "/tax"]], on))?.stop.key).toBe("a");
+
+    // the part jumped to changed its own query: one part still, stepped over both ways
+    const queried = walk([["PUSH", "c", "/tax?year=2025"]], jumped);
+    expect(wayBack(queried)).toEqual({ stop: { key: "a", path: "/tax" }, steps: -2 });
+    expect(wayForward(walk([["POP", "a", "/tax"]], queried))?.stop.key).toBe("b");
+
+    // one jump after another is gone back through one at a time
+    const twice = nextTrail(jumped, "PUSH", { key: "c", path: "/tax", jump: true });
+    expect([wayBack(twice)?.stop.key, wayBack(walk([["POP", "b", "/tax"]], twice))?.stop.key]).toEqual(["b", "a"]);
+
+    // the page asked for afresh from the menu in place of the part jumped to is the page itself again: Back leaves it
+    const afresh = walk([["REPLACE", "d", "/tax"]], jumped);
+    expect(wayBack(afresh)).toEqual({ stop: { key: "default", path: "/spending" }, steps: -2 });
+
+    // the trail kept as text still knows the jump
+    expect(wayBack(trailFromText(trailAsText(jumped)))?.stop.key).toBe("a");
+    expect(trailFromText(trailAsText(jumped))).toEqual(jumped);
+  });
+
+  it("a jump is told by the router's state, with whatever else the page put in it", () => {
+    expect([isJump(JUMP), isJump({ ...JUMP, tab: "settings" })]).toEqual([true, true]);
+    for (const not of [null, undefined, "jump", {}, { jump: "yes" }, { ids: ["a"], label: "Rent" }]) expect(isJump(not)).toBe(false);
   });
 
   it("a page keeps its scroll when only its query changes, goes back to where it was left, and starts at the top otherwise", () => {

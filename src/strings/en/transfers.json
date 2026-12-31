@@ -21,7 +21,11 @@
       "other": "{count} possible transfers"
     },
     "more": "… {count} more",
-    "unknownAccount": "Unknown account"
+    "unknownAccount": "Unknown account",
+    "bothSides": "Transfer from {from} to {to}, {date}",
+    "notListed": "The transaction you came for is not in the lists below: its other side was not found in any of your accounts. If the other side is here, use \"{linkByHand}\". If it is not a transfer, choose \"{notATransfer}\" for it under {needsAttention} on Reconcile.",
+    "cameFor": "the transfer you came for",
+    "seeTransaction": "Show the transaction"
   },
   "likelihood": {
     "header": "How likely",

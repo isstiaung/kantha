@@ -29,11 +29,13 @@ export function ClaimMarksProvider({ children }: { children: ReactNode }) {
 export function ClaimMark({ txn }: { txn: Transaction }) {
   const found = useContext(Marks)?.get(txn.id);
   const say = useDbMutation((d, claim: boolean | null) =>
-    perform(d, "spending.claim", { payee: found!.payee, keys: [found!.item.rowKey!], claim, row: { date: txn.tradeDate, amount: txn.amount.toFixed(2), currency: txn.currency } }),
+    perform(d, "spending.claim", { payee: found!.payee, keys: [found!.item.rowKey!], claim, row: { date: txn.tradeDate, amount: txn.amount.toFixed(2), currency: txn.currency, ...(found!.item.inr.lt(0) ? { back: true as const } : {}) } }),
   );
   if (!found) return null;
   const { item } = found;
   const values = { amount: fmtMoney(txn.amount.abs(), txn.currency), date: txn.tradeDate };
+  // money that came from the payee: marking it says it is a refund of spending that is to be reimbursed
+  const back = item.inr.lt(0);
   const link = "text-[11px] text-neutral-500 underline underline-offset-2";
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px]">
@@ -46,7 +48,7 @@ export function ClaimMark({ txn }: { txn: Transaction }) {
             </button>
           ) : (
             // its payee is marked: this one row was the owner's own
-            <button type="button" className={link} aria-label={t("spending.claim.rowNotLabel", { ...values })} disabled={say.isPending} onClick={() => say.mutate(false)}>
+            <button type="button" className={link} aria-label={back ? t("spending.claim.rowNotBackLabel", { ...values }) : t("spending.claim.rowNotLabel", { ...values })} disabled={say.isPending} onClick={() => say.mutate(false)}>
               {t("spending.claim.rowNot")}
             </button>
           )}
@@ -59,8 +61,8 @@ export function ClaimMark({ txn }: { txn: Transaction }) {
           </button>
         </>
       ) : (
-        <button type="button" className={link} aria-label={t("spending.claim.rowMarkLabel", { ...values })} disabled={say.isPending} onClick={() => say.mutate(true)}>
-          {t("spending.claim.rowMark")}
+        <button type="button" className={link} aria-label={back ? t("spending.claim.rowMarkBackLabel", { ...values }) : t("spending.claim.rowMarkLabel", { ...values })} disabled={say.isPending} onClick={() => say.mutate(true)}>
+          {t(back ? "spending.claim.rowMarkBack" : "spending.claim.rowMark")}
         </button>
       )}
       <ErrorText error={say.error} />

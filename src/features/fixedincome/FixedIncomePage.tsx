@@ -14,6 +14,8 @@ import { useSavingDialog } from "@/ui/savingDialog";
 import { t, type StringKey } from "@/strings";
 import { quantity } from "@/strings/format";
 import { useViewState } from "@/app/viewState";
+import { useFocusRow } from "@/app/focusRow";
+import { ToTransactions } from "@/features/accounts/ToTransactions";
 
 /** "(estimated)" after a value no bank figure gave: shown so it can be checked and edited. */
 function Assumed({ show }: { show: boolean }) {
@@ -57,7 +59,9 @@ export function FixedIncomePage() {
 
   const holdings = data.data?.holdings ?? [];
   const accounts = data.data?.accounts ?? [];
-  const rows = useMemo(() => holdings.filter((h) => showClosed || h.status !== "closed"), [holdings, showClosed]);
+  // the holding another page's item is about: shown though it is closed
+  const focus = useFocusRow();
+  const rows = useMemo(() => holdings.filter((h) => showClosed || h.status !== "closed" || h.instrument.id === focus.asked), [holdings, showClosed, focus.asked]);
   // added up in core: principal is what was paid in so far; one line per currency; a holding with no value today is left out
   const totals = useMemo(() => fixedIncomeTotals(holdings.map((h) => ({ currency: h.instrument.currency, status: h.status, principal: h.principalPaid, valueToday: h.valueToday }))), [holdings]);
 
@@ -157,9 +161,9 @@ export function FixedIncomePage() {
           </thead>
           <tbody>
             {rows.map((h) => (
-              <tr key={h.instrument.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+              <tr key={h.instrument.id} {...focus.row(h.instrument.id, "hover:bg-neutral-50 dark:hover:bg-neutral-900/60")}>
                 <Td>
-                  <LongName text={h.instrument.name} className="font-medium" />
+                  <ToTransactions rows={{ instrumentId: h.instrument.id }} name={h.instrument.name} long className="font-medium" />
                   <div className="text-[11px] text-neutral-500">
                     {h.terms?.issuer ?? h.instrument.symbol ?? ""}
                     {h.terms?.platform ? ` · ${h.terms.platform}` : ""}
@@ -168,7 +172,7 @@ export function FixedIncomePage() {
                 </Td>
                 <Td className="whitespace-nowrap">{KIND_LABELS[h.instrument.kind]}</Td>
                 <Td>
-                  <LongName text={h.account ? `${h.account.institution} · ${h.account.name}` : t("terms.format.none")} />
+                  {h.account ? <ToTransactions rows={{ accountId: h.account.id }} name={`${h.account.institution} · ${h.account.name}`} long /> : <LongName text={t("terms.format.none")} />}
                 </Td>
                 <Td right>{h.status === "closed" ? <span className="text-neutral-400">—</span> : fmtMoney(h.principalPaid, h.instrument.currency, 0)}</Td>
                 <Td right>

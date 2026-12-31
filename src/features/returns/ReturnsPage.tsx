@@ -33,6 +33,12 @@ import { ASSET_CLASS_COLORS, BENCHMARK_COLORS, INK } from "@/features/dashboard/
 import { BenchmarkChart, type GrowthLine } from "./BenchmarkChart";
 import { useAnalytics } from "./useAnalytics";
 import { useViewState } from "@/app/viewState";
+import { ToTransactions } from "@/features/accounts/ToTransactions";
+import type { TransactionsRowsState } from "@/features/transactions/TransactionsPage";
+
+/** The transactions behind a row of a table: its account's or its holding's; none for a row that is neither. */
+const rowsOf = (accountId: string | null, instrumentId: string | null): TransactionsRowsState | null => (accountId ? { accountId } : instrumentId ? { instrumentId } : null);
+const scopeRows = (s: ScopeReturns): TransactionsRowsState | null => rowsOf(s.scope.kind === "account" ? s.scope.accountId : null, s.scope.kind === "instrument" ? s.scope.instrumentId : null);
 
 function pctOf(d: Dec | null | undefined): number | null {
   return d === null || d === undefined ? null : d.times(100).toNumber();
@@ -250,12 +256,12 @@ export function ReturnsPage() {
 
           <Card className="mb-4 p-4">
             <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.portfolio.byAccount")}</div>
-            <ScopeTable id="accounts" rows={report.accounts} name={(s) => (s.scope.kind === "account" ? (accountName.get(s.scope.accountId) ?? s.scope.accountId) : s.key)} />
+            <ScopeTable id="accounts" rows={report.accounts} transactions={scopeRows} name={(s) => (s.scope.kind === "account" ? (accountName.get(s.scope.accountId) ?? s.scope.accountId) : s.key)} />
           </Card>
 
           <Card className="mb-4 p-4">
             <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.portfolio.byHolding")}</div>
-            <ScopeTable id="holdings" rows={report.instruments} name={(s) => (s.scope.kind === "instrument" ? (instrumentName.get(s.scope.instrumentId) ?? s.scope.instrumentId) : s.key)} />
+            <ScopeTable id="holdings" rows={report.instruments} transactions={scopeRows} name={(s) => (s.scope.kind === "instrument" ? (instrumentName.get(s.scope.instrumentId) ?? s.scope.instrumentId) : s.key)} />
           </Card>
         </>
       )}
@@ -447,7 +453,7 @@ function BenchmarkBadge({ b, annualised }: { b: BenchmarkComparison; annualised:
 
 type SortKey = "name" | "start" | "end" | "contrib" | "gain" | "xirr" | "twr";
 
-function ScopeTable({ id, rows, name }: { id: string; rows: ScopeReturns[]; name: (s: ScopeReturns) => string }) {
+function ScopeTable({ id, rows, name, transactions }: { id: string; rows: ScopeReturns[]; name: (s: ScopeReturns) => string; transactions: (s: ScopeReturns) => TransactionsRowsState | null }) {
   const [sort, setSort] = useViewState<{ key: SortKey; dir: 1 | -1 }>(`sort ${id}`, { key: "end", dir: -1 });
   const num = (s: ScopeReturns, k: SortKey): number => {
     switch (k) {
@@ -498,10 +504,11 @@ function ScopeTable({ id, rows, name }: { id: string; rows: ScopeReturns[]; name
       <tbody>
         {sorted.map((s) => {
           const shown = twrPct(s.twr);
+          const behind = transactions(s);
           return (
             <tr key={s.key}>
               <Td className="w-full">
-                <LongName text={name(s)} className="max-w-none font-medium" />
+                {behind ? <ToTransactions rows={behind} name={name(s)} long className="max-w-none font-medium" /> : <LongName text={name(s)} className="max-w-none font-medium" />}
               </Td>
               <Td right className="whitespace-nowrap">{fmtMoney(s.startValueInr, "INR", 0)}</Td>
               <Td right className="whitespace-nowrap">{fmtMoney(s.endValueInr, "INR", 0)}</Td>
@@ -608,11 +615,11 @@ function CohortView({ r, accountName, instrumentName }: { r: CohortReport; accou
 
       <Card className="mb-4 p-4">
         <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.bought.byAccount")}</div>
-        <CohortTable id="cohort accounts" rows={r.accounts} name={(x) => accountName(x.accountId ?? "")} />
+        <CohortTable id="cohort accounts" rows={r.accounts} transactions={(x) => rowsOf(x.accountId, null)} name={(x) => accountName(x.accountId ?? "")} />
       </Card>
       <Card className="mb-4 p-4">
         <div className="mb-2 text-xs font-medium text-neutral-600 dark:text-neutral-400">{t("returns.bought.byHolding")}</div>
-        <CohortTable id="cohort holdings" rows={r.instruments} name={(x) => instrumentName(x.instrumentId ?? "")} />
+        <CohortTable id="cohort holdings" rows={r.instruments} transactions={(x) => rowsOf(null, x.instrumentId)} name={(x) => instrumentName(x.instrumentId ?? "")} />
       </Card>
     </>
   );
@@ -620,7 +627,7 @@ function CohortView({ r, accountName, instrumentName }: { r: CohortReport; accou
 
 type CohortSortKey = "name" | "invested" | "received" | "value" | "gain" | "gainPct" | "xirr";
 
-function CohortTable({ id, rows, name }: { id: string; rows: CohortRow[]; name: (r: CohortRow) => string }) {
+function CohortTable({ id, rows, name, transactions }: { id: string; rows: CohortRow[]; name: (r: CohortRow) => string; transactions: (r: CohortRow) => TransactionsRowsState | null }) {
   const [sort, setSort] = useViewState<{ key: CohortSortKey; dir: 1 | -1 }>(`sort ${id}`, { key: "invested", dir: -1 });
   const num = (r: CohortRow, k: CohortSortKey): number => {
     switch (k) {
@@ -669,7 +676,7 @@ function CohortTable({ id, rows, name }: { id: string; rows: CohortRow[]; name: 
         {sorted.map((r) => (
           <tr key={r.key}>
             <Td className="w-full">
-              <LongName text={name(r)} className="max-w-none font-medium" />
+              {transactions(r) ? <ToTransactions rows={transactions(r)!} name={name(r)} long className="max-w-none font-medium" /> : <LongName text={name(r)} className="max-w-none font-medium" />}
             </Td>
             <Td right className="whitespace-nowrap">{fmtMoney(r.investedInr, "INR", 0)}</Td>
             <Td right className="whitespace-nowrap">{fmtMoney(r.receivedInr, "INR", 0)}</Td>

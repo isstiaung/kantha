@@ -17,6 +17,8 @@ import { OWN_FORMS } from "./ownForms";
 import { MoneyIn } from "./MoneyIn";
 import { moneyText } from "@/core/model/moneyInput";
 import { useViewState } from "@/app/viewState";
+import { useFocusRow } from "@/app/focusRow";
+import { ToTransactions } from "./ToTransactions";
 
 export function AccountsPage() {
   const [note, setNote] = useState<string | null>(null);
@@ -70,6 +72,8 @@ export function AccountsPage() {
   type Col = "institution" | "name" | "type" | "status" | "openedAt";
   const [sort, setSort] = useViewState<SortState<Col>>("sort", { by: "institution", dir: "asc" });
   const rows = sortRows(accounts.data ?? [], sort, (a, by) => a[by]);
+  // the account another page's item is about (Reconcile's "Needs attention")
+  const focus = useFocusRow();
 
   return (
     <>
@@ -114,12 +118,14 @@ export function AccountsPage() {
           </thead>
           <tbody>
             {rows.map((a) => (
-              <tr key={a.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+              <tr key={a.id} {...focus.row(a.id, "hover:bg-neutral-50 dark:hover:bg-neutral-900/60")}>
                 <Td>
                   <LongName text={a.institution} className="min-w-24" />
                 </Td>
                 <Td>
-                  <LongName text={a.name} className="font-medium" />
+                  <ToTransactions rows={{ accountId: a.id }} name={`${a.institution} · ${a.name}`} long className="font-medium">
+                    {a.name}
+                  </ToTransactions>
                   <div className="text-[11px] text-neutral-500">
                     {a.currency} · {countryLabel(a.country)}
                   </div>
