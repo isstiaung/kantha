@@ -3,8 +3,9 @@ import type { Transaction } from "@/core/db/schema";
 import { cashFlow, cashFlowTotals } from "@/core/cashflow";
 import { mkAccount } from "@/core/engine/testutil";
 import { D } from "@/core/model/decimal";
-import { biggest, brandOf, byCategory, byMonth, byParty, categoryOf, categoryOfCode, spending, spendTotal, type MerchantMarks, type SpendCategory } from "./index";
+import { biggest, brandOf, byCategory, byMonth, byParty, categoryOf, categoryOfCode, reimbursedBy, spending, spendTotal, type MerchantMarks, type SpendCategory } from "./index";
 import { cardMerchant, paidToSomebody, partyOf, withoutPlace } from "./party";
+import { payerKey } from "@/core/cashflow/payers";
 
 let seq = 0;
 function txn(accountId: string, type: Transaction["type"], tradeDate: string, amount: string, narration: string, o: Partial<Transaction> = {}): Transaction {
@@ -342,5 +343,7 @@ describe("money a payer of income pays back", () => {
     expect(spendTotal(s.items, ...ALL).toFixed()).toBe("0");
     expect(Object.fromEntries(byCategory(s.items, ...ALL).map((c) => [c.category, c.inr.toFixed()]))).toEqual({ travel: "9000", paidForYou: "-9000" });
     expect(byParty(s, ...ALL).map((p) => [p.party.name, p.party.fixed, p.inr.toFixed()])).toContainEqual(["Reimbursed by NORTHPEAK PRIVATE LIMITED", true, "-9000"]);
+    // the line names its payer as Cash flow's "Who pays you" knows it, so the page can lead there; no other line names one
+    expect(byParty(s, ...ALL).map((p) => reimbursedBy(p.party)).filter((k) => k !== null)).toEqual([payerKey("NORTHPEAK PRIVATE LIMITED")]);
   });
 });

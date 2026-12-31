@@ -1,7 +1,7 @@
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
-import { cashFlow, cashFlowPeriods, cashFlowTotals, gainsOf, keptOfIncome, yearBefore, type CashFlowPeriod, type CashFlowStep, type CashFlowTotals, type FlowKind, countsAsIncome, creditKey, type CreditMark, type CreditMarks, type Payer, type PayerMark } from "@/core/cashflow";
+import { useLocation, useNavigate } from "react-router";
+import { cashFlow, cashFlowPeriods, cashFlowTotals, gainsOf, keptOfIncome, yearBefore, type CashFlowPeriod, type CashFlowStep, type CashFlowTotals, type FlowKind, countsAsIncome, creditKey, payerKey, type CreditMark, type CreditMarks, type Payer, type PayerMark } from "@/core/cashflow";
 import type { Transaction } from "@/core/db/schema";
 import { creditMarks, payerMarks } from "@/core/cashflow/marks";
 import { allTransferLinks } from "@/core/credits";
@@ -47,9 +47,16 @@ interface Row {
   netWorth: Dec;
 }
 
+/** What another page opens Cash flow with: a payer whose credits are to be shown, ready to be set as pay or as reimbursements. */
+export interface CashFlowOpenState {
+  /** The payer as its name is compared (`payerKey`). */
+  payer: string;
+}
+
 export function CashFlowPage() {
   const { db } = useDb();
   const navigate = useNavigate();
+  const wanted = (useLocation().state as CashFlowOpenState | null)?.payer ?? null;
   const { analytics, queries } = useAnalytics();
   const links = useQuery({ queryKey: ["cashflow", "transferLinks"] as const, queryFn: () => allTransferLinks(db) });
   const marks = useQuery({ queryKey: ["cashflow", "payers"] as const, queryFn: () => payerMarks(db) });
@@ -222,6 +229,7 @@ export function CashFlowPage() {
       </p>
       <Payers
         payers={flow.payers}
+        wanted={wanted}
         all={allPayers}
         onAll={() => setAllPayers(true)}
         busy={mark.isPending || markCredit.isPending}
@@ -320,6 +328,8 @@ const WHY_KEY: Record<NonNullable<Payer["why"]>, StringKey> = { marked: "cashflo
 
 interface PayersProps {
   payers: Payer[];
+  /** A payer another page asked for: its credits are opened and brought into view, once. */
+  wanted: string | null;
   all: boolean;
   onAll: () => void;
   onMark: (p: Payer, m: PayerMark | null) => void;
@@ -329,14 +339,26 @@ interface PayersProps {
   open: (ids: string[], label: string) => void;
 }
 
-function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: PayersProps) {
+function Payers({ payers, wanted, all, onAll, onMark, credits, onCredit, busy, open }: PayersProps) {
   const [listed, setListed] = useViewState<string | null>("payers.listed", null);
+  const [shownWanted, setShownWanted] = useViewState("payers.shownWanted", false);
+  const asked = wanted === null ? null : (payers.find((p) => p.key === wanted || p.keys.includes(wanted) || payerKey(p.name) === wanted) ?? null);
+  const askedRow = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (!asked || shownWanted) return;
+    setShownWanted(true);
+    setListed(asked.key);
+    // after its credits are drawn
+    requestAnimationFrame(() => askedRow.current?.scrollIntoView({ block: "start" }));
+  }, [asked, shownWanted, setShownWanted, setListed]);
   const sorted = useMemo(
     () => [...payers].sort((x, y) => Number(countsAsIncome(y.counts)) - Number(countsAsIncome(x.counts)) || y.inr.cmp(x.inr)),
     [payers],
   );
   const income = sorted.filter((p) => countsAsIncome(p.counts)).length;
-  const shown = all ? sorted : sorted.slice(0, income + PAYERS_SHOWN);
+  const first = sorted.slice(0, income + PAYERS_SHOWN);
+  // one that was asked for is shown, wherever it comes in the list
+  const shown = all || (asked !== null && !first.includes(asked)) ? sorted : first;
   if (sorted.length === 0) return null;
   return (
     <section className="mt-8">
@@ -359,7 +381,7 @@ function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: P
             const back = new Set(p.back);
             return (
               <Fragment key={p.key}>
-              <tr className="hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
+              <tr ref={p === asked ? askedRow : undefined} className="scroll-mt-28 hover:bg-neutral-50 dark:hover:bg-neutral-900/60">
                 <Td>
                   <span className="font-medium">{p.name}</span> {countsAsIncome(p.counts) && <Badge tone="green">{t("terms.pay")}</Badge>}
                   {p.why && <span className="ml-1 text-xs text-neutral-500">{t(WHY_KEY[p.why])}</span>}
@@ -372,7 +394,7 @@ function Payers({ payers, all, onAll, onMark, credits, onCredit, busy, open }: P
                 <Td>{fmtDate(dates[0])}</Td>
                 <Td>{fmtDate(dates[dates.length - 1])}</Td>
                 <Td right>
-                  <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" onClick={() => open(p.txns.map((x) => x.id), t("cashflow.payers.openLabel", { payer: p.name }))}>
+                  <button type="button" className="num underline decoration-neutral-300 underline-offset-2 hover:decoration-current" aria-expanded={listed === p.key} title={t("cashflow.payers.eachCredit")} onClick={() => setListed(listed === p.key ? null : p.key)}>
                     {fmtMoney(p.inr, "INR", 0)}
                   </button>
                 </Td>
