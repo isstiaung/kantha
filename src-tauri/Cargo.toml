@@ -1,6 +1,6 @@
 [package]
 name = "kantha"
-version = "0.1.2"
+version = "0.1.3"
 description = "Kantha: your money, worked out from your own statements"
 authors = ["Sainath (@isstiaung) and contributors"]
 license = "MIT"
